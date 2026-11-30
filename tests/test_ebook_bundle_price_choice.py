@@ -324,7 +324,17 @@ def test_shipping_preview_requotes_a_bundle_line(monkeypatch):
 
 # ── paid: all ten granted ─────────────────────────────────────────────────────
 
-def test_paid_bundle_grants_all_ten(tmp_path):
+def test_paid_bundle_grants_all_ten(tmp_path, monkeypatch):
+    # Self-contained (CI on #2361): its own temp DB, the store catalog read through
+    # paid_ebooks' own loader with its cache reset, and no $DATA_DIR override, so a
+    # products.json another test left under $DATA_DIR cannot change what is granted.
+    tmp_data = tmp_path / "data"
+    tmp_data.mkdir()
+    (tmp_data / "products.json").write_text(json.dumps({"products": {}}))
+    monkeypatch.setenv("DATA_DIR", str(tmp_data))          # a stale copy: must be ignored
+    monkeypatch.setitem(PE._CATALOG, "key", None)
+    monkeypatch.setitem(PE._CATALOG, "products", {})
+    assert set(PE._products()[SLUG]["grants_ebooks"]) == set(CAT.PAID_CATALOG)
     cx = sqlite3.connect(str(tmp_path / "o.db"))
     cx.row_factory = sqlite3.Row
     O.init_orders_table(cx)

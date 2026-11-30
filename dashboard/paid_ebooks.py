@@ -20,10 +20,29 @@ import json
 from dashboard import ebook_catalog as _cat
 
 
+# The catalog the store sells from: the repo's data/products.json, the file app.py
+# loads into _PRODUCTS. Not dashboard.products._cached_products, which prefers a
+# products.json under $DATA_DIR: a copy there (a persistent disk, or a test's temp
+# folder) can lack grants_ebooks, and the bundle would then deliver nothing (CI on
+# #2361, 2026-11-30). Cached on (path, mtime, size), so a deploy is picked up.
+_CATALOG = {"key": None, "products": {}}
+
+
+def _catalog_path():
+    from pathlib import Path
+    return Path(__file__).resolve().parent.parent / "data" / "products.json"
+
+
 def _products():
     try:
-        from dashboard import products as _p
-        return _p._cached_products() or {}
+        path = _catalog_path()
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        if _CATALOG["key"] != key:
+            _CATALOG["products"] = (json.loads(path.read_text(encoding="utf-8"))
+                                    or {}).get("products", {}) or {}
+            _CATALOG["key"] = key
+        return _CATALOG["products"]
     except Exception:  # noqa: BLE001 - a catalog read must never block a payment
         return {}
 
