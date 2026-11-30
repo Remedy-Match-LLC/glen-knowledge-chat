@@ -590,118 +590,81 @@
    "pinecone_title": "Dental Powder",
    "ingredients": [
     {
-     "name": "MCHA (nanocrystalline hydroxyapatite) — balancing ingredient",
-     "dose": "159.55 mg",
-     "grade": "NCHA powder",
-     "compound_mg": 159.55
+     "name": "Hydroxyapatite, nanocrystalline (synthetic)",
+     "dose": "56.1 mg"
     },
     {
-     "name": "MSM (methylsulfonylmethane)",
-     "dose": "80 mg",
-     "grade": "OptiMSM ~99.9%",
-     "compound_mg": 80.0,
-     "purity_pct": 99.9
+     "name": "L-arginine",
+     "dose": "15 mg"
     },
     {
-     "name": "Sodium bicarbonate",
-     "dose": "60 mg",
-     "grade": "USP 100%",
-     "compound_mg": 60.0,
-     "purity_pct": 100.0
+     "name": "Peppermint 10:1 (Mentha piperita)",
+     "dose": "5 mg"
     },
     {
-     "name": "L-Arginine (as AAKG)",
-     "dose": "57 mg",
-     "grade": "AAKG 2:1 (~70% arginine)",
-     "compound_mg": 57.0,
-     "standardized_pct": 70.0,
-     "standardized_as": "arginine",
-     "active_mg": 39.9
+     "name": "Galla chinensis (Wu Bei Zi)",
+     "dose": "5 mg"
     },
     {
-     "name": "Magnesium ascorbate",
-     "dose": "30 mg",
-     "grade": "as material",
-     "compound_mg": 30.0
+     "name": "Potassium nitrate",
+     "dose": "5 mg"
     },
     {
-     "name": "Peppermint",
-     "dose": "30 mg",
-     "grade": "dry leaf/menthol",
-     "compound_mg": 30.0
+     "name": "Mogroside V (monk fruit), 50%",
+     "dose": "4 mg"
     },
     {
-     "name": "Ceylon cinnamon (Cinnamomum verum)",
-     "dose": "15 mg",
-     "grade": "dry bark",
-     "compound_mg": 15.0
+     "name": "Zinc malate",
+     "dose": "2.5 mg (zinc 0.8 mg)"
     },
     {
-     "name": "Mogroside V (monk fruit)",
-     "dose": "15 mg",
-     "grade": "80%",
-     "compound_mg": 15.0,
-     "purity_pct": 80.0
+     "name": "Clove, organic",
+     "dose": "2 mg"
     },
     {
-     "name": "Clove",
-     "dose": "10 mg",
-     "grade": "dry bud",
-     "compound_mg": 10.0
+     "name": "Neem, azadirachtin 30%",
+     "dose": "2 mg"
     },
     {
-     "name": "Neem",
-     "dose": "10 mg",
-     "grade": "azadirachtin 30%",
-     "compound_mg": 10.0,
-     "purity_pct": 30.0
+     "name": "Magnolol and honokiol (magnolia), 98%",
+     "dose": "1.5 mg"
     },
     {
-     "name": "Boswellia serrata",
-     "dose": "10 mg",
-     "grade": "95% boswellic acids",
-     "compound_mg": 10.0,
-     "standardized_pct": 95.0,
-     "standardized_as": "boswellic acids",
-     "active_mg": 9.5
+     "name": "Bamboo silica (Bambusa arundinacea), 70%",
+     "dose": "1.5 mg"
     },
     {
-     "name": "Microbiome (34-strain blend)",
-     "dose": "10 mg",
-     "grade": "100B CFU/g",
-     "compound_mg": 10.0
-    },
-    {
-     "name": "Silica (dental grade)",
-     "dose": "8 mg",
-     "grade": "as material",
-     "compound_mg": 8.0
-    },
-    {
-     "name": "Sea salt (dried, fine-ground)",
-     "dose": "5 mg",
-     "grade": "as material",
-     "compound_mg": 5.0
-    },
-    {
-     "name": "Vitamin D3 (cholecalciferol)",
-     "dose": "0.40 mg (200 IU)",
-     "grade": "500,000 IU/g",
-     "compound_mg": 0.4
-    },
-    {
-     "name": "Vitamin K2 (MK-4)",
-     "dose": "0.046 mg (45 mcg)",
-     "grade": "98%",
-     "compound_mg": 0.046,
-     "purity_pct": 98.0
+     "name": "Vitamin D3",
+     "dose": "200 IU (from 0.4 mg of a 500,000 IU/g premix)"
     }
    ],
-   "ingredients_source": "production-sheet-2026-07-06",
-   "description": "Dental Powder . Dental Powder Dental Powder Brush with this potent soothing, healing, regenerating and remineralizing powder, and leave it in your mouth while you sleep to experience the full magic... Or blend it with coconut oil for an oil-pulling dentrifice... ​A little goes a long, long way... And our new formula now includes over 50 beneficial flora. Here are the details of our popular Proprietary Blend: Minerals: Nanocrystalline Hydroxyapatite (botanical source NCHA, aka MCHA or MCHC, but a thousand times smaller particles) Meta‑analyses of randomized trials in generally healthy...",
+   "ingredients_source": "production-sheet-2026-11-23-v12",
+   "intro": "Dental Powder is a leave-in tooth powder built on nanocrystalline hydroxyapatite, the mineral that makes up tooth enamel.\n\nEach scoop also carries L-arginine and zinc with vitamin D3.\n\nPlant extracts and monk fruit round out the formula.\n\nBrush with one scoop on a damp toothbrush and leave it in, or as guided.\n\nOne 30 g jar holds about 300 scoops.",
+   "description": "Dental Powder is a leave-in tooth powder built on nanocrystalline hydroxyapatite, the mineral that makes up tooth enamel.\n\nEach scoop also carries L-arginine and zinc with vitamin D3.\n\nPlant extracts and monk fruit round out the formula.\n\nBrush with one scoop on a damp toothbrush and leave it in, or as guided.\n\nOne 30 g jar holds about 300 scoops.",
+   "directions": "Sacramental Healing use: Brush with one scoop (100 mg) on a damp toothbrush. Do not rinse, or as guided.",
+   "directions_label": "Directions: ",
    "bottle_type": "30 g",
-   "warning": "If you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it.",
+   "warning": "Contains L-arginine.\nDo not apply directly to an active cold sore.\nDo not use if you are pregnant or breastfeeding.\nKeep out of reach of children.\nIf you are allergic to clove or magnolia, please do not use it.",
    "chat_caution": true,
+   "copy_pinned": [
+    "intro",
+    "description",
+    "ingredients",
+    "directions",
+    "research",
+    "benefits"
+   ],
+   "how_it_works": "",
+   "benefits": [],
+   "learn_markdown": "",
+   "hide_sections": [
+    "research",
+    "comparison"
+   ],
+   "related_exclude": [
+    "dental-regen-powder"
+   ],
+   "copy_source": "marketing/04 Copy/dental-powder-v12-page-2026-11-29/change.md (v4); Glen 2026-11-29, platform tab: yes, put marketing's v12 Dental Powder text live",
    "fmp_id": "327",
    "qty_pricing": true
   },

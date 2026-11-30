@@ -5727,9 +5727,81 @@
     ]
   },
   "dental-powder": {
-    "ingredients_source": "production-sheet-2026-07-06",
-    "warning": "If you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it.",
-    "chat_caution": true
+    "ingredients_source": "production-sheet-2026-11-23-v12",
+    "ingredients": [
+      {
+        "name": "Hydroxyapatite, nanocrystalline (synthetic)",
+        "dose": "56.1 mg"
+      },
+      {
+        "name": "L-arginine",
+        "dose": "15 mg"
+      },
+      {
+        "name": "Peppermint 10:1 (Mentha piperita)",
+        "dose": "5 mg"
+      },
+      {
+        "name": "Galla chinensis (Wu Bei Zi)",
+        "dose": "5 mg"
+      },
+      {
+        "name": "Potassium nitrate",
+        "dose": "5 mg"
+      },
+      {
+        "name": "Mogroside V (monk fruit), 50%",
+        "dose": "4 mg"
+      },
+      {
+        "name": "Zinc malate",
+        "dose": "2.5 mg (zinc 0.8 mg)"
+      },
+      {
+        "name": "Clove, organic",
+        "dose": "2 mg"
+      },
+      {
+        "name": "Neem, azadirachtin 30%",
+        "dose": "2 mg"
+      },
+      {
+        "name": "Magnolol and honokiol (magnolia), 98%",
+        "dose": "1.5 mg"
+      },
+      {
+        "name": "Bamboo silica (Bambusa arundinacea), 70%",
+        "dose": "1.5 mg"
+      },
+      {
+        "name": "Vitamin D3",
+        "dose": "200 IU (from 0.4 mg of a 500,000 IU/g premix)"
+      }
+    ],
+    "intro": "Dental Powder is a leave-in tooth powder built on nanocrystalline hydroxyapatite, the mineral that makes up tooth enamel.\n\nEach scoop also carries L-arginine and zinc with vitamin D3.\n\nPlant extracts and monk fruit round out the formula.\n\nBrush with one scoop on a damp toothbrush and leave it in, or as guided.\n\nOne 30 g jar holds about 300 scoops.",
+    "description": "Dental Powder is a leave-in tooth powder built on nanocrystalline hydroxyapatite, the mineral that makes up tooth enamel.\n\nEach scoop also carries L-arginine and zinc with vitamin D3.\n\nPlant extracts and monk fruit round out the formula.\n\nBrush with one scoop on a damp toothbrush and leave it in, or as guided.\n\nOne 30 g jar holds about 300 scoops.",
+    "directions": "Sacramental Healing use: Brush with one scoop (100 mg) on a damp toothbrush. Do not rinse, or as guided.",
+    "directions_label": "Directions: ",
+    "warning": "Contains L-arginine.\nDo not apply directly to an active cold sore.\nDo not use if you are pregnant or breastfeeding.\nKeep out of reach of children.\nIf you are allergic to clove or magnolia, please do not use it.",
+    "chat_caution": true,
+    "copy_pinned": [
+      "intro",
+      "description",
+      "ingredients",
+      "directions",
+      "research",
+      "benefits"
+    ],
+    "how_it_works": "",
+    "benefits": [],
+    "learn_markdown": "",
+    "hide_sections": [
+      "research",
+      "comparison"
+    ],
+    "related_exclude": [
+      "dental-regen-powder"
+    ]
   },
   "bone-builder": {
     "ingredient_doses": {

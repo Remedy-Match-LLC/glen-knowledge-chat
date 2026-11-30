@@ -571,7 +571,9 @@
           if (k === 0){
             var dh = document.createElement('span');
             dh.className = 'sp-ing-label';
-            dh.textContent = 'Suggested use: ';
+            // A record may carry its own label (Dental Powder: "Directions: ").
+            dh.textContent = typeof body.directions_label === 'string'
+              ? body.directions_label : 'Suggested use: ';
             dp.appendChild(dh);
           }
           dp.appendChild(document.createTextNode(para));
@@ -1444,7 +1446,8 @@
         default:
           var p = document.createElement('p');
           // A caution section keeps the boxed look it had inside "What's inside".
-          p.className = sec.id.indexOf('caution') === 0 ? 'sp-text sp-ing-warning' : 'sp-text';
+          // A caution of several lines shows one per line (Dental Powder v12, 2026-11-29).
+          p.className = sec.id.indexOf('caution') === 0 ? 'sp-text sp-ing-warning sp-breaks' : 'sp-text';
           p.textContent = typeof sec.body === 'string' ? sec.body : '';
           return p;
       }

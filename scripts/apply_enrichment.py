@@ -84,9 +84,17 @@ def apply_corrections(products, corr):
         # Pinned page texts and chat roles (Estro-Clear, spec 2026-10-10-estro-clear-roles).
         # Restored here so a writer that rebuilds the record cannot drop them silently.
         # research_links and content_since: Clarity, 2026-10-23.
-        for _pinned_field in ("how_it_works", "learn_markdown", "benefits", "ingredient_roles",
-                              "copy_pinned", "order_note", "research_links", "content_since"):
+        for _pinned_field in ("ingredient_roles", "copy_pinned", "order_note", "research_links",
+                              "content_since"):
             if c.get(_pinned_field):
+                p[_pinned_field] = c[_pinned_field]
+        # Replayed by key presence, so an approved empty text or list also clears an old
+        # one, and emptying a hide list un-hides (Dental Powder v12, review round 1). The
+        # only other entry holding an empty one, b17-syntropy, holds the same in
+        # products.json.
+        for _pinned_field in ("how_it_works", "learn_markdown", "benefits",
+                              "directions_label", "hide_sections", "related_exclude"):
+            if _pinned_field in c:
                 p[_pinned_field] = c[_pinned_field]
         # The chatbot's caution opt-in is a switch, so an explicit false is replayed too:
         # withdrawing it must take the caution back out of the bot (review round 2,

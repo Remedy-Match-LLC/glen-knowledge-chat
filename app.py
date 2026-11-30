@@ -13812,6 +13812,16 @@ def _pinned_copy(p):
     return {x for x in cp if isinstance(x, str)} if isinstance(cp, (list, tuple)) else set()
 
 
+def _hidden_sections(p):
+    """Section ids a record hides until their copy is rewritten (`hide_sections`; Dental
+    Powder v12, Glen 2026-11-29). Only a list counts, and only its string members, so a
+    malformed value hides nothing rather than taking a page down (review round 1)."""
+    hs = (p or {}).get("hide_sections")
+    if not isinstance(hs, list):
+        return frozenset()
+    return frozenset(s for s in hs if isinstance(s, str) and s)
+
+
 def _product_how(product):
     """Cached 'How it works' mechanism text for a product (best-effort)."""
     if not _product_content:
@@ -14291,7 +14301,10 @@ def begin_product_data(slug):
     # generated text (CDS, "a water purifier only", Glen 2026-10-25).
     card = _product_card(p) if not (p.get("info_only") or p.get("no_generated_copy")) else {}
     _pin = _pinned_copy(p)
-    how = ("" if p.get("info_only") else
+    # A hidden research section is hidden on the buy page too: no how-it-works text and no
+    # link to the learn page (Dental Powder v12, review round 1).
+    _research_hidden = "research" in _hidden_sections(p)
+    how = ("" if p.get("info_only") or _research_hidden else
            (p.get("how_it_works") or "") if "research" in _pin else _product_how(p))
     from dashboard.products import shown_ingredients as _shown_ings
     ingredients = _shown_ings((p.get("ingredients") or []) if "ingredients" in _pin else (
@@ -14341,7 +14354,12 @@ def begin_product_data(slug):
         "info_only": bool(p.get("info_only")), "affiliate_url": p.get("affiliate_url", ""),
         "payments_active": _QBO_PAYMENTS_ACTIVE or _STRIPE_ACTIVE,
         "group_bundle_enabled": bool(os.environ.get("GROUP_BUNDLE_ENABLED")),
-        "learn_url": f"/begin/learn/{slug}",
+        "learn_url": "" if _research_hidden else f"/begin/learn/{slug}",
+        # The buy page drops its research section, and shows an approved description's
+        # line breaks as the product page does (Dental Powder v12, review rounds 1 and 3).
+        **({"research_hidden": True} if _research_hidden else {}),
+        **({"description_keep_breaks": True}
+           if "description" in _pin and p.get("description") else {}),
         "qty_pricing": qty_tiers, "formats": formats,
         "open_sections": _read_open_sections(
             request.cookies.get("amg_session", ""),
@@ -14616,6 +14634,11 @@ def begin_product_page_data(slug):
         {"id": "ingredients", "title": "What's inside",   "default_open": False,
          "body": {"ingredients": ingredients,
                   "directions": p.get("directions", ""),
+                  # A label of the record's own in place of "Suggested use: " (Dental
+                  # Powder v12: its approved line reads "Directions: Sacramental Healing
+                  # use: ...", Glen 2026-11-29). Absent on every other record.
+                  **({"directions_label": p["directions_label"]}
+                     if isinstance(p.get("directions_label"), str) else {}),
                   "note": p.get("panel_note", ""),
                   "note_link": p.get("panel_note_link") or None,
                   "capsule": _capsule_for(slug, p)}},
@@ -14671,7 +14694,10 @@ def begin_product_page_data(slug):
                 manual=_rstore.load_manual(slug),
                 harvested=_rstore.load_harvested(slug),
                 semantic=_related_semantic(slug),
-                products=_prods)
+                products=_prods,
+                # Never on this page, whatever the source (Dental Regen Powder off Dental
+                # Powder's page, Glen 2026-11-29).
+                exclude=p.get("related_exclude") or ())
             if _res["featured"]:
                 _reasons = _res.get("reasons", {})
                 def _card(rs):
@@ -14845,6 +14871,12 @@ def begin_product_page_data(slug):
                     _img_sec3["body"]["pick"] = _pick
         except Exception as _e:
             print(f"[img-pick] page-data skipped: {_e}", flush=True)
+    # Sections a record hides until their copy is rewritten (Dental Powder v12: "The
+    # research" and "How it compares" still describe v11, Glen 2026-11-29). Dropped last,
+    # so the reviews section keeps the place it took beside "The research".
+    _hide = _hidden_sections(p)
+    if _hide:
+        sections = [s for s in sections if s.get("id") not in _hide]
     _pc = p.get("competitor") if isinstance(p.get("competitor"), dict) else None
     _page_data = {
         # display_name lets the PAGE title differ from the QBO/invoice identity in
@@ -16715,8 +16747,13 @@ def begin_product_image_vote(slug):
 @app.route("/begin/learn/<slug>")
 def begin_learn_page(slug):
     """Research page — the 3rd Buy-button surface."""
-    if not _get_product(slug):
+    _lp = _get_product(slug)
+    if not _lp:
         return ("", 404)
+    # A record that hides its research has no research page: it goes to the product page
+    # (Dental Powder v12, review round 1).
+    if "research" in _hidden_sections(_lp):
+        return redirect(f"/begin/product/{_lp['slug']}", code=302)
     resp = send_from_directory(STATIC, "begin-learn.html")
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     if not request.cookies.get("amg_session"):

@@ -16,7 +16,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WARNING = ("If you take a blood thinner such as warfarin, consult your physician before use, "
            "because vitamin K affects it.")
 LINE = f"Caution: {WARNING}"
-PRODUCTS = [("bone-builder", "Bone Builder"), ("dental-powder", "Dental Powder")]
+# Dental Powder left this list on 2026-11-29: v12 has no vitamin K2, and its caution is
+# marketing's v4 lines (Glen "yes", platform tab; tests/test_dental_powder_v12_page.py).
+PRODUCTS = [("bone-builder", "Bone Builder")]
 
 
 @pytest.fixture(scope="module")
@@ -74,7 +76,6 @@ def test_the_replay_restores_the_caution(catalogue, corrections):
 
 @pytest.mark.parametrize("q,name", [
     ("What is Bone Builder?", "Bone Builder"),
-    ("How do I take Dental Powder?", "Dental Powder"),
 ])
 def test_the_block_quotes_the_caution_once(appmod, q, name):
     block = appmod.named_product_facts_block(q)
@@ -85,7 +86,6 @@ def test_the_block_quotes_the_caution_once(appmod, q, name):
 
 @pytest.mark.parametrize("q,name", [
     ("Can I take Bone Builder if I am on warfarin?", "Bone Builder"),
-    ("Is Dental Powder safe with a blood thinner?", "Dental Powder"),
 ])
 def test_a_warfarin_question_links_the_caution(appmod, q, name):
     # Glen, 2026-10-24: "Chat doesn't duplicate the caution." A safety question gets the link.

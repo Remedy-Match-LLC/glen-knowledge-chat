@@ -139,6 +139,11 @@ def test_no_other_product_or_key_changes(name):
     # USB page text".
     later["bioenergetic-wellness-scanner-usb"] = {"sale", "name", "display_name", "aliases", "intro",
                                                   "description", "copy_pinned", "copy_source"}
+    # Dental Powder's v12 page text, Glen 2026-11-29 platform tab: "yes".
+    later["dental-powder"] = {"ingredients", "ingredients_source", "intro", "description",
+                              "directions", "directions_label", "warning", "chat_caution",
+                              "copy_pinned", "hide_sections", "related_exclude", "copy_source",
+                              "how_it_works", "benefits", "learn_markdown"}
     later["nes-scanner"] = {"inactive", "superseded_by", "retired_note"}
     later["bioenergetic-wellness-scanner"] = {"inactive", "superseded_by", "retired_note"}
     for slug in old:

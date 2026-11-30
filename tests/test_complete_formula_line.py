@@ -30,7 +30,10 @@ BLEND = ("These are the current label amounts for {n}. They override every retri
 WITH_LINE = sorted([
     "adrenal-syntropy", "angiogenx", "angiostasis", "b17-max", "b17-syntropy",
     "brain-boost", "brain-boost-nootropic", "clarity",
-    "clear-the-way", "crystalline-clarity", "estro-clear", "fibrolysis-factors", "gastrozyme",
+    "clear-the-way", "crystalline-clarity",
+    # Dental Powder's v12 panel was pinned on 2026-11-29 (Glen "yes", platform tab), so
+    # retrieved K2, MSM and probiotic snippets from v11 are overridden.
+    "dental-powder", "estro-clear", "fibrolysis-factors", "gastrozyme",
     "glucose-tolerance", "glucose-tolerance-program", "heart-health", "perfect-skin",
     "lcarnosine",
     # Lymph Flow's October panel was pinned on 2026-11-23, so retrieved NAC/poke-root
