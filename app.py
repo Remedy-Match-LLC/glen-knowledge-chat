@@ -33328,7 +33328,7 @@ def api_ebook_optin():
     from dashboard import ebook_catalog as _cat
     if "@" not in email or "." not in email.split("@")[-1]:
         return _cors(jsonify({"ok": False, "error": "valid email required"}), 400)
-    meta = _cat.get(slug)
+    meta = _cat.get_starter(slug)   # free Starters only: a paid ebook is granted on payment
     if not meta:
         return _cors(jsonify({"ok": False, "error": "unknown ebook"}), 400)
     from dashboard import client_portal as _cp, portal_library as _lib
@@ -33538,11 +33538,14 @@ def api_portal_library(token):
         meta = _cat.get(g["slug"])
         if not meta:
             continue
-        items.append({
+        item = {
             "kind": "ebook", "slug": g["slug"], "title": meta["title"], "granted_at": g["granted_at"],
             "pdf_url": f"/api/portal/{token}/library/{g['slug']}/pdf",
             "audio_url": f"/api/portal/{token}/library/{g['slug']}/audio",
-        })
+        }
+        if meta.get("pdf_key"):     # a paid ebook: a PDF only, no audio edition
+            item["audio_url"] = None
+        items.append(item)
     for ln in links:   # protocol pages Glen added for this client (2026-10-13)
         items.append({"kind": "link", "title": ln["title"], "url": ln["url"],
                       "granted_at": ln["added_at"]})
@@ -33659,6 +33662,26 @@ def api_portal_library_asset(token, slug, asset):
         email = (portal.get("email") or "").strip().lower() if portal else ""
         if not email or not _lib.has(cx, email, slug):
             return Response("", status=404)
+    if meta.get("pdf_key"):
+        # A paid ebook: streamed from the PRIVATE R2 bucket only. It has no copy under
+        # static/ (which is public), so an R2 failure is a 503, never a fallback.
+        if asset != "pdf":
+            return Response("", status=404)
+        try:
+            obj = _r2().get_object(Bucket=os.environ.get("R2_BUCKET", "rm-clips"),
+                                   Key=meta["pdf_key"])
+        except Exception as _e:  # noqa: BLE001
+            print(f"[library-asset] R2 fetch failed for paid ebook {slug}: "
+                  f"{type(_e).__name__}", flush=True)
+            return Response("", status=503)
+        headers = {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": f'inline; filename="{slug}.pdf"',
+            "Cache-Control": "private, no-store",
+        }
+        if obj.get("ContentLength") is not None:
+            headers["Content-Length"] = str(obj["ContentLength"])
+        return Response(obj["Body"].iter_chunks(chunk_size=65536), status=200, headers=headers)
     folder = os.path.join(STATIC, "ebooks", meta["dir"])
     if asset == "audio" and meta.get("audio_key"):
         rng = request.headers.get("Range")
@@ -43534,7 +43557,7 @@ def api_console_library_ready_resend():
     from dashboard import ebook_catalog as _cat, notify_state as _ns
     from dashboard import client_portal as _cp, email_suppression as _es
     from dashboard import portal_library as _lib
-    meta = _cat.get(slug) if slug else None
+    meta = _cat.get_starter(slug) if slug else None
     if not email or not meta or not sent_before:
         return jsonify({"ok": False,
                         "error": "email, a known ebook_slug and sent_before required"}), 400

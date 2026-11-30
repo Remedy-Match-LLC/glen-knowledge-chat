@@ -23,7 +23,7 @@ function renderLibrary(items) {
     return '<li class="lib-item">' +
       '<span class="lib-title">' + escapeHtml(it.title) + '</span>' +
       '<a class="lib-read" href="' + it.pdf_url + '" target="_blank" rel="noopener">Read</a>' +
-      '<audio class="lib-listen" controls preload="none" src="' + it.audio_url + '"></audio>' +
+      (it.audio_url ? '<audio class="lib-listen" controls preload="none" src="' + it.audio_url + '"></audio>' : '') +
     '</li>';
   }).join('');
   return '<section class="portal-library"><h2>My Library</h2><ul class="lib-list">' + rows + '</ul></section>';
