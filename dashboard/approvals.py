@@ -47,7 +47,6 @@ MAX_TITLE = 200
 MAX_BODY = 8000
 MAX_NOTE = 2000
 MAX_PILLAR = 40
-REGISTER_CHALLENGE = hashlib.sha256(b"remedy-match-approval-passkey-register-v1").digest()
 
 _db_path_fn = None
 
@@ -99,6 +98,7 @@ def init_tables(cx):
         decided_at         TEXT)""")
     cx.execute("""CREATE TABLE IF NOT EXISTS approval_passkeys (
         credential_id TEXT PRIMARY KEY,
+        slot          INTEGER NOT NULL UNIQUE,
         public_key    TEXT NOT NULL,
         alg           INTEGER NOT NULL,
         created_at    TEXT NOT NULL,
@@ -106,6 +106,7 @@ def init_tables(cx):
     # One-time links for registering the first passkey, made with the console key.
     cx.execute("""CREATE TABLE IF NOT EXISTS approval_register_links (
         token      TEXT PRIMARY KEY,
+        challenge  TEXT NOT NULL,
         created_at TEXT NOT NULL,
         used_at    TEXT)""")
     cx.commit()
@@ -122,6 +123,16 @@ def canonical(card: dict, decision: str, note: str) -> bytes:
                       sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
 
 
+def shown_digest(card: dict) -> str:
+    """Fingerprint of the words on the page when Glen loaded it. The challenge route
+    refuses if the stored card no longer matches, so the words cannot be swapped
+    between his reading them and his tap."""
+    return b64u(hashlib.sha256(json.dumps(
+        {"card": card["id"], "pillar": card["pillar"], "title": card["title"],
+         "body": card["body"]}, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=True).encode()).digest())
+
+
 def challenge_for(card: dict, decision: str, note: str) -> bytes:
     return hashlib.sha256(canonical(card, decision, note)).digest()
 
@@ -129,6 +140,15 @@ def challenge_for(card: dict, decision: str, note: str) -> bytes:
 def _clean_note(decision: str, note) -> str:
     note = (note or "").strip() if isinstance(note, str) else ""
     return note if decision == "approved_with_changes" else ""
+
+
+def note_error(decision: str, note: str) -> str:
+    """Checked before signing as well as after, so Glen never signs a note we then refuse."""
+    if decision == "approved_with_changes" and not note:
+        return "write the change you want"
+    if len(note) > MAX_NOTE:
+        return "the note is too long"
+    return clean_text_error(note, multiline=True)
 
 
 # ---- verification (pure) ----------------------------------------------------------
@@ -208,6 +228,25 @@ def get_card(cx, card_id: str) -> dict | None:
         " FROM approval_cards WHERE id=?", (card_id,)).fetchone())
 
 
+def clean_text_error(text: str, *, multiline: bool) -> str:
+    """Words Glen reads must render as they are stored (review round 1). Refuse control
+    and format characters (NUL, bidi overrides, zero-width) and long blank runs that
+    could push a clause out of view. Lone surrogates cannot be stored or hashed alike."""
+    import unicodedata
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return "the text has a broken character"
+    for ch in text:
+        if multiline and ch in "\n\t":
+            continue
+        if unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn"):
+            return "the text has a hidden or control character (U+%04X)" % ord(ch)
+    if multiline and "\n\n\n\n" in text.replace("\r", ""):
+        return "the text has more than two blank lines in a row"
+    return ""
+
+
 def create_card(cx, *, pillar, title, body) -> dict:
     pillar = (pillar or "").strip() if isinstance(pillar, str) else ""
     title = (title or "").strip() if isinstance(title, str) else ""
@@ -216,6 +255,10 @@ def create_card(cx, *, pillar, title, body) -> dict:
         raise ValueError("pillar, title and body are required")
     if len(pillar) > MAX_PILLAR or len(title) > MAX_TITLE or len(body) > MAX_BODY:
         raise ValueError("too long")
+    for text, multi in ((pillar, False), (title, False), (body, True)):
+        err = clean_text_error(text, multiline=multi)
+        if err:
+            raise ValueError(err)
     cid = secrets.token_urlsafe(16)
     cx.execute("INSERT INTO approval_cards (id, pillar, title, body, created_at, status)"
                " VALUES (?, ?, ?, ?, ?, 'open')", (cid, pillar, title, body, _now()))
@@ -235,10 +278,23 @@ REGISTER_LINK_HOURS = 24
 
 def create_register_link(cx) -> str:
     token = secrets.token_urlsafe(24)
-    cx.execute("INSERT INTO approval_register_links (token, created_at) VALUES (?, ?)",
-               (token, _now()))
+    cx.execute("INSERT INTO approval_register_links (token, challenge, created_at)"
+               " VALUES (?, ?, ?)", (token, b64u(secrets.token_bytes(32)), _now()))
     cx.commit()
     return token
+
+
+def register_challenge(cx, token) -> bytes:
+    r = cx.execute("SELECT challenge FROM approval_register_links WHERE token=?",
+                   (token,)).fetchone()
+    return unb64u(r[0]) if r else b""
+
+
+def key_code(public_key_b64u: str) -> str:
+    """Eight characters Glen reads on his phone and compares with what the pillar pins.
+    Registration has no attestation, so this is how the pinned key is tied to his tap."""
+    h = hashlib.sha256(unb64u(public_key_b64u)).hexdigest()[:8].upper()
+    return h[:4] + "-" + h[4:]
 
 
 def register_link_ok(cx, token) -> bool:
@@ -271,19 +327,24 @@ def register_first_passkey(cx, *, token, credential_id, public_key, alg, client_
         raise VerifyError("bad registration fields")
     if alg not in (ALG_ES256, ALG_EDDSA) or not cred:
         raise VerifyError("unsupported key type")
-    check_client_data(cdj, kind="webauthn.create", challenge=REGISTER_CHALLENGE)
+    check_client_data(cdj, kind="webauthn.create", challenge=register_challenge(cx, token))
     try:
         key = load_public_key(public_key)
     except Exception:
         raise VerifyError("public key does not load")
     if not isinstance(key, (ec.EllipticCurvePublicKey, ed25519.Ed25519PublicKey)):
         raise VerifyError("unsupported key type")
-    cx.execute("INSERT INTO approval_passkeys (credential_id, public_key, alg, created_at,"
-               " label) SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS"
-               " (SELECT 1 FROM approval_passkeys)",
-               (b64u(cred), public_key, alg, _now(), (label or "")[:80]))
-    cx.execute("UPDATE approval_register_links SET used_at=? WHERE token=?", (_now(), token))
-    cx.commit()
+    # slot is UNIQUE and always 1, so two racing first registrations cannot both land.
+    try:
+        cx.execute("INSERT INTO approval_passkeys (credential_id, slot, public_key, alg,"
+                   " created_at, label) VALUES (?, 1, ?, ?, ?, ?)",
+                   (b64u(cred), public_key, alg, _now(), (label or "")[:80]))
+        cx.execute("UPDATE approval_register_links SET used_at=? WHERE token=?",
+                   (_now(), token))
+        cx.commit()
+    except db.IntegrityError:
+        cx.rollback()
+        raise VerifyError("a passkey is already registered")
     keys = passkeys(cx)
     if len(keys) != 1 or keys[0]["credential_id"] != b64u(cred):
         raise VerifyError("a passkey is already registered")
@@ -300,10 +361,9 @@ def decide(cx, card_id: str, *, decision, note, credential_id, authenticator_dat
     if decision not in DECISIONS:
         raise VerifyError("unknown decision")
     note = _clean_note(decision, note)
-    if decision == "approved_with_changes" and not note:
-        raise VerifyError("write the change you want")
-    if len(note) > MAX_NOTE:
-        raise VerifyError("the note is too long")
+    err = note_error(decision, note)
+    if err:
+        raise VerifyError(err)
     keys = {k["credential_id"]: k for k in passkeys(cx)}
     try:
         cred = b64u(unb64u(credential_id))

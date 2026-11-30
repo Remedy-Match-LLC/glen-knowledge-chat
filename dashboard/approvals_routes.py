@@ -34,6 +34,8 @@ function b64u(buf){let s='';const b=new Uint8Array(buf);for(const x of b)s+=Stri
  return btoa(s).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');}
 function unb64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';
  const t=atob(s);const b=new Uint8Array(t.length);for(let i=0;i<t.length;i++)b[i]=t.charCodeAt(i);return b;}
+function webauthnOk(){if(window.PublicKeyCredential&&navigator.credentials)return true;
+ say('This page needs Safari. Open the link in Safari, not inside another app.','bad');return false;}
 function say(t,cls){const m=document.getElementById('msg');m.textContent=t;m.className=cls||'';}
 async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
  body:JSON.stringify(body)});let j={};try{j=await r.json();}catch(e){}if(!r.ok||!j.ok)throw new Error(j.error||('Error '+r.status));return j;}
@@ -117,6 +119,7 @@ def passkey_page():
     try:
         has_key = bool(A.passkeys(cx))
         ok = A.register_link_ok(cx, token)
+        challenge = A.register_challenge(cx, token) if ok else b""
     finally:
         cx.close()
     if has_key:
@@ -126,23 +129,28 @@ def passkey_page():
         return _no_store(_page("Approval passkey", "<div class=card><h1>Approval passkey</h1>"
                                "<p>This link has expired or was used.</p></div>"), 404)
     inner = ("<div class=card><h1>Set up your approval passkey</h1>"
-             "<p>This lets you approve a card with Face ID or Touch ID.</p>"
+             "<p>This lets you approve a card with Face ID.</p>"
              "<button class=primary id=go>Create passkey</button><div id=msg></div></div>")
     script = """
 const T=%s, RP=%s, CH=%s;
 document.getElementById('go').onclick=async()=>{
- try{say('Waiting for Face ID or Touch ID...');
+ if(!webauthnOk())return;
+ const btn=document.getElementById('go');btn.disabled=true;
+ try{say('Waiting for Face ID...');
   const c=await navigator.credentials.create({publicKey:{rp:{id:RP,name:'Remedy Match approvals'},
    user:{id:new TextEncoder().encode('glen-approvals'),name:'Glen',displayName:'Glen'},
    challenge:unb64u(CH),pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-8}],
    authenticatorSelection:{userVerification:'required',residentKey:'preferred'},attestation:'none',timeout:120000}});
   const r=c.response;if(!r.getPublicKey)throw new Error('This browser cannot share the passkey key. Try Safari.');
-  const j=await post('/approve/passkey/register',{t:T,credential_id:b64u(c.rawId),
-   public_key:b64u(r.getPublicKey()),alg:r.getPublicKeyAlgorithm(),client_data_json:b64u(r.clientDataJSON),
+  const pk=r.getPublicKey();
+  await post('/approve/passkey/register',{t:T,credential_id:b64u(c.rawId),
+   public_key:b64u(pk),alg:r.getPublicKeyAlgorithm(),client_data_json:b64u(r.clientDataJSON),
    label:navigator.platform||''});
-  say('Passkey saved.','done');document.getElementById('go').remove();
- }catch(e){say(e.message||String(e),'bad');}};
-""" % (_js(token), _js(A.rp_id()), _js(A.b64u(A.REGISTER_CHALLENGE)))
+  const h=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',pk)))
+   .map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,8).toUpperCase();
+  say('Passkey saved. Your key code is '+h.slice(0,4)+'-'+h.slice(4)+'.','done');btn.remove();
+ }catch(e){btn.disabled=false;say(e.message||String(e),'bad');}};
+""" % (_js(token), _js(A.rp_id()), _js(A.b64u(challenge)))
     return _no_store(_page("Approval passkey", inner, script))
 
 
@@ -188,15 +196,19 @@ def card_page(card_id):
                     "<button data-d=approved_with_changes>Approve with changes</button>"
                     "<button data-d=declined>Decline</button></div>"
                     "<textarea id=note hidden placeholder='The change you want'></textarea>"
-                    "<button class=primary id=send hidden>Approve with these changes</button>"
+                    "<button id=review hidden>Review my change</button>"
+                    "<button class=primary id=send hidden>Approve with this change</button>"
                     "<div id=msg></div></div>")
     script = """
-const ID=%s;
-async function sign(decision){
- const note=decision==='approved_with_changes'?document.getElementById('note').value.trim():'';
- if(decision==='approved_with_changes'&&!note){say('Write the change you want.','bad');return;}
- try{const ch=await post('/approve/'+ID+'/challenge',{decision,note});
-  say('Waiting for Face ID or Touch ID...');
+const ID=%s, SHOWN=%s;
+const pre={};
+// Safari wants Face ID to start straight from a tap, so fetch the fixed challenges now.
+async function challenge(decision,note){return post('/approve/'+ID+'/challenge',{decision,note,shown:SHOWN});}
+function busy(on){document.querySelectorAll('button').forEach(b=>b.disabled=on);}
+async function sign(decision,ch,note){
+ if(!webauthnOk())return;
+ busy(true);
+ try{say('Waiting for Face ID...');
   const a=await navigator.credentials.get({publicKey:{challenge:unb64u(ch.challenge),rpId:ch.rp_id,
    allowCredentials:ch.credential_ids.map(id=>({type:'public-key',id:unb64u(id)})),
    userVerification:'required',timeout:120000}});
@@ -205,13 +217,23 @@ async function sign(decision){
    authenticator_data:b64u(r.authenticatorData),client_data_json:b64u(r.clientDataJSON),
    signature:b64u(r.signature)});
   location.reload();
- }catch(e){say(e.message||String(e),'bad');}}
+ }catch(e){busy(false);say(e.message||String(e),'bad');}}
+['approved','declined'].forEach(d=>challenge(d,'').then(c=>{pre[d]=c;}).catch(e=>say(e.message,'bad')));
 document.querySelectorAll('button[data-d]').forEach(b=>b.onclick=()=>{
- if(b.dataset.d==='approved_with_changes'){document.getElementById('note').hidden=false;
-  document.getElementById('send').hidden=false;document.getElementById('note').focus();return;}
- sign(b.dataset.d);});
-document.getElementById('send').onclick=()=>sign('approved_with_changes');
-""" % _js(card_id)
+ const d=b.dataset.d;
+ if(d==='approved_with_changes'){document.getElementById('note').hidden=false;
+  document.getElementById('review').hidden=false;document.getElementById('note').focus();return;}
+ if(!pre[d]){say('Still loading. Tap again in a moment.','bad');return;}
+ sign(d,pre[d],'');});
+let changes=null;
+document.getElementById('review').onclick=async()=>{
+ busy(true);
+ try{changes=await challenge('approved_with_changes',document.getElementById('note').value);
+  document.getElementById('note').readOnly=true;document.getElementById('review').hidden=true;
+  document.getElementById('send').hidden=false;say('Your change: '+changes.note);busy(false);
+ }catch(e){busy(false);say(e.message||String(e),'bad');}};
+document.getElementById('send').onclick=()=>sign('approved_with_changes',changes,changes.note);
+""" % (_js(card_id), _js(A.shown_digest(card)))
     return _no_store(_page(card["title"], inner, script))
 
 
@@ -233,8 +255,15 @@ def card_challenge(card_id):
         return jsonify({"ok": False, "error": "unknown decision"}), 400
     if not keys:
         return jsonify({"ok": False, "error": "no passkey is set up yet"}), 409
+    shown = d.get("shown")
+    if not isinstance(shown, str) or not A.secrets.compare_digest(shown, A.shown_digest(card)):
+        return jsonify({"ok": False,
+                        "error": "This card changed after you opened it. Reload and read it again."}), 409
     note = A._clean_note(decision, d.get("note"))
-    return jsonify({"ok": True, "rp_id": A.rp_id(),
+    err = A.note_error(decision, note)
+    if err:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "rp_id": A.rp_id(), "note": note,
                     "challenge": A.b64u(A.challenge_for(card, decision, note)),
                     "credential_ids": [k["credential_id"] for k in keys]})
 

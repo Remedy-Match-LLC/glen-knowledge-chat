@@ -75,10 +75,20 @@ def env(tmp_path, monkeypatch):
 H = {"X-Console-Key": SECRET}
 
 
+def _rc(token):
+    """The random challenge stored with a registration link."""
+    cx = A._connect()
+    try:
+        A.init_tables(cx)
+        return A.register_challenge(cx, token)
+    finally:
+        cx.close()
+
+
 def _register(c, dev):
     link = c.post("/api/approvals/register-link", headers=H).get_json()
     token = link["url"].split("t=")[1]
-    cdj = dev.client_data(A.REGISTER_CHALLENGE, kind="webauthn.create")
+    cdj = dev.client_data(_rc(token), kind="webauthn.create")
     return c.post("/approve/passkey/register", json={
         "t": token, "credential_id": b64u(dev.cred), "public_key": dev.spki(),
         "alg": dev.alg, "client_data_json": b64u(cdj)})
@@ -91,8 +101,17 @@ def _card(c, body="Print the Shields Up label, version 3."):
     return r.get_json()["id"]
 
 
+def _shown(c, cid):
+    cx = A._connect()
+    try:
+        return A.shown_digest(A.get_card(cx, cid))
+    finally:
+        cx.close()
+
+
 def _decide(c, dev, cid, decision="approved", note="", **sign_kw):
-    ch = c.post(f"/approve/{cid}/challenge", json={"decision": decision, "note": note})
+    ch = c.post(f"/approve/{cid}/challenge", json={"decision": decision, "note": note,
+                                                   "shown": _shown(c, cid)})
     assert ch.status_code == 200, ch.get_json()
     a = dev.sign(base64.urlsafe_b64decode(ch.get_json()["challenge"] + "=="), **sign_kw)
     return c.post(f"/approve/{cid}/decide", json=dict(a, decision=decision, note=note))
@@ -129,7 +148,16 @@ def test_changes_need_a_note(env):
     dev = Device()
     _register(env, dev)
     cid = _card(env)
-    assert _decide(env, dev, cid, "approved_with_changes", "").status_code == 400
+    r = env.post(f"/approve/{cid}/challenge", json={
+        "decision": "approved_with_changes", "note": "  ", "shown": _shown(env, cid)})
+    assert r.status_code == 400 and "write the change" in r.get_json()["error"]
+    # and decide() refuses it too, even with a valid signature over the empty note
+    cx = A._connect()
+    card = A.get_card(cx, cid)
+    cx.close()
+    a = dev.sign(A.challenge_for(card, "approved_with_changes", ""))
+    r = env.post(f"/approve/{cid}/decide", json=dict(a, decision="approved_with_changes", note=""))
+    assert r.status_code == 400
 
 
 # ---- forgeries ----------------------------------------------------------------------
@@ -158,7 +186,8 @@ def test_signature_cannot_move_to_another_card(env):
     _register(env, dev)
     first = _card(env)
     second = _card(env)  # same pillar, title and body; only the random id differs
-    ch = env.post(f"/approve/{first}/challenge", json={"decision": "approved"}).get_json()
+    ch = env.post(f"/approve/{first}/challenge",
+                  json={"decision": "approved", "shown": _shown(env, first)}).get_json()
     a = dev.sign(base64.urlsafe_b64decode(ch["challenge"] + "=="))
     r = env.post(f"/approve/{second}/decide", json=dict(a, decision="approved", note=""))
     assert r.status_code == 400
@@ -168,7 +197,8 @@ def test_decision_cannot_be_swapped(env):
     dev = Device()
     _register(env, dev)
     cid = _card(env)
-    ch = env.post(f"/approve/{cid}/challenge", json={"decision": "declined"}).get_json()
+    ch = env.post(f"/approve/{cid}/challenge",
+                  json={"decision": "declined", "shown": _shown(env, cid)}).get_json()
     a = dev.sign(base64.urlsafe_b64decode(ch["challenge"] + "=="))
     r = env.post(f"/approve/{cid}/decide", json=dict(a, decision="approved", note=""))
     assert r.status_code == 400
@@ -193,7 +223,7 @@ def test_a_card_is_decided_once(env):
     _register(env, dev)
     cid = _card(env)
     assert _decide(env, dev, cid).status_code == 200
-    ch = env.post(f"/approve/{cid}/challenge", json={"decision": "declined"})
+    ch = env.post(f"/approve/{cid}/challenge", json={"decision": "declined", "shown": _shown(env, cid)})
     assert ch.status_code == 409
 
 
@@ -221,7 +251,7 @@ def test_editing_the_card_after_approval_breaks_the_proof(env):
 
 def test_registration_needs_a_link(env):
     dev = Device()
-    cdj = dev.client_data(A.REGISTER_CHALLENGE, kind="webauthn.create")
+    cdj = dev.client_data(b"x" * 32, kind="webauthn.create")
     r = env.post("/approve/passkey/register", json={
         "t": "made-up", "credential_id": b64u(dev.cred), "public_key": dev.spki(),
         "alg": -7, "client_data_json": b64u(cdj)})
@@ -234,7 +264,7 @@ def test_only_one_passkey(env):
     assert _register(env, Device()).status_code == 200
     assert env.post("/api/approvals/register-link", headers=H).status_code == 409
     dev = Device("ed")
-    cdj = dev.client_data(A.REGISTER_CHALLENGE, kind="webauthn.create")
+    cdj = dev.client_data(_rc(spare.split("t=")[1]), kind="webauthn.create")
     r = env.post("/approve/passkey/register", json={
         "t": spare.split("t=")[1], "credential_id": b64u(dev.cred),
         "public_key": dev.spki(), "alg": -8, "client_data_json": b64u(cdj)})
@@ -246,7 +276,7 @@ def test_registration_link_is_single_use(env, tmp_path):
     link = env.post("/api/approvals/register-link", headers=H).get_json()
     token = link["url"].split("t=")[1]
     dev = Device()
-    cdj = dev.client_data(A.REGISTER_CHALLENGE, kind="webauthn.create")
+    cdj = dev.client_data(_rc(token), kind="webauthn.create")
     body = {"t": token, "credential_id": b64u(dev.cred), "public_key": dev.spki(),
             "alg": -7, "client_data_json": b64u(cdj)}
     assert env.post("/approve/passkey/register", json=body).status_code == 200
@@ -260,7 +290,7 @@ def test_registration_link_is_single_use(env, tmp_path):
 def test_registration_checks_origin(env):
     link = env.post("/api/approvals/register-link", headers=H).get_json()
     dev = Device()
-    cdj = dev.client_data(A.REGISTER_CHALLENGE, kind="webauthn.create",
+    cdj = dev.client_data(_rc(link["url"].split("t=")[1]), kind="webauthn.create",
                           origin="https://evil.example")
     r = env.post("/approve/passkey/register", json={
         "t": link["url"].split("t=")[1], "credential_id": b64u(dev.cred),
@@ -306,3 +336,82 @@ def test_a_racing_second_decision_is_refused(env, monkeypatch):
     monkeypatch.setattr(A, "get_card", real)
     assert A.get_card(cx, cid)["decision"] == "approved"
     cx.close()
+
+
+def test_words_swapped_after_the_page_loaded_are_refused(env):
+    """A session with database access changes the body after Glen opened the page."""
+    dev = Device()
+    _register(env, dev)
+    cid = _card(env, body="Approve the label wording.")
+    shown = _shown(env, cid)
+    cx = A._connect()
+    cx.execute("UPDATE approval_cards SET body=? WHERE id=?", ("Refund $500.", cid))
+    cx.commit()
+    cx.close()
+    r = env.post(f"/approve/{cid}/challenge", json={"decision": "approved", "shown": shown})
+    assert r.status_code == 409 and "changed" in r.get_json()["error"]
+
+
+def test_the_page_carries_the_fingerprint_of_what_it_shows(env):
+    cid = _card(env)
+    assert _shown(env, cid) in env.get(f"/approve/{cid}").get_data(as_text=True)
+
+
+def test_two_first_registrations_cannot_both_land(env):
+    """The NOT EXISTS check is skipped here to model two racing requests."""
+    cx = A._connect()
+    A.init_tables(cx)
+    t1, t2 = A.create_register_link(cx), A.create_register_link(cx)
+    real = A.passkeys
+    A.passkeys = lambda c: []
+    try:
+        for t, dev in ((t1, Device()), (t2, Device("ed"))):
+            cdj = dev.client_data(A.register_challenge(cx, t), kind="webauthn.create")
+            try:
+                A.register_first_passkey(cx, token=t, credential_id=b64u(dev.cred),
+                                         public_key=dev.spki(), alg=dev.alg,
+                                         client_data_json=b64u(cdj))
+            except A.VerifyError:
+                pass
+    finally:
+        A.passkeys = real
+    assert len(A.passkeys(cx)) == 1
+    cx.close()
+
+
+def test_a_challenge_from_another_link_is_refused(env):
+    a = env.post("/api/approvals/register-link", headers=H).get_json()["url"].split("t=")[1]
+    b = env.post("/api/approvals/register-link", headers=H).get_json()["url"].split("t=")[1]
+    dev = Device()
+    cdj = dev.client_data(_rc(b), kind="webauthn.create")
+    r = env.post("/approve/passkey/register", json={
+        "t": a, "credential_id": b64u(dev.cred), "public_key": dev.spki(), "alg": -7,
+        "client_data_json": b64u(cdj)})
+    assert r.status_code == 400 and "different words" in r.get_json()["error"]
+
+
+@pytest.mark.parametrize("body", [
+    "Label wording\u202e.txt",          # bidi override
+    "Approve\u200bthis",                 # zero width space
+    "Approve\x00this",                   # NUL
+    "Approve.\n\n\n\nRefund $500.",    # pushed below the fold
+])
+def test_hidden_characters_are_refused(env, body):
+    r = env.post("/api/approvals", headers=H,
+                 json={"pillar": "production", "title": "Label", "body": body})
+    assert r.status_code == 400
+
+
+def test_a_bad_note_is_refused_before_signing(env):
+    _register(env, Device())
+    cid = _card(env)
+    for note in ("x" * (A.MAX_NOTE + 1), "Use 60\u202e"):
+        r = env.post(f"/approve/{cid}/challenge", json={
+            "decision": "approved_with_changes", "note": note, "shown": _shown(env, cid)})
+        assert r.status_code == 400
+
+
+def test_key_code_matches_the_page_formula():
+    spki = Device().spki()
+    h = hashlib.sha256(base64.urlsafe_b64decode(spki + "==")).hexdigest()[:8].upper()
+    assert A.key_code(spki) == h[:4] + "-" + h[4:]
