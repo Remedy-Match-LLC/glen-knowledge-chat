@@ -71,7 +71,7 @@ def _has_portal(cx, email=EM):
 def test_ten_paid_ebooks_have_a_private_key_and_no_static_dir():
     assert set(CAT.PAID_CATALOG) == PAID_SLUGS
     for slug, e in CAT.PAID_CATALOG.items():
-        assert e["pdf_key"].startswith(f"ebooks/full/{slug}/") and e["pdf_key"].endswith(".pdf")
+        assert e["pdf_key"] == f"ebooks/full/{slug}.pdf"
         assert "dir" not in e and "pdf" not in e and "audio" not in e
         assert CAT.get(slug) is e and CAT.get_starter(slug) is None
 
@@ -94,14 +94,15 @@ def test_starters_unchanged():
 
 # ── grant on each paid path ────────────────────────────────────────────────────
 
-def test_set_order_payment_grants_and_creates_portal(cx):
+def test_set_order_payment_grants_and_creates_no_portal(cx):
     """Card return, Stripe webhook, caregiver pay, practitioner return and the
-    alt-pay record-payment all mark paid through set_order_payment."""
+    alt-pay record-payment all mark paid through set_order_payment. No portal is
+    made here: _ingest_order provisions it and sends the welcome."""
     oid = _order(cx, [BOOK_LINE, BOTTLE_LINE])
     assert not _grants(cx) and not _has_portal(cx)
     O.set_order_payment(cx, oid, method="card", amount_cents=8000)
     assert _grants(cx) == {BOOK: f"store-order-{oid}"}
-    assert _has_portal(cx)
+    assert not _has_portal(cx)
 
 
 def test_record_payment_action_grants(cx):
@@ -159,6 +160,55 @@ def test_unpaid_order_grants_nothing(cx):
     assert not _grants(cx) and not _has_portal(cx)
 
 
+@pytest.mark.parametrize("status", ["cancelled", "refunded", "Cancelled"])
+def test_cancelled_or_refunded_paid_order_grants_nothing(cx, status):
+    oid = _order(cx, [BOOK_LINE])
+    cx.execute("UPDATE orders SET pay_status='paid', status=? WHERE id=?", (status, oid))
+    cx.commit()
+    assert PE.grant_for_paid_order(cx, O.get_order(cx, oid)) == []
+    assert PE.grant_missing_for_email(cx, EM) == []
+    assert not _grants(cx)
+
+
+def test_grant_rereads_the_order_row(cx):
+    """A cancel that lands after the caller read the order is seen at grant time."""
+    oid = _order(cx, [BOOK_LINE])
+    O.set_order_payment(cx, oid, method="card", amount_cents=1000)
+    stale = O.get_order(cx, oid)
+    cx.execute("DELETE FROM ebook_grants")
+    cx.execute("UPDATE orders SET status='cancelled' WHERE id=?", (oid,))
+    cx.commit()
+    assert stale["status"] != "cancelled"
+    assert PE.grant_for_paid_order(cx, stale) == []
+    assert not _grants(cx)
+
+
+def test_mark_paid_keep_status_on_cancelled_order_grants_nothing(cx):
+    oid = _order(cx, [BOOK_LINE], status="cancelled")
+    O.mark_order_paid_keep_status(cx, oid, method="card", amount_cents=1000)
+    assert not _grants(cx)
+
+
+# ── self-healing delivery ──────────────────────────────────────────────────────
+
+def test_grant_missing_for_email_heals_a_lost_grant(cx, monkeypatch):
+    monkeypatch.setattr(PE, "_products", lambda: {
+        "bundle-x": {"grants_ebooks": ["book-living-universe-ebook"]}})
+    a = _order(cx, [BOOK_LINE], ref="A")
+    b = _order(cx, [{"slug": "bundle-x", "qty": 1}], ref="B")
+    u = _order(cx, [{"slug": "book-anima-medica-ebook", "qty": 1}], ref="U")   # unpaid
+    for oid in (a, b):
+        cx.execute("UPDATE orders SET pay_status='paid' WHERE id=?", (oid,))
+    cx.commit()
+    assert not _grants(cx)                               # payment hook never ran
+    got = PE.grant_missing_for_email(cx, EMAIL)
+    assert set(got) == {BOOK, "book-living-universe-ebook"}
+    assert _grants(cx) == {BOOK: f"store-order-{a}",
+                           "book-living-universe-ebook": f"store-order-{b}"}
+    assert PE.grant_missing_for_email(cx, EM) == []      # idempotent
+    assert not _has_portal(cx) and u
+
+
 def test_non_ebook_and_starter_lines_grant_nothing(cx):
     oid = _order(cx, [BOTTLE_LINE, {"slug": "healing-glaucoma-starter", "qty": 1},
                       {"slug": "book-the-shire", "qty": 1}])
@@ -184,6 +234,16 @@ def test_grants_ebooks_hook_through_payment(cx, monkeypatch):
 
 
 # ── backfill dry run ───────────────────────────────────────────────────────────
+
+def test_backfill_dry_run_counts_a_bundle_only_order(cx, monkeypatch):
+    monkeypatch.setattr(PE, "_products", lambda: {
+        "bundle-x": {"grants_ebooks": ["book-the-shire-ebook", "book-anima-medica-ebook"]}})
+    oid = _order(cx, [{"slug": "bundle-x", "qty": 1}], ref="BUNDLE")
+    cx.execute("UPDATE orders SET pay_status='paid' WHERE id=?", (oid,))
+    cx.commit()
+    assert PE.backfill_dry_run(cx) == {"paid_orders_with_ebooks": 1, "ebook_grants_due": 2,
+                                       "orders_already_granted": 0}
+
 
 def test_backfill_dry_run_counts_and_writes_nothing(cx):
     a = _order(cx, [BOOK_LINE], ref="A")
@@ -307,3 +367,83 @@ def test_free_optin_cannot_claim_a_paid_ebook(appenv, monkeypatch):
     LIB.init_table(c)
     assert not LIB.has(c, "x@example.com", BOOK)
     c.close()
+
+
+def _paid_order_in_app_db(appmod, email, items):
+    c = sqlite3.connect(appmod.LOG_DB)
+    O.init_orders_table(c)
+    oid = O.upsert_order(c, source="checkout", external_ref="HEAL-1", email=email,
+                         name="B", items=items, total_cents=1000)
+    c.execute("UPDATE orders SET pay_status='paid' WHERE id=?", (oid,))
+    c.commit()
+    c.close()
+    return oid
+
+
+def test_library_listing_heals_a_missing_grant(appenv):
+    tok = _token(appenv, EM)
+    _paid_order_in_app_db(appenv, EMAIL, [BOOK_LINE])
+    items = appenv.app.test_client().get(f"/api/portal/{tok}/library").get_json()["items"]
+    assert [i["slug"] for i in items if i.get("kind") == "ebook"] == [BOOK]
+
+
+def test_asset_route_heals_a_missing_grant(appenv, monkeypatch):
+    r2 = _R2()
+    monkeypatch.setattr(appenv, "_r2", lambda: r2)
+    tok = _token(appenv, EM)
+    _paid_order_in_app_db(appenv, EMAIL, [BOOK_LINE])
+    r = appenv.app.test_client().get(f"/api/portal/{tok}/library/{BOOK}/pdf")
+    assert r.status_code == 200 and r.data == b"%PDF-1.7 paid"
+
+
+def test_heal_failure_never_breaks_the_library(appenv, monkeypatch):
+    def boom(cx, email):
+        cx.execute("SELECT * FROM no_such_table")
+    monkeypatch.setattr(PE, "grant_missing_for_email", boom)
+    tok = _token(appenv, EM, BOOK)
+    c = appenv.app.test_client()
+    assert c.get(f"/api/portal/{tok}/library").status_code == 200
+    monkeypatch.setattr(appenv, "_r2", lambda: _R2())
+    assert c.get(f"/api/portal/{tok}/library/{BOOK}/pdf").status_code == 200
+
+
+# ── the public /clip/ route never serves a paid ebook ─────────────────────────
+
+def _clip_variants(key):
+    from urllib.parse import quote
+    up = key.upper()
+    return [
+        key, "/" + key, "//" + key, key.replace("/", "//"), "./" + key,
+        "ebooks/./full/" + key.split("/")[-1], up, "Ebooks/" + key[len("ebooks/"):],
+        quote(key, safe=""), quote(quote(key, safe=""), safe=""),
+        "%65books/" + key[len("ebooks/"):], "ebooks%2Ffull%2F" + key.split("/")[-1],
+        "ebooks\\full\\" + key.split("/")[-1], "x/../" + key,
+    ]
+
+
+def test_clip_refuses_every_paid_key(appenv, monkeypatch):
+    r2 = _R2()
+    monkeypatch.setattr(appenv, "_r2", lambda: r2)
+    c = appenv.app.test_client()
+    for e in CAT.PAID_CATALOG.values():
+        for k in _clip_variants(e["pdf_key"]):
+            r = c.get("/clip/" + k, follow_redirects=True)   # // is a 308 to the single-slash form
+            assert r.status_code == 404, k
+            assert b"%PDF" not in r.data, k
+    assert r2.calls == []
+    for k in ("ebooks", "ebooks/", "EBOOKS/x.mp3", "ebooks/healing-glaucoma/starter/audio.mp3"):
+        assert c.get("/clip/" + k).status_code == 404, k
+    assert r2.calls == []
+
+
+def test_clip_still_serves_other_keys(appenv, monkeypatch):
+    r2 = _R2(body=b"MP4DATA")
+    monkeypatch.setattr(appenv, "_r2", lambda: r2)
+    c = appenv.app.test_client()
+    for k in ("clips/a.mp4", "ebooks-promo/teaser.mp4", "my-ebooks/x.mp4"):
+        r = c.get("/clip/" + k)
+        assert r.status_code == 200 and r.data == b"MP4DATA", k
+        assert r.headers["Cache-Control"] == "public, max-age=86400"
+    assert [kw["Key"] for kw in r2.calls] == ["clips/a.mp4", "ebooks-promo/teaser.mp4",
+                                               "my-ebooks/x.mp4"]
+    assert c.get("/clip/packing-photos/a.jpg").status_code == 404

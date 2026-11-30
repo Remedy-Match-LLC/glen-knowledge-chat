@@ -59,24 +59,25 @@ CATALOG = {
 # on payment (dashboard/paid_ebooks.py), never by the free opt-in. The PDF lives in
 # the PRIVATE R2 bucket under `pdf_key` and is streamed by the library asset route.
 # There is no `dir`: these files must never sit under static/, which is public.
-def _paid(slug, title, key):
+# The public /clip/ route refuses every key under ebooks/ (app.py serve_clip).
+def _paid(slug, title):
     return {"slug": slug, "title": title,
-            "pdf_key": f"ebooks/full/{slug}/{key}.pdf", "paid": True}
+            "pdf_key": f"ebooks/full/{slug}.pdf", "paid": True}
 
 
 PAID_CATALOG = {e["slug"]: e for e in (
-    _paid("book-anima-medica-ebook", "Anima Medica ebook", "444c142b762ea60e"),
-    _paid("book-materia-medica-ebook", "Materia Medica ebook", "64afd21ad48aa284"),
-    _paid("book-the-shire-ebook", "The Shire ebook", "799ea70fc3958ad8"),
+    _paid("book-anima-medica-ebook", "Anima Medica ebook"),
+    _paid("book-materia-medica-ebook", "Materia Medica ebook"),
+    _paid("book-the-shire-ebook", "The Shire ebook"),
     _paid("book-emf-pollution-solutions-ebook",
-          "Electromagnetic Pollution Solutions ebook", "cd23e967ca864722"),
-    _paid("book-living-universe-ebook", "The Living Universe ebook", "068d1a42576dc13d"),
-    _paid("book-cataract-solutions-ebook", "Cataract Solutions ebook", "2118a5771d54d4d9"),
+          "Electromagnetic Pollution Solutions ebook"),
+    _paid("book-living-universe-ebook", "The Living Universe ebook"),
+    _paid("book-cataract-solutions-ebook", "Cataract Solutions ebook"),
     _paid("book-macular-regeneration-ebook",
-          "Macular Degeneration \u2192 Macular Regeneration (ebook)", "6addf2461102bdd7"),
-    _paid("book-dry-eye-relief-ebook", "Dry Eye Relief (ebook)", "e318f216e33d4963"),
-    _paid("book-healing-glaucoma-ebook", "Healing Glaucoma ebook", "074706b0b21df25e"),
-    _paid("book-refreshing-vision-ebook", "Refreshing Vision ebook", "5115ed670504b1f4"),
+          "Macular Degeneration \u2192 Macular Regeneration (ebook)"),
+    _paid("book-dry-eye-relief-ebook", "Dry Eye Relief (ebook)"),
+    _paid("book-healing-glaucoma-ebook", "Healing Glaucoma ebook"),
+    _paid("book-refreshing-vision-ebook", "Refreshing Vision ebook"),
 )}
 
 

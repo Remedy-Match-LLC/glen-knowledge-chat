@@ -6169,6 +6169,37 @@ def _r2():
     return _r2_client
 
 
+# Prefixes the public /clip/ route never serves. ebooks/ holds the paid ebook PDFs,
+# which only the granted, token-scoped Library route streams (2026-11-30).
+_CLIP_PRIVATE_PREFIXES = ("ebooks",)
+
+
+def _clip_key_is_private(key):
+    """True when any decoding of `key` lands under a private prefix. Every layer of
+    percent-encoding is peeled, then slashes are normalised (backslash, repeated and
+    leading slashes, ./ segments) and case is ignored."""
+    import posixpath as _pp
+    from urllib.parse import unquote as _unq
+    forms, cur = [], str(key or "")
+    for _ in range(6):
+        forms.append(cur)
+        nxt = _unq(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    else:
+        return True                     # still encoded after six layers: refuse
+    for f in forms:
+        f = f.replace("\\", "/").strip().lower()
+        if ".." in f:
+            return True
+        f = _pp.normpath("/" + f).lstrip("/")
+        for p in _CLIP_PRIVATE_PREFIXES:
+            if f == p or f.startswith(p + "/"):
+                return True
+    return False
+
+
 @app.route("/clip/<path:key>")
 def serve_clip(key):
     # This route is public. Packing photos share the bucket and are served only through
@@ -6178,6 +6209,8 @@ def serve_clip(key):
     from urllib.parse import unquote as _unq
     _norm = _pp.normpath("/" + _unq(key)).lstrip("/")
     if _norm.startswith("packing-photos") or ".." in key or ".." in _unq(key):
+        return "not found", 404
+    if _clip_key_is_private(key):
         return "not found", 404
     rng = request.headers.get("Range")
     kw = {"Bucket": os.environ.get("R2_BUCKET", "rm-clips"), "Key": key}
@@ -33502,6 +33535,22 @@ def api_portal_folds(token):
     return jsonify({"ok": True, "state": state})
 
 
+def _heal_paid_ebooks(cx, email):
+    """Grant any paid ebook this email's paid orders owe but the Library lacks. Never
+    raises, and rolls back its own failure so the Library still reads (Postgres)."""
+    if not email:
+        return
+    try:
+        from dashboard import paid_ebooks as _pe
+        _pe.grant_missing_for_email(cx, email)
+    except Exception as _e:  # noqa: BLE001 - self-heal must never break the Library
+        print(f"[library] paid-ebook self-heal skipped: {type(_e).__name__}", flush=True)
+        try:
+            cx.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 @app.route("/api/portal/<token>/library", methods=["GET"])
 def api_portal_library(token):
     """The token owner's granted ebook Starters. `enabled` mirrors the hub flag so
@@ -33516,6 +33565,7 @@ def api_portal_library(token):
         if not portal:
             return jsonify({"error": "not found"}), 404
         email = (portal.get("email") or "").strip().lower()
+        _heal_paid_ebooks(cx, email)
         granted = _lib.list_for_email(cx, email) if email else []
         _ce.init_course_entitlements_table(cx)
         course_qualified = bool(email and (
@@ -33660,6 +33710,8 @@ def api_portal_library_asset(token, slug, asset):
         _lib.init_table(cx)
         portal = _portal_record_for(cx, token)
         email = (portal.get("email") or "").strip().lower() if portal else ""
+        if email and meta.get("pdf_key"):
+            _heal_paid_ebooks(cx, email)
         if not email or not _lib.has(cx, email, slug):
             return Response("", status=404)
     if meta.get("pdf_key"):
