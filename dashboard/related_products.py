@@ -38,12 +38,15 @@ def _entry_reason(entry):
     return (entry.get("reason") or "").strip() if isinstance(entry, dict) else ""
 
 
-def resolve_related(base_slug, *, manual, harvested, semantic, products, cap=12):
+def resolve_related(base_slug, *, manual, harvested, semantic, products, cap=12, exclude=()):
     """Merge the three sources into {featured, more, reasons}. Manual picks bypass
     the guardrail (Glen's explicit choice) and lead; auto = harvested then semantic,
     guardrail-filtered, deduped, capped at `cap`. `reasons` maps slug -> Glen's
-    optional explanation, only for manual picks that carry one."""
-    seen = set()
+    optional explanation, only for manual picks that carry one.
+
+    `exclude` lists slugs this page never shows, a hand pick included (the base record's
+    `related_exclude`; Dental Powder, Glen 2026-11-29)."""
+    seen = {s for s in (exclude or ()) if isinstance(s, str)}
     featured_manual = []
     reasons = {}
     for entry in manual:

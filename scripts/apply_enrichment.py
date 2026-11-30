@@ -84,8 +84,10 @@ def apply_corrections(products, corr):
         # Pinned page texts and chat roles (Estro-Clear, spec 2026-10-10-estro-clear-roles).
         # Restored here so a writer that rebuilds the record cannot drop them silently.
         # research_links and content_since: Clarity, 2026-10-23.
+        # directions_label, hide_sections, related_exclude: Dental Powder v12, 2026-11-29.
         for _pinned_field in ("how_it_works", "learn_markdown", "benefits", "ingredient_roles",
-                              "copy_pinned", "order_note", "research_links", "content_since"):
+                              "copy_pinned", "order_note", "research_links", "content_since",
+                              "directions_label", "hide_sections", "related_exclude"):
             if c.get(_pinned_field):
                 p[_pinned_field] = c[_pinned_field]
         # The chatbot's caution opt-in is a switch, so an explicit false is replayed too:

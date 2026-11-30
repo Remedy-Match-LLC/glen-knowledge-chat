@@ -14616,6 +14616,11 @@ def begin_product_page_data(slug):
         {"id": "ingredients", "title": "What's inside",   "default_open": False,
          "body": {"ingredients": ingredients,
                   "directions": p.get("directions", ""),
+                  # A label of the record's own in place of "Suggested use: " (Dental
+                  # Powder v12: its approved line reads "Directions: Sacramental Healing
+                  # use: ...", Glen 2026-11-29). Absent on every other record.
+                  **({"directions_label": p["directions_label"]}
+                     if isinstance(p.get("directions_label"), str) else {}),
                   "note": p.get("panel_note", ""),
                   "note_link": p.get("panel_note_link") or None,
                   "capsule": _capsule_for(slug, p)}},
@@ -14671,7 +14676,10 @@ def begin_product_page_data(slug):
                 manual=_rstore.load_manual(slug),
                 harvested=_rstore.load_harvested(slug),
                 semantic=_related_semantic(slug),
-                products=_prods)
+                products=_prods,
+                # Never on this page, whatever the source (Dental Regen Powder off Dental
+                # Powder's page, Glen 2026-11-29).
+                exclude=p.get("related_exclude") or ())
             if _res["featured"]:
                 _reasons = _res.get("reasons", {})
                 def _card(rs):
@@ -14845,6 +14853,12 @@ def begin_product_page_data(slug):
                     _img_sec3["body"]["pick"] = _pick
         except Exception as _e:
             print(f"[img-pick] page-data skipped: {_e}", flush=True)
+    # Sections a record hides until their copy is rewritten (Dental Powder v12: "The
+    # research" and "How it compares" still describe v11, Glen 2026-11-29). Dropped last,
+    # so the reviews section keeps the place it took beside "The research".
+    _hide = p.get("hide_sections")
+    if isinstance(_hide, list) and _hide:
+        sections = [s for s in sections if s.get("id") not in set(_hide)]
     _pc = p.get("competitor") if isinstance(p.get("competitor"), dict) else None
     _page_data = {
         # display_name lets the PAGE title differ from the QBO/invoice identity in
