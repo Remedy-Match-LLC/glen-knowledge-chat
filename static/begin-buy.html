@@ -33,6 +33,7 @@
   .p-price{ display:inline-block; margin-top:14px; font-family:var(--heading); font-weight:600; font-size:14px;
     letter-spacing:0.04em; color:var(--gold); border:1px solid rgba(212,168,67,0.4); border-radius:999px; padding:5px 16px; }
   .p-desc{ color:var(--cream); opacity:0.92; font-size:15.5px; margin-top:18px; line-height:1.65; }
+  .p-desc.p-breaks{ white-space:pre-line; }
   .p-benefits{ list-style:none; margin-top:18px; padding:0; }
   .p-benefits li{ position:relative; padding-left:26px; margin-bottom:9px; font-size:14.5px; color:var(--cream); line-height:1.55; }
   .p-benefits li::before{ content:"\2713"; position:absolute; left:0; top:0; color:var(--green); font-weight:700; }
@@ -499,6 +500,8 @@
       // An approved description's [words](/begin/...) link reads as its words here.
       document.getElementById('p-desc').textContent = (p.description || '')
         .replace(/\[([^\]\n]{1,120})\]\((\/begin\/[A-Za-z0-9\/_-]{1,200})\)/g, '$1');
+      // An approved description keeps its line breaks, as on the product page.
+      if (p.description_keep_breaks === true) document.getElementById('p-desc').classList.add('p-breaks');
       show('product');
       show('back-wrap');
 
@@ -602,8 +605,14 @@
         document.getElementById('t-how').textContent = teaser(p.how_it_works);
       } else { document.getElementById('acc-how').classList.add('hidden'); }
 
-      document.getElementById('learn-more').setAttribute('href', p.learn_url || ('/begin/learn/' + encodeURIComponent(slug)));
-      document.getElementById('t-research').textContent = 'Studies behind the key ingredients';
+      // A record that hides its research loses the whole section (Dental Powder v12).
+      var accResearch = document.getElementById('acc-research');
+      if (p.research_hidden === true){
+        if (accResearch && accResearch.parentNode) accResearch.parentNode.removeChild(accResearch);
+      } else {
+        document.getElementById('learn-more').setAttribute('href', p.learn_url || ('/begin/learn/' + encodeURIComponent(slug)));
+        document.getElementById('t-research').textContent = 'Studies behind the key ingredients';
+      }
 
       // Toggling always allowed; opening records the preference.
       document.querySelectorAll('.acc').forEach(function(acc){

@@ -16,6 +16,11 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SLUG = "dental-powder"
 
+# The expected copy below is copied word for word from the approved text, v4:
+# platform/reviews/2026-11-29-dental-v12/approved-copy.md (the same words as
+# marketing/04 Copy/dental-powder-v12-page-2026-11-29/change.md v4). CI cannot read the
+# vault, so the constants stay here. A change to the approved copy must be made in both.
+
 INTRO_LINES = [
     "Dental Powder is a leave-in tooth powder built on nanocrystalline hydroxyapatite, "
     "the mineral that makes up tooth enamel.",
@@ -110,13 +115,91 @@ def test_caution_is_the_five_lines(appmod):
     assert _section(_page(appmod), "caution")["body"] == "\n".join(CAUTION_LINES)
 
 
-def test_no_v11_word_anywhere_in_either_payload(appmod):
-    c = appmod.app.test_client()
-    for url in (f"/begin/product-page-data/{SLUG}", f"/begin/product-data/{SLUG}",
-                f"/begin/learn-data/{SLUG}"):
-        text = json.dumps(c.get(url).get_json()).lower()
+def _payloads(a):
+    """The three JSON payloads, each checked for status and shape before its words, so a
+    broken route cannot pass the word check with an empty or error body (round 2)."""
+    c = a.app.test_client()
+    out = {}
+    r = c.get(f"/begin/product-page-data/{SLUG}")
+    assert r.status_code == 200 and r.is_json
+    d = r.get_json()
+    assert d["slug"] == SLUG and isinstance(d["sections"], list) and d["sections"]
+    out["page"] = d
+    r = c.get(f"/begin/product-data/{SLUG}")
+    assert r.status_code == 200 and r.is_json
+    d = r.get_json()
+    assert d["slug"] == SLUG and d["description"] == "\n\n".join(INTRO_LINES)
+    out["buy"] = d
+    r = c.get(f"/begin/learn-data/{SLUG}")
+    assert r.status_code == 200 and r.is_json
+    d = r.get_json()
+    assert d["slug"] == SLUG and d["name"] == "Dental Powder"
+    assert d["markdown"] == "\n\n".join(INTRO_LINES) and d["sources"] == []
+    out["learn"] = d
+    return out
+
+
+def test_no_v11_word_anywhere_in_any_payload(appmod):
+    for name, d in _payloads(appmod).items():
+        text = json.dumps(d).lower()
         for w in GONE:
-            assert w not in text, (url, w)
+            assert w not in text, (name, w)
+        assert "the research" not in text and "full research" not in text, name
+        assert "/begin/learn/" not in text, name
+
+
+def test_the_buy_page_hides_research_and_keeps_breaks(appmod):
+    d = _payloads(appmod)["buy"]
+    assert d["research_hidden"] is True
+    assert d["learn_url"] == "" and d["how_it_works"] == ""
+    assert d["description_keep_breaks"] is True
+
+
+def test_hidden_research_keeps_old_text_off_the_buy_page(appmod, monkeypatch):
+    # Even if a writer leaves v11 research text in the record, a hidden research section
+    # sends none of it to the buy page.
+    rec = appmod._PRODUCTS["products"][SLUG]
+    monkeypatch.setitem(rec, "how_it_works", V11_RESEARCH)
+    d = appmod.app.test_client().get(f"/begin/product-data/{SLUG}").get_json()
+    assert d["how_it_works"] == "" and d["research_hidden"] is True
+
+
+def test_the_learn_page_goes_to_the_product_page(appmod):
+    c = appmod.app.test_client()
+    r = c.get(f"/begin/learn/{SLUG}")
+    assert r.status_code == 302
+    assert r.headers["Location"].endswith(f"/begin/product/{SLUG}")
+    # Another product keeps its research page.
+    assert c.get("/begin/learn/bone-builder").status_code == 200
+    d = c.get("/begin/product-data/bone-builder").get_json()
+    assert d["learn_url"] == "/begin/learn/bone-builder" and "research_hidden" not in d
+
+
+@pytest.mark.parametrize("bad", [
+    "research", 5, None, {"research": True}, [{"id": "research"}], [["research"]],
+    [None, 3, ""], True])
+def test_a_malformed_hide_list_hides_nothing_and_never_500s(appmod, monkeypatch, bad):
+    rec = appmod._PRODUCTS["products"][SLUG]
+    monkeypatch.setitem(rec, "hide_sections", bad)
+    c = appmod.app.test_client()
+    d = c.get(f"/begin/product-page-data/{SLUG}")
+    assert d.status_code == 200
+    ids = [s["id"] for s in d.get_json()["sections"]]
+    assert "research" in ids and "comparison" in ids
+    b = c.get(f"/begin/product-data/{SLUG}")
+    assert b.status_code == 200 and "research_hidden" not in b.get_json()
+    assert c.get(f"/begin/learn/{SLUG}").status_code == 200
+    assert c.get(f"/begin/learn-data/{SLUG}").status_code == 200
+
+
+def test_junk_in_the_hide_list_is_skipped_and_the_strings_still_hide(appmod, monkeypatch):
+    rec = appmod._PRODUCTS["products"][SLUG]
+    monkeypatch.setitem(rec, "hide_sections", [{"x": 1}, ["y"], None, 7, "research",
+                                               "comparison"])
+    r = appmod.app.test_client().get(f"/begin/product-page-data/{SLUG}")
+    assert r.status_code == 200
+    ids = [s["id"] for s in r.get_json()["sections"]]
+    assert "research" not in ids and "comparison" not in ids
 
 
 def test_buy_page_payload(appmod):
@@ -170,24 +253,52 @@ def test_a_pregnancy_question_links_the_caution(appmod):
     assert "has no caution on its product page" not in block
 
 
-def test_the_replay_restores_the_page():
+V11_RESEARCH = "Boswellia (frankincense) and myrrh calm the gums; K2 directs calcium."
+V11_LEARN = "## The research\n\nBentonite, probiotic flora and vitamin K2 (MK-4)."
+V11_BENEFITS = ["Probiotic flora for the mouth", "Vitamin K2 for remineralizing"]
+
+
+def test_the_real_rebuild_restores_the_page(appmod, monkeypatch, tmp_path):
+    """scripts/apply_enrichment.py main(), the real rebuild, run on copies of the three
+    data files. The record starts as v11 with legacy research, benefits and learn text and
+    no pins (round 2). The rebuilt record is then served by the real routes."""
     import sys
     sys.path.insert(0, str(ROOT / "scripts"))
     import apply_enrichment as ae
-    cat = json.loads((ROOT / "data" / "products.json").read_text())["products"]
-    corr = json.loads((ROOT / "data" / "products-manual-corrections.json").read_text())
-    rec = json.loads(json.dumps(cat[SLUG]))
-    # What a rebuild from the old enrichment would leave: v11 ingredients and no pins.
-    clean = json.loads((ROOT / "data" / "products-enrich-clean.json").read_text())[SLUG]
-    stale = {"name": rec["name"], "ingredients": clean["ingredients"],
-             "description": clean["description"]}
-    products = {SLUG: stale}
-    ae.apply_corrections(products, corr)
+    approved = json.loads((ROOT / "data" / "products.json").read_text())["products"][SLUG]
+    doc = json.loads((ROOT / "data" / "products.json").read_text())
+    legacy = {k: approved[k] for k in ("name", "qbo_item_id", "price_cents", "pinecone_title",
+                                       "bottle_type", "fmp_id", "qty_pricing")}
+    legacy.update(how_it_works=V11_RESEARCH, learn_markdown=V11_LEARN, benefits=V11_BENEFITS,
+                  warning="If you take a blood thinner such as warfarin, consult your "
+                          "physician before use, because vitamin K affects it.",
+                  chat_caution=True, intro="Old intro with MSM and K2.")
+    doc["products"][SLUG] = legacy
+    paths = {}
+    for attr, src, body in (("PRODUCTS", "products.json", json.dumps(doc)),
+                            ("CLEAN", "products-enrich-clean.json", None),
+                            ("CORRECTIONS", "products-manual-corrections.json", None)):
+        dst = tmp_path / src
+        dst.write_text(body if body is not None else (ROOT / "data" / src).read_text())
+        monkeypatch.setattr(ae, attr, str(dst))
+        paths[attr] = dst
+    ae.main()
+    rebuilt = json.loads(paths["PRODUCTS"].read_text())["products"][SLUG]
+    assert rebuilt["price_cents"] == 7000
     for k in ("ingredients", "intro", "description", "directions", "directions_label",
               "warning", "chat_caution", "copy_pinned", "hide_sections", "related_exclude",
-              "ingredients_source"):
-        assert products[SLUG][k] == rec[k], k
-    assert rec["price_cents"] == 7000
+              "ingredients_source", "how_it_works", "benefits", "learn_markdown"):
+        assert rebuilt[k] == approved[k], k
+    # The rebuilt record, served: every page is the approved one.
+    rebuilt["slug"] = SLUG
+    monkeypatch.setitem(appmod._PRODUCTS["products"], SLUG, rebuilt)
+    pay = _payloads(appmod)
+    for name, d in pay.items():
+        text = json.dumps(d).lower()
+        for w in GONE:
+            assert w not in text, (name, w)
+    assert pay["buy"]["price_cents"] == 7000 and pay["buy"]["benefits"] == []
+    assert _section(pay["page"], "caution")["body"] == "\n".join(CAUTION_LINES)
 
 
 def test_copy_rules():
@@ -240,6 +351,49 @@ def test_page_js_shows_the_directions_line_as_written(appmod):
     # A record with no label keeps "Suggested use: ".
     body.pop("directions_label")
     assert _node(js, json.dumps(body)) == [f"Suggested use: {DIRECTIONS}"]
+
+
+def _buy_src():
+    return (ROOT / "static" / "begin-buy.html").read_text()
+
+
+_BUY_DOM = r"""
+var els = {};
+function el(id){ return els[id] || (els[id] = {id:id, attrs:{}, textContent:'',
+  classes:[], classList:{add:function(c){els[id].classes.push(c)}},
+  setAttribute:function(k,v){this.attrs[k]=v}}); }
+var removed = [];
+var sections = {removeChild:function(c){ removed.push(c.id); }};
+el('acc-research').parentNode = sections;
+var document = {getElementById:function(id){ return el(id); }};
+var slug = 'dental-powder';
+"""
+
+
+def test_buy_page_js_removes_research_and_keeps_breaks(appmod):
+    d = _payloads(appmod)["buy"]
+    src = _buy_src()
+    brk = _fn(src, "// An approved description keeps its line breaks",
+              "show('product');")
+    res = _fn(src, "// A record that hides its research loses the whole section",
+              "// Toggling always allowed")
+    js = _BUY_DOM + "var p = JSON.parse(process.argv[1]);\n" + brk + res + r"""
+    console.log(JSON.stringify({removed: removed, desc: (els['p-desc']||{classes:[]}).classes,
+      href: (els['learn-more']||{attrs:{}}).attrs.href || '',
+      teaser: (els['t-research']||{}).textContent || ''}));
+    """
+    out = _node(js, json.dumps(d))
+    assert out == {"removed": ["acc-research"], "desc": ["p-breaks"], "href": "", "teaser": ""}
+    assert ".p-desc.p-breaks{ white-space:pre-line; }" in src
+    # The section it removes is the one holding both research phrases.
+    sec = src[src.index('id="acc-research"'):]
+    sec = sec[:sec.index("</div>\n        </div>")]
+    assert "The research" in sec and "Open the full research" in sec
+    # Another product keeps the section and its link.
+    other = appmod.app.test_client().get("/begin/product-data/bone-builder").get_json()
+    out = _node(js, json.dumps(other))
+    assert out["removed"] == [] and out["href"] == "/begin/learn/bone-builder"
+    assert out["teaser"] == "Studies behind the key ingredients"
 
 
 def test_page_js_breaks_the_caution_into_lines(appmod):
