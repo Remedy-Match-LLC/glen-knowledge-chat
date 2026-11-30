@@ -342,6 +342,22 @@ def practitioner_price_for(pid: str, slug: str) -> int:
     return _practitioner_price_cents(pid, slug, retail)
 
 
+def refused_slugs(cart) -> list:
+    """Slugs in a dispensary cart that is_orderable would refuse for their price rules:
+    a buyer-priced product (sold only on its own buy page) or one past its sale window
+    (review round 1, 2026-11-30)."""
+    from dashboard.products import sale_window_closed
+    from dashboard import wholesale_pricing as _wp
+    cat = _wp._load_catalog() or {}
+    out = []
+    for item in cart or []:
+        slug = ((item or {}).get("slug") or "").strip() if isinstance(item, dict) else ""
+        p = cat.get(slug) or {}
+        if p.get("buyer_price") or sale_window_closed(p):
+            out.append(slug)
+    return out
+
+
 def build_client_order(cart: List[dict], practitioner: dict, *,
                        patient: dict, method=None,
                        points_to_redeem_cents=0, points_balance_cents=0,
@@ -386,6 +402,8 @@ def build_client_order(cart: List[dict], practitioner: dict, *,
     """
     if not cart:
         return {"ok": False, "error": "empty_cart"}
+    if refused_slugs(cart):
+        return {"ok": False, "error": "not_available"}
 
     total_bottles = sum(int(item.get("qty", 0)) for item in cart)
     if total_bottles <= 0:

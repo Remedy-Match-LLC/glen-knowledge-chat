@@ -70,7 +70,9 @@ def test_page_lists_the_ten_titles_exactly_as_their_product_names():
     assert d["buy_note"] == "Your ebooks appear in your portal library after payment."
     assert d["buyer_price"] == {"min_cents": 1000, "max_cents": 9000, "step_cents": 1,
                                 "suggested_cents": 4700,
-                                "label": "Choose your price ($10 to $90)"}
+                                "label": "Choose your price ($10 to $90)",
+                                "refusal": "Please choose a price from $10 to $90 "
+                                           "for Ten-ebook bundle."}
 
 
 def test_product_page_serves_and_buy_page_serves():
@@ -89,6 +91,7 @@ def test_accepted_prices(pc):
 
 @pytest.mark.parametrize("pc", [
     999, 0, -1000, -1, 9001, 10000, 4700.5, "47.00", "47.123", "4700.0", " 4700", "+4700",
+    "04700", "0004700", "0", "00", 10 ** 400, -(10 ** 400), 10 ** 20, "1" * 10,
     "-4700", "1e3", "abc", "", None, "nan", "NaN", "inf", float("nan"), float("inf"),
     True, False, [4700], {"c": 4700}, "99999999999999999999"])
 def test_refused_prices(pc):
@@ -251,10 +254,72 @@ def test_malformed_or_zoneless_window_counts_as_closed(raw):
     assert PRODUCTS.sale_window_closed({}) is False
 
 
-def test_a_stored_line_requoted_after_close_is_not_refused(monkeypatch):
+def test_a_new_line_is_refused_after_close_in_every_pricer_call(monkeypatch):
     _close(monkeypatch)
-    pc = app._price_cart([_line(4700)], ship=SHIP)      # an operator re-quote, no stock_check
-    assert [r["slug"] for r in pc["items_rec"]] == [SLUG]
+    for kw in ({}, {"stock_check": True}, {"allow_waitlist": True}):
+        with pytest.raises(app.CheckoutError, match="That product is not available."):
+            app._price_cart([_line(4700)], ship=SHIP, **kw)
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_requote_line_keeps_the_stored_sold_price(monkeypatch, closed):
+    if closed:
+        _close(monkeypatch)
+    rl = app._requote_line({"slug": SLUG, "qty": 1, "unit_cents": 3350,
+                            "line_cents": 3350})
+    assert rl["price_cents"] == 3350 and rl["qty"] == 1
+    (r,) = app._price_cart([rl], ship=SHIP)["items_rec"]
+    assert (r["unit_cents"], r["qty"]) == (3350, 1)
+    rl2 = app._requote_line({"slug": SLUG, "qty": 2, "unit_cents": 1000,
+                             "issued_unit_cents": 4100})
+    assert rl2["price_cents"] == 4100 and rl2["qty"] == 1
+
+
+@pytest.mark.parametrize("unit", [999, 9001, 0, None, "abc", 4700.5, True, 10 ** 400])
+def test_requote_line_never_trusts_a_stored_price_outside_the_range(unit):
+    rl = app._requote_line({"slug": SLUG, "qty": 1, "unit_cents": unit})
+    assert "price_cents" not in rl
+    with pytest.raises(app.CheckoutError):
+        app._price_cart([rl], ship=SHIP)
+
+
+def test_a_posted_line_cannot_pretend_to_be_stored():
+    with pytest.raises(app.CheckoutError):
+        app._price_cart([{"slug": SLUG, "qty": 1, "price_cents": 99999,
+                          "_requote": True}], ship=SHIP)
+
+
+def _inhouse(lines, monkeypatch, tmp_path):
+    monkeypatch.setattr(app, "LOG_DB", str(tmp_path / "ih.db"))
+    return app._price_inhouse_invoice(lines, email="c@b.com", pickup=True, ship=None)
+
+
+def test_inhouse_keeps_a_stored_bundle_price_open_or_closed(monkeypatch, tmp_path):
+    line = {"slug": SLUG, "qty": 1, "issued_unit_cents": 2600}
+    r = _inhouse([line], monkeypatch, tmp_path)
+    (rec,) = [i for i in r["items_rec"] if i["slug"] == SLUG]
+    assert (rec["unit_cents"], rec["qty"]) == (2600, 1)
+    _close(monkeypatch)
+    r = _inhouse([line], monkeypatch, tmp_path)
+    (rec,) = [i for i in r["items_rec"] if i["slug"] == SLUG]
+    assert rec["unit_cents"] == 2600
+
+
+def test_inhouse_refuses_a_new_bundle_line_after_close(monkeypatch, tmp_path):
+    _close(monkeypatch)
+    for line in ({"slug": SLUG, "qty": 1}, {"slug": SLUG, "qty": 1, "unit_cents": 4700}):
+        with pytest.raises(app.CheckoutError, match="That product is not available."):
+            _inhouse([line], monkeypatch, tmp_path)
+
+
+def test_inhouse_refuses_a_new_line_with_no_price_while_open(monkeypatch, tmp_path):
+    with pytest.raises(app.CheckoutError, match=r"choose a price from \$10 to \$90"):
+        _inhouse([{"slug": SLUG, "qty": 1}], monkeypatch, tmp_path)
+
+
+def test_shipping_preview_requotes_a_bundle_line(monkeypatch):
+    src = Path(app.__file__).read_text()
+    assert "or _buyer_priced_slug(l.get(\"slug\")))" in src
 
 
 # ── paid: all ten granted ─────────────────────────────────────────────────────
@@ -277,8 +342,22 @@ def test_paid_bundle_grants_all_ten(tmp_path):
     cx.close()
 
 
-def test_unpaid_bundle_grants_nothing():
-    assert PE.grant_for_paid_order(None, {"id": None}) == []
+def test_unpaid_bundle_order_leaves_the_library_empty(tmp_path):
+    cx = sqlite3.connect(str(tmp_path / "u.db"))
+    cx.row_factory = sqlite3.Row
+    O.init_orders_table(cx)
+    oid = O.upsert_order(cx, source="funnel", external_ref="U1", email="Buyer@X.com",
+                         name="B", items=[{"slug": SLUG, "qty": 1, "unit_cents": 4700}],
+                         total_cents=4700, status="proposed")
+    O.set_order_payment_claimed(cx, oid, method="zelle")
+    cx.commit()
+    o = O.get_order(cx, oid)
+    assert o["pay_status"] != "paid"
+    assert PE.grant_for_paid_order(cx, o) == []
+    assert PE.grant_missing_for_email(cx, "buyer@x.com") == []
+    LIB.init_table(cx)
+    assert LIB.list_for_email(cx, "buyer@x.com") == []
+    cx.close()
 
 
 # ── the pages carry only server text ──────────────────────────────────────────
@@ -299,3 +378,140 @@ def test_checkout_route_refuses_a_closed_window_before_pricing(monkeypatch, tmp_
     monkeypatch.setattr(app, "_price_cart", lambda *a, **k: pytest.fail("priced"))
     r = _buy("zelle", 4700)
     assert r.status_code == 400 and r.get_json()["error"] == "That product is not available."
+
+
+# ── round-1..3 review fixes ───────────────────────────────────────────────────
+
+def test_a_huge_json_int_is_a_refusal_not_a_500(monkeypatch, tmp_path):
+    db, sessions = _prep(monkeypatch, tmp_path)
+    body = '{"email":"c@b.com","name":"C","qty":1,"method":"zelle","price_cents":1%s}' % ("0" * 400)
+    r = app.app.test_client().post(f"/begin/checkout/{SLUG}", data=body,
+                                   content_type="application/json")
+    assert r.status_code == 400, r.get_data(as_text=True)
+    assert "choose a price from $10 to $90" in r.get_json()["error"]
+    assert _orders(db) == []
+
+
+def test_dispensary_refuses_the_bundle_open_or_closed(monkeypatch):
+    from dashboard import dropship_checkout as D
+    assert D.refused_slugs([{"slug": SLUG, "qty": 3}, {"slug": "nerve-pulse", "qty": 1}]) \
+        == [SLUG]
+    out = D.build_client_order([{"slug": SLUG, "qty": 3}], {"id": 1},
+                               patient={"ship": {"state": "HI"}})
+    assert out == {"ok": False, "error": "not_available"}
+    monkeypatch.setattr(app._pp, "practitioner_id_by_dispensary_code", lambda c: 7)
+    monkeypatch.setattr(app._pp, "portal_data", lambda pid: {})
+    monkeypatch.setattr(D, "build_client_order", lambda *a, **k: pytest.fail("priced"))
+    r = app.app.test_client().post("/api/client/abc/checkout", json={
+        "email": "c@b.com", "items": [{"slug": SLUG, "qty": 3}]})
+    assert r.status_code == 400 and r.get_json()["error"] == "That product is not available."
+
+
+def test_dispensary_refuses_a_closed_product(monkeypatch):
+    from dashboard import dropship_checkout as D
+    from dashboard import wholesale_pricing as W
+    cat = dict(W._load_catalog())
+    cat["x-closed"] = {"name": "X", "price_cents": 1000, "available_until": "2026-11-01T00:00:00Z"}
+    monkeypatch.setattr(W, "_load_catalog", lambda: cat)
+    assert D.refused_slugs([{"slug": "x-closed", "qty": 1}]) == ["x-closed"]
+
+
+def test_reorder_checkout_refuses_the_bundle_but_keeps_the_month_add_on(monkeypatch):
+    with pytest.raises(app.CheckoutError, match="That product is not available."):
+        app._checkout_cart("c@b.com", [{"slug": SLUG, "qty": 1, "price_cents": 4700}],
+                           ship=SHIP)
+    calls = []
+    monkeypatch.setattr(app, "_price_cart_checked",
+                        lambda cart, **k: calls.append(cart) or {"qbo_lines": []})
+    with pytest.raises(app.CheckoutError, match="empty"):
+        app._checkout_cart("c@b.com", [{"slug": "nerve-pulse", "qty": 1},
+                                       {"slug": "membership-month", "qty": 1,
+                                        "price_cents": 2000}], ship=SHIP)
+    assert calls, "the month add-on still reaches the pricer"
+
+
+def test_subscribe_refusal_for_the_bundle_uses_the_unavailable_line(monkeypatch):
+    monkeypatch.setattr(app, "_reorder_email_from_cookie", lambda: "a@x.com")
+    monkeypatch.setattr(app, "is_member", lambda *a, **k: True)
+    monkeypatch.setattr(app, "_subscriptions_enabled", lambda: True, raising=False)
+    monkeypatch.setattr(app, "_STRIPE_ACTIVE", True)
+    c = app.app.test_client()
+    r = c.post("/reorder/subscribe", json={"items": [{"slug": SLUG, "qty": 1}],
+                                           "address": {}, "cadence_months": 1})
+    assert r.status_code == 400 and r.get_json()["error"] == "That product is not available."
+    r = c.post("/reorder/subscribe", json={"items": [{"slug": "membership-month", "qty": 1}],
+                                           "address": {}, "cadence_months": 1})
+    assert r.get_json()["error"] == app._MONTH_NO_SUBSCRIBE_MESSAGE
+
+
+def test_portal_priced_lines_enforce_the_window(monkeypatch):
+    line = {"slug": SLUG, "qty": 1, "price_cents": 1000}
+    app._portal_priced_lines([dict(line)])          # open: priced
+    _close(monkeypatch)
+    with pytest.raises(app.CheckoutError, match="That product is not available."):
+        app._portal_priced_lines([dict(line)])
+
+
+@pytest.mark.parametrize("posted_qty", [1, 3, 99])
+def test_dispensary_credit_uses_the_priced_quantity(monkeypatch, tmp_path, posted_qty):
+    db, _ = _prep(monkeypatch, tmp_path)
+    credited = []
+    monkeypatch.setattr(app, "_record_dispensary_sale",
+                        lambda code, email, bottles, ref: credited.append(bottles))
+    c = app.app.test_client()
+    c.set_cookie("rm_dispensary", "abc")
+    r = c.post(f"/begin/checkout/{SLUG}", json={
+        "email": "c@b.com", "name": "C", "qty": posted_qty, "method": "zelle",
+        "price_cents": 1000, "address": {"state": "CA", "country": "US", "name": "C"}})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert credited == [1]
+
+
+def test_empty_sections_are_hidden_and_learn_page_redirects():
+    p = app._get_product(SLUG)
+    assert app._hidden_sections(p) == {"intro", "description", "research", "images"}
+
+
+def test_shop_and_intake_exclude_the_bundle(monkeypatch):
+    from dashboard import shop_catalog as SC
+    p = app._PRODUCTS["products"][SLUG]
+    assert SC.listable(p) is False
+    assert SC.listable({"name": "X", "available_until": "2026-11-01T00:00:00Z"}) is False
+    assert SC.listable({"name": "X"}) is True
+    src = Path(app.__file__).read_text()
+    assert 'and not p.get("buyer_price")   # the ten-ebook bundle is no supplement' in src
+
+
+def test_buy_page_never_forwards_unparsed_text_and_prints_two_decimals():
+    import shutil, subprocess
+    if not shutil.which("node"):
+        pytest.skip("node not available")
+    src = (Path(__file__).resolve().parent.parent / "static/begin-buy.html").read_text()
+    assert "Number(data.total).toFixed(2)" in src
+    assert "if (_chosen === null) throw new Error(product.buyer_price.refusal || '');" in src
+    js = r"""
+      const h = require('fs').readFileSync('static/begin-buy.html', 'utf8');
+      const m = h.match(/function chosenPriceCents\(\)\{[\s\S]*?\n    \}/)[0];
+      const out = {};
+      for (const v of ['47','47.00','47.5','10','90','0004700','047','47.123','abc','$47',
+                       '-5','1e3','','9.99','90.01','4700']) {
+        const f = new Function('document', 'product', m + '; return chosenPriceCents;');
+        out[v] = f({getElementById: () => ({value: v})},
+                   {buyer_price: {min_cents: 1000, max_cents: 9000}})();
+      }
+      console.log(JSON.stringify(out));
+    """
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True,
+                       cwd=str(Path(__file__).resolve().parent.parent))
+    assert r.returncode == 0, r.stderr
+    got = json.loads(r.stdout)
+    assert got == {"47": 4700, "47.00": 4700, "47.5": 4750, "10": 1000, "90": 9000,
+                   "0004700": None, "047": None, "47.123": None, "abc": None, "$47": None,
+                   "-5": None, "1e3": None, "": None, "9.99": None, "90.01": None,
+                   "4700": None}
+
+
+def test_page_data_carries_the_approved_refusal():
+    d = app.app.test_client().get(f"/begin/product-data/{SLUG}").get_json()
+    assert d["buyer_price"]["refusal"] == \
+        "Please choose a price from $10 to $90 for Ten-ebook bundle."

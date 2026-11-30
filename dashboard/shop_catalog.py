@@ -17,7 +17,11 @@ EXCLUDED_FLAGS = ("inactive", "info_only", "service")
 
 
 def listable(product):
-    return bool(product) and not any(product.get(f) for f in EXCLUDED_FLAGS)
+    """A shop card for this product. Never a buyer-priced product (sold on its own buy
+    page at a price the buyer chooses) or one past its sale window (2026-11-30)."""
+    from dashboard.products import sale_window_closed
+    return (bool(product) and not any(product.get(f) for f in EXCLUDED_FLAGS)
+            and not product.get("buyer_price") and not sale_window_closed(product))
 
 
 def _first_gallery_image(product):

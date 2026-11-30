@@ -526,13 +526,17 @@
       btn.parentNode.insertBefore(box, btn);
     }
 
-    // Dollars typed as "47" or "47.50" become integer cents; anything else is sent as
-    // typed so the server refuses it in its own words.
+    // Dollars typed as "47" or "47.50" become integer cents. Anything else, or an
+    // amount outside the range, returns null: the page shows the server's approved
+    // refusal and sends nothing. Unconverted text is never forwarded (review round 2).
     function chosenPriceCents(){
       var raw = ((document.getElementById('chosen-price') || {}).value || '').trim();
-      var m = /^(\d{1,6})(?:\.(\d{1,2}))?$/.exec(raw);
-      if (!m) return raw;
-      return parseInt(m[1], 10) * 100 + parseInt(((m[2] || '') + '00').slice(0, 2), 10);
+      var m = /^(0|[1-9]\d{0,5})(?:\.(\d{1,2}))?$/.exec(raw);
+      if (!m) return null;
+      var cents = parseInt(m[1], 10) * 100 + parseInt(((m[2] || '') + '00').slice(0, 2), 10);
+      var bp = (product && product.buyer_price) || {};
+      if (!(cents >= bp.min_cents && cents <= bp.max_cents)) return null;
+      return cents;
     }
 
     function renderProduct(p){
@@ -868,7 +872,9 @@
         if (_month && slug === 'membership-month') payload.price_cents = _month;
         else if (_month) payload.membership_month_cents = _month;
         if (slug !== 'membership-month' && product && product.buyer_price) {
-          payload.price_cents = chosenPriceCents();
+          var _chosen = chosenPriceCents();
+          if (_chosen === null) throw new Error(product.buyer_price.refusal || '');
+          payload.price_cents = _chosen;
           payload.qty = 1;
         }
       } catch (e) {
@@ -1025,7 +1031,9 @@
       hide('checkout');
 
       var head = document.getElementById('cc-head');
-      var total = (data.total != null) ? data.total : '';
+      // Two decimals, so $33.50 never reads $33.5 (review round 3, 2026-11-30).
+      var total = (data.total != null && isFinite(Number(data.total)))
+        ? Number(data.total).toFixed(2) : '';
       head.textContent = 'Order received — $' + total + '.';
       // Glen, 2026-10-13: a product's order note, whatever the method. A card order the
       // buyer's points cover in full skips Stripe and reaches no receipt (review round 3).
