@@ -228,6 +228,11 @@ def get_card(cx, card_id: str) -> dict | None:
         " FROM approval_cards WHERE id=?", (card_id,)).fetchone())
 
 
+# Default-ignorable code points that render as nothing but are not in a C category.
+_INVISIBLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F),
+              (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0000, 0xE0FFF))
+
+
 def clean_text_error(text: str, *, multiline: bool) -> str:
     """Words Glen reads must render as they are stored (review round 1). Refuse control
     and format characters (NUL, bidi overrides, zero-width) and long blank runs that
@@ -240,10 +245,25 @@ def clean_text_error(text: str, *, multiline: bool) -> str:
     for ch in text:
         if multiline and ch in "\n\t":
             continue
-        if unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn"):
-            return "the text has a hidden or control character (U+%04X)" % ord(ch)
-    if multiline and "\n\n\n\n" in text.replace("\r", ""):
-        return "the text has more than two blank lines in a row"
+        o = ord(ch)
+        if (unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+                or any(lo <= o <= hi for lo, hi in _INVISIBLE)):
+            return "the text has a hidden or control character (U+%04X)" % o
+    if multiline:
+        blank = 0
+        for line in text.replace("\r", "").split("\n"):
+            blank = blank + 1 if not line.strip() else 0
+            if blank > 2:
+                return "the text has more than two blank lines in a row"
+    return ""
+
+
+def card_text_error(card: dict) -> str:
+    """Run on every read too: a row written straight into the database skips create_card."""
+    for key, multi in (("pillar", False), ("title", False), ("body", True)):
+        err = clean_text_error(card.get(key) or "", multiline=multi)
+        if err:
+            return err
     return ""
 
 
@@ -360,6 +380,8 @@ def decide(cx, card_id: str, *, decision, note, credential_id, authenticator_dat
         raise VerifyError("this card is already decided")
     if decision not in DECISIONS:
         raise VerifyError("unknown decision")
+    if card_text_error(card):
+        raise VerifyError("this card's text has hidden characters")
     note = _clean_note(decision, note)
     err = note_error(decision, note)
     if err:

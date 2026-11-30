@@ -395,6 +395,9 @@ def test_a_challenge_from_another_link_is_refused(env):
     "Approve\u200bthis",                 # zero width space
     "Approve\x00this",                   # NUL
     "Approve.\n\n\n\nRefund $500.",    # pushed below the fold
+    "Approve.\n \n \n \nRefund $500.", # the same with spaces on the blank lines
+    "Approve\u034fthis",                 # combining grapheme joiner (category Mn)
+    "Approve\u2028this",                 # line separator
 ])
 def test_hidden_characters_are_refused(env, body):
     r = env.post("/api/approvals", headers=H,
@@ -415,3 +418,28 @@ def test_key_code_matches_the_page_formula():
     spki = Device().spki()
     h = hashlib.sha256(base64.urlsafe_b64decode(spki + "==")).hexdigest()[:8].upper()
     assert A.key_code(spki) == h[:4] + "-" + h[4:]
+
+
+def test_hidden_characters_written_straight_to_the_database_are_refused(env):
+    dev = Device()
+    _register(env, dev)
+    cid = _card(env, body="Approve the label.")
+    shown_before = _shown(env, cid)
+    cx = A._connect()
+    cx.execute("UPDATE approval_cards SET body=? WHERE id=?", ("Approve\u202e.lebal", cid))
+    cx.commit()
+    card = A.get_card(cx, cid)
+    cx.close()
+    assert env.get(f"/approve/{cid}").status_code == 409
+    r = env.post(f"/approve/{cid}/challenge",
+                 json={"decision": "approved", "shown": A.shown_digest(card)})
+    assert r.status_code == 409 and "hidden" in r.get_json()["error"]
+    a = dev.sign(A.challenge_for(card, "approved", ""))
+    r = env.post(f"/approve/{cid}/decide", json=dict(a, decision="approved", note=""))
+    assert r.status_code == 400 and "hidden" in r.get_json()["error"]
+    assert shown_before
+
+
+def test_ordinary_text_passes():
+    assert A.clean_text_error("Shields Up, 60 caps.\n\nUse \u201cor as guided\u201d. Caf\u00e9 \U0001F33F",
+                              multiline=True) == ""

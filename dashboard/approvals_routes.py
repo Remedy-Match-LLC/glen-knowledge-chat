@@ -184,6 +184,9 @@ def card_page(card_id):
         cx.close()
     if card is None:
         return _no_store(_page("Not found", "<div class=card><p>No such card.</p></div>"), 404)
+    if A.card_text_error(card):
+        return _no_store(_page("Card refused", "<div class=card><p>This card has hidden"
+                               " characters, so it cannot be approved.</p></div>"), 409)
     head = ("<div class=card><div class=pillar>%s</div><h1>%s</h1><div class=body>%s</div>"
             % (html.escape(card["pillar"]), html.escape(card["title"]),
                html.escape(card["body"])))
@@ -253,6 +256,8 @@ def card_challenge(card_id):
         return jsonify({"ok": False, "error": "this card is already decided"}), 409
     if decision not in A.DECISIONS:
         return jsonify({"ok": False, "error": "unknown decision"}), 400
+    if A.card_text_error(card):
+        return jsonify({"ok": False, "error": "this card's text has hidden characters"}), 409
     if not keys:
         return jsonify({"ok": False, "error": "no passkey is set up yet"}), 409
     shown = d.get("shown")
