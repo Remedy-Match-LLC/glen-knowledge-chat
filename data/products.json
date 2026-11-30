@@ -6904,9 +6904,17 @@
   },
   "harmony-laser": {
    "name": "Harmony Laser",
+   "image": "/static/product-photos/harmony-laser.jpg",
    "price_cents": 99700,
    "bottle_type": "harmony-laser",
-   "source": "manual-add-2026-07-10"
+   "source": "manual-add-2026-07-10",
+   "videos": [
+    {
+     "src": "https://www.youtube.com/watch?v=9UJT-4CigFs",
+     "title": "Harmony 172 Hz Infrared Laser Controls",
+     "provider": "youtube"
+    }
+   ]
   },
   "water-ionizer-5plate": {
    "name": "5-Plate Water Ionizer (Living Water)",
