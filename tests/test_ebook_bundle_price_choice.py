@@ -457,7 +457,8 @@ def test_dispensary_credit_uses_the_priced_quantity(monkeypatch, tmp_path, poste
     db, _ = _prep(monkeypatch, tmp_path)
     credited = []
     monkeypatch.setattr(app, "_record_dispensary_sale",
-                        lambda code, email, bottles, ref: credited.append(bottles))
+                        lambda code, email, bottles, ref, slug=None:
+                        credited.append(bottles))
     c = app.app.test_client()
     c.set_cookie("rm_dispensary", "abc")
     r = c.post(f"/begin/checkout/{SLUG}", json={
@@ -515,3 +516,92 @@ def test_page_data_carries_the_approved_refusal():
     d = app.app.test_client().get(f"/begin/product-data/{SLUG}").get_json()
     assert d["buyer_price"]["refusal"] == \
         "Please choose a price from $10 to $90 for Ten-ebook bundle."
+
+
+# ── fix check on #2361 ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("slug,credits", [
+    (SLUG, False), ("book-the-shire-ebook", True), ("membership-month", True),
+    ("nerve-pulse", True), (None, True)])
+def test_dispensary_credit_is_nothing_for_a_grants_ebooks_line(monkeypatch, slug, credits):
+    looked_up = []
+    monkeypatch.setattr(app._pp, "practitioner_id_by_dispensary_code",
+                        lambda code: looked_up.append(code) or None)
+    app._record_dispensary_sale("abc", "c@b.com", 1, "ref-1", slug=slug)
+    assert bool(looked_up) is credits
+
+
+def test_begin_checkout_passes_the_slug_so_the_bundle_credits_nothing(monkeypatch, tmp_path):
+    db, _ = _prep(monkeypatch, tmp_path)
+    earned = []
+    monkeypatch.setattr(app._pp, "practitioner_id_by_dispensary_code",
+                        lambda code: earned.append(code) or None)
+    c = app.app.test_client()
+    c.set_cookie("rm_dispensary", "abc")
+    r = c.post(f"/begin/checkout/{SLUG}", json={
+        "email": "c@b.com", "name": "C", "qty": 1, "method": "zelle", "price_cents": 1000,
+        "address": {"state": "CA", "country": "US", "name": "C"}})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert earned == []
+
+
+def test_without_stored_marker_strips_both_keys():
+    got = app._without_stored_marker([
+        {"slug": SLUG, "qty": 1, "issued_unit_cents": 4700, "_requote": True,
+         "unit_cents": 4700}, "x"])
+    assert got == [{"slug": SLUG, "qty": 1, "unit_cents": 4700}, "x"]
+
+
+def test_mark_issued_units_drops_a_posted_marker():
+    order = {"items": [{"slug": "nerve-pulse", "qty": 1, "unit_cents": 6000}]}
+    out = app._mark_issued_units(order, [
+        {"slug": SLUG, "qty": 1, "issued_unit_cents": 4700},
+        {"slug": "nerve-pulse", "qty": 1}])
+    assert "issued_unit_cents" not in out[0]
+    assert out[1]["issued_unit_cents"] == 6000
+
+
+def _owner_post(monkeypatch, tmp_path, path, body):
+    db = str(tmp_path / "m.db")
+    monkeypatch.setattr(app, "LOG_DB", db)
+    cx = sqlite3.connect(db)
+    O.init_orders_table(cx)
+    cx.commit()
+    cx.close()
+    monkeypatch.setattr(app, "_bos_actor",
+                        lambda: type("A", (), {"role": app._bos_rbac.OWNER, "name": "o"})())
+    return app.app.test_client().post(path, json=body)
+
+
+@pytest.mark.parametrize("marker", [{"issued_unit_cents": 4700},
+                                    {"issued_unit_cents": 4700, "_requote": True}])
+def test_a_posted_marker_on_a_new_line_meets_the_close_check(monkeypatch, tmp_path, marker):
+    _close(monkeypatch)
+    r = _owner_post(monkeypatch, tmp_path, "/api/orders/manual", {
+        "customer": {"name": "C"}, "pickup": True, "_caregiver_route": False,
+        "lines": [dict({"slug": SLUG, "qty": 1}, **marker)]})
+    assert r.status_code == 400, r.get_data(as_text=True)
+    assert r.get_json()["error"] == "That product is not available."
+
+
+@pytest.mark.parametrize("issued", [99999, 999, 1])
+def test_a_posted_marker_on_a_new_line_meets_the_bounds(monkeypatch, tmp_path, issued):
+    r = _owner_post(monkeypatch, tmp_path, "/api/orders/manual", {
+        "customer": {"name": "C"}, "pickup": True, "_caregiver_route": False,
+        "lines": [{"slug": SLUG, "qty": 1, "issued_unit_cents": issued}]})
+    assert r.status_code == 400, r.get_data(as_text=True)
+    assert "choose a price from $10 to $90" in r.get_json()["error"]
+
+
+def test_every_line_taking_route_strips_the_marker():
+    src = Path(app.__file__).read_text()
+    for fn, needle in (
+            ("api_orders_edit", '_without_stored_marker(body.get("lines") or [])'),
+            ("api_orders_manual", '_without_stored_marker(body.get("lines") or [])'),
+            ("api_orders_shipping_preview", '_without_stored_marker(body.get("lines") or [])'),
+            ("api_orders_price_preview", '_without_stored_marker(_body.get("lines") or [])'),
+            ("api_orders_membership_offer", '_without_stored_marker(_body.get("lines") or [])'),
+            ("api_invoice_update", '_without_stored_marker(body.get("lines"))')):
+        i = src.index(f"def {fn}(")
+        j = src.index("\ndef ", i + 10)
+        assert needle in src[i:j], fn
