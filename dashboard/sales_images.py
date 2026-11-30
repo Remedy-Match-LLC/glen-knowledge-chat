@@ -23,8 +23,11 @@ def init_tables(cx):
 # Estro-Clear's mechanism image drew a liver, which its research report rejects (spec
 # 2026-10-10-estro-clear-roles). Vitamin D Syntropy carries three approved photos, one of
 # them the label's (spec 2026-10-16-vitamin-d-syntropy).
+# Harmony Laser is a device: a "botanical" and a "mechanism" picture read oddly beside
+# its real photo (Glen, platform tab, 30 Nov 2026, "yes").
 NO_AI_IMAGES = frozenset({"angiostasis", "clear-the-way", "estrogen-fibrin-balance-program",
-                          "estro-clear", "vitamin-d-syntropy", "moisture-eyes-night-oil"})
+                          "estro-clear", "vitamin-d-syntropy", "moisture-eyes-night-oil",
+                          "harmony-laser"})
 
 def ai_images_off(slug):
     return slug in NO_AI_IMAGES

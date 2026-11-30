@@ -34,3 +34,12 @@ def test_harmony_laser_has_its_real_photo():
     img = _product().get("image")
     assert img == "/static/product-photos/harmony-laser.jpg"
     assert os.path.getsize(os.path.join(ROOT, img.lstrip("/"))) > 10000
+
+
+def test_harmony_laser_has_no_ai_images_section():
+    # Glen, 30 Nov 2026: hide the AI botanical/mechanism pictures on the laser page.
+    os.environ.setdefault("NO_BACKGROUND_SCHEDULER", "1")
+    import app as app_module
+    r = app_module.app.test_client().get("/begin/product-page-data/harmony-laser")
+    ids = [s["id"] for s in r.get_json()["sections"]]
+    assert "images" not in ids
