@@ -25861,6 +25861,24 @@
    "digital": true,
    "source": "gk-ebook-import-2026-07-20"
   },
+  "ebook-bundle-10": {
+   "name": "Ten-ebook bundle",
+   "price_cents": 4700,
+   "buyer_price": {"min_cents": 1000, "max_cents": 9000, "step_cents": 1, "suggested_cents": 4700},
+   "available_until": "2026-12-01T08:00:00Z",
+   "grants_ebooks": ["book-anima-medica-ebook", "book-materia-medica-ebook", "book-the-shire-ebook", "book-emf-pollution-solutions-ebook", "book-living-universe-ebook", "book-cataract-solutions-ebook", "book-macular-regeneration-ebook", "book-dry-eye-relief-ebook", "book-healing-glaucoma-ebook", "book-refreshing-vision-ebook"],
+   "buy_note": "Your ebooks appear in your portal library after payment.",
+   "digital": true,
+   "fixed_price": true,
+   "qty_pricing": false,
+   "volume_eligible": false,
+   "counts_toward_volume": false,
+   "no_generated_copy": true,
+   "copy_pinned": ["description", "ingredients", "benefits", "research"],
+   "description": "",
+   "source": "manual-add-2026-11-30-ebook-bundle",
+   "_note": "Glen, platform tab, 2026-11-30: set your own price, $10 to $90, $47 suggested. Sold until 22:00 HST 30 Nov (available_until). Paid order grants the ten ebooks to the buyer's portal Library (dashboard/paid_ebooks.py). Wording awaits Glen's approval."
+  },
   "emf-shielding-pouch-13-x-14-notebook": {
    "name": "EMF Shielding Pouch 13\" x 14\" Notebook",
    "price_cents": 6000,

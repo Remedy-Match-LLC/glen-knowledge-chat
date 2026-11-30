@@ -494,6 +494,47 @@
       });
     }
 
+    // The price box for a buyer-priced product other than the month. Its label, the
+    // titles it delivers and its delivery line all come from the server.
+    function mountChosenPrice(p){
+      var btn = document.getElementById('buy-btn');
+      if (!btn || document.getElementById('chosen-price')) return;
+      var bp = p.buyer_price, box = document.createElement('div');
+      box.className = 'chosen-price';
+      if (Array.isArray(p.includes) && p.includes.length){
+        var ul = document.createElement('ul');
+        p.includes.forEach(function(t){
+          var li = document.createElement('li'); li.textContent = String(t); ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      }
+      var lab = document.createElement('label');
+      lab.setAttribute('for', 'chosen-price');
+      lab.textContent = String(bp.label || '');
+      box.appendChild(lab);
+      var row = document.createElement('div');
+      row.appendChild(document.createTextNode('$ '));
+      var amt = document.createElement('input');
+      amt.id = 'chosen-price'; amt.type = 'text'; amt.setAttribute('inputmode', 'decimal');
+      amt.value = (bp.suggested_cents / 100).toFixed(2);
+      row.appendChild(amt);
+      box.appendChild(row);
+      if (p.buy_note){
+        var note = document.createElement('p'); note.textContent = String(p.buy_note);
+        box.appendChild(note);
+      }
+      btn.parentNode.insertBefore(box, btn);
+    }
+
+    // Dollars typed as "47" or "47.50" become integer cents; anything else is sent as
+    // typed so the server refuses it in its own words.
+    function chosenPriceCents(){
+      var raw = ((document.getElementById('chosen-price') || {}).value || '').trim();
+      var m = /^(\d{1,6})(?:\.(\d{1,2}))?$/.exec(raw);
+      if (!m) return raw;
+      return parseInt(m[1], 10) * 100 + parseInt(((m[2] || '') + '00').slice(0, 2), 10);
+    }
+
     function renderProduct(p){
       document.getElementById('p-name').textContent = p.name || 'Your remedy';
       document.title = (p.name || 'Order') + ' · Dr. Glen Swartwout';
@@ -530,6 +571,17 @@
         if (_sf && _sf.closest('.field')) _sf.closest('.field').style.display = 'none';
         var _sc = document.getElementById('ship-city');
         if (_sc && _sc.closest('.qty-row')) _sc.closest('.qty-row').style.display = 'none';
+      } else if (p.buyer_price) {
+        // Any other product whose buyer chooses the price (the ten-ebook bundle,
+        // 2026-11-30): one at a time, nothing shipped, the price box prefilled with the
+        // suggested amount. The server checks the amount again at checkout.
+        hide('p-price');
+        var _qr2 = document.querySelector('.qty-row'); if (_qr2) _qr2.style.display = 'none';
+        var _sf2 = document.getElementById('ship-street');
+        if (_sf2 && _sf2.closest('.field')) _sf2.closest('.field').style.display = 'none';
+        var _sc2 = document.getElementById('ship-city');
+        if (_sc2 && _sc2.closest('.qty-row')) _sc2.closest('.qty-row').style.display = 'none';
+        mountChosenPrice(p);
       } else if (p.price) { document.getElementById('p-price').textContent = p.price; }
       else { hide('p-price'); }
 
@@ -780,7 +832,8 @@
       var _state = (document.getElementById('ship-state').value || '').trim();
       var _zip = (document.getElementById('ship-zip').value || '').trim();
       // The month ships nothing, so its own page asks for no address (round 3).
-      if (slug !== 'membership-month' && (!_street || !_city || !_state || !_zip)) {
+      if (slug !== 'membership-month' && !(product && product.buyer_price) &&
+          (!_street || !_city || !_state || !_zip)) {
         setInlineMsg('Please add your shipping address so we can send your order.');
         document.getElementById('ship-street').focus();
         return;
@@ -814,6 +867,10 @@
         var _month = window.MonthAddon ? MonthAddon.value() : null;
         if (_month && slug === 'membership-month') payload.price_cents = _month;
         else if (_month) payload.membership_month_cents = _month;
+        if (slug !== 'membership-month' && product && product.buyer_price) {
+          payload.price_cents = chosenPriceCents();
+          payload.qty = 1;
+        }
       } catch (e) {
         ordering = false; buyBtn.disabled = false; buyBtn.textContent = 'Place your order';
         document.getElementById('inline-msg').textContent = e.message;

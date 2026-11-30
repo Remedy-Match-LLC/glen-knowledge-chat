@@ -123,7 +123,8 @@ def test_no_other_product_or_key_changes(name):
     else:
         # The membership month (Glen "yes, sell the membership month as a store page",
         # platform tab, 2026-11-26) is the one new product record.
-        assert added <= {"membership-month"}, added
+        # The ten-ebook bundle (Glen, platform tab, 2026-11-30) is the second.
+        assert added <= {"membership-month", "ebook-bundle-10"}, added
     # Later approved changes to other records, each held to its approved keys (Nerve Pulse,
     # Glen "yes" 2026-11-26; review round 2).
     later = {"nerve-repair": {"copy_pinned", "copy_pinned_note"},  # Glen 2026-11-26

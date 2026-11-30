@@ -1294,8 +1294,9 @@ def autopay_zero_total_order(cx, order_id):
     Deliberately NOT run: the membership/Biofield/supply grant hook, referral and
     scan-reward settlement, buyer points earn, fee-free points, dispensary settlement,
     the QBO booking call and every email. A paid ebook on the order IS delivered to
-    the buyer's Library (_grant_paid_ebooks, 2026-11-30; Glen has not yet ruled on
-    $0 orders). Returns True when it marked the order paid."""
+    the buyer's Library (_grant_paid_ebooks). Glen ruled that no-charge and $0 orders
+    deliver ebooks (platform tab, 2026-11-30: "yes"). Returns True when it marked the
+    order paid."""
     order = get_order(cx, order_id)
     if not order or not (order.get("items") or []):
         return False
@@ -1933,7 +1934,8 @@ def mark_no_charge(cx, order_id, *, already_taken=None, catalog=None):
     the read cannot be overwritten. Proposed or confirmed moves to 'new', as Record
     payment does. Nothing is emailed and no paid-order reward or grant fires, with one
     exception: a paid ebook on the order is delivered to the buyer's Library
-    (_grant_paid_ebooks, 2026-11-30; Glen has not yet ruled on gifts).
+    (_grant_paid_ebooks). Glen ruled that no-charge and $0 orders deliver ebooks
+    (platform tab, 2026-11-30: "yes").
 
     The stock sync commits on its own, so it cannot share the settle's transaction.
     Instead the call is safe to repeat: on an order already settled as no charge it

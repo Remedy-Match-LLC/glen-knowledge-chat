@@ -1546,13 +1546,36 @@
       return wrap;
     }
 
+    function renderIncludes(data, afterEl){
+      if (!afterEl || !afterEl.parentNode || document.getElementById('sp-includes')) return;
+      var titles = Array.isArray(data.includes) ? data.includes : [];
+      if (!titles.length && !data.buy_note) return;
+      var box = document.createElement('div');
+      box.id = 'sp-includes';
+      box.className = 'sp-includes';
+      if (titles.length){
+        var ul = document.createElement('ul');
+        titles.forEach(function(t){
+          var li = document.createElement('li'); li.textContent = String(t); ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      }
+      if (data.buy_note && data.available !== false){
+        var note = document.createElement('p'); note.textContent = String(data.buy_note);
+        box.appendChild(note);
+      }
+      afterEl.parentNode.insertBefore(box, afterEl.nextSibling);
+    }
+
     /*__CART_CONTROL_FN_START__*/
     // ── Add to cart (Task 5) ──────────────────────────────────────────────────
     function renderCartControl(slug){
       var CART_PAGE = "/begin/cart";
       if (!CART_ENABLED) return;
       // The month is bought on its own page or as the checkout add-on, never in the cart.
+      // So is any product whose buyer chooses the price (the server refuses it there).
       if (slug === 'membership-month') return;
+      if (window.__spBuyerPriced) return;
       var host = document.getElementById('buy-actions');
       if (!host) return;
       // The View cart link reuses #buy-actions .btn-secondary's own gold/focus
@@ -1816,6 +1839,10 @@
       } else {
         hide('sp-price');
       }
+      // What a bundle delivers (the ten-ebook bundle, 2026-11-30): its titles, exactly
+      // as their product names, and its delivery line. Server text only.
+      window.__spBuyerPriced = !!data.buyer_price;
+      renderIncludes(data, document.getElementById('sp-price'));
       if (data.regular){
         var regEl = document.getElementById('sp-regular');
         regEl.textContent = data.regular;

@@ -11933,22 +11933,104 @@ def _buyer_price_range(p):
     return (lo, hi) if 0 < lo <= hi else None
 
 
+def _buyer_price_step(p):
+    """The cents a chosen price must be a multiple of: the block's step_cents (1 or a
+    whole dollar), default a whole dollar as the month has always used."""
+    try:
+        step = int(((p or {}).get("buyer_price") or {}).get("step_cents") or 100)
+    except (TypeError, ValueError):
+        step = 100
+    return step if step in (1, 100) else 100
+
+
 def _buyer_chosen_cents(p, raw):
-    """The buyer's chosen price in cents, checked: whole dollars inside the range.
-    Raises CheckoutError with a plain line otherwise."""
+    """The buyer's chosen price in cents, checked on the server: an integer number of
+    cents, a multiple of the product's step, inside the range. Raises CheckoutError
+    with a plain line otherwise. The ONLY place a client-sent price is accepted, and
+    only for a product with a `buyer_price` block."""
     import math
     lo, hi = _buyer_price_range(p)
-    try:
-        v = float(raw)
-    except (TypeError, ValueError):
+    step = _buyer_price_step(p)
+    # Integer cents only: an int, a whole float (JSON 4700.0), or a string of digits.
+    # Not a bool, "1e3", "nan", "inf", a sign, a decimal point or spaces.
+    if isinstance(raw, bool):
         v = float("nan")
-    if not math.isfinite(v) or v != int(v) or int(v) % 100 or not lo <= int(v) <= hi:
+    elif isinstance(raw, int):
+        v = float(raw)
+    elif isinstance(raw, float):
+        v = raw if math.isfinite(raw) and raw.is_integer() else float("nan")
+    elif isinstance(raw, str) and re.fullmatch(r"[0-9]{1,9}", raw):
+        v = float(int(raw))
+    else:
+        v = float("nan")
+    if (not math.isfinite(v) or v != int(v) or int(v) % step
+            or not lo <= int(v) <= hi):
+        if step == 1:
+            raise CheckoutError(BUYER_PRICE_RANGE_LINE.format(
+                lo=_dollars_label(lo), hi=_dollars_label(hi),
+                name=p.get("name") or "this item"))
         if (p.get("slug") or "") == MEMBERSHIP_MONTH_SLUG:
             raise CheckoutError(MONTH_PRICE_MESSAGE)   # Glen's approved words
         raise CheckoutError(
             f"Please choose a whole-dollar price from ${lo // 100} to ${hi // 100} "
             f"for {p.get('name') or 'this item'}.")
     return int(v)
+
+
+def _dollars_label(cents):
+    """$10 for whole dollars, else $10.50."""
+    cents = int(cents)
+    return f"${cents // 100}" if cents % 100 == 0 else f"${cents / 100:.2f}"
+
+
+# Shown when a cent-step chosen price is refused. Not yet approved by Glen (2026-11-30).
+BUYER_PRICE_RANGE_LINE = "Please choose a price from {lo} to {hi} for {name}."
+# The price field's label on the buy page. Not yet approved by Glen (2026-11-30).
+BUYER_PRICE_LABEL = "Choose your price ({lo} to {hi})"
+
+
+def _buyer_price_page_fields(p):
+    """What a buy or product page needs for a buyer-priced product, or {}."""
+    rng = _buyer_price_range(p)
+    if not rng:
+        return {}
+    bp = p.get("buyer_price") or {}
+    try:
+        sug = int(bp.get("suggested_cents") or rng[0])
+    except (TypeError, ValueError):
+        sug = rng[0]
+    sug = min(max(sug, rng[0]), rng[1])
+    return {"buyer_price": {"min_cents": rng[0], "max_cents": rng[1],
+                            "step_cents": _buyer_price_step(p), "suggested_cents": sug,
+                            "label": BUYER_PRICE_LABEL.format(lo=_dollars_label(rng[0]),
+                                                              hi=_dollars_label(rng[1]))}}
+
+
+def _ebook_includes(p):
+    """The titles a `grants_ebooks` product delivers, exactly as their product names."""
+    out = []
+    for s in (p or {}).get("grants_ebooks") or []:
+        rec = (_PRODUCTS.get("products") or {}).get(s) if isinstance(s, str) else None
+        if rec and rec.get("name"):
+            out.append(rec["name"])
+    return out
+
+
+def _closed_product_fields(p):
+    """Page fields for the sale window and what the product delivers."""
+    from dashboard.products import sale_window_closed as _swc
+    out = {"available": not _swc(p)}
+    inc = _ebook_includes(p)
+    if inc:
+        out["includes"] = inc
+    if isinstance(p.get("buy_note"), str) and p["buy_note"].strip():
+        out["buy_note"] = p["buy_note"].strip()
+    return out
+
+
+# Shown on a product page and refused at checkout once its sale window has closed.
+# The words the cart already uses for an unavailable product.
+_PRODUCT_UNAVAILABLE_LINE = "That product is not available."
 
 
 def _buyer_priced(p, chosen_cents):
@@ -12788,6 +12870,12 @@ def _price_cart(cart, *, ship, coupon_pct=None, subscriber_tier_pct=None,
         # member check inside the helper, not `program_member` -- see
         # _member_price_cents for why that distinction matters.
         p = _member_priced_product(p, email)
+        if stock_check and not _stored:
+            # A customer checkout after the product's sale window (2026-11-30). The
+            # server's clock decides; a stored line re-quoted later is not refused.
+            from dashboard.products import sale_window_closed as _swc
+            if _swc(p):
+                raise CheckoutError(_PRODUCT_UNAVAILABLE_LINE)
         qty = max(1, min(int(c.get("qty", 1) or 1), 99))
         if _buyer_price_range(p):
             # One at a time, at the price the buyer chose (2026-11-26). A stored line
@@ -14044,9 +14132,11 @@ def begin_buy_page(slug):
     p = _get_product(slug)
     if not p:
         return ("", 404)
-    if _waitlist_block(p.get("slug") or slug) or p.get("pickup_only"):
+    from dashboard.products import sale_window_closed as _swc
+    if _waitlist_block(p.get("slug") or slug) or p.get("pickup_only") or _swc(p):
         # Not ready to order (Scar Soft Drink, 2026-10-09): its page takes the waiting list.
         # Pickup only (2026-11-09): its page says how to arrange pickup.
+        # Past its sale window (2026-11-30): its page says it is not available.
         return redirect(f"/begin/product/{p['slug']}")
     resp = send_from_directory(STATIC, "begin-buy.html")
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -14394,6 +14484,7 @@ def begin_product_data(slug):
         **({"description_keep_breaks": True}
            if "description" in _pin and p.get("description") else {}),
         "qty_pricing": qty_tiers, "formats": formats,
+        **_buyer_price_page_fields(p), **_closed_product_fields(p),
         "open_sections": _read_open_sections(
             request.cookies.get("amg_session", ""),
             (get_authenticated_user(request) or {}).get("email", "")),
@@ -14462,8 +14553,15 @@ def _apply_waitlist_page_data(data, slug, p):
         data["waitlist_closed"] = {"success": _pwl.TEXTS[slug]["success"]}
     # Out of stock (Glen, 2026-10-16): the page stays, nothing on it sells. A bundle
     # holding an out-of-stock product shows that product's line (review round 2).
-    _oos = None if p.get("waitlist_only") else _waitlist_block(slug)
-    if _oos and _oos.get("enquiry_only") and _oos["slug"] != slug:
+    # Past its sale window (the ten-ebook bundle, 2026-11-30): the page stays and shows
+    # the unavailable line where the buy controls were, as an out-of-stock page does.
+    from dashboard.products import sale_window_closed as _swc
+    _closed = _swc(p)
+    _oos = None if (p.get("waitlist_only") or _closed) else _waitlist_block(slug)
+    if _closed:
+        data["out_of_stock_line"] = _PRODUCT_UNAVAILABLE_LINE
+        data.pop("buyer_price", None)
+    elif _oos and _oos.get("enquiry_only") and _oos["slug"] != slug:
         # A bundle holding a mat: the mat's own page takes the enquiry (review round 2).
         from dashboard import practitioner_portal as _ppw
         data["out_of_stock_line"] = _ppw.enquiry_line(_oos["name"])
@@ -14920,6 +15018,7 @@ def begin_product_page_data(slug):
         # A price the buyer chooses shows no list price (round 3).
         "price": ("" if _buyer_price_range(p) else f"${p['price_cents']/100:.2f}"),
         "cta_url": f"/begin/buy/{slug}",
+        **_buyer_price_page_fields(p), **_closed_product_fields(p),
         # Real product photo (physical goods only), compare-at SRP, and named-competitor anchor.
         "image": p.get("image", ""),
         # Real photo gallery, shown uncropped under the hero. Only src and alt leave the server.
@@ -17208,6 +17307,9 @@ def begin_checkout(slug):
     _wl = _waitlist_refusal(p.get("slug") or slug)
     if _wl:
         return jsonify({"ok": False, "error": _wl, "waitlist": True, **_wl_fields(_wl)}), 400
+    from dashboard.products import sale_window_closed as _swc
+    if _swc(p):
+        return jsonify({"ok": False, "error": _PRODUCT_UNAVAILABLE_LINE}), 400
     data   = request.get_json(silent=True) or {}
     email  = (data.get("email") or "").strip().lower()
     name   = (data.get("name") or "").strip()
