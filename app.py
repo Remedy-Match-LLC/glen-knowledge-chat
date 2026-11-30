@@ -12332,6 +12332,12 @@ def _is_orderable(slug, p=None):
 # this catalog. Lambdas, so a test's monkeypatched LOG_DB or catalog is what they see.
 from dashboard import stock_counts as _stock_counts
 _stock_counts.set_db_path_fn(lambda: LOG_DB)
+
+# Approval cards Glen signs with a passkey (Glen, platform tab, 30 Nov 2026).
+from dashboard import approvals as _approvals
+from dashboard.approvals_routes import bp as _approvals_bp
+_approvals.set_db_path_fn(lambda: LOG_DB)
+app.register_blueprint(_approvals_bp)
 _stock_counts.set_catalog_fn(lambda: _PRODUCTS.get("products") or {})
 
 # Formula review dates (Glen, 2026-11-09): every product's last review and its steps.
