@@ -489,7 +489,8 @@ def test_the_month_alone_needs_no_address():
     assert pc["priced"]["lines"][0]["line_total_cents"] == 2500
     src = (__import__("pathlib").Path(app.__file__).resolve().parent / "static" /
            "begin-buy.html").read_text()
-    assert "if (slug !== 'membership-month' && (!_street" in src
+    # Any buyer-priced product ships nothing either (the ten-ebook bundle, 2026-11-30).
+    assert "if (slug !== 'membership-month' && !(product && product.buyer_price) &&" in src
     prod = (__import__("pathlib").Path(app.__file__).resolve().parent / "static" /
             "begin-product.html").read_text()
     assert "if (slug === 'membership-month') return;" in prod

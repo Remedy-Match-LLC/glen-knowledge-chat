@@ -11933,22 +11933,107 @@ def _buyer_price_range(p):
     return (lo, hi) if 0 < lo <= hi else None
 
 
+def _buyer_price_step(p):
+    """The cents a chosen price must be a multiple of: the block's step_cents (1 or a
+    whole dollar), default a whole dollar as the month has always used."""
+    try:
+        step = int(((p or {}).get("buyer_price") or {}).get("step_cents") or 100)
+    except (TypeError, ValueError):
+        step = 100
+    return step if step in (1, 100) else 100
+
+
 def _buyer_chosen_cents(p, raw):
-    """The buyer's chosen price in cents, checked: whole dollars inside the range.
-    Raises CheckoutError with a plain line otherwise."""
+    """The buyer's chosen price in cents, checked on the server: an integer number of
+    cents, a multiple of the product's step, inside the range. Raises CheckoutError
+    with a plain line otherwise. The ONLY place a client-sent price is accepted, and
+    only for a product with a `buyer_price` block."""
     import math
     lo, hi = _buyer_price_range(p)
-    try:
-        v = float(raw)
-    except (TypeError, ValueError):
-        v = float("nan")
-    if not math.isfinite(v) or v != int(v) or int(v) % 100 or not lo <= int(v) <= hi:
+    step = _buyer_price_step(p)
+    # Integer cents only: an int, a whole float (JSON 4700.0), or a canonical string of
+    # digits ("4700", never "04700"). Not a bool, "1e3", "nan", "inf", a sign, a decimal
+    # point or spaces. Bounds are compared as integers, so a huge JSON int is refused
+    # rather than overflowing a float (review round 2).
+    cents = None
+    if isinstance(raw, bool):
+        cents = None
+    elif isinstance(raw, int):
+        cents = raw
+    elif isinstance(raw, float):
+        cents = int(raw) if math.isfinite(raw) and raw.is_integer() else None
+    elif isinstance(raw, str) and re.fullmatch(r"0|[1-9][0-9]{0,8}", raw):
+        cents = int(raw)
+    if cents is None or not lo <= cents <= hi or cents % step:
+        if step == 1:
+            raise CheckoutError(BUYER_PRICE_RANGE_LINE.format(
+                lo=_dollars_label(lo), hi=_dollars_label(hi),
+                name=p.get("name") or "this item"))
         if (p.get("slug") or "") == MEMBERSHIP_MONTH_SLUG:
             raise CheckoutError(MONTH_PRICE_MESSAGE)   # Glen's approved words
         raise CheckoutError(
             f"Please choose a whole-dollar price from ${lo // 100} to ${hi // 100} "
             f"for {p.get('name') or 'this item'}.")
-    return int(v)
+    return int(cents)
+
+
+def _dollars_label(cents):
+    """$10 for whole dollars, else $10.50."""
+    cents = int(cents)
+    return f"${cents // 100}" if cents % 100 == 0 else f"${cents / 100:.2f}"
+
+
+# Shown when a cent-step chosen price is refused. Glen approved it, platform tab, 2026-11-30.
+BUYER_PRICE_RANGE_LINE = "Please choose a price from {lo} to {hi} for {name}."
+# The price field's label on the buy page. Glen approved it, platform tab, 2026-11-30.
+BUYER_PRICE_LABEL = "Choose your price ({lo} to {hi})"
+
+
+def _buyer_price_page_fields(p):
+    """What a buy or product page needs for a buyer-priced product, or {}."""
+    rng = _buyer_price_range(p)
+    if not rng:
+        return {}
+    bp = p.get("buyer_price") or {}
+    try:
+        sug = int(bp.get("suggested_cents") or rng[0])
+    except (TypeError, ValueError):
+        sug = rng[0]
+    sug = min(max(sug, rng[0]), rng[1])
+    return {"buyer_price": {"min_cents": rng[0], "max_cents": rng[1],
+                            "step_cents": _buyer_price_step(p), "suggested_cents": sug,
+                            "label": BUYER_PRICE_LABEL.format(lo=_dollars_label(rng[0]),
+                                                              hi=_dollars_label(rng[1])),
+                            "refusal": BUYER_PRICE_RANGE_LINE.format(
+                                lo=_dollars_label(rng[0]), hi=_dollars_label(rng[1]),
+                                name=p.get("name") or "this item")}}
+
+
+def _ebook_includes(p):
+    """The titles a `grants_ebooks` product delivers, exactly as their product names."""
+    out = []
+    for s in (p or {}).get("grants_ebooks") or []:
+        rec = (_PRODUCTS.get("products") or {}).get(s) if isinstance(s, str) else None
+        if rec and rec.get("name"):
+            out.append(rec["name"])
+    return out
+
+
+def _closed_product_fields(p):
+    """Page fields for the sale window and what the product delivers."""
+    from dashboard.products import sale_window_closed as _swc
+    out = {"available": not _swc(p)}
+    inc = _ebook_includes(p)
+    if inc:
+        out["includes"] = inc
+    if isinstance(p.get("buy_note"), str) and p["buy_note"].strip():
+        out["buy_note"] = p["buy_note"].strip()
+    return out
+
+
+# Shown on a product page and refused at checkout once its sale window has closed.
+# The words the cart already uses for an unavailable product.
+_PRODUCT_UNAVAILABLE_LINE = "That product is not available."
 
 
 def _buyer_priced(p, chosen_cents):
@@ -11998,10 +12083,41 @@ def _requote_line(it):
     line = {"slug": slug, "qty": int(it.get("qty", 1) or 1)}
     if it.get("format"):
         line["format"] = it.get("format")
-    if slug == MEMBERSHIP_MONTH_SLUG:
+    if slug == MEMBERSHIP_MONTH_SLUG or _buyer_priced_slug(slug):
+        # Any buyer-priced line (the month, the ten-ebook bundle) keeps the price it
+        # was sold at, but only one inside the product's range: a stored price outside
+        # it is not trusted, and the pricer then refuses the line (review round 3).
         unit = it.get("issued_unit_cents") or it.get("unit_cents")
-        line.update(qty=1, price_cents=unit, _requote=_REQUOTE)
+        if _stored_price_in_range(slug, unit):
+            line.update(qty=1, price_cents=int(unit), _requote=_REQUOTE)
+        elif slug == MEMBERSHIP_MONTH_SLUG:
+            line.update(qty=1, price_cents=unit)
+        else:
+            line.update(qty=1)
     return line
+
+
+def _buyer_priced_slug(slug):
+    """True for a catalog record with a buyer_price block, read raw so a month whose
+    offer is off, or a bundle past its window, still counts."""
+    return bool(_buyer_price_range((_PRODUCTS.get("products") or {}).get(
+        (slug or "").strip())))
+
+
+def _stored_price_in_range(slug, unit):
+    """True when `unit` is an integer price inside the product's buyer_price range."""
+    rng = _buyer_price_range((_PRODUCTS.get("products") or {}).get((slug or "").strip()))
+    if not rng or isinstance(unit, bool):
+        return False
+    try:
+        u = int(unit)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if isinstance(unit, float) and not unit.is_integer():
+        return False
+    if isinstance(unit, str) and not re.fullmatch(r"0|[1-9][0-9]{0,8}", unit.strip()):
+        return False
+    return rng[0] <= u <= rng[1]
 
 
 def _with_month_addon(cart, data):
@@ -12788,6 +12904,13 @@ def _price_cart(cart, *, ship, coupon_pct=None, subscriber_tier_pct=None,
         # member check inside the helper, not `program_member` -- see
         # _member_price_cents for why that distinction matters.
         p = _member_priced_product(p, email)
+        if not _stored:
+            # Any NEW line after the product's sale window (2026-11-30), in every pricer
+            # call: customer checkouts and the in-house pricer alike. Only a line re-quoted
+            # from an order already stored (_requote_line) passes. Server clock.
+            from dashboard.products import sale_window_closed as _swc
+            if _swc(p):
+                raise CheckoutError(_PRODUCT_UNAVAILABLE_LINE)
         qty = max(1, min(int(c.get("qty", 1) or 1), 99))
         if _buyer_price_range(p):
             # One at a time, at the price the buyer chose (2026-11-26). A stored line
@@ -14044,9 +14167,11 @@ def begin_buy_page(slug):
     p = _get_product(slug)
     if not p:
         return ("", 404)
-    if _waitlist_block(p.get("slug") or slug) or p.get("pickup_only"):
+    from dashboard.products import sale_window_closed as _swc
+    if _waitlist_block(p.get("slug") or slug) or p.get("pickup_only") or _swc(p):
         # Not ready to order (Scar Soft Drink, 2026-10-09): its page takes the waiting list.
         # Pickup only (2026-11-09): its page says how to arrange pickup.
+        # Past its sale window (2026-11-30): its page says it is not available.
         return redirect(f"/begin/product/{p['slug']}")
     resp = send_from_directory(STATIC, "begin-buy.html")
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -14394,6 +14519,7 @@ def begin_product_data(slug):
         **({"description_keep_breaks": True}
            if "description" in _pin and p.get("description") else {}),
         "qty_pricing": qty_tiers, "formats": formats,
+        **_buyer_price_page_fields(p), **_closed_product_fields(p),
         "open_sections": _read_open_sections(
             request.cookies.get("amg_session", ""),
             (get_authenticated_user(request) or {}).get("email", "")),
@@ -14462,8 +14588,15 @@ def _apply_waitlist_page_data(data, slug, p):
         data["waitlist_closed"] = {"success": _pwl.TEXTS[slug]["success"]}
     # Out of stock (Glen, 2026-10-16): the page stays, nothing on it sells. A bundle
     # holding an out-of-stock product shows that product's line (review round 2).
-    _oos = None if p.get("waitlist_only") else _waitlist_block(slug)
-    if _oos and _oos.get("enquiry_only") and _oos["slug"] != slug:
+    # Past its sale window (the ten-ebook bundle, 2026-11-30): the page stays and shows
+    # the unavailable line where the buy controls were, as an out-of-stock page does.
+    from dashboard.products import sale_window_closed as _swc
+    _closed = _swc(p)
+    _oos = None if (p.get("waitlist_only") or _closed) else _waitlist_block(slug)
+    if _closed:
+        data["out_of_stock_line"] = _PRODUCT_UNAVAILABLE_LINE
+        data.pop("buyer_price", None)
+    elif _oos and _oos.get("enquiry_only") and _oos["slug"] != slug:
         # A bundle holding a mat: the mat's own page takes the enquiry (review round 2).
         from dashboard import practitioner_portal as _ppw
         data["out_of_stock_line"] = _ppw.enquiry_line(_oos["name"])
@@ -14920,6 +15053,7 @@ def begin_product_page_data(slug):
         # A price the buyer chooses shows no list price (round 3).
         "price": ("" if _buyer_price_range(p) else f"${p['price_cents']/100:.2f}"),
         "cta_url": f"/begin/buy/{slug}",
+        **_buyer_price_page_fields(p), **_closed_product_fields(p),
         # Real product photo (physical goods only), compare-at SRP, and named-competitor anchor.
         "image": p.get("image", ""),
         # Real photo gallery, shown uncropped under the hero. Only src and alt leave the server.
@@ -17208,6 +17342,9 @@ def begin_checkout(slug):
     _wl = _waitlist_refusal(p.get("slug") or slug)
     if _wl:
         return jsonify({"ok": False, "error": _wl, "waitlist": True, **_wl_fields(_wl)}), 400
+    from dashboard.products import sale_window_closed as _swc
+    if _swc(p):
+        return jsonify({"ok": False, "error": _PRODUCT_UNAVAILABLE_LINE}), 400
     data   = request.get_json(silent=True) or {}
     email  = (data.get("email") or "").strip().lower()
     name   = (data.get("name") or "").strip()
@@ -17396,7 +17533,13 @@ def begin_checkout(slug):
     try:
         disp = (request.cookies.get("rm_dispensary") or "").strip()
         if disp and order_persisted:
-            _record_dispensary_sale(disp, email, qty, checkout_ref)
+            # The priced quantity, never the posted one: a buyer-priced line is
+            # forced to one, so a posted qty of 99 must not earn 99 credits (review
+            # round 3, 2026-11-30).
+            _sold_qty = sum(int(r.get("qty") or 0) for r in (pc.get("items_rec") or [])
+                            if r.get("slug") == p.get("slug"))
+            _record_dispensary_sale(disp, email, _sold_qty, checkout_ref,
+                                    slug=p.get("slug"))
     except Exception as e:
         print(f"[dispensary] hook: {e!r}", flush=True)
     # Glen, 2026-10-13: a product's order note, on every reply. A $0 order settled by
@@ -28545,10 +28688,16 @@ def practitioner_coach_profile():
                     "intro_video_url": intro_video_url})
 
 
-def _record_dispensary_sale(code, customer_email, bottles, invoice_id):
+def _record_dispensary_sale(code, customer_email, bottles, invoice_id, slug=None):
     """Attribute a drop-ship sale to a practitioner by dispensary code and credit
-    $20/bottle Wellness Credit. Idempotent on the client invoice id."""
+    $20/bottle Wellness Credit. Idempotent on the client invoice id.
+
+    A line whose product has `grants_ebooks` (the ten-ebook bundle) credits nothing:
+    a $20 credit would exceed a $10 sale (fix check on #2361, 2026-11-30). The month
+    and the single ebooks are unchanged."""
     if not invoice_id:
+        return
+    if slug and ((_PRODUCTS.get("products") or {}).get(slug) or {}).get("grants_ebooks"):
         return
     pid = _pp.practitioner_id_by_dispensary_code(code)
     if not pid:
@@ -29088,6 +29237,12 @@ def api_client_checkout(code):
     _po = _pickup_only_refusal(items if isinstance(items, list) else [], pickup_offered=False)
     if _po:
         return jsonify({"ok": False, "error": _po}), 400
+    # A buyer-priced product, or one past its sale window, is never sold here: the
+    # dispensary prices at the practitioner's price, with no chosen-price check, no
+    # quantity limit and no window (review round 1, 2026-11-30). is_orderable's rules.
+    from dashboard import dropship_checkout as _dsc
+    if _dsc.refused_slugs(items if isinstance(items, list) else []):
+        return jsonify({"ok": False, "error": _PRODUCT_UNAVAILABLE_LINE}), 400
 
     # 2. Consent gate — mirrors begin_checkout exactly: session cookie + email.
     _sid = request.cookies.get("amg_session", "")
@@ -31398,6 +31553,9 @@ def _portal_priced_lines(items, email=None):
             # The buyer's own whole-dollar price, once, with nothing taken off it.
             if slug == MEMBERSHIP_MONTH_SLUG and not _month_offer_on():
                 raise CheckoutError("That item is not available yet.")
+            from dashboard.products import sale_window_closed as _swc
+            if _swc(p):   # past its sale window (review round 1, 2026-11-30)
+                raise CheckoutError(_PRODUCT_UNAVAILABLE_LINE)
             unit_cents, qty = _buyer_chosen_cents(p, it.get("price_cents")), 1
         elif _special is not None:
             unit_cents = _special_lowers_only(_special, _inhouse_line_unit_cents(
@@ -42531,6 +42689,7 @@ def intake_form():
             for p in (_PRODUCTS.get("products") or {}).values()
             if p.get("name") and not p.get("inactive") and not p.get("service")
             and not p.get("info_only") and p.get("bottle_type") != "own-box"
+            and not p.get("buyer_price")   # the ten-ebook bundle is no supplement
         }, key=str.casefold)
         _intake.seed_suggestions(cx, supplements=remedy_names)
         cx.commit()
@@ -48893,6 +49052,13 @@ def _checkout_cart(email, cart, *, ship, points_to_redeem_cents=0, referral_code
     by hand, and the order settles then. A cart that owes nothing takes the card path.
     checkout_ref, when given, is the caller's own order key (the cart page's request id,
     so it can find a Zelle order whose reply never arrived)."""
+    # A buyer-priced product (the ten-ebook bundle) is bought only on its own buy page.
+    # The month comes in only as the checkout add-on, which this path still takes
+    # (review round 1, 2026-11-30).
+    if any(_buyer_priced_slug((c or {}).get("slug"))
+           and ((c or {}).get("slug") or "").strip() != MEMBERSHIP_MONTH_SLUG
+           for c in (cart or []) if isinstance(c, dict)):
+        raise CheckoutError(_PRODUCT_UNAVAILABLE_LINE)
     requested_redeem = int(points_to_redeem_cents or 0)
     if requested_redeem > 0:
         requested_redeem = max(0, min(requested_redeem, _available_points_cents(email)))
@@ -49514,7 +49680,13 @@ def reorder_subscribe():
     if any(_buyer_price_range((_PRODUCTS.get("products") or {}).get(
             ((c or {}).get("slug") or "").strip())) for c in cart if isinstance(c, dict)) \
             or (body.get("membership_month_cents") not in (None, "", False)):
-        return jsonify({"ok": False, "error": _MONTH_NO_SUBSCRIBE_MESSAGE}), 400
+        # The month keeps its own sentence; any other buyer-priced product (the
+        # ten-ebook bundle) reads the store's unavailable line (review round 1).
+        _only_month = all(((c or {}).get("slug") or "").strip() == MEMBERSHIP_MONTH_SLUG
+                          or not _buyer_priced_slug((c or {}).get("slug"))
+                          for c in cart if isinstance(c, dict))
+        return jsonify({"ok": False, "error": (_MONTH_NO_SUBSCRIBE_MESSAGE if _only_month
+                                               else _PRODUCT_UNAVAILABLE_LINE)}), 400
 
     # ── Pricing-engine path (required for subscribe) ──────────────────────────
     if not os.environ.get("PRICING_ENGINE_CHECKOUT", "").strip().lower() in ("1", "true", "yes", "on"):
@@ -66042,16 +66214,30 @@ def _price_inhouse_invoice(lines_in, *, email, pickup, ship,
             items_rec.append(_mrec)
             subtotal_list += t["price_cents"]
             continue
-        if slug == MEMBERSHIP_MONTH_SLUG:
-            # A bought month on an order being edited keeps its sold price. It is
-            # sold only at checkout, so a new line here is refused (review round 1).
+        if slug == MEMBERSHIP_MONTH_SLUG or _buyer_priced_slug(slug):
+            # A bought month, or any buyer-priced line (the ten-ebook bundle), on an
+            # order being edited keeps its sold price. The month is sold only at
+            # checkout, so a new month line here is refused (review round 1). A NEW
+            # buyer-priced line (one not already stored on this order, so it carries no
+            # issued_unit_cents from _mark_issued_units) is refused after the product's
+            # sale window closes (review round 2, 2026-11-30).
+            _raw = (_PRODUCTS.get("products") or {}).get(slug) or {}
+            if ln.get("issued_unit_cents") in (None, ""):
+                from dashboard.products import sale_window_closed as _swc
+                if _swc(_raw):
+                    raise CheckoutError(_PRODUCT_UNAVAILABLE_LINE)
             _rl = _requote_line(ln)
             if not _rl.get("price_cents"):
-                raise CheckoutError("A month of membership is sold only at checkout.")
+                if slug == MEMBERSHIP_MONTH_SLUG:
+                    raise CheckoutError("A month of membership is sold only at checkout.")
+                _rng = _buyer_price_range(_raw)
+                raise CheckoutError(BUYER_PRICE_RANGE_LINE.format(
+                    lo=_dollars_label(_rng[0]), hi=_dollars_label(_rng[1]),
+                    name=_raw.get("name") or "this item"))
             _u = int(_rl["price_cents"])
             cart.append(_rl)
-            items_rec.append({"slug": slug, "name": (_PRODUCTS.get("products") or {})
-                              .get(slug, {}).get("name") or "One Month of Membership",
+            items_rec.append({"slug": slug, "name": _raw.get("name")
+                              or "One Month of Membership",
                               "qty": 1, "unit_cents": _u, "line_cents": _u,
                               "issued_unit_cents": _u})
             subtotal_list += _u
@@ -66427,7 +66613,7 @@ def _mark_issued_units(order, lines_in):
     stored = [dict(i) for i in (order.get("items") or [])
               if i.get("slug") and not i.get("gift") and i.get("kind") != "membership"]
     out = []
-    for ln in lines_in or []:
+    for ln in _without_stored_marker(list(lines_in or [])):
         ln = dict(ln)
         for i in stored:
             if (i.get("slug") == (ln.get("slug") or "").strip()
@@ -66547,7 +66733,7 @@ def api_orders_edit(oid):
     if actor is None or actor.role != _bos_rbac.OWNER:
         return jsonify({"ok": False, "error": "unauthorized"}), 401
     body = request.get_json(silent=True) or {}
-    lines_in = body.get("lines") or []
+    lines_in = _without_stored_marker(body.get("lines") or [])
     if not lines_in:
         return jsonify({"ok": False, "error": "no line items"}), 400
     if not isinstance(lines_in, list):
@@ -66635,6 +66821,20 @@ def _caregiver_open_order(cx, caregiver_email):
         "ORDER BY id DESC LIMIT 1",
         ((caregiver_email or "").strip().lower(),) + _CAREGIVER_OPEN_STATUSES).fetchone()
     return _bos_orders.get_order(cx, int(row[0])) if row else None
+
+
+# The stored-sold-price marker. Only _mark_issued_units sets it, from the order already
+# stored, so a line posted by any staff or customer route never carries it in (fix
+# check on #2361, 2026-11-30): a new bundle line must meet the close check and bounds.
+_STORED_MARKER_KEYS = ("issued_unit_cents", "_requote")
+
+
+def _without_stored_marker(lines):
+    """Request lines with any stored-price marker removed. Non-dict members pass as is."""
+    if not isinstance(lines, list):
+        return lines
+    return [({k: v for k, v in ln.items() if k not in _STORED_MARKER_KEYS}
+             if isinstance(ln, dict) else ln) for ln in lines]
 
 
 def _lines_from_items(items):
@@ -67253,7 +67453,7 @@ def api_orders_manual():
     from dashboard import customers as _cust
     body = request.get_json(silent=True) or {}
     customer = body.get("customer") or {}
-    lines_in = body.get("lines") or []
+    lines_in = _without_stored_marker(body.get("lines") or [])
     if not lines_in:
         return jsonify({"ok": False, "error": "no line items"}), 400
     _wl = _cart_waitlist_refusal(lines_in if isinstance(lines_in, list) else [])
@@ -67602,7 +67802,7 @@ def api_orders_price_preview():
     from dashboard import membership_products as _mp
     settings = _pricing.load_settings(_pricing_settings())
     _body = request.get_json(silent=True) or {}
-    lines_in = _body.get("lines") or []
+    lines_in = _without_stored_marker(_body.get("lines") or [])
     total_ff_qty = _inhouse_total_ff_qty(lines_in)
     _pemail = (_body.get("email") or "").strip().lower()
     # A membership line in the cart provisionally flips the buyer to member
@@ -67714,7 +67914,7 @@ def api_orders_shipping_preview():
     if actor is None or actor.role != _bos_rbac.OWNER:
         return jsonify({"ok": False, "error": "unauthorized"}), 401
     body = request.get_json(silent=True) or {}
-    lines_in = body.get("lines") or []
+    lines_in = _without_stored_marker(body.get("lines") or [])
     pickup = bool(body.get("pickup"))
     a = body.get("address") or {}
     ship = {"name": (body.get("name") or ""),
@@ -67724,7 +67924,8 @@ def api_orders_shipping_preview():
             "country": (a.get("country") or "US").upper()}
     # Only real catalog products carry a bottle; membership/unknown slugs are skipped by
     # _price_cart, matching how shipping is computed at create/edit.
-    cart = [(_requote_line(l) if (l.get("slug") or "").strip() == MEMBERSHIP_MONTH_SLUG
+    cart = [(_requote_line(l) if ((l.get("slug") or "").strip() == MEMBERSHIP_MONTH_SLUG
+                                  or _buyer_priced_slug(l.get("slug")))
              else {"slug": (l.get("slug") or "").strip(), "qty": l.get("qty"),
                    "format": (l.get("format") or "")})
             for l in lines_in if (l.get("slug") or "").strip()]
@@ -67824,7 +68025,7 @@ def api_orders_membership_offer():
     tier = _mp.get_tier(tier_key)
     if not tier:
         return jsonify({"ok": False, "error": "unknown tier"}), 400
-    lines_in = _body.get("lines") or []
+    lines_in = _without_stored_marker(_body.get("lines") or [])
     email = (_body.get("email") or "").strip().lower()
     math = _membership_offer_math(email, lines_in, tier_key)
     return jsonify({"ok": True, "tier": tier_key, **math,
@@ -69267,11 +69468,12 @@ def api_invoice_update(token):
     from dashboard import client_invoice_lines as _cil
     # Adding a not-ready product, or raising its quantity, is refused; removing or
     # lowering one already on the invoice is allowed (review round 1, 2026-10-20).
+    _posted = _without_stored_marker(body.get("lines"))   # never a stored-price marker
     _wl = _waitlist_increase_refusal(
-        body.get("lines") if isinstance(body.get("lines"), list) else [], order.get("items"))
+        _posted if isinstance(_posted, list) else [], order.get("items"))
     if _wl:
         return jsonify({"ok": False, "error": _wl, **_wl_fields(_wl)}), 400
-    lines_in = _cil.rebuild(body.get("lines"), existing,
+    lines_in = _cil.rebuild(_posted, existing,
                             known=lambda _s: (_get_product(_s) is not None
                                               or (_s in _stored_slugs
                                                   and _invoice_product(_s) is not None)),

@@ -592,8 +592,11 @@ def is_orderable(slug, catalog=None) -> bool:
     p = cat.get(slug)
     # A price the buyer chooses (the membership month, 2026-11-26) is sold only on its
     # own page and as the checkout add-on: never in a practitioner or portal catalog.
+    # A product past its `available_until` (the ten-ebook bundle, 2026-11-30) is closed.
+    from dashboard.products import sale_window_closed
     return (bool(p) and not p.get("info_only") and not p.get("inactive")
-            and not p.get("buyer_price") and waitlist_block(slug, cat) is None)
+            and not p.get("buyer_price") and not sale_window_closed(p)
+            and waitlist_block(slug, cat) is None)
 
 
 def resolve_named_products(items, catalog=None) -> List[dict]:

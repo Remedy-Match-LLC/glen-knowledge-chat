@@ -202,3 +202,27 @@ def _mark_page_fixed_exec(params, ctx):
 action(key="products.mark_page_fixed", module="products", title="Mark GK page updated",
        description="Record that a product's GrooveKart sales page now matches the current formula.",
        risk_tier=LOW_WRITE, permission=(OWNER, OPS, VA))(_mark_page_fixed_exec)
+
+
+def _utcnow():
+    """The server's clock, a seam for tests."""
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc)
+
+
+def sale_window_closed(p, now=None) -> bool:
+    """True once a product's `available_until` (an ISO time with a zone) has passed, on
+    the server's clock. A malformed or zone-less value counts as closed, so a typo can
+    never keep a product on sale. No `available_until` means always open."""
+    from datetime import datetime
+    raw = (p or {}).get("available_until")
+    if raw in (None, ""):
+        return False
+    try:
+        until = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return True
+    if until.tzinfo is None:
+        return True
+    now = now or _utcnow()
+    return now >= until
