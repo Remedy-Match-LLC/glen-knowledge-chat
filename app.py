@@ -6169,6 +6169,37 @@ def _r2():
     return _r2_client
 
 
+# Prefixes the public /clip/ route never serves. ebooks/ holds the paid ebook PDFs,
+# which only the granted, token-scoped Library route streams (2026-11-30).
+_CLIP_PRIVATE_PREFIXES = ("ebooks",)
+
+
+def _clip_key_is_private(key):
+    """True when any decoding of `key` lands under a private prefix. Every layer of
+    percent-encoding is peeled, then slashes are normalised (backslash, repeated and
+    leading slashes, ./ segments) and case is ignored."""
+    import posixpath as _pp
+    from urllib.parse import unquote as _unq
+    forms, cur = [], str(key or "")
+    for _ in range(6):
+        forms.append(cur)
+        nxt = _unq(cur)
+        if nxt == cur:
+            break
+        cur = nxt
+    else:
+        return True                     # still encoded after six layers: refuse
+    for f in forms:
+        f = f.replace("\\", "/").strip().lower()
+        if ".." in f:
+            return True
+        f = _pp.normpath("/" + f).lstrip("/")
+        for p in _CLIP_PRIVATE_PREFIXES:
+            if f == p or f.startswith(p + "/"):
+                return True
+    return False
+
+
 @app.route("/clip/<path:key>")
 def serve_clip(key):
     # This route is public. Packing photos share the bucket and are served only through
@@ -6178,6 +6209,8 @@ def serve_clip(key):
     from urllib.parse import unquote as _unq
     _norm = _pp.normpath("/" + _unq(key)).lstrip("/")
     if _norm.startswith("packing-photos") or ".." in key or ".." in _unq(key):
+        return "not found", 404
+    if _clip_key_is_private(key):
         return "not found", 404
     rng = request.headers.get("Range")
     kw = {"Bucket": os.environ.get("R2_BUCKET", "rm-clips"), "Key": key}
@@ -33328,7 +33361,7 @@ def api_ebook_optin():
     from dashboard import ebook_catalog as _cat
     if "@" not in email or "." not in email.split("@")[-1]:
         return _cors(jsonify({"ok": False, "error": "valid email required"}), 400)
-    meta = _cat.get(slug)
+    meta = _cat.get_starter(slug)   # free Starters only: a paid ebook is granted on payment
     if not meta:
         return _cors(jsonify({"ok": False, "error": "unknown ebook"}), 400)
     from dashboard import client_portal as _cp, portal_library as _lib
@@ -33502,6 +33535,22 @@ def api_portal_folds(token):
     return jsonify({"ok": True, "state": state})
 
 
+def _heal_paid_ebooks(cx, email):
+    """Grant any paid ebook this email's paid orders owe but the Library lacks. Never
+    raises, and rolls back its own failure so the Library still reads (Postgres)."""
+    if not email:
+        return
+    try:
+        from dashboard import paid_ebooks as _pe
+        _pe.grant_missing_for_email(cx, email)
+    except Exception as _e:  # noqa: BLE001 - self-heal must never break the Library
+        print(f"[library] paid-ebook self-heal skipped: {type(_e).__name__}", flush=True)
+        try:
+            cx.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 @app.route("/api/portal/<token>/library", methods=["GET"])
 def api_portal_library(token):
     """The token owner's granted ebook Starters. `enabled` mirrors the hub flag so
@@ -33516,6 +33565,7 @@ def api_portal_library(token):
         if not portal:
             return jsonify({"error": "not found"}), 404
         email = (portal.get("email") or "").strip().lower()
+        _heal_paid_ebooks(cx, email)
         granted = _lib.list_for_email(cx, email) if email else []
         _ce.init_course_entitlements_table(cx)
         course_qualified = bool(email and (
@@ -33538,11 +33588,14 @@ def api_portal_library(token):
         meta = _cat.get(g["slug"])
         if not meta:
             continue
-        items.append({
+        item = {
             "kind": "ebook", "slug": g["slug"], "title": meta["title"], "granted_at": g["granted_at"],
             "pdf_url": f"/api/portal/{token}/library/{g['slug']}/pdf",
             "audio_url": f"/api/portal/{token}/library/{g['slug']}/audio",
-        })
+        }
+        if meta.get("pdf_key"):     # a paid ebook: a PDF only, no audio edition
+            item["audio_url"] = None
+        items.append(item)
     for ln in links:   # protocol pages Glen added for this client (2026-10-13)
         items.append({"kind": "link", "title": ln["title"], "url": ln["url"],
                       "granted_at": ln["added_at"]})
@@ -33657,8 +33710,30 @@ def api_portal_library_asset(token, slug, asset):
         _lib.init_table(cx)
         portal = _portal_record_for(cx, token)
         email = (portal.get("email") or "").strip().lower() if portal else ""
+        if email and meta.get("pdf_key"):
+            _heal_paid_ebooks(cx, email)
         if not email or not _lib.has(cx, email, slug):
             return Response("", status=404)
+    if meta.get("pdf_key"):
+        # A paid ebook: streamed from the PRIVATE R2 bucket only. It has no copy under
+        # static/ (which is public), so an R2 failure is a 503, never a fallback.
+        if asset != "pdf":
+            return Response("", status=404)
+        try:
+            obj = _r2().get_object(Bucket=os.environ.get("R2_BUCKET", "rm-clips"),
+                                   Key=meta["pdf_key"])
+        except Exception as _e:  # noqa: BLE001
+            print(f"[library-asset] R2 fetch failed for paid ebook {slug}: "
+                  f"{type(_e).__name__}", flush=True)
+            return Response("", status=503)
+        headers = {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": f'inline; filename="{slug}.pdf"',
+            "Cache-Control": "private, no-store",
+        }
+        if obj.get("ContentLength") is not None:
+            headers["Content-Length"] = str(obj["ContentLength"])
+        return Response(obj["Body"].iter_chunks(chunk_size=65536), status=200, headers=headers)
     folder = os.path.join(STATIC, "ebooks", meta["dir"])
     if asset == "audio" and meta.get("audio_key"):
         rng = request.headers.get("Range")
@@ -43534,7 +43609,7 @@ def api_console_library_ready_resend():
     from dashboard import ebook_catalog as _cat, notify_state as _ns
     from dashboard import client_portal as _cp, email_suppression as _es
     from dashboard import portal_library as _lib
-    meta = _cat.get(slug) if slug else None
+    meta = _cat.get_starter(slug) if slug else None
     if not email or not meta or not sent_before:
         return jsonify({"ok": False,
                         "error": "email, a known ebook_slug and sent_before required"}), 400

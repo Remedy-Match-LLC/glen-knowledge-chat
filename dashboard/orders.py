@@ -1144,6 +1144,18 @@ def _ensure_portal_receipt(cx, order_id):
         _safe_rollback(cx)
 
 
+def _grant_paid_ebooks(cx, order_id):
+    """Best-effort: deliver any paid ebook on this now-paid order to the buyer's portal
+    Library (dashboard/paid_ebooks.py). Runs wherever the portal receipt runs, so every
+    mark-paid path delivers. Never raises."""
+    try:
+        from dashboard import paid_ebooks as _pe
+        _pe.grant_for_paid_order(cx, get_order(cx, order_id))
+    except Exception as e:  # noqa: BLE001 - delivery must never block a payment
+        print(f"[orders] paid-ebook grant skipped for #{order_id}: {e!r}", flush=True)
+        _safe_rollback(cx)
+
+
 def _consume_ship_credit_on_pay(cx, order_id):
     """Best-effort: when an order is marked paid, debit any shipping credit it
     auto-applied (ship_credit_applied_cents) from the customer's ledger. Idempotent
@@ -1189,6 +1201,7 @@ def set_order_payment(cx, order_id, *, method, amount_cents):
     cx.commit()
     if cur.rowcount:
         _ensure_portal_receipt(cx, order_id)
+        _grant_paid_ebooks(cx, order_id)
         _consume_ship_credit_on_pay(cx, order_id)
         _stock_sync(cx, order_id)
     return cur.rowcount > 0
@@ -1258,6 +1271,7 @@ def _mark_proposed_order_paid(cx, order_id, *, method, amount_cents):
     if cur.rowcount != 1:
         return False
     _ensure_portal_receipt(cx, order_id)
+    _grant_paid_ebooks(cx, order_id)
     _consume_ship_credit_on_pay(cx, order_id)
     _stock_sync(cx, order_id)
     return True
@@ -1279,7 +1293,9 @@ def autopay_zero_total_order(cx, order_id):
 
     Deliberately NOT run: the membership/Biofield/supply grant hook, referral and
     scan-reward settlement, buyer points earn, fee-free points, dispensary settlement,
-    the QBO booking call and every email. Returns True when it marked the order paid."""
+    the QBO booking call and every email. A paid ebook on the order IS delivered to
+    the buyer's Library (_grant_paid_ebooks, 2026-11-30; Glen has not yet ruled on
+    $0 orders). Returns True when it marked the order paid."""
     order = get_order(cx, order_id)
     if not order or not (order.get("items") or []):
         return False
@@ -1337,6 +1353,7 @@ def mark_order_paid_keep_status(cx, order_id, *, method, amount_cents):
     cx.commit()
     if cur.rowcount:
         _ensure_portal_receipt(cx, order_id)
+        _grant_paid_ebooks(cx, order_id)
         _stock_sync(cx, order_id)
     return cur.rowcount > 0
 
@@ -1914,7 +1931,9 @@ def mark_no_charge(cx, order_id, *, already_taken=None, catalog=None):
     paid with credit and go through Record payment, which spends the credit). Every
     one of those conditions is in the UPDATE's WHERE too, so a change that lands after
     the read cannot be overwritten. Proposed or confirmed moves to 'new', as Record
-    payment does. Nothing is emailed and no paid-order reward or grant fires.
+    payment does. Nothing is emailed and no paid-order reward or grant fires, with one
+    exception: a paid ebook on the order is delivered to the buyer's Library
+    (_grant_paid_ebooks, 2026-11-30; Glen has not yet ruled on gifts).
 
     The stock sync commits on its own, so it cannot share the settle's transaction.
     Instead the call is safe to repeat: on an order already settled as no charge it
@@ -1992,6 +2011,7 @@ def mark_no_charge(cx, order_id, *, already_taken=None, catalog=None):
         _safe_rollback(cx)
         raise
     _ensure_portal_receipt(cx, oid)
+    _grant_paid_ebooks(cx, oid)
     _stock_sync(cx, oid)
     return get_order(cx, oid), taken, changed, resumed
 
