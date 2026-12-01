@@ -48,7 +48,8 @@ def test_a_client_asking_for_their_portal_goes_to_the_client_login():
     portal 6 of 6 times once the practitioner line shipped."""
     head, dest = _client_line().split("→", 1)
     assert dest.strip().startswith("https://myhealingoasis.com/portal/login")
-    assert "never sent to the practitioner register" in dest
+    assert "never get the practitioner register" in dest
+    assert "a client who wants to become a practitioner follows the practitioner line" in dest
 
 
 def test_the_client_line_comes_before_the_practitioner_line():
