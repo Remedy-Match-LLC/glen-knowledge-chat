@@ -191,10 +191,9 @@ DAD = {"name": "Marvin Fox", "street": "9 Dad St", "city": "Newton", "state": "M
 
 
 @pytest.mark.parametrize("caregiver_items,dad_addr", [
-    # A blank ship-to name isolates the line rules from the name rule.
-    ([{"slug": "x", "qty": 1, "note": "For Marvin"}], dict(DAD, name="")),       # noted lines
+    ([{"slug": "x", "qty": 1, "note": "For Marvin"}], DAD),                      # noted line
+    ([{"slug": "x", "qty": 1, "note": "for marvin."}, {"slug": "z", "qty": 1}], DAD),
     ([{"slug": "x", "qty": 1, "billed_for": "dad@x.com"}], dict(DAD, name="")),  # billed_for
-    ([{"slug": "x", "qty": 1}], DAD),                                 # other ship-to name
 ])
 def test_a_caregiver_order_does_not_become_the_payers_address(caregiver_items, dad_addr):
     """2026-12-01: Steve's own draft got his father's ship-to from the order Steve
@@ -206,10 +205,57 @@ def test_a_caregiver_order_does_not_become_the_payers_address(caregiver_items, d
     assert C.last_address_for(cx, "steve@x.com", accept=lambda a: a)["city"] == "Hercules"
 
 
-def test_a_short_form_of_the_payers_name_still_counts_as_theirs():
+@pytest.mark.parametrize("ship_name,payer,note", [
+    ("Bob Jones", "Robert Jones", ""),              # a nickname
+    ("Dr. Steven Jones", "Steven Jones", ""),       # a title
+    ("Steve Fox", "Steve Fox", "For daily use"),    # an ordinary note
+    ("Marvin Fox", "Steve Fox", "For Monday delivery"),  # note names no one on the ship-to
+])
+def test_an_own_order_is_never_skipped_on_a_weak_sign(ship_name, payer, note):
     C, O, cx = _people_db()
-    _orders_for(cx, O, [("Steven Fox", dict(HOME, name="Steve Fox"), [{"slug": "y", "qty": 1}])])
+    _orders_for(cx, O, [(payer, dict(HOME, name="Old"), [{"slug": "y", "qty": 1}]),
+                        (payer, dict(HOME, name=ship_name, city="NewCity"),
+                         [{"slug": "y", "qty": 1, "note": note}])])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "NewCity"
+
+
+def test_odd_item_fields_do_not_break_the_lookup():
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("Steve Fox", HOME, [{"slug": "y", "billed_for": 123},
+                                             {"slug": "z", "note": {"text": "x"}}])])
+    # A numeric billed_for still marks the line as another member's: skipped, no crash.
+    assert C.last_address_for(cx, "steve@x.com") == {}
+
+
+def test_order_293s_real_shape_is_skipped():
+    """money-6a read order 293 from prod: ship-to "Marvin Fox", payer "Steve Fox",
+    every line "For Marvin", one "For Marvin; With Pyrite Gem Elixir", no billed_for."""
+    C, O, cx = _people_db()
+    lines = [{"slug": f"s{n}", "qty": 1, "note": "For Marvin"} for n in range(5)]
+    lines.append({"slug": "s5", "qty": 1, "note": "For Marvin; With Pyrite Gem Elixir"})
+    _orders_for(cx, O, [("Steve Fox", HOME, [{"slug": "y", "qty": 1}]),
+                        ("Steve Fox", DAD, lines)])
     assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
+
+
+def test_a_mapping_row_still_reads():
+    from dashboard import customers as C
+
+    class Row(dict):
+        def __getitem__(self, k):
+            if isinstance(k, int):
+                raise KeyError(k)
+            return dict.__getitem__(self, k)
+
+    class Cx:
+        def execute(self, *a):
+            class R:
+                def fetchall(_):
+                    import json
+                    return [Row(address_json=json.dumps(HOME), name="Steve Fox",
+                                items_json="[]")]
+            return R()
+    assert C.last_address_for(Cx(), "steve@x.com")["city"] == "Hercules"
 
 
 def test_a_blank_ship_to_name_is_not_skipped():
