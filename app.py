@@ -66796,6 +66796,68 @@ def _paid_order_edit_warning(was_paid):
             ) if was_paid else None
 
 
+@app.route("/api/people/<int:person_id>/address-from-order", methods=["POST"])
+def api_people_address_from_order(person_id):
+    """Owner: set one person's stored address, whole, from one order's ship-to.
+
+    Body {"order_id": N, "apply": true}. Without apply it only shows what would be
+    written. The order must belong to the person (same email or person_id), and its
+    ship-to must carry a street plus a city or ZIP, so the write replaces the stored
+    address as one unit. Added 2026-12-01: there was no way to correct a mixed
+    address without creating an order."""
+    actor = _bos_actor()
+    if actor is None or actor.role != _bos_rbac.OWNER:
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"ok": False, "error": "send a JSON object with order_id"}), 400
+    try:
+        oid = int(body.get("order_id"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "order_id must be a number"}), 400
+    from dashboard import customers as _cust, orders as _ord
+    cx = db.connect(LOG_DB)
+    cx.row_factory = _sqlite3.Row
+    try:
+        person = _cust.get_person(cx, person_id)
+        order = _ord.get_order(cx, oid)
+        if not person:
+            return jsonify({"ok": False, "error": "person not found"}), 404
+        if not order:
+            return jsonify({"ok": False, "error": "order not found"}), 404
+        p_email = (person.get("email") or "").strip().lower()
+        o_email = (order.get("email") or "").strip().lower()
+        if not ((p_email and p_email == o_email)
+                or str(order.get("person_id") or "") == str(person_id)):
+            return jsonify({"ok": False, "error": "that order is not this person's"}), 409
+        addr = order.get("address") if isinstance(order.get("address"), dict) else None
+        if addr is None:
+            try:
+                addr = json.loads(order.get("address_json") or "{}")
+            except Exception:
+                addr = {}
+        addr = addr if isinstance(addr, dict) else {}
+        street = str(addr.get("address1") or addr.get("street") or "").strip()
+        if not street or not any(str(addr.get(k) or "").strip()
+                                 for k in ("city", "zip", "postal")):
+            return jsonify({"ok": False, "error": "that order has no full ship-to"}), 422
+        keys = ("address1", "address2", "city", "state", "zip", "country")
+        new = {k: str(addr.get(k) or "").strip() for k in keys}
+        new["address1"] = street
+        new["zip"] = new["zip"] or str(addr.get("postal") or "").strip()
+        new["country"] = new["country"].upper()
+        before = {k: person.get(k, "") for k in keys}
+        if not body.get("apply"):
+            return jsonify({"ok": True, "applied": False, "before": before, "after": new})
+        _cust.upsert_person_address(cx, person_id, new)
+        after = _cust.get_person(cx, person_id) or {}
+        got = {k: after.get(k, "") for k in keys}
+        return jsonify({"ok": got == new, "applied": True, "after": got,
+                        **({} if got == new else {"error": "stored address differs"})})
+    finally:
+        cx.close()
+
+
 @app.route("/api/orders/<int:oid>/edit", methods=["POST"])
 def api_orders_edit(oid):
     """Owner: edit an existing order's invoice — replace its line items + shipping +
