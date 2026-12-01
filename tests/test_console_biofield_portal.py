@@ -401,3 +401,11 @@ def test_post_load_without_email_finds_nothing(client):
     j = c.post("/api/console/biofield-portal/load", json={},
                headers={"X-Console-Key": "test-secret"}).get_json()
     assert j["found"] is False
+
+
+def test_post_load_refuses_a_non_object_body(client):
+    c, _ = client
+    for bad in (["x@y.com"], "text", 1):
+        r = c.post("/api/console/biofield-portal/load", json=bad,
+                   headers={"X-Console-Key": "test-secret"})
+        assert r.status_code == 400

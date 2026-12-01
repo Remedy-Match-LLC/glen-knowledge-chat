@@ -43356,7 +43356,9 @@ def api_console_biofield_load_post():
     server log (2026-12-01: a session checking a publish would not put it there)."""
     if not _portal_console_ok():
         return jsonify({"error": "unauthorized"}), 401
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "send a JSON object with email"}), 400
     return _biofield_portal_load(str(body.get("email") or "").strip().lower(),
                                  str(body.get("scan_date") or "").strip())
 
