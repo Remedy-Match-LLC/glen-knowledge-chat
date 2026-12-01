@@ -61296,8 +61296,13 @@ def _pf_directory_ids(ids):
         return set()
 
 
+# A row is a directory row only with no trace of the portal. Retiring a portal
+# account sets portal_role to NULL but leaves these fields (review round 1).
 _PF_DIRECTORY_IDS_SQL = ("SELECT id FROM practitioners WHERE id = ANY(%s::uuid[]) "
-                         "AND portal_role IS NULL")
+                         "AND portal_role IS NULL AND license_number IS NULL "
+                         "AND resale_license_number IS NULL "
+                         "AND qualification_completed_at IS NULL "
+                         "AND wholesale_unlocked_at IS NULL")
 
 
 # Friendly names for the countries that actually appear in the data. Anything

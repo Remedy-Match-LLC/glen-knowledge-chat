@@ -130,5 +130,7 @@ def test_the_lookup_fails_closed_when_the_database_fails(monkeypatch):
 def test_the_lookup_sql_keeps_only_directory_rows_and_uses_the_uuid_index():
     import app as appmod
     sql = appmod._PF_DIRECTORY_IDS_SQL
-    assert "portal_role IS NULL" in sql
+    for col in ("portal_role", "license_number", "resale_license_number",
+                "qualification_completed_at", "wholesale_unlocked_at"):
+        assert f"{col} IS NULL" in sql      # a retired portal row stays masked
     assert "id = ANY(%s::uuid[])" in sql and "::text" not in sql
