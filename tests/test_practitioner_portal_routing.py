@@ -18,13 +18,14 @@ def test_the_routing_line_sends_practitioners_to_register():
     head, dest = line.split("→", 1)
     assert dest.strip().startswith("https://illtowell.com/practitioner/register")
     assert "practitioner" in head.lower() and "client" not in head.lower()
+    assert "only when the person says they are a practitioner" in head
     assert "Do not send a practitioner to https://truly.vip/help or to portal.e4l.com" in line
 
 
 def test_the_routing_line_sits_in_the_current_routing_list():
     base = app._SYSTEM_BASE
     help_at = base.index("Personalized help or matching")
-    assert 0 < base.index(_line()) - help_at < 400
+    assert 0 < base.index(_line()) - help_at < 800
 
 
 def test_it_names_the_client_login_as_the_wrong_place():
@@ -33,3 +34,23 @@ def test_it_names_the_client_login_as_the_wrong_place():
 
 def test_it_invents_no_steps_without_a_source():
     assert "If no retrieved source gives the steps, give the link alone and invent none." in _line()
+
+
+
+def _client_line():
+    lines = [l for l in app._SYSTEM_BASE.splitlines() if "client portal" in l and "→" in l]
+    assert len(lines) == 1
+    return lines[0]
+
+
+def test_a_client_asking_for_their_portal_goes_to_the_client_login():
+    """2026-12-01 read-back: "Where is my client portal?" went to the practitioner
+    portal 6 of 6 times once the practitioner line shipped."""
+    head, dest = _client_line().split("→", 1)
+    assert dest.strip().startswith("https://myhealingoasis.com/portal/login")
+    assert "never sent to the practitioner register" in dest
+
+
+def test_the_client_line_comes_before_the_practitioner_line():
+    base = app._SYSTEM_BASE
+    assert base.index(_client_line()) < base.index(_line())
