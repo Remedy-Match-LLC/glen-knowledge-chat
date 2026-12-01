@@ -184,6 +184,33 @@ def _order_address_shape(a):
     }
 
 
+def _first_word(name):
+    w = (name or "").strip().lower().split()
+    return w[0].strip(".,") if w else ""
+
+
+def _shipped_for_someone_else(address, order_name, items_json):
+    """True when an order went to another person than its payer: a caregiver order.
+
+    Any line billed_for another member, every line noted "For <name>", or a ship-to
+    name whose first word is not the payer's (allowing Steve/Steven) marks it. A
+    blank name on either side proves nothing, so it does not skip."""
+    try:
+        items = json.loads(items_json or "[]")
+    except Exception:
+        items = []
+    items = [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+    if any((i.get("billed_for") or "").strip() for i in items):
+        return True
+    if items and all((i.get("note") or "").strip().lower().startswith("for ")
+                     for i in items):
+        return True
+    ship, payer = _first_word(address.get("name")), _first_word(order_name)
+    if ship and payer and not (ship.startswith(payer) or payer.startswith(ship)):
+        return True
+    return False
+
+
 def last_address_for(cx, email, accept=None):
     """The most recent shipping address this email shipped to (from orders), so a
     repeat customer without a saved people-address still autofills.
@@ -199,13 +226,18 @@ def last_address_for(cx, email, accept=None):
     if not em:
         return {}
     rows = cx.execute(
-        "SELECT address_json FROM orders WHERE lower(email)=? AND address_json IS NOT NULL "
+        "SELECT address_json, name, items_json FROM orders WHERE lower(email)=? "
+        "AND address_json IS NOT NULL "
         "AND address_json NOT IN ('', '{}') ORDER BY created_at DESC, id DESC",
         (em,)).fetchall()
     for row in rows:
         try:
-            a = json.loads(row[0] if not hasattr(row, "keys") else row["address_json"])
+            a = json.loads(row[0])
         except Exception:
+            continue
+        # An order paid for someone else ships to them, not to the payer: skip it
+        # (2026-12-01, a son's order got his father's ship-to from a caregiver order).
+        if isinstance(a, dict) and _shipped_for_someone_else(a, row[1], row[2]):
             continue
         if isinstance(a, dict) and (a.get("street") or a.get("address1") or "").strip():
             shaped = _order_address_shape(a)
