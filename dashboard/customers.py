@@ -90,18 +90,32 @@ def upsert_person_address(cx, person_id, addr):
 
     Two addresses must never mix on one row (2026-12-01: a Newton ZIP and "Apt. 305"
     outlived a new street, and a Pinole city landed on the Newton street).
-    - A NEW street replaces the stored address whole, blanks included.
-    - The SAME street, or no street, only fills address fields that are blank.
+    - A full address (a street plus a city or ZIP), or a new street, replaces the
+      stored address whole, blanks included.
+    - A bare repeat of the stored street changes no address field.
+    - With no street, address fields are written only when no street is stored.
+    - If the stored row cannot be read, no address field is written.
     - Fields outside the address (phone) overwrite when non-empty, as before."""
     addr = addr or {}
     try:
-        cur = cx.execute("SELECT * FROM people WHERE id=?", (int(person_id),)).fetchone()
-        stored = dict(cur) if cur is not None and hasattr(cur, "keys") else {}
+        cur = cx.execute("SELECT * FROM people WHERE id=?", (int(person_id),))
+        row = cur.fetchone()
+        if row is None:
+            stored = {}
+        elif hasattr(row, "keys"):
+            stored = dict(row)
+        else:
+            stored = dict(zip([d[0] for d in cur.description], row))
+        readable = True
     except Exception:
-        stored = {}
+        stored, readable = {}, False
     new_street = str(addr.get("address1") or addr.get("street") or "").strip()
     old_street = str(stored.get("address1") or "").strip()
-    whole = bool(new_street) and new_street.lower() != old_street.lower()
+    full = bool(new_street) and bool(str(addr.get("city") or addr.get("zip")
+                                         or addr.get("postal") or "").strip())
+    whole = readable and bool(new_street) and (
+        full or new_street.lower() != old_street.lower())
+    fill = readable and not new_street and not old_street
     field_map = {
         "address1": addr.get("address1") or addr.get("street") or "",
         "address2": addr.get("address2") or "",
@@ -117,8 +131,8 @@ def upsert_person_address(cx, person_id, addr):
         if col in _ADDRESS_COLS:
             if whole:
                 pass                                   # replace, blank or not
-            elif not val or str(stored.get(col) or "").strip():
-                continue                               # fill a blank field only
+            elif not (fill and val):
+                continue                               # never mix into a street
         elif not val:
             continue
         sets.append(f"{col}=?")

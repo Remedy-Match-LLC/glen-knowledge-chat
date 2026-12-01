@@ -51228,9 +51228,8 @@ def _upsert_person_additive(cx, person, ts=None, ghl_owned=False):
         # Newton street and ZIP). Where a street is on file, the address is left whole.
         _has_street = "address1" in cols and str(existing["address1"] or "").strip()
         for k in _PERSON_UPSERT_SCALARS:
-            if (_has_street and k in _PERSON_ADDRESS_SCALARS
-                    and k in cols and str(existing[k] or "").strip()):
-                continue                               # fill a blank part only
+            if _has_street and k in _PERSON_ADDRESS_SCALARS:
+                continue
             if str(scalars[k]).strip():
                 upd[k] = scalars[k]
         # The stored name as it should be: an address in it, or none, is rebuilt from the

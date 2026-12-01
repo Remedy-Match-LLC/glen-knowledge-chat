@@ -92,7 +92,7 @@ def test_a_street_less_order_address_never_moves_the_city():
     C.upsert_person_address(cx, pid, {"street": "12 Elm St", "city": "Newton", "zip": "02459"})
     C.upsert_person_address(cx, pid, {"city": "Hercules", "state": "CA"})
     p = C.get_person(cx, pid)
-    assert (p["city"], p["state"], p["zip"]) == ("Newton", "CA", "02459")   # state was blank
+    assert (p["city"], p["state"], p["zip"]) == ("Newton", "", "02459")     # not even a blank
 
 
 def test_the_same_street_keeps_the_apartment():
@@ -105,11 +105,33 @@ def test_the_same_street_keeps_the_apartment():
     assert p["address2"] == "Apt. 305" and p["phone"] == "555-0100"
 
 
-def test_a_sync_fills_a_blank_part_beside_a_street(app_db):
+def test_a_sync_leaves_even_a_blank_part_beside_a_street(app_db):
     app, db = app_db
     with sqlite3.connect(db) as cx:
         cx.execute("UPDATE people SET state='' WHERE email='s@x.com'")
         cx.commit()
-    _upsert(app, db, {"email": "s@x.com", "city": "Pinole", "state": "MA"})
+    _upsert(app, db, {"email": "s@x.com", "city": "Pinole", "state": "CA"})
     p = _person(db, "s@x.com")
-    assert (p["city"], p["state"]) == ("Newton", "MA")
+    assert (p["city"], p["state"]) == ("Newton", "")
+
+
+def test_a_new_apartment_on_the_same_street_replaces_the_old_one():
+    C, O, cx = _people_db()
+    pid = C.find_or_create_by_email(cx, email="s@x.com", name="Steve Fox")
+    C.upsert_person_address(cx, pid, {"street": "12 Elm St", "address2": "Apt. 305",
+                                      "city": "Newton", "zip": "02459"})
+    C.upsert_person_address(cx, pid, {"street": "12 Elm St", "address2": "Apt. 101",
+                                      "city": "Newton", "zip": "02459"})
+    assert C.get_person(cx, pid)["address2"] == "Apt. 101"
+
+
+def test_plain_tuple_rows_still_see_the_stored_street():
+    import sqlite3 as _s
+    C, O, cx = _people_db()
+    pid = C.find_or_create_by_email(cx, email="s@x.com", name="Steve Fox")
+    C.upsert_person_address(cx, pid, {"street": "12 Elm St", "address2": "Apt. 305",
+                                      "city": "Newton", "zip": "02459"})
+    cx.row_factory = None
+    C.upsert_person_address(cx, pid, {"street": "12 Elm St", "phone": "555-0100"})
+    cx.row_factory = _s.Row
+    assert C.get_person(cx, pid)["address2"] == "Apt. 305"
