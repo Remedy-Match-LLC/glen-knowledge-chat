@@ -3762,9 +3762,11 @@ def render_clinical_checklist(items, layers=None, intake_priorities=None,
     # An empty clinical summary reads as "this client has no history", which is the
     # wrong thing to tell a practitioner. Say what actually happened instead.
     if profile_unavailable:
-        warn_html = ("<div class=clinical-warn>Client history unavailable "
-                     "(couldn't reach console). This list may be incomplete, so do "
-                     "not read it as a complete history. Reload in a moment.</div>")
+        # 1 Dec: the small line went unseen, and an empty list read as a wrong delete.
+        warn_html = ("<div class='clinical-warn clinical-warn-big'><b>Client history "
+                     "did not load</b> (couldn't reach console). This list may be "
+                     "incomplete, so do not read it as a complete history. Nothing "
+                     "was deleted. Reload in a moment.</div>")
     else:
         warn_html = ""
 
@@ -3865,6 +3867,7 @@ def render_clinical_checklist(items, layers=None, intake_priorities=None,
             ".clinical-warn{margin:0 0 10px;padding:9px 11px;border:1px solid #a56a25;"
             "border-radius:8px;background:rgba(196,125,39,.12);color:#d9a05b;font-size:12px;"
             "line-height:1.45}"
+            ".clinical-warn-big{font-size:15px;padding:12px 14px;border-width:2px}"
             ".intake-priorities{margin-top:12px;padding:10px 12px;border:1px dashed var(--line);border-radius:9px}"
             ".intake-head{display:flex;justify-content:space-between;gap:10px;align-items:center}"
             ".intake-title{font-size:12px;font-weight:700;color:var(--muted)}"

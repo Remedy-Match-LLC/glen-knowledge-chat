@@ -72,3 +72,49 @@ def test_a_blank_email_is_not_reported_as_unreachable(monkeypatch):
     """No email means nothing was looked up, so there is nothing to warn about."""
     import biofield_local_app as loc
     assert loc._default_fetch_profile("") == {}
+
+
+def _author_db(tmp_path, monkeypatch):
+    import sqlite3
+    import dashboard
+    import dashboard.biofield_e4l as _be
+    from dashboard.biofield_authoring import create_test, init_auth_tables
+    monkeypatch.delenv("CONSOLE_SECRET", raising=False)
+    monkeypatch.setattr(dashboard, "CONSOLE_SECRET", "", raising=False)
+    monkeypatch.setattr(_be, "species_from_e4l", lambda e4l_db, email: "Human")
+    db = str(tmp_path / "chat_log.db")
+    with sqlite3.connect(db) as cx:
+        init_auth_tables(cx)
+        tid = create_test(cx, "Steve", "steve@example.com", "2026-12-01")
+    return db, tid
+
+
+def _saved_rows(db, tid):
+    import sqlite3
+    from dashboard.biofield_prl_section import _rows
+    with sqlite3.connect(db) as cx:
+        return _rows(cx, tid)
+
+
+def test_a_failed_profile_load_keeps_the_last_good_rows(tmp_path, monkeypatch):
+    """1 Dec, Steve Fox: a reload during a prod restart rendered no history rows and
+    saved that empty list over the labels the scan panel reads."""
+    from biofield_local_app import create_app
+    db, tid = _author_db(tmp_path, monkeypatch)
+    good = create_app(db, fetch_profile=lambda e: {"conditions": ["Cataracts"]}).test_client()
+    assert good.get(f"/author/{tid}").status_code == 200
+    before = _saved_rows(db, tid)
+    assert "Cataracts" in before
+    down = create_app(db, fetch_profile=lambda e: None).test_client()
+    page = down.get(f"/author/{tid}").data.decode()
+    assert "did not load" in page and "Nothing was deleted" in page
+    assert _saved_rows(db, tid) == before
+
+
+def test_a_working_load_still_saves_the_rows(tmp_path, monkeypatch):
+    from biofield_local_app import create_app
+    db, tid = _author_db(tmp_path, monkeypatch)
+    create_app(db, fetch_profile=lambda e: {"conditions": ["Cataracts"]}).test_client().get(f"/author/{tid}")
+    create_app(db, fetch_profile=lambda e: {"conditions": ["Glaucoma"]}).test_client().get(f"/author/{tid}")
+    rows = _saved_rows(db, tid)
+    assert "Glaucoma" in rows and "Cataracts" not in rows
