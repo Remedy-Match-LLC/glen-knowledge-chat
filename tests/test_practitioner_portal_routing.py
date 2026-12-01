@@ -18,7 +18,7 @@ def test_the_routing_line_sends_practitioners_to_register():
     head, dest = line.split("→", 1)
     assert dest.strip().startswith("https://illtowell.com/practitioner/register")
     assert "practitioner" in head.lower() and "client" not in head.lower()
-    assert "only when the person says they are a practitioner" in head
+    assert "for their practice" in head        # implicit practitioner asks count
     assert "Do not send a practitioner to https://truly.vip/help or to portal.e4l.com" in line
 
 
@@ -54,3 +54,17 @@ def test_a_client_asking_for_their_portal_goes_to_the_client_login():
 def test_the_client_line_comes_before_the_practitioner_line():
     base = app._SYSTEM_BASE
     assert base.index(_client_line()) < base.index(_line())
+
+
+
+def test_e4l_scan_results_stay_with_the_e4l_login():
+    assert "E4L scan results are the exception" in _client_line()
+    assert "https://portal.e4l.com" in _client_line()
+
+
+def test_reordering_keeps_its_own_route():
+    assert "Ordering again still goes to https://illtowell.com/reorder" in _client_line()
+
+
+def test_a_client_with_no_account_is_not_promised_an_email():
+    assert "If the email they use is on file there" in _client_line()
