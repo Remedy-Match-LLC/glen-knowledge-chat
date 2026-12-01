@@ -375,3 +375,29 @@ def test_load_unknown_returns_empty_caregivers(client):
     j = c.get("/api/console/biofield-portal?key=test-secret&email=nobody2@y.com").get_json()
     assert j["found"] is False
     assert j["caregivers"] == []
+
+
+def test_post_load_reads_back_with_the_email_in_the_body(client):
+    """2026-12-01: a publish check must not put a client's email in a URL."""
+    c, appmod = client
+    _seed(appmod, "seed@y.com", "Seed")
+    r = c.post("/api/console/biofield-portal/load", json={"email": "Seed@Y.com"},
+               headers={"X-Console-Key": "test-secret"})
+    j = r.get_json()
+    assert r.status_code == 200 and j["found"] is True
+    assert j["content"]["layers"][0]["title"] == "Calm"
+    get = c.get("/api/console/biofield-portal?key=test-secret&email=seed@y.com").get_json()
+    assert j == get                      # the same answer as the GET read-back
+
+
+def test_post_load_requires_key(client):
+    c, _ = client
+    assert c.post("/api/console/biofield-portal/load",
+                  json={"email": "x@y.com"}).status_code == 401
+
+
+def test_post_load_without_email_finds_nothing(client):
+    c, _ = client
+    j = c.post("/api/console/biofield-portal/load", json={},
+               headers={"X-Console-Key": "test-secret"}).get_json()
+    assert j["found"] is False
