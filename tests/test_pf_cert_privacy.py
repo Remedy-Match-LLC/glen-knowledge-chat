@@ -28,7 +28,18 @@ def client(monkeypatch):
          "website": "https://clinic.com", "modules_completed": None,
          "city": "Austin", "state": "TX"},
     ]
+    rows.append({"id": "4", "name": "Licensed Signup", "tier": "org_member",
+                 "email": "lic@personal.com", "phone": "555-777-8888",
+                 "website": "https://lic.com", "show_contact": False,
+                 "city": "Austin", "state": "TX"})
+    rows.append({"id": "5", "name": "Licensed Opted In", "tier": "org_member",
+                 "email": "in@personal.com", "phone": "555-121-3434",
+                 "website": "", "show_contact": True,
+                 "city": "Austin", "state": "TX"})
     monkeypatch.setattr(appmod.pf_db, "run_search", lambda **kw: [dict(r) for r in rows])
+    # ids 4 and 5 signed up through the portal; 3 is a scraped directory row.
+    monkeypatch.setattr(appmod, "_pf_portal_ids",
+                        lambda ids: {i for i in map(str, ids) if i in ("4", "5")})
 
     appmod.app.config["TESTING"] = True
     return appmod.app.test_client()
@@ -67,3 +78,48 @@ def test_non_cert_row_always_shows_contact(client):
     assert org["email"] == "org@clinic.com"
     assert org["phone"] == "555-999-0000"
     assert "show_contact" not in org
+
+
+def _by_name(client):
+    r = client.get("/api/practitioner-finder/search?location=Austin&country=US")
+    assert r.status_code == 200
+    return {p["name"]: p for p in r.get_json()["practitioners"]}
+
+
+def test_a_portal_signup_outside_the_cert_tiers_is_masked(client):
+    """2026-12-01: a licensed sign-up (org_member) showed email and phone with the
+    switch off, though the settings page says they are hidden."""
+    lic = _by_name(client)["Licensed Signup"]
+    assert lic["email"] is None and lic["phone"] is None
+    assert lic["website"] == "https://lic.com"
+    assert "show_contact" not in lic
+
+
+def test_a_portal_signup_who_opted_in_shows_contact(client):
+    p = _by_name(client)["Licensed Opted In"]
+    assert p["email"] == "in@personal.com" and p["phone"] == "555-121-3434"
+
+
+def test_a_scraped_directory_row_is_unchanged(client):
+    org = _by_name(client)["Directory Org"]
+    assert org["email"] == "org@clinic.com" and org["phone"] == "555-999-0000"
+
+
+def test_a_failed_portal_lookup_masks_every_row_without_the_switch(client, monkeypatch):
+    import app as appmod
+    monkeypatch.setattr(appmod, "_pf_portal_ids", lambda ids: None)
+    rows = _by_name(client)
+    assert rows["Directory Org"]["email"] is None
+    assert rows["Licensed Signup"]["phone"] is None
+    assert rows["Certified Pro"]["email"] == "pro@personal.com"   # opted in
+
+
+def test_the_lookup_returns_none_when_the_database_fails(monkeypatch):
+    import app as appmod
+    import db_supabase
+
+    def boom():
+        raise RuntimeError("down")
+    monkeypatch.setattr(db_supabase, "supabase_cursor", boom)
+    assert appmod._pf_portal_ids(["4"]) is None
+    assert appmod._pf_portal_ids([]) == set()
