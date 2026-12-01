@@ -12,10 +12,10 @@ SLUG = "pollen-power"
 SHIP = {"country": "US", "state": "HI", "zip": "96720"}
 
 
-def _set_sale(monkeypatch, **sale):
-    rec = dict(app._PRODUCTS["products"][SLUG])
+def _set_sale(monkeypatch, slug=SLUG, **sale):
+    rec = dict(app._PRODUCTS["products"][slug])
     rec["sale"] = sale
-    monkeypatch.setitem(app._PRODUCTS["products"], SLUG, rec)
+    monkeypatch.setitem(app._PRODUCTS["products"], slug, rec)
 
 
 def _iso(delta):
@@ -191,6 +191,8 @@ def test_one_bottle_left_reads_singular(shelf):
 
 def test_every_sale_product_is_checked(shelf, monkeypatch):
     usb = "bioenergetic-wellness-scanner-usb"
+    # Its own sale, not the catalog's: the real Black Friday sale ended 1 Dec 08:00 UTC.
+    _set_sale(monkeypatch, usb, price_cents=10000, ends_at=_iso(timedelta(days=1)))
     shelf[SLUG] = 5
     shelf[usb] = 1
     assert "Scanner" in app._sale_stock_refusal(
