@@ -18,9 +18,11 @@
     max-width:1280px; margin-left:auto; margin-right:auto; }
   h1 { font-family:"Raleway",sans-serif; font-size:22px; margin-bottom:2px; }
   .sub { color:var(--muted); font-size:13px; margin-bottom:20px; }
-  .cols { display:grid; grid-template-columns:repeat(8,1fr); gap:14px; align-items:start; }
-  @media (max-width:1500px){ .cols { grid-template-columns:repeat(4,1fr); } }
-  @media (max-width:1100px){ .cols { grid-template-columns:repeat(3,1fr); } }
+  /* All 8 stages stay on one row and the board scrolls sideways when it is too narrow,
+     as when Rae zooms in (Glen, 2026-12-01). 145px is the column width at normal zoom
+     in the 1280px page, so a wide screen at 100% looks as it did. */
+  .cols { display:grid; grid-template-columns:repeat(8,minmax(145px,1fr)); gap:14px;
+          align-items:start; overflow-x:auto; padding-bottom:8px; }
   .col { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px; }
   .col h2 { font-family:"Raleway",sans-serif; font-size:13px; letter-spacing:.08em;
             text-transform:uppercase; color:var(--muted); margin-bottom:10px; }
