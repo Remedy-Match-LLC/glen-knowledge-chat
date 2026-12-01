@@ -71,6 +71,11 @@ OWN = [("100", 999)]
     ("1200 mg oral twice daily", 2400),
     ("9 g L-arginine/day", 9000),          # words between amount and day
     ("PectaSol MCP 14.4 g/day (4.8 g t.i.d.)", 14400),
+    ("250 mg to 1,000 mg/day", 250),       # unit repeated in the range
+    ("500 mg to 2 g/day", None),           # mixed units: no clear low end
+    ("500 mg twice a day", 1000),
+    ("3 g three times a day", 9000),
+    ("1000 mg twice a day", 2000),
 ])
 def test_low_end_of_a_daily_range_decides(text, mg):
     assert B.low_daily_mg(text) == mg
@@ -196,8 +201,27 @@ def test_committed_file_has_tag_on_every_amazon_link():
 
 
 def test_formulation_list_replaces_computed(built):
-    out = built(BASE + [(8, 1, 9, "1000 mg/day")], OWN, overrides={"formula": {"ids": [17, 202]}})
+    rows = BASE + [(8, 1, 9, "1000 mg/day"), (17, 2, 8, "1500 mg/day"), (202, 2, 8, "1000 mg/day")]
+    out = built(rows, OWN, overrides={"formula": {"ids": [17, 202]}})
     assert out["products"]["formula"] == ["17", "202"]
+
+
+def test_formulation_list_needs_a_study_dose(built):
+    with pytest.raises(SystemExit):
+        built(BASE + [(17, 2, 8, "1500 mg/day")], OWN, overrides={"formula": {"ids": [17, 202]}})
+
+
+@pytest.mark.parametrize("bottle", ["30roll", "15ml", None])
+def test_formulation_list_only_on_functional_formulations(built, bottle):
+    prods = {"formula": {"fmp_id": 100, "bottle_type": "30 Caps"},
+             "rollon": {"name": "R", "bottle_type": bottle}}
+    with pytest.raises(SystemExit):
+        built(BASE + [(17, 1, 8, "1500 mg/day")], OWN, products=prods,
+              overrides={"rollon": {"ids": [17]}})
+
+
+def test_bottle_sets_match():
+    assert B.FORMULATION_BOTTLES == syn.FORMULATION_BOTTLES
 
 
 def test_formulation_empty_list_shows_none(built):
@@ -257,7 +281,8 @@ def test_dose_line_must_rest_on_a_study_row(built):
 
 
 def test_override_drops_repeats_and_contained(built):
-    out = built(BASE, OWN + [("100", 202)], overrides={"formula": {"ids": [17, 17, 202]}})
+    rows = BASE + [(17, 2, 8, "1500 mg/day"), (202, 2, 8, "1000 mg/day")]
+    out = built(rows, OWN + [("100", 202)], overrides={"formula": {"ids": [17, 17, 202]}})
     assert out["products"]["formula"] == ["17"]
 
 
@@ -270,3 +295,17 @@ def test_reader_drops_a_link_to_a_product_now_off_sale(tmp_path):
     assert [l["kind"] for l in sec["body"]["items"][0]["links"]] == ["amazon"]
     sec = syn.section_for("f", path=str(p), orderable=lambda s: True)
     assert [l["kind"] for l in sec["body"]["items"][0]["links"]] == ["ours", "amazon"]
+
+
+def test_route_shows_no_section_on_a_non_formulation(monkeypatch):
+    """Even a stray data entry cannot put the section on a roll-on (fix-check round)."""
+    slug = "phytolacca-americana-oil-roll-on"
+    if not appmod._get_product(slug):
+        pytest.skip(f"{slug} is not a live product in this checkout")
+    fake = {"id": "synergists", "title": "Synergists", "default_open": False, "body": {}}
+    monkeypatch.setattr(syn, "section_for", lambda *a, **k: fake)
+    d = appmod.app.test_client().get(f"/begin/product-page-data/{slug}").get_json()
+    assert not [s for s in d["sections"] if s["id"] == "synergists"]
+    good = sorted(json.load(open(os.path.join(ROOT, "data", "synergists.json")))["products"])[0]
+    d = appmod.app.test_client().get(f"/begin/product-page-data/{good}").get_json()
+    assert [s for s in d["sections"] if s["id"] == "synergists"]

@@ -169,21 +169,23 @@ FORMULATION_BOTTLES = {"30 Caps", "30 g"}
 # taken twice or three times a day is multiplied. "up to" sets no minimum, so it is skipped.
 _DAILY_RE = re.compile(
     r"(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*(mg|g)\b((?:\s+[A-Za-z.\-]+){0,3}?)\s*"
-    r"(/\s*d(?:ay)?\b|a day\b|per day\b|daily\b|/d\b|each day\b|twice daily\b|b\.i\.d\.?|"
-    r"three times daily\b|t\.i\.d\.?)", re.I)
-_TIMES = {"twice daily": 2, "b.i.d": 2, "b.i.d.": 2, "three times daily": 3, "t.i.d": 3, "t.i.d.": 3}
+    r"(/\s*d(?:ay)?\b|a day\b|per day\b|daily\b|/d\b|each day\b|b\.i\.d\.?|t\.i\.d\.?)", re.I)
+# "250 mg to 1,000 mg" -> "250-1000 mg", so the low end is read (fix-check round).
+_SAME_UNIT_RANGE = re.compile(r"(\d+(?:\.\d+)?)\s*(mg|g)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*\2\b", re.I)
 
 
 def low_daily_mg(dose_text):
     """The low end of the first DAILY mg or g figure in dose_text, in mg. None when there is none."""
-    t = (dose_text or "").replace(",", "")
+    t = _SAME_UNIT_RANGE.sub(r"\1-\3 \2", (dose_text or "").replace(",", ""))
     for m in _DAILY_RE.finditer(t):
-        if re.search(r"up to\s*$", t[:m.start()], re.I):
+        before = t[:m.start()]
+        if re.search(r"up to\s*$", before, re.I):
             continue
-        marker, words = m.group(4).lower(), (m.group(3) or "").lower().split()
-        times = _TIMES.get(marker, 1)
-        if times == 1 and marker == "daily" and words and words[-1] == "twice":
-            times = 2
+        if re.search(r"(?:-|–|\bto)\s*$", before):
+            continue          # the top of a range in mixed units: no clear low end
+        said = ((m.group(3) or "") + " " + m.group(4)).lower()
+        times = (3 if ("three times" in said or "thrice" in said or "t.i.d" in said)
+                 else 2 if ("twice" in said or "b.i.d" in said) else 1)
         return float(m.group(1)) * (1000 if m.group(2).lower() == "g" else 1) * times
     return None
 
@@ -288,12 +290,16 @@ def build(db=DB, products_path=PRODUCTS, out_path=OUT, overrides_path=OVERRIDES)
         if picked:
             products[slug] = [str(i) for i in picked]
     for slug, o in load_overrides(overrides_path).items():
-        if slug not in live:
-            raise SystemExit(f"override for {slug}: not a live product")
+        if slug not in live or prods[slug].get("bottle_type") not in FORMULATION_BOTTLES:
+            raise SystemExit(f"override for {slug}: not a live functional formulation")
         ids = list(dict.fromkeys(int(i) for i in o.get("ids") or []))   # no repeats
         missing = [i for i in ids if i not in SYNERGISTS]
         if missing:
             raise SystemExit(f"override for {slug}: no page entry for ingredients {missing}")
+        # Formulation picks WHICH synergists; each still needs a qualifying daily study dose.
+        unbacked = [i for i in ids if i not in found]
+        if unbacked:
+            raise SystemExit(f"override for {slug}: no qualifying study dose for {unbacked}")
         ids = [i for i in ids if not contains(i, own_ids.get(slug, set()), own_names.get(slug, set()))]
         if ids:
             products[slug] = [str(i) for i in ids[:MAX_PER_PRODUCT]]

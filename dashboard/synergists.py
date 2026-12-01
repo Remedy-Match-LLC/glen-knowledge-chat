@@ -10,6 +10,8 @@ _PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "
 _cache = {"mtime": None, "data": None}
 
 TITLE = "Synergists"
+# Functional formulations only; scripts/build_synergists.py keeps the same set.
+FORMULATION_BOTTLES = {"30 Caps", "30 g"}
 # One sentence per paragraph (Glen's rule for web pages).
 INTRO = ["These single ingredients support the same pathways as this formula.",
          "Each works at a daily amount larger than a formula capsule can hold.",
