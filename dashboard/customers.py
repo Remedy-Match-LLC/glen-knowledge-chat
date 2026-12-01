@@ -82,10 +82,17 @@ def find_people(cx, query, limit=10):
     return out
 
 
+_ADDRESS_COLS = ("address1", "address2", "city", "state", "zip", "country")
+
+
 def upsert_person_address(cx, person_id, addr):
     """Save a shipping address back onto a person so it's on file next time.
-    Only non-empty fields overwrite existing values."""
+
+    An address with a street replaces the stored one whole, blanks included, so two
+    addresses never mix on one row (2026-12-01: a Newton ZIP and "Apt. 305" outlived
+    a new street). Without a street, only non-empty fields overwrite, as before."""
     addr = addr or {}
+    whole = bool(str(addr.get("address1") or addr.get("street") or "").strip())
     field_map = {
         "address1": addr.get("address1") or addr.get("street") or "",
         "address2": addr.get("address2") or "",
@@ -97,7 +104,7 @@ def upsert_person_address(cx, person_id, addr):
     }
     sets, vals = [], []
     for col, val in field_map.items():
-        if str(val).strip():
+        if str(val).strip() or (whole and col in _ADDRESS_COLS):
             sets.append(f"{col}=?")
             vals.append(str(val).strip())
     if not sets:
