@@ -111,8 +111,8 @@ def upsert_person_address(cx, person_id, addr):
         stored, readable = {}, False
     new_street = str(addr.get("address1") or addr.get("street") or "").strip()
     old_street = str(stored.get("address1") or "").strip()
-    full = bool(new_street) and bool(str(addr.get("city") or addr.get("zip")
-                                         or addr.get("postal") or "").strip())
+    full = bool(new_street) and any(str(addr.get(k) or "").strip()
+                                    for k in ("city", "zip", "postal"))
     whole = readable and bool(new_street) and (
         full or new_street.lower() != old_street.lower())
     fill = readable and not new_street and not old_street

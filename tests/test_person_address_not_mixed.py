@@ -135,3 +135,13 @@ def test_plain_tuple_rows_still_see_the_stored_street():
     C.upsert_person_address(cx, pid, {"street": "12 Elm St", "phone": "555-0100"})
     cx.row_factory = _s.Row
     assert C.get_person(cx, pid)["address2"] == "Apt. 305"
+
+
+def test_a_blank_city_does_not_hide_the_zip():
+    C, O, cx = _people_db()
+    pid = C.find_or_create_by_email(cx, email="s@x.com", name="Steve Fox")
+    C.upsert_person_address(cx, pid, {"street": "12 Elm St", "address2": "Apt. 305",
+                                      "city": "Newton", "zip": "02459"})
+    C.upsert_person_address(cx, pid, {"street": "12 Elm St", "address2": "Apt. 101",
+                                      "city": " ", "zip": "02459"})
+    assert C.get_person(cx, pid)["address2"] == "Apt. 101"
