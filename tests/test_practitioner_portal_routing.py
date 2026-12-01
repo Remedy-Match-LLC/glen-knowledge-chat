@@ -13,7 +13,12 @@ def _line():
 
 
 def test_the_routing_line_sends_practitioners_to_register():
-    assert "https://illtowell.com/practitioner/register" in _line()
+    line = _line()
+    # The arrow points at the register page: "<need> → <destination>".
+    head, dest = line.split("→", 1)
+    assert dest.strip().startswith("https://illtowell.com/practitioner/register")
+    assert "practitioner" in head.lower() and "client" not in head.lower()
+    assert "Do not send a practitioner to https://truly.vip/help or to portal.e4l.com" in line
 
 
 def test_the_routing_line_sits_in_the_current_routing_list():
