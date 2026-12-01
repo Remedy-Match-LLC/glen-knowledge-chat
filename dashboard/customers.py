@@ -192,17 +192,16 @@ def _first_word(name):
 def _shipped_for_someone_else(address, order_name, items_json):
     """True when an order clearly went to another person than its payer.
 
-    Two signs only, both written by staff on a caregiver order: a line billed_for
-    another member, or a line noted "For <name>" where <name> is the first name on
-    the ship-to and not the payer's. A name difference alone proves nothing (a
-    nickname, a "Dr." prefix), so it never skips an order by itself (review round 2)."""
+    One sign only: a line noted "For <name>" where <name> is the first name on the
+    ship-to and not the payer's. A name difference alone proves nothing (a nickname,
+    a "Dr." prefix), so it never skips an order by itself (review round 2). A line
+    billed_for another member does not skip either: a merged caregiver invoice and a
+    pet's invoice ship to the payer (review round 1)."""
     try:
         items = json.loads(items_json or "[]")
     except Exception:
         items = []
     items = [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
-    if any(str(i.get("billed_for") or "").strip() for i in items):
-        return True
     ship = _first_word(address.get("name"))
     if not ship or ship == _first_word(order_name):
         return False

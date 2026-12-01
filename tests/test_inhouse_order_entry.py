@@ -1,6 +1,6 @@
-import pytest
 """Phase 1 in-house order entry: proposed-invoice lifecycle (confirm /
 record_payment), person_id persistence, and dashboard.customers helpers."""
+import pytest
 import sqlite3
 import sys
 from pathlib import Path
@@ -193,7 +193,6 @@ DAD = {"name": "Marvin Fox", "street": "9 Dad St", "city": "Newton", "state": "M
 @pytest.mark.parametrize("caregiver_items,dad_addr", [
     ([{"slug": "x", "qty": 1, "note": "For Marvin"}], DAD),                      # noted line
     ([{"slug": "x", "qty": 1, "note": "for marvin."}, {"slug": "z", "qty": 1}], DAD),
-    ([{"slug": "x", "qty": 1, "billed_for": "dad@x.com"}], dict(DAD, name="")),  # billed_for
 ])
 def test_a_caregiver_order_does_not_become_the_payers_address(caregiver_items, dad_addr):
     """2026-12-01: Steve's own draft got his father's ship-to from the order Steve
@@ -223,8 +222,21 @@ def test_odd_item_fields_do_not_break_the_lookup():
     C, O, cx = _people_db()
     _orders_for(cx, O, [("Steve Fox", HOME, [{"slug": "y", "billed_for": 123},
                                              {"slug": "z", "note": {"text": "x"}}])])
-    # A numeric billed_for still marks the line as another member's: skipped, no crash.
-    assert C.last_address_for(cx, "steve@x.com") == {}
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
+
+
+@pytest.mark.parametrize("items", [
+    [{"slug": "y", "qty": 1, "billed_for": "dad@x.com", "note": "For Marvin"}],  # merged
+    [{"slug": "y", "qty": 1, "note": "For Skylar"}],                             # a pet
+    [{"slug": "y", "qty": 1, "note": "For Steve"}],                              # the payer
+])
+def test_a_caregiver_or_pet_invoice_shipped_to_the_payer_counts(items):
+    """Round 1: a merged caregiver invoice and a pet's invoice ship to the payer, under
+    the payer's own ship-to name, so they are the payer's newest address."""
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("Steve Fox", dict(HOME, city="Old"), [{"slug": "y", "qty": 1}]),
+                        ("Steve Fox", HOME, items)])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
 
 
 def test_order_293s_real_shape_is_skipped():
