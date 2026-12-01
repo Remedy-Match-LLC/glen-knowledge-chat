@@ -1,0 +1,26 @@
+"""The chat routes practitioner-portal setup questions to the register page.
+
+Glen, 2026-12-01: the bot should walk a practitioner through portal setup. In 12
+test asks it sent them to truly.vip/help and to portal.e4l.com, the client login.
+"""
+import app
+
+
+def _line():
+    lines = [l for l in app._SYSTEM_BASE.splitlines() if "Practitioner portal" in l]
+    assert len(lines) == 1
+    return lines[0]
+
+
+def test_the_routing_line_sends_practitioners_to_register():
+    assert "https://illtowell.com/practitioner/register" in _line()
+
+
+def test_the_routing_line_sits_in_the_current_routing_list():
+    base = app._SYSTEM_BASE
+    help_at = base.index("Personalized help or matching")
+    assert 0 < base.index(_line()) - help_at < 400
+
+
+def test_it_names_the_client_login_as_the_wrong_place():
+    assert "portal.e4l.com is the E4L client login" in _line()
