@@ -22,3 +22,11 @@ def test_board_scrolls_sideways():
 
 def test_no_media_query_wraps_the_stages():
     assert not re.search(r"@media[^{]*\{\s*\.cols\s*\{", CSS)
+
+
+def test_top_scroll_bar_sits_above_the_board_and_follows_it():
+    top = CSS.index('id="board-top-scroll"')
+    assert top < CSS.index('id="board"')
+    assert "board.scrollLeft = top.scrollLeft" in CSS
+    assert "top.scrollLeft = board.scrollLeft" in CSS
+    assert "inner.style.width = board.scrollWidth + 'px'" in CSS

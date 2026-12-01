@@ -23,6 +23,11 @@
      in the 1280px page, so a wide screen at 100% looks as it did. */
   .cols { display:grid; grid-template-columns:repeat(8,minmax(145px,1fr)); gap:14px;
           align-items:start; overflow-x:auto; padding-bottom:8px; }
+  /* A second scroll bar above the board, kept in step with the board's own (Glen, 2026-12-01).
+     Hidden when the board fits. */
+  .board-top-scroll { overflow-x:auto; overflow-y:hidden; margin-bottom:6px; }
+  .board-top-scroll > div { height:1px; }
+  .board-top-scroll.fits { display:none; }
   .col { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px; }
   .col h2 { font-family:"Raleway",sans-serif; font-size:13px; letter-spacing:.08em;
             text-transform:uppercase; color:var(--muted); margin-bottom:10px; }
@@ -159,6 +164,7 @@
   <div class="sub">Every order, from every channel, through one lifecycle.</div>
   <div id="sizetotals" style="padding:6px 12px;color:#9aa0b4;font-size:13px"></div>
   <div id="hhbanner"></div>
+  <div class="board-top-scroll" id="board-top-scroll" aria-hidden="true"><div></div></div>
   <div class="cols" id="board"></div>
   <section id="past-orders"></section>
   <div id="hhbar">
@@ -1127,6 +1133,31 @@
       if (e.target && e.target.id === 'order-search-clear'){ e.preventDefault(); box.value = ''; run(); }
     });
   })();
+</script>
+<script>
+// Top scroll bar for the orders board: same width as the board's content, scrolls with it.
+(function(){
+  var top = document.getElementById('board-top-scroll');
+  var board = document.getElementById('board');
+  if (!top || !board) return;
+  var inner = top.firstElementChild;
+  function size(){
+    inner.style.width = board.scrollWidth + 'px';
+    top.classList.toggle('fits', board.scrollWidth <= board.clientWidth + 1);
+    top.scrollLeft = board.scrollLeft;
+  }
+  // Copy only a different value: the echo then sets an equal value, which fires no event.
+  top.addEventListener('scroll', function(){
+    if (board.scrollLeft !== top.scrollLeft) board.scrollLeft = top.scrollLeft;
+  });
+  board.addEventListener('scroll', function(){
+    if (top.scrollLeft !== board.scrollLeft) top.scrollLeft = board.scrollLeft;
+  });
+  window.addEventListener('resize', size);
+  if (window.ResizeObserver) new ResizeObserver(size).observe(board);
+  new MutationObserver(size).observe(board, { childList: true, subtree: true });
+  size();
+})();
 </script>
 </body>
 </html>
