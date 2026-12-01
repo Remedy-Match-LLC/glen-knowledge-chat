@@ -84,3 +84,32 @@ def test_the_order_save_skips_a_ship_to_for_someone_else():
     from dashboard import customers as C
     assert C._shipped_for_someone_else(
         {"name": "Marvin Fox"}, "Steve Fox", json.dumps([{"note": "For Marvin"}]))
+
+
+def test_a_street_less_order_address_never_moves_the_city():
+    C, O, cx = _people_db()
+    pid = C.find_or_create_by_email(cx, email="s@x.com", name="Steve Fox")
+    C.upsert_person_address(cx, pid, {"street": "12 Elm St", "city": "Newton", "zip": "02459"})
+    C.upsert_person_address(cx, pid, {"city": "Hercules", "state": "CA"})
+    p = C.get_person(cx, pid)
+    assert (p["city"], p["state"], p["zip"]) == ("Newton", "CA", "02459")   # state was blank
+
+
+def test_the_same_street_keeps_the_apartment():
+    C, O, cx = _people_db()
+    pid = C.find_or_create_by_email(cx, email="s@x.com", name="Steve Fox")
+    C.upsert_person_address(cx, pid, {"street": "12 Elm St", "address2": "Apt. 305",
+                                      "city": "Newton", "zip": "02459"})
+    C.upsert_person_address(cx, pid, {"address1": "12 ELM ST", "phone": "555-0100"})
+    p = C.get_person(cx, pid)
+    assert p["address2"] == "Apt. 305" and p["phone"] == "555-0100"
+
+
+def test_a_sync_fills_a_blank_part_beside_a_street(app_db):
+    app, db = app_db
+    with sqlite3.connect(db) as cx:
+        cx.execute("UPDATE people SET state='' WHERE email='s@x.com'")
+        cx.commit()
+    _upsert(app, db, {"email": "s@x.com", "city": "Pinole", "state": "MA"})
+    p = _person(db, "s@x.com")
+    assert (p["city"], p["state"]) == ("Newton", "MA")

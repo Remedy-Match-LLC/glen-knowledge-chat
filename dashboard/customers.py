@@ -88,11 +88,20 @@ _ADDRESS_COLS = ("address1", "address2", "city", "state", "zip", "country")
 def upsert_person_address(cx, person_id, addr):
     """Save a shipping address back onto a person so it's on file next time.
 
-    An address with a street replaces the stored one whole, blanks included, so two
-    addresses never mix on one row (2026-12-01: a Newton ZIP and "Apt. 305" outlived
-    a new street). Without a street, only non-empty fields overwrite, as before."""
+    Two addresses must never mix on one row (2026-12-01: a Newton ZIP and "Apt. 305"
+    outlived a new street, and a Pinole city landed on the Newton street).
+    - A NEW street replaces the stored address whole, blanks included.
+    - The SAME street, or no street, only fills address fields that are blank.
+    - Fields outside the address (phone) overwrite when non-empty, as before."""
     addr = addr or {}
-    whole = bool(str(addr.get("address1") or addr.get("street") or "").strip())
+    try:
+        cur = cx.execute("SELECT * FROM people WHERE id=?", (int(person_id),)).fetchone()
+        stored = dict(cur) if cur is not None and hasattr(cur, "keys") else {}
+    except Exception:
+        stored = {}
+    new_street = str(addr.get("address1") or addr.get("street") or "").strip()
+    old_street = str(stored.get("address1") or "").strip()
+    whole = bool(new_street) and new_street.lower() != old_street.lower()
     field_map = {
         "address1": addr.get("address1") or addr.get("street") or "",
         "address2": addr.get("address2") or "",
@@ -104,9 +113,19 @@ def upsert_person_address(cx, person_id, addr):
     }
     sets, vals = [], []
     for col, val in field_map.items():
-        if str(val).strip() or (whole and col in _ADDRESS_COLS):
-            sets.append(f"{col}=?")
-            vals.append(str(val).strip())
+        val = str(val).strip()
+        if col in _ADDRESS_COLS:
+            if whole:
+                pass                                   # replace, blank or not
+            elif not val or str(stored.get(col) or "").strip():
+                continue                               # fill a blank field only
+        elif not val:
+            continue
+        sets.append(f"{col}=?")
+        vals.append(val)
+    if whole and "island" in stored:
+        sets.append("island=?")                        # part of the old address
+        vals.append("")
     if not sets:
         return False
     sets.append("updated_at=?")
