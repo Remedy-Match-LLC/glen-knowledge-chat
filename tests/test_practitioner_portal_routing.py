@@ -28,4 +28,8 @@ def test_the_routing_line_sits_in_the_current_routing_list():
 
 
 def test_it_names_the_client_login_as_the_wrong_place():
-    assert "portal.e4l.com is the E4L client login" in _line()
+    assert "portal.e4l.com is the E4L scan account login" in _line()
+
+
+def test_it_invents_no_steps_without_a_source():
+    assert "If no retrieved source gives the steps, give the link alone and invent none." in _line()
