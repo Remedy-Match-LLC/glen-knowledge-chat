@@ -38,8 +38,8 @@ def client(monkeypatch):
                  "city": "Austin", "state": "TX"})
     monkeypatch.setattr(appmod.pf_db, "run_search", lambda **kw: [dict(r) for r in rows])
     # ids 4 and 5 signed up through the portal; 3 is a scraped directory row.
-    monkeypatch.setattr(appmod, "_pf_portal_ids",
-                        lambda ids: {i for i in map(str, ids) if i in ("4", "5")})
+    monkeypatch.setattr(appmod, "_pf_directory_ids",
+                        lambda ids: {i for i in map(str, ids) if i in ("3",)})
 
     appmod.app.config["TESTING"] = True
     return appmod.app.test_client()
@@ -105,21 +105,30 @@ def test_a_scraped_directory_row_is_unchanged(client):
     assert org["email"] == "org@clinic.com" and org["phone"] == "555-999-0000"
 
 
-def test_a_failed_portal_lookup_masks_every_row_without_the_switch(client, monkeypatch):
+def test_an_unconfirmed_row_is_masked(client, monkeypatch):
+    """A failed lookup, or a row deleted between search and lookup, returns no
+    confirmation. The row is masked: fail closed."""
     import app as appmod
-    monkeypatch.setattr(appmod, "_pf_portal_ids", lambda ids: None)
+    monkeypatch.setattr(appmod, "_pf_directory_ids", lambda ids: set())
     rows = _by_name(client)
     assert rows["Directory Org"]["email"] is None
     assert rows["Licensed Signup"]["phone"] is None
     assert rows["Certified Pro"]["email"] == "pro@personal.com"   # opted in
 
 
-def test_the_lookup_returns_none_when_the_database_fails(monkeypatch):
+def test_the_lookup_fails_closed_when_the_database_fails(monkeypatch):
     import app as appmod
     import db_supabase
 
     def boom():
         raise RuntimeError("down")
     monkeypatch.setattr(db_supabase, "supabase_cursor", boom)
-    assert appmod._pf_portal_ids(["4"]) is None
-    assert appmod._pf_portal_ids([]) == set()
+    assert appmod._pf_directory_ids(["4"]) == set()
+    assert appmod._pf_directory_ids([]) == set()
+
+
+def test_the_lookup_sql_keeps_only_directory_rows_and_uses_the_uuid_index():
+    import app as appmod
+    sql = appmod._PF_DIRECTORY_IDS_SQL
+    assert "portal_role IS NULL" in sql
+    assert "id = ANY(%s::uuid[])" in sql and "::text" not in sql

@@ -61263,12 +61263,14 @@ def practitioner_finder_search():
     # tier: the settings page promises their email and phone stay hidden until they
     # turn the switch on. Licensed sign-ups are org_member, which the tier list
     # missed (found 2026-12-01). The view has no portal_role, so look it up by id.
-    # If the lookup fails, mask every row with the switch off: fail closed.
-    portal_ids = _pf_portal_ids([r.get("id") for r in results if not r.get("show_contact")])
+    # Only a row CONFIRMED as a scraped directory row keeps its contact: a portal
+    # row, a row deleted since the search, or a failed lookup is masked.
+    directory_ids = _pf_directory_ids(
+        [r.get("id") for r in results if not r.get("show_contact")])
     for r in results:
         if not r.get("show_contact") and (
                 r.get("tier") in ("panel_in_cert", "panel_certified", "healing_oasis")
-                or portal_ids is None or str(r.get("id")) in portal_ids):
+                or str(r.get("id")) not in directory_ids):
             r["email"] = None
             r["phone"] = None
         r.pop("show_contact", None)
@@ -61276,21 +61278,26 @@ def practitioner_finder_search():
                     "search_center": {"lat": lat, "lng": lng}})
 
 
-def _pf_portal_ids(ids):
-    """The ids among `ids` that belong to a portal sign-up, as strings. None when
-    the lookup fails, so the caller masks everything rather than leaking."""
+def _pf_directory_ids(ids):
+    """The ids among `ids` confirmed as scraped directory rows (no portal_role), as
+    strings. Anything not returned is masked by the caller, so a failed lookup
+    returns an empty set: fail closed. `practitioners.id` is a uuid; the array is
+    cast to match so the primary-key index is used."""
     ids = [str(i) for i in ids if i]
     if not ids:
         return set()
     try:
         from db_supabase import supabase_cursor
         with supabase_cursor() as cur:
-            cur.execute("SELECT id FROM practitioners WHERE id::text = ANY(%s) "
-                        "AND portal_role IS NOT NULL", (ids,))
+            cur.execute(_PF_DIRECTORY_IDS_SQL, (ids,))
             return {str(row["id"]) for row in cur.fetchall()}
     except Exception as e:
         print(f"[practitioner-finder] portal lookup failed, masking all: {e!r}", flush=True)
-        return None
+        return set()
+
+
+_PF_DIRECTORY_IDS_SQL = ("SELECT id FROM practitioners WHERE id = ANY(%s::uuid[]) "
+                         "AND portal_role IS NULL")
 
 
 # Friendly names for the countries that actually appear in the data. Anything
