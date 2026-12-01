@@ -10,41 +10,64 @@ const vm = require('vm');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'static', 'js', 'practitioner-words.js'), 'utf8');
 
-function text(v) { return {nodeType: 3, nodeValue: v, nextSibling: null}; }
+function text(v) { return {nodeType: 3, nodeValue: v, nextSibling: null, parentNode: null}; }
 function el(tag, kids, attrs) {
   const n = {nodeType: 1, tagName: tag, attrs: attrs || {}, firstChild: null, nextSibling: null,
+    parentNode: null,
     hasAttribute(a) { return a in this.attrs; }, getAttribute(a) { return this.attrs[a]; },
     setAttribute(a, v) { this.attrs[a] = v; }};
-  (kids || []).forEach((k, i, all) => { if (i === 0) n.firstChild = k; k.nextSibling = all[i + 1] || null; });
+  (kids || []).forEach((k, i, all) => {
+    if (i === 0) n.firstChild = k; k.nextSibling = all[i + 1] || null; k.parentNode = n; });
   return n;
 }
 
-function page(role) {
-  const t1 = text('Ship to your patient. Patients pay you. PATIENT list.');
-  const t2 = text('outpatient patiently');                       // not whole words
-  const inp = el('INPUT', [], {placeholder: 'Patient name'});
-  const scr = el('SCRIPT', [text('var patient = 1;')]);
-  const body = el('BODY', [el('P', [t1]), el('P', [t2]), inp, scr]);
-  const ctx = {window: {}, document: {body}};
+function page() {
+  const n = {
+    t1: text('Ship to your patient. Patients pay you. PATIENT list.'),
+    t2: text('outpatient patiently'),
+    opt: text('Patient'),
+    area: text('patient notes typed'),
+    data: text('Patient Zero Tea'),
+  };
+  n.inp = el('INPUT', [], {placeholder: 'Patient name'});
+  n.ta = el('TEXTAREA', [n.area], {placeholder: 'Note for your patient'});
+  n.scr = el('SCRIPT', [text('var patient = 1;')]);
+  const body = el('BODY', [el('P', [n.t1]), el('P', [n.t2]), n.inp, n.ta, n.scr,
+                           el('SELECT', [el('OPTION', [n.opt])]),
+                           el('SPAN', [n.data], {'data-pw-off': ''})]);
+  const ctx = {window: {}, document: {body}, Map};
   vm.runInNewContext(src, ctx);
-  ctx.window.PW.setRole(role);
-  return {t1, t2, inp, scr, PW: ctx.window.PW};
+  n.PW = ctx.window.PW;
+  return n;
 }
 
-// A coach sees "client", case and plural kept.
-let p = page('coach');
+// A coach sees "client" in our wording, case and plural kept.
+let p = page();
+p.PW.setRole('coach');
 assert.strictEqual(p.t1.nodeValue, 'Ship to your client. Clients pay you. CLIENT list.');
-assert.strictEqual(p.t2.nodeValue, 'outpatient patiently');
+assert.strictEqual(p.t2.nodeValue, 'outpatient patiently');              // whole words only
 assert.strictEqual(p.inp.attrs.placeholder, 'Client name');
-assert.strictEqual(p.scr.firstChild.nodeValue, 'var patient = 1;');   // code untouched
+assert.strictEqual(p.ta.attrs.placeholder, 'Note for your client');      // a textarea's label
+assert.strictEqual(p.area.nodeValue, 'patient notes typed');             // ...not its content
+assert.strictEqual(p.opt.nodeValue, 'Patient');                          // option text = value
+assert.strictEqual(p.data.nodeValue, 'Patient Zero Tea');                // data-pw-off
+assert.strictEqual(p.scr.firstChild.nodeValue, 'var patient = 1;');
 assert.strictEqual(p.PW.swap('the patient’s name'), 'the client’s name');
+
+// Switching back to licensed restores every original.
+p.PW.setRole('licensed');
+assert.strictEqual(p.t1.nodeValue, 'Ship to your patient. Patients pay you. PATIENT list.');
+assert.strictEqual(p.inp.attrs.placeholder, 'Patient name');
+assert.strictEqual(p.ta.attrs.placeholder, 'Note for your patient');
+assert.strictEqual(p.PW.swap('patients'), 'patients');
 
 // A licensed practitioner, or an unknown role, keeps "patient".
 for (const role of ['licensed', '', null, undefined]) {
-  p = page(role);
+  p = page();
+  p.PW.setRole(role);
   assert.strictEqual(p.t1.nodeValue, 'Ship to your patient. Patients pay you. PATIENT list.');
-  assert.strictEqual(p.PW.swap('patients'), 'patients');
 }
 // Role is read case-blind.
-assert.strictEqual(page('Coach').PW.swap('patient'), 'client');
+p = page(); p.PW.setRole('Coach');
+assert.strictEqual(p.PW.swap('patient'), 'client');
 console.log('ok test_practitioner_words');

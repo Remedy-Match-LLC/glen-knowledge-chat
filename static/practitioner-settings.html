@@ -509,7 +509,7 @@
         document.getElementById('auth-wall').style.display = 'block';
         return;
       }
-      PW.setRole(data.portal_role);
+      window.PW && PW.setRole(data.portal_role);
       document.getElementById('main-content').style.display = 'block';
 
       // Pricing

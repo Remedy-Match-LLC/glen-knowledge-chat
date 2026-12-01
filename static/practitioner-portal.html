@@ -1794,7 +1794,7 @@ function render(d){
 function load(){
   fetch('/api/practitioner/portal-data?token='+encodeURIComponent(TOKEN))
     .then(function(r){ return r.json(); })
-    .then(function(d){ if(!d.ok){ $('who').textContent = 'Please sign in again.'; return; } render(d); PW.setRole(d.portal_role); });
+    .then(function(d){ if(!d.ok){ $('who').textContent = 'Please sign in again.'; return; } render(d); window.PW && PW.setRole(d.portal_role); });
 }
 
 $('qualificationType').addEventListener('change', function(){
