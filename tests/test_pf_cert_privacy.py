@@ -134,3 +134,27 @@ def test_the_lookup_sql_keeps_only_directory_rows_and_uses_the_uuid_index():
                 "qualification_completed_at", "wholesale_unlocked_at"):
         assert f"{col} IS NULL" in sql      # a retired portal row stays masked
     assert "id = ANY(%s::uuid[])" in sql and "::text" not in sql
+
+
+def test_a_successful_lookup_returns_string_ids(monkeypatch):
+    """psycopg2 hands back uuid values; the helper must return the same strings the
+    search rows carry, or every directory row would be masked."""
+    import contextlib
+    import uuid
+    import app as appmod
+    import db_supabase
+
+    d = uuid.UUID("15bdb38b-c3fa-4acc-b8fc-d3a9b54cd931")
+    seen = {}
+
+    class Cur:
+        def execute(self, sql, params):
+            seen["sql"], seen["params"] = sql, params
+
+        def fetchall(self):
+            return [{"id": d}]
+
+    monkeypatch.setattr(db_supabase, "supabase_cursor", contextlib.contextmanager(lambda: (yield Cur())))
+    got = appmod._pf_directory_ids([str(d), "424cf135-a9ce-425b-a972-6d20138a5faf"])
+    assert got == {str(d)}
+    assert seen["params"] == ([str(d), "424cf135-a9ce-425b-a972-6d20138a5faf"],)
