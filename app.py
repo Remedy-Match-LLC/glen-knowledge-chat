@@ -50886,6 +50886,9 @@ def admin_sync_pb_tags():
 
 # ── Unified People hub: additive upsert + source feeders ──────────────────────
 # Column groups for the additive upsert (mirror the /api/people POST handler).
+# The parts of a postal address among the scalars. They go with a street, never alone.
+_PERSON_ADDRESS_SCALARS = frozenset({"city", "state", "country", "island"})
+
 _PERSON_UPSERT_SCALARS = [
     "first_name", "last_name", "name", "phone", "dob", "birth_time", "birthplace",
     "gender", "city", "state", "country", "island", "profession", "title",
@@ -51223,7 +51226,13 @@ def _upsert_person_additive(cx, person, ts=None, ghl_owned=False):
     if existing:
         cols = set(existing.keys())
         upd = {}
+        # A feeder sends city and state but never a street or ZIP. Writing them over a
+        # stored street mixed two addresses on one row (2026-12-01: a Pinole city on a
+        # Newton street and ZIP). Where a street is on file, the address is left whole.
+        _has_street = "address1" in cols and str(existing["address1"] or "").strip()
         for k in _PERSON_UPSERT_SCALARS:
+            if _has_street and k in _PERSON_ADDRESS_SCALARS:
+                continue
             if str(scalars[k]).strip():
                 upd[k] = scalars[k]
         # The stored name as it should be: an address in it, or none, is rebuilt from the
@@ -67761,7 +67770,11 @@ def api_orders_manual():
             person_id = _cust.find_or_create_by_email(
                 cx, email=customer.get("email"), name=customer.get("name"),
                 phone=customer.get("phone"))
-        if person_id:
+        # An order paid for someone else ships to them: never file that ship-to as
+        # the payer's own address (2026-12-01, Steve Fox got his father's Newton).
+        if person_id and not _cust._shipped_for_someone_else(
+                addr_in if isinstance(addr_in, dict) else {}, customer.get("name"),
+                json.dumps(items_rec)):
             _cust.upsert_person_address(cx, person_id, {**addr_in, "phone": customer.get("phone")})
         # Derived from the token when the caller sent one (see above); otherwise a
         # fresh random ref, which is what every caller that sends no token still gets.

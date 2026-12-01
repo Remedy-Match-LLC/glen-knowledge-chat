@@ -82,10 +82,40 @@ def find_people(cx, query, limit=10):
     return out
 
 
+_ADDRESS_COLS = ("address1", "address2", "city", "state", "zip", "country")
+
+
 def upsert_person_address(cx, person_id, addr):
     """Save a shipping address back onto a person so it's on file next time.
-    Only non-empty fields overwrite existing values."""
+
+    Two addresses must never mix on one row (2026-12-01: a Newton ZIP and "Apt. 305"
+    outlived a new street, and a Pinole city landed on the Newton street).
+    - A full address (a street plus a city or ZIP), or a new street, replaces the
+      stored address whole, blanks included.
+    - A bare repeat of the stored street changes no address field.
+    - With no street, address fields are written only when no street is stored.
+    - If the stored row cannot be read, no address field is written.
+    - Fields outside the address (phone) overwrite when non-empty, as before."""
     addr = addr or {}
+    try:
+        cur = cx.execute("SELECT * FROM people WHERE id=?", (int(person_id),))
+        row = cur.fetchone()
+        if row is None:
+            stored = {}
+        elif hasattr(row, "keys"):
+            stored = dict(row)
+        else:
+            stored = dict(zip([d[0] for d in cur.description], row))
+        readable = True
+    except Exception:
+        stored, readable = {}, False
+    new_street = str(addr.get("address1") or addr.get("street") or "").strip()
+    old_street = str(stored.get("address1") or "").strip()
+    full = bool(new_street) and any(str(addr.get(k) or "").strip()
+                                    for k in ("city", "zip", "postal"))
+    whole = readable and bool(new_street) and (
+        full or new_street.lower() != old_street.lower())
+    fill = readable and not new_street and not old_street
     field_map = {
         "address1": addr.get("address1") or addr.get("street") or "",
         "address2": addr.get("address2") or "",
@@ -97,9 +127,19 @@ def upsert_person_address(cx, person_id, addr):
     }
     sets, vals = [], []
     for col, val in field_map.items():
-        if str(val).strip():
-            sets.append(f"{col}=?")
-            vals.append(str(val).strip())
+        val = str(val).strip()
+        if col in _ADDRESS_COLS:
+            if whole:
+                pass                                   # replace, blank or not
+            elif not (fill and val):
+                continue                               # never mix into a street
+        elif not val:
+            continue
+        sets.append(f"{col}=?")
+        vals.append(val)
+    if whole and "island" in stored:
+        sets.append("island=?")                        # part of the old address
+        vals.append("")
     if not sets:
         return False
     sets.append("updated_at=?")
