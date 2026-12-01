@@ -43,3 +43,20 @@ def test_the_pdf_prints_the_form(monkeypatch):
 
 def test_the_columns_still_fill_the_page():
     assert sum(P._COLS) == 185
+
+
+def test_a_long_label_shrinks_to_fit_its_cell(monkeypatch):
+    seen = []
+    real = FPDF.cell
+
+    def spy(self, w=None, h=None, text="", *a, **k):
+        if text.endswith("cello packs"):
+            seen.append((w, self.get_string_width(text), self.c_margin))
+        return real(self, w, h, text, *a, **k)
+
+    monkeypatch.setattr(FPDF, "cell", spy)
+    lines = [{"slug": "x", "name": "X", "qty": 100000, "unit_cents": 100,
+              "format": "refill", "refill_eligible": True}]
+    P.render_invoice_pdf(_summary(lines=lines))
+    (w, tw, m), = seen
+    assert tw <= w - 2 * m + 0.01

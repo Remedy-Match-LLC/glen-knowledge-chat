@@ -232,7 +232,14 @@ def render_invoice_pdf(o) -> bytes:
         pdf.set_font("Noto", "", 9.5)
         pdf.set_text_color(*INK)
         pdf.cell(_COLS[3], 7, money(price), align="R")
-        pdf.cell(_COLS[4], 7, qty_label(l), align="R")
+        ql = qty_label(l)
+        # A label too wide for its cell shrinks to fit rather than run into Price
+        # (review round 2: "1000 cello packs").
+        room = _COLS[4] - 2 * pdf.c_margin
+        if pdf.get_string_width(ql) > room:
+            pdf.set_font("Noto", "", max(5.0, 9.5 * room / pdf.get_string_width(ql)))
+        pdf.cell(_COLS[4], 7, ql, align="R")
+        pdf.set_font("Noto", "", 9.5)
         pdf.cell(_COLS[5], 7, money(price * qty), align="R")
         pdf.set_xy(left, y0 + h)
         if note:
