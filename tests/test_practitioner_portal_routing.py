@@ -23,9 +23,10 @@ def test_the_routing_line_sends_practitioners_to_register():
 
 
 def test_the_routing_line_sits_in_the_current_routing_list():
-    base = app._SYSTEM_BASE
-    help_at = base.index("Personalized help or matching")
-    assert 0 < base.index(_line()) - help_at < 800
+    lines = app._SYSTEM_BASE.splitlines()
+    i = next(n for n, l in enumerate(lines) if "Personalized help or matching" in l)
+    # help line, then the client line, then the practitioner line.
+    assert lines[i + 1] == _client_line() and lines[i + 2] == _line()
 
 
 def test_it_names_the_client_login_as_the_wrong_place():
