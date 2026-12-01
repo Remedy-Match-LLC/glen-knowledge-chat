@@ -184,6 +184,51 @@ def _order_address_shape(a):
     }
 
 
+_TITLES = {"dr", "mr", "mrs", "ms", "miss", "mx", "prof", "rev"}
+
+
+def _first_word(name):
+    """The first name, lower case, with a leading title such as "Dr." skipped."""
+    w = [x.strip(".,") for x in str(name or "").strip().lower().split()]
+    w = [x for x in w if x]
+    while w and w[0] in _TITLES:
+        w = w[1:]
+    return w[0] if w else ""
+
+
+def _shipped_for_someone_else(address, order_name, items_json):
+    """True when an order clearly went to another person than its payer.
+
+    One sign only: a line noted "For <name>" where <name> is the first name on the
+    ship-to and not the payer's. A name difference alone proves nothing (a nickname,
+    a "Dr." prefix), so it never skips an order by itself (review round 2). A line
+    billed_for another member does not skip either: a merged caregiver invoice and a
+    pet's invoice ship to the payer (review round 1)."""
+    try:
+        items = json.loads(items_json or "[]")
+    except Exception:
+        items = []
+    items = [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+    ship, payer = _first_word(address.get("name")), _first_word(order_name)
+    if not ship or not payer or ship == payer:
+        return False
+    for i in items:
+        words = str(i.get("note") or "").strip().lower().split()
+        if len(words) >= 2 and words[0] == "for" and words[1].strip(".,:;") == ship:
+            return True
+    return False
+
+
+def _col(row, n, key):
+    """A column by position, or by name for a mapping-style row."""
+    if hasattr(row, "keys"):
+        try:
+            return row[key]
+        except (KeyError, IndexError):
+            pass
+    return row[n]
+
+
 def last_address_for(cx, email, accept=None):
     """The most recent shipping address this email shipped to (from orders), so a
     repeat customer without a saved people-address still autofills.
@@ -199,13 +244,19 @@ def last_address_for(cx, email, accept=None):
     if not em:
         return {}
     rows = cx.execute(
-        "SELECT address_json FROM orders WHERE lower(email)=? AND address_json IS NOT NULL "
+        "SELECT address_json, name, items_json FROM orders WHERE lower(email)=? "
+        "AND address_json IS NOT NULL "
         "AND address_json NOT IN ('', '{}') ORDER BY created_at DESC, id DESC",
         (em,)).fetchall()
     for row in rows:
         try:
-            a = json.loads(row[0] if not hasattr(row, "keys") else row["address_json"])
+            a = json.loads(_col(row, 0, "address_json"))
         except Exception:
+            continue
+        # An order paid for someone else ships to them, not to the payer: skip it
+        # (2026-12-01, a son's order got his father's ship-to from a caregiver order).
+        if isinstance(a, dict) and _shipped_for_someone_else(
+                a, _col(row, 1, "name"), _col(row, 2, "items_json")):
             continue
         if isinstance(a, dict) and (a.get("street") or a.get("address1") or "").strip():
             shaped = _order_address_shape(a)
