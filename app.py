@@ -28379,12 +28379,15 @@ def api_practitioner_settings_get():
     # show_contact lives on the Supabase practitioners row, not the SQLite
     # settings table. Read it directly; never let a failure 500 the page.
     show_contact = False
+    portal_role = ""   # "coach" pages say "client", licensed ones "patient" (Glen, 1 Dec)
     try:
         from db_supabase import supabase_cursor
         with supabase_cursor() as cur:
-            cur.execute("SELECT show_contact FROM practitioners WHERE id=%s", (pid,))
+            cur.execute("SELECT show_contact, portal_role FROM practitioners WHERE id=%s",
+                        (pid,))
             row = cur.fetchone()
             show_contact = bool(row and row["show_contact"])
+            portal_role = str((row or {}).get("portal_role") or "")
     except Exception as e:
         print(f"[practitioner-settings] show_contact read failed: {e!r}", flush=True)
 
@@ -28454,7 +28457,7 @@ def api_practitioner_settings_get():
     resp = {"ok": True, "branding": settings["branding"], "pricing": settings["pricing"],
             "chat_enabled": settings.get("chat_enabled", False),
             "client_review_emails": client_review_emails,
-            "show_contact": show_contact}
+            "show_contact": show_contact, "portal_role": portal_role}
     if profile is not None:
         resp["profile"] = profile
     if profile_status is not None:

@@ -157,6 +157,7 @@
 <script src="/static/theme-mode.js"></script>
 <script src="/static/text-size.js"></script>
 <script src="/static/js/order-notes.js"></script>
+<script src="/static/js/practitioner-words.js"></script>
 </head>
 <body>
 <div class="qualification-gate" id="qualificationGate" role="dialog" aria-modal="true" aria-labelledby="qualificationTitle">
@@ -1793,7 +1794,7 @@ function render(d){
 function load(){
   fetch('/api/practitioner/portal-data?token='+encodeURIComponent(TOKEN))
     .then(function(r){ return r.json(); })
-    .then(function(d){ if(!d.ok){ $('who').textContent = 'Please sign in again.'; return; } render(d); });
+    .then(function(d){ if(!d.ok){ $('who').textContent = 'Please sign in again.'; return; } render(d); PW.setRole(d.portal_role); });
 }
 
 $('qualificationType').addEventListener('change', function(){

@@ -64,6 +64,7 @@
   <script src="/static/theme-mode.js"></script>
   <script src="/static/text-size.js"></script>
 <script src="/static/js/order-notes.js"></script>
+<script src="/static/js/practitioner-words.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -412,6 +413,7 @@ function loadPortalData(){
     .then(function(d){
       if(!d) return;
       if(!d.ok){ showAuthWall(); return; }
+      PW.setRole(d.portal_role);
       var practiceName = (d.branding && d.branding.practice_name) || d.practice_name || '';
       practitionerName = d.name || '';
       practitionerEmail = d.email || '';
@@ -484,7 +486,7 @@ $('checkout-btn').addEventListener('click', function(){
   var state = ($('addr-state').value || '').trim().toUpperCase();
   var zip = ($('addr-zip').value || '').trim();
   if(!name || !addr1 || !city || !state || !zip){
-    setMsg('Please fill in all required patient address fields (name, address, city, state, ZIP).', true);
+    setMsg(PW.swap('Please fill in all required patient address fields (name, address, city, state, ZIP).'), true);
     return;
   }
   var method = $('pay-method').value || 'zelle';
@@ -494,11 +496,11 @@ $('checkout-btn').addEventListener('click', function(){
   var normalizedRecipient = name.toLowerCase().replace(/\s+/g, ' ').trim();
   var normalizedPractitioner = practitionerName.toLowerCase().replace(/\s+/g, ' ').trim();
   if(normalizedPractitioner && normalizedRecipient === normalizedPractitioner){
-    recipientNameConfirmed = window.confirm(
+    recipientNameConfirmed = window.confirm(PW.swap(
       'The patient recipient name matches your practitioner name. ' +
       'Press OK only if you intend this package to be addressed to you. ' +
       'Otherwise press Cancel and enter the patient’s name.'
-    );
+    ));
     if(!recipientNameConfirmed) return;
   }
 
