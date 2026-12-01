@@ -35,7 +35,7 @@ function page() {
   const body = el('BODY', [el('P', [n.t1]), el('P', [n.t2]), n.inp, n.ta, n.scr,
                            el('SELECT', [el('OPTION', [n.opt])]),
                            el('SPAN', [n.data], {'data-pw-off': ''})]);
-  const ctx = {window: {}, document: {body}, Map};
+  const ctx = {window: {}, document: {body}};
   vm.runInNewContext(src, ctx);
   n.PW = ctx.window.PW;
   return n;
@@ -71,3 +71,30 @@ for (const role of ['licensed', '', null, undefined]) {
 p = page(); p.PW.setRole('Coach');
 assert.strictEqual(p.PW.swap('patient'), 'client');
 console.log('ok test_practitioner_words');
+
+// The observer path: our own swap must not overwrite the saved original, an attribute
+// set later inside [data-pw-off] stays, and a later licensed role restores.
+{
+  let cb = null;
+  const added = text('Patient added later');
+  const host = el('DIV', []);
+  const offEl = el('SPAN', [], {});
+  const body = el('BODY', [host, el('DIV', [offEl], {'data-pw-off': ''})]);
+  const ctx = {window: {MutationObserver: function (f) { cb = f; this.observe = () => {};
+                                                         this.disconnect = () => {}; }},
+               document: {body}};
+  ctx.MutationObserver = ctx.window.MutationObserver;
+  vm.runInNewContext(src, ctx);
+  const PW = ctx.window.PW;
+  PW.setRole('coach');
+  host.firstChild = added; added.parentNode = host;
+  cb([{type: 'childList', addedNodes: [added]}]);
+  assert.strictEqual(added.nodeValue, 'Client added later');
+  cb([{type: 'characterData', target: added}]);           // fired by our own write
+  offEl.setAttribute('title', 'Patient Zero Tea');
+  cb([{type: 'attributes', target: offEl, attributeName: 'title'}]);
+  assert.strictEqual(offEl.attrs.title, 'Patient Zero Tea');
+  PW.setRole('licensed');
+  assert.strictEqual(added.nodeValue, 'Patient added later');
+  console.log('ok observer path');
+}

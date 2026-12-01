@@ -11,8 +11,9 @@
   var role = "";
   var SKIP_KIDS = {SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEXTAREA: 1, OPTION: 1};
   var ATTRS = ["placeholder", "title", "aria-label"];
-  var textOrig = new Map();     // text node -> original value
-  var attrOrig = new Map();     // element -> {attr: original}
+  // Weak, so text and elements the page removes are not kept alive.
+  var textOrig = new WeakMap();  // text node -> original value
+  var attrOrig = new WeakMap();  // element -> {attr: original}
 
   function swap(t) {
     if (role !== "coach" || !t) return t;
@@ -39,7 +40,7 @@
   }
 
   function doAttrs(el) {
-    if (el.hasAttribute && el.hasAttribute("data-pw-off")) return;
+    if (off(el)) return;         // checks the element and its ancestors
     ATTRS.forEach(function (a) {
       if (!el.hasAttribute || !el.hasAttribute(a)) return;
       var o = attrOrig.get(el) || {};
@@ -61,8 +62,11 @@
   function onMutations(muts) {
     muts.forEach(function (m) {
       if (m.type === "characterData") {
-        textOrig.delete(m.target);           // the page wrote new text: that is the original
-        doText(m.target);
+        var t = m.target;
+        // Our own swap fires this too: leave the saved original alone then.
+        if (textOrig.has(t) && t.nodeValue === swap(textOrig.get(t))) return;
+        textOrig.delete(t);                  // the page wrote new text: that is the original
+        doText(t);
       } else if (m.type === "attributes") {
         var o = attrOrig.get(m.target);
         var now = m.target.getAttribute(m.attributeName);
@@ -80,8 +84,7 @@
       role = String(r || "").toLowerCase();
       if (!document.body) return;
       if (observer) observer.disconnect();
-      walk(document.body);
-      textOrig.forEach(function (_, t) { doText(t); });     // restore detached-safe
+      walk(document.body);         // swaps for a coach, restores originals otherwise
       if (role === "coach" && window.MutationObserver) {
         observer = observer || new MutationObserver(onMutations);
         observer.observe(document.body, {childList: true, subtree: true, characterData: true,
