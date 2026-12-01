@@ -184,9 +184,16 @@ def _order_address_shape(a):
     }
 
 
+_TITLES = {"dr", "mr", "mrs", "ms", "miss", "mx", "prof", "rev"}
+
+
 def _first_word(name):
-    w = str(name or "").strip().lower().split()
-    return w[0].strip(".,") if w else ""
+    """The first name, lower case, with a leading title such as "Dr." skipped."""
+    w = [x.strip(".,") for x in str(name or "").strip().lower().split()]
+    w = [x for x in w if x]
+    while w and w[0] in _TITLES:
+        w = w[1:]
+    return w[0] if w else ""
 
 
 def _shipped_for_someone_else(address, order_name, items_json):
@@ -202,8 +209,8 @@ def _shipped_for_someone_else(address, order_name, items_json):
     except Exception:
         items = []
     items = [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
-    ship = _first_word(address.get("name"))
-    if not ship or ship == _first_word(order_name):
+    ship, payer = _first_word(address.get("name")), _first_word(order_name)
+    if not ship or not payer or ship == payer:
         return False
     for i in items:
         words = str(i.get("note") or "").strip().lower().split()

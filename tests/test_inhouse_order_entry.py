@@ -218,6 +218,21 @@ def test_an_own_order_is_never_skipped_on_a_weak_sign(ship_name, payer, note):
     assert C.last_address_for(cx, "steve@x.com")["city"] == "NewCity"
 
 
+def test_a_titled_recipient_is_still_caught():
+    """Round 3: "Dr. Marvin Jones" hid Marvin behind the title."""
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("Steve Fox", HOME, [{"slug": "y", "qty": 1}]),
+                        ("Steve Fox", dict(DAD, name="Dr. Marvin Fox"),
+                         [{"slug": "x", "qty": 1, "note": "For Marvin"}])])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
+
+
+def test_a_blank_payer_name_skips_nothing():
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("", DAD, [{"slug": "x", "qty": 1, "note": "For Marvin"}])])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Newton"
+
+
 def test_odd_item_fields_do_not_break_the_lookup():
     C, O, cx = _people_db()
     _orders_for(cx, O, [("Steve Fox", HOME, [{"slug": "y", "billed_for": 123},
