@@ -43346,13 +43346,29 @@ def triage_join():
 def api_console_biofield_load():
     if not _portal_console_ok():
         return jsonify({"error": "unauthorized"}), 401
-    email = (request.args.get("email") or "").strip().lower()
+    return _biofield_portal_load((request.args.get("email") or "").strip().lower(),
+                                 (request.args.get("scan_date") or "").strip())
+
+
+@app.route("/api/console/biofield-portal/load", methods=["POST"])
+def api_console_biofield_load_post():
+    """The same read-back, with the email in the body so it never sits in a URL or a
+    server log (2026-12-01: a session checking a publish would not put it there)."""
+    if not _portal_console_ok():
+        return jsonify({"error": "unauthorized"}), 401
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "send a JSON object with email"}), 400
+    return _biofield_portal_load(str(body.get("email") or "").strip().lower(),
+                                 str(body.get("scan_date") or "").strip())
+
+
+def _biofield_portal_load(email, req_date):
     if not email:
         return jsonify({"found": False, "content": {}})
     from dashboard import client_portal as _cp
     from dashboard import portal_biofield_reports as _pbr
     from dashboard import household as _hh
-    req_date = (request.args.get("scan_date") or "").strip()
     with db.connect(LOG_DB) as cx:
         _cp.init_client_portal_table(cx)
         _pbr.init_table(cx)
