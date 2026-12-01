@@ -14893,7 +14893,8 @@ def begin_product_page_data(slug):
     if not _is_service and slug not in _NEVER_REC and not p.get("bundle"):
         try:
             from dashboard import synergists as _syn
-            _ssec = _syn.section_for(slug)
+            from dashboard import practitioner_portal as _ppo
+            _ssec = _syn.section_for(slug, orderable=_ppo.is_orderable)
             if _ssec:
                 sections.append(_ssec)
         except Exception as _e:

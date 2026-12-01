@@ -32,14 +32,30 @@ def _load(path=None):
     return _cache["data"]
 
 
-def section_for(slug, path=None):
-    """The section dict for this product, or None when it has no synergists."""
+def section_for(slug, path=None, orderable=None):
+    """The section dict for this product, or None when it has no synergists.
+
+    `orderable(slug)` is checked at request time for every link to our own product, so a
+    powder taken off sale after the last build loses its link at once (review round 2)."""
     data = _load(path)
     if not data:
         return None
     ids = (data.get("products") or {}).get(slug) or []
     ings = data.get("ingredients") or {}
-    items = [ings[i] for i in ids if i in ings]
+    items = []
+    for i in ids:
+        if i not in ings:
+            continue
+        it = dict(ings[i])
+        links = []
+        for l in it.get("links") or []:
+            if l.get("kind") == "ours":
+                own = (l.get("url") or "").rsplit("/", 1)[-1]
+                if orderable is None or not orderable(own):
+                    continue
+            links.append(l)
+        it["links"] = links
+        items.append(it)
     if not items:
         return None
     has_amazon = any(l.get("kind") == "amazon" for it in items for l in it.get("links", []))

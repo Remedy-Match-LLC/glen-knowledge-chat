@@ -646,13 +646,14 @@
         li.appendChild(links);
         list.appendChild(li);
       });
-      wrap.appendChild(list);
+      // The Amazon disclosure goes before the links it covers (review round 1).
       if (body && body.disclosure){
         var d = document.createElement('p');
         d.className = 'sp-syn-disclosure';
         d.textContent = body.disclosure;
         wrap.appendChild(d);
       }
+      wrap.appendChild(list);
       return wrap;
     }
 

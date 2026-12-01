@@ -52,92 +52,154 @@ POWDER, CAPSULE = "powder", "capsule"
 #   ours:   our pure powder's product slug, linked only for a powder-form ingredient.
 #   amazon: the Amazon search words.
 SYNERGISTS = {
+    # basis_mg: the low daily mg in the study row the dose line is written from. The build
+    # fails if no qualifying row gives that figure, so the page cannot drift from the data.
+    # same: words that mean a formula already contains it, in any form.
     8:    {"name": "Vitamin C", "dose": "1,000 to 2,000 mg a day, in divided doses",
-           "form": POWDER, "amazon": "vitamin C ascorbic acid powder"},
+           "basis_mg": 1000, "form": POWDER, "amazon": "vitamin C ascorbic acid powder",
+           "same": ["ascorb", "vitamin c"]},
     17:   {"name": "Berberine", "dose": "1,500 mg a day, in 3 doses",
-           "form": CAPSULE, "amazon": "berberine capsules"},
+           "basis_mg": 1500, "form": CAPSULE, "amazon": "berberine capsules",
+           "same": ["berberine", "dihydroberberine"]},
     19:   {"name": "Black seed oil", "dose": "2,000 to 3,000 mg of oil a day",
-           "form": CAPSULE, "amazon": "black seed oil softgels"},
+           "basis_mg": 2000, "form": CAPSULE, "amazon": "black seed oil softgels",
+           "same": ["black seed", "nigella"]},
     22:   {"name": "N-acetyl cysteine (NAC)", "dose": "1,200 mg twice a day",
-           "form": CAPSULE, "amazon": "NAC N-acetyl cysteine capsules"},
+           "basis_mg": 2400, "form": CAPSULE, "amazon": "NAC N-acetyl cysteine capsules",
+           "same": ["acetyl cysteine", "acetylcysteine", "acetyl-l-cysteine", "nac"]},
     36:   {"name": "Alpha-lipoic acid", "dose": "600 to 1,800 mg a day",
-           "form": CAPSULE, "amazon": "alpha lipoic acid capsules"},
+           "basis_mg": 600, "form": CAPSULE, "amazon": "alpha lipoic acid capsules",
+           "same": ["lipoic", "lipoate"]},
     46:   {"name": "Magnesium L-threonate", "dose": "1 to 2 g a day",
-           "form": POWDER, "amazon": "magnesium l-threonate powder"},
+           "basis_mg": 1000, "form": POWDER, "amazon": "magnesium l-threonate powder",
+           "same": ["threonate"]},
     65:   {"name": "Ashwagandha root", "dose": "600 mg a day",
-           "form": CAPSULE, "amazon": "ashwagandha root capsules"},
-    73:   {"name": "L-carnitine", "dose": "2 g a day or more",
-           "form": POWDER, "amazon": "l-carnitine powder"},
+           "basis_mg": 600, "form": CAPSULE, "amazon": "ashwagandha root capsules",
+           "same": ["ashwagandha", "withania"]},
+    73:   {"name": "L-carnitine", "dose": "more than 2 g a day",
+           "basis_mg": 2000, "form": POWDER, "amazon": "l-carnitine powder",
+           "same": ["carnitine"]},
     79:   {"name": "CDP-choline (citicoline)", "dose": "500 mg a day",
-           "form": POWDER, "amazon": "citicoline powder"},
+           "basis_mg": 500, "form": POWDER, "amazon": "citicoline powder",
+           "same": ["citicoline", "cdp-choline", "cdp choline"]},
     89:   {"name": "Reishi mushroom extract", "dose": "2,000 mg a day",
-           "form": CAPSULE, "amazon": "reishi mushroom extract capsules"},
+           "basis_mg": 2000, "form": CAPSULE, "amazon": "reishi mushroom extract capsules",
+           "same": ["reishi", "ganoderma"]},
     108:  {"name": "Burdock root", "dose": "6 g of dried root a day, as tea",
-           "form": POWDER, "amazon": "burdock root powder organic"},
+           "basis_mg": 6000, "form": POWDER, "amazon": "burdock root tea organic",
+           "note": "Easy to take as a tea.", "same": ["burdock", "arctium"]},
     131:  {"name": "Nicotinamide riboside", "dose": "1,000 mg a day",
-           "form": CAPSULE, "amazon": "nicotinamide riboside capsules"},
+           "basis_mg": 1000, "form": CAPSULE, "amazon": "nicotinamide riboside capsules",
+           "same": ["nicotinamide riboside"]},
     162:  {"name": "Olive leaf extract", "dose": "1,000 mg a day, in 2 doses",
-           "form": CAPSULE, "amazon": "olive leaf extract capsules oleuropein"},
-    176:  {"name": "Modified citrus pectin", "dose": "up to 14.4 g a day, in 3 doses",
-           "form": POWDER, "amazon": "modified citrus pectin powder"},
+           "basis_mg": 1000, "form": CAPSULE, "amazon": "olive leaf extract capsules oleuropein",
+           "same": ["olive leaf", "oleuropein", "olea europaea (folium"]},
+    176:  {"name": "Modified citrus pectin", "dose": "14.4 g a day, in 3 doses",
+           "basis_mg": 14400, "form": POWDER, "amazon": "modified citrus pectin powder",
+           "same": ["citrus pectin"]},
     177:  {"name": "Coriander seed", "dose": "1,000 mg of seed powder a day",
-           "form": POWDER, "amazon": "coriander seed powder organic"},
+           "basis_mg": 1000, "form": POWDER, "amazon": "coriander seed powder organic",
+           "same": ["coriand", "cilantro"]},
     191:  {"name": "Sea buckthorn oil", "dose": "2 g of oil a day, with food",
-           "form": CAPSULE, "amazon": "sea buckthorn oil softgels"},
+           "basis_mg": 2000, "form": CAPSULE, "amazon": "sea buckthorn oil softgels",
+           "same": ["buckthorn", "hippophae"]},
     202:  {"name": "L-carnosine", "dose": "1,000 to 2,000 mg a day, in 2 or 3 doses",
-           "form": POWDER, "ours": "lcarnosine", "amazon": "l-carnosine powder"},
+           "basis_mg": 1000, "form": POWDER, "ours": "lcarnosine", "amazon": "l-carnosine powder",
+           "same": ["carnosine"]},
     205:  {"name": "L-lysine", "dose": "1,000 to 1,250 mg a day",
-           "form": POWDER, "amazon": "l-lysine powder"},
-    233:  {"name": "Wormwood extract (thujone-free)", "dose": "1,500 mg a day, in 3 doses",
-           "form": CAPSULE, "amazon": "wormwood capsules"},
-    241:  {"name": "L-citrulline malate", "dose": "8 g, about an hour before exercise",
-           "form": POWDER, "amazon": "l-citrulline malate powder"},
+           "basis_mg": 1000, "form": POWDER, "amazon": "l-lysine powder",
+           "same": ["lysine"]},
     253:  {"name": "Pantethine (active vitamin B5)", "dose": "900 mg a day, in 3 doses",
-           "form": CAPSULE, "amazon": "pantethine capsules"},
+           "basis_mg": 900, "form": CAPSULE, "amazon": "pantethine capsules",
+           "same": ["pantethine", "pantothen"]},
     260:  {"name": "Galacto-oligosaccharides (GOS)", "dose": "5.5 g a day",
-           "form": POWDER, "amazon": "galacto-oligosaccharides GOS powder"},
+           "basis_mg": 5500, "form": POWDER, "amazon": "galacto-oligosaccharides GOS powder",
+           "same": ["galacto-oligo", "galactooligo"]},
     267:  {"name": "Aniseed", "dose": "3 g three times a day",
-           "form": POWDER, "amazon": "anise seed powder organic"},
+           "basis_mg": 9000, "form": POWDER, "amazon": "anise seed powder organic",
+           "same": ["anise", "pimpinella"]},
     292:  {"name": "TUDCA", "dose": "1,750 mg a day",
-           "form": CAPSULE, "amazon": "TUDCA capsules"},
+           "basis_mg": 1750, "form": CAPSULE, "amazon": "TUDCA capsules",
+           "same": ["tudca", "tauroursodeoxy"]},
     326:  {"name": "L-arginine", "dose": "9 g a day, in 3 doses",
-           "form": POWDER, "amazon": "l-arginine powder"},
+           "basis_mg": 9000, "form": POWDER, "amazon": "l-arginine powder",
+           "same": ["arginine"]},
     349:  {"name": "Benfotiamine", "dose": "1,050 mg a day",
-           "form": POWDER, "amazon": "benfotiamine powder"},
+           "basis_mg": 1050, "form": POWDER, "amazon": "benfotiamine powder",
+           "same": ["benfotiamine"]},
     360:  {"name": "Artichoke leaf extract", "dose": "600 mg a day",
-           "form": CAPSULE, "amazon": "artichoke leaf extract capsules"},
+           "basis_mg": 600, "form": CAPSULE, "amazon": "artichoke leaf extract capsules",
+           "same": ["artichoke", "cynara", "cynarin"]},
     371:  {"name": "Chlorella", "dose": "3 g a day",
-           "form": POWDER, "ours": "chlorella-powder", "amazon": "chlorella powder broken cell wall"},
+           "basis_mg": 3000, "form": POWDER, "ours": "chlorella-powder",
+           "amazon": "chlorella powder broken cell wall", "same": ["chlorella"]},
     441:  {"name": "Glucomannan", "dose": "about 3 g a day, each dose with a full glass of water",
-           "form": POWDER, "amazon": "glucomannan konjac powder"},
+           "basis_mg": 3000, "form": POWDER, "amazon": "glucomannan konjac powder",
+           "same": ["glucomannan", "konjac"]},
     496:  {"name": "Inositol", "dose": "600 mg a day",
-           "form": POWDER, "ours": "inositol", "amazon": "inositol powder"},
+           "basis_mg": 600, "form": POWDER, "ours": "inositol", "amazon": "inositol powder",
+           "same": ["inositol"]},
     590:  {"name": "Moringa leaf", "dose": "5 to 10 g of leaf powder a day",
-           "form": POWDER, "ours": "miracle-tree", "amazon": "moringa leaf powder organic"},
-    692:  {"name": "Pea protein", "dose": "15 g, as a single serving",
-           "form": POWDER, "ours": "hydrolyzed-pea-protein-powder", "amazon": "pea protein powder unflavored"},
+           "basis_mg": 5000, "form": POWDER, "ours": "miracle-tree",
+           "amazon": "moringa leaf powder organic", "same": ["moringa", "miracle tree"]},
     965:  {"name": "Noni fruit extract", "dose": "975 mg a day",
-           "form": CAPSULE, "amazon": "noni fruit extract capsules"},
+           "basis_mg": 975, "form": CAPSULE, "amazon": "noni fruit extract capsules",
+           "same": ["noni", "morinda"]},
     1005: {"name": "Palmitoylethanolamide (PEA)", "dose": "600 mg twice a day",
-           "form": CAPSULE, "amazon": "palmitoylethanolamide PEA capsules"},
+           "basis_mg": 1200, "form": CAPSULE, "amazon": "palmitoylethanolamide PEA capsules",
+           "same": ["palmitoylethanolamide"]},
 }
 
 # Qualify by the data but held off the page for Glen (plan, "held for review").
 HELD = {
+    107: "Artichoke leaf: a second record of the same ingredient as 360 (640 mg a day, taken twice).",
+    302: "Cocoa flavanols: newly qualifies at 900 mg a day; formulation has not classified its form.",
+    233: "Wormwood: the study used a thujone-free extract, and a search link cannot make sure "
+         "a buyer gets one (review round 2).",
     562: "C3G: the study dose is 208 mg of anthocyanins; 210 g is the black rice.",
     807: "Calcium pantothenate: 550 mg is a label line, not a study dose; may duplicate 253.",
     1007: "Mixed tocopherols: the study gave 800 mg alpha plus 800 mg gamma a day, above the upper limit.",
 }
 
-_DOSE_RE = re.compile(r"(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*(\d+(?:\.\d+)?))?\s*(mg|g)\b")
+# Functional formulations only: capsules and the 30 g powders (review round 1 found a
+# topical roll-on, a nail serum and resold oil drops).
+FORMULATION_BOTTLES = {"30 Caps", "30 g"}
+
+# A daily figure: an amount, then (within three words) a per-day marker. A per-dose figure
+# taken twice or three times a day is multiplied. "up to" sets no minimum, so it is skipped.
+_DAILY_RE = re.compile(
+    r"(\d+(?:\.\d+)?)(?:\s*(?:-|–|to)\s*\d+(?:\.\d+)?)?\s*(mg|g)\b((?:\s+[A-Za-z.\-]+){0,3}?)\s*"
+    r"(/\s*d(?:ay)?\b|a day\b|per day\b|daily\b|/d\b|each day\b|twice daily\b|b\.i\.d\.?|"
+    r"three times daily\b|t\.i\.d\.?)", re.I)
+_TIMES = {"twice daily": 2, "b.i.d": 2, "b.i.d.": 2, "three times daily": 3, "t.i.d": 3, "t.i.d.": 3}
 
 
 def low_daily_mg(dose_text):
-    """The low end of the first mg or g figure in dose_text, in mg. None when there is none."""
-    m = _DOSE_RE.search((dose_text or "").replace(",", ""))
-    if not m:
-        return None
-    return float(m.group(1)) * (1000 if m.group(3) == "g" else 1)
+    """The low end of the first DAILY mg or g figure in dose_text, in mg. None when there is none."""
+    t = (dose_text or "").replace(",", "")
+    for m in _DAILY_RE.finditer(t):
+        if re.search(r"up to\s*$", t[:m.start()], re.I):
+            continue
+        marker, words = m.group(4).lower(), (m.group(3) or "").lower().split()
+        times = _TIMES.get(marker, 1)
+        if times == 1 and marker == "daily" and words and words[-1] == "twice":
+            times = 2
+        return float(m.group(1)) * (1000 if m.group(2).lower() == "g" else 1) * times
+    return None
+
+
+def is_orderable(p):
+    """Mirrors dashboard.practitioner_portal.is_orderable for a link to our own product."""
+    return bool(p) and not (p.get("inactive") or p.get("info_only") or p.get("waitlist_only")
+                            or p.get("buyer_price"))
+
+
+def contains(ing_id, own_ids, own_names):
+    if ing_id in own_ids:
+        return True
+    words = SYNERGISTS.get(ing_id, {}).get("same", [])
+    # Whole-word start, so "nac" never matches inside "spinach".
+    return any(re.search(r"(?<![a-z])" + re.escape(w), n) for n in own_names for w in words)
 
 
 def amazon_url(words):
@@ -152,9 +214,11 @@ def entry(ing_id, live_slugs):
         links.append({"label": "Our pure powder", "url": f"/begin/product/{ours}", "kind": "ours"})
     label = "Capsules on Amazon" if s["form"] == CAPSULE else "On Amazon"
     links.append({"label": label, "url": amazon_url(s["amazon"]), "kind": "amazon"})
-    note = ("Best taken in capsules." if s["form"] == CAPSULE
-            else "Easy to take as a powder.")
-    return {"name": s["name"], "dose": s["dose"], "form": s["form"], "note": note, "links": links}
+    note = s.get("note") or ("Best taken in capsules." if s["form"] == CAPSULE
+                             else "Easy to take as a powder.")
+    # Every dosage line ends "or as guided" (Glen, 2026-10-31).
+    return {"name": s["name"], "dose": s["dose"] + ", or as guided", "form": s["form"],
+            "note": note, "links": links}
 
 
 def load_overrides(path):
@@ -167,10 +231,11 @@ def load_overrides(path):
 
 def build(db=DB, products_path=PRODUCTS, out_path=OUT, overrides_path=OVERRIDES):
     prods = json.load(open(products_path))["products"]
-    live = {s for s, p in prods.items() if not p.get("inactive")}
+    live = {s for s, p in prods.items() if is_orderable(p)}
     by_fmp = {}
     for slug, p in prods.items():
-        if p.get("fmp_id") is not None and not p.get("inactive"):
+        if (p.get("fmp_id") is not None and is_orderable(p)
+                and p.get("bottle_type") in FORMULATION_BOTTLES):
             by_fmp.setdefault(str(p["fmp_id"]), []).append(slug)
     cx = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     rows = cx.execute(
@@ -179,29 +244,45 @@ def build(db=DB, products_path=PRODUCTS, out_path=OUT, overrides_path=OVERRIDES)
         "WHERE c.status <> 'retired' AND r.rank IS NOT NULL").fetchall()
     qualifying = {}          # pathway -> {ingredient: rank}
     pathways_of = {}         # ingredient -> {pathway: rank}
-    found = set()
+    found, basis = set(), {}
     for ing, pw, rank, dose in rows:
         pathways_of.setdefault(ing, {})[pw] = rank
         low = low_daily_mg(dose)
         if rank >= MIN_RANK and low is not None and low >= MIN_DAILY_MG:
             found.add(ing)
+            basis.setdefault(ing, set()).add(round(low))
             if ing in SYNERGISTS:
                 qualifying.setdefault(pw, {})[ing] = rank
     unknown = found - set(SYNERGISTS) - set(HELD)
     if unknown:
         raise SystemExit(f"qualifying ingredients with no page entry and no hold: {sorted(unknown)}")
-    contents = {}
-    for pid, ing in cx.execute("SELECT product_id, ingredient_id FROM product_ingredients "
-                               "WHERE ingredient_id IS NOT NULL"):
+    for ing in found & set(SYNERGISTS):
+        if SYNERGISTS[ing]["basis_mg"] not in basis[ing]:
+            raise SystemExit(f"ingredient {ing}: its dose line rests on {SYNERGISTS[ing]['basis_mg']} mg "
+                             f"but the qualifying study rows give {sorted(basis[ing])}")
+    own_ids, own_names = {}, {}
+    for pid, ing, raw, name in cx.execute(
+            "SELECT pi.product_id, pi.ingredient_id, pi.raw_name, i.name FROM product_ingredients pi "
+            "LEFT JOIN ingredients i ON i.id = pi.ingredient_id"):
         for slug in by_fmp.get(str(pid), []):
-            contents.setdefault(slug, set()).add(ing)
+            if ing is not None:
+                own_ids.setdefault(slug, set()).add(ing)
+            own_names.setdefault(slug, set()).update(
+                x.lower() for x in (raw, name) if x)
+    # The label names too: the formula records use abbreviations ("DHB", "ALCAR").
+    for slug, p in prods.items():
+        for x in p.get("ingredients") or []:
+            n = x.get("name") if isinstance(x, dict) else x
+            if n:
+                own_names.setdefault(slug, set()).add(str(n).lower())
     products = {}
-    for slug, ings in sorted(contents.items()):
+    for slug in sorted(own_ids):
+        ings, names = own_ids[slug], own_names.get(slug, set())
         own_pathways = {pw for i in ings for pw, r in pathways_of.get(i, {}).items() if r >= MIN_RANK}
         best = {}
         for pw in own_pathways:
             for syn, rank in qualifying.get(pw, {}).items():
-                if syn not in ings:
+                if not contains(syn, ings, names):
                     best[syn] = max(best.get(syn, 0), rank)
         picked = sorted(best, key=lambda i: (-best[i], SYNERGISTS[i]["name"]))[:MAX_PER_PRODUCT]
         if picked:
@@ -209,10 +290,11 @@ def build(db=DB, products_path=PRODUCTS, out_path=OUT, overrides_path=OVERRIDES)
     for slug, o in load_overrides(overrides_path).items():
         if slug not in live:
             raise SystemExit(f"override for {slug}: not a live product")
-        ids = [int(i) for i in o.get("ids") or []]
+        ids = list(dict.fromkeys(int(i) for i in o.get("ids") or []))   # no repeats
         missing = [i for i in ids if i not in SYNERGISTS]
         if missing:
             raise SystemExit(f"override for {slug}: no page entry for ingredients {missing}")
+        ids = [i for i in ids if not contains(i, own_ids.get(slug, set()), own_names.get(slug, set()))]
         if ids:
             products[slug] = [str(i) for i in ids[:MAX_PER_PRODUCT]]
         else:

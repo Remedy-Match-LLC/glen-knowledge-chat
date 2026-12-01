@@ -5,7 +5,7 @@
  "ingredients": {
   "8": {
    "name": "Vitamin C",
-   "dose": "1,000 to 2,000 mg a day, in divided doses",
+   "dose": "1,000 to 2,000 mg a day, in divided doses, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -18,7 +18,7 @@
   },
   "17": {
    "name": "Berberine",
-   "dose": "1,500 mg a day, in 3 doses",
+   "dose": "1,500 mg a day, in 3 doses, or as guided",
    "form": "capsule",
    "note": "Best taken in capsules.",
    "links": [
@@ -31,7 +31,7 @@
   },
   "19": {
    "name": "Black seed oil",
-   "dose": "2,000 to 3,000 mg of oil a day",
+   "dose": "2,000 to 3,000 mg of oil a day, or as guided",
    "form": "capsule",
    "note": "Best taken in capsules.",
    "links": [
@@ -44,7 +44,7 @@
   },
   "36": {
    "name": "Alpha-lipoic acid",
-   "dose": "600 to 1,800 mg a day",
+   "dose": "600 to 1,800 mg a day, or as guided",
    "form": "capsule",
    "note": "Best taken in capsules.",
    "links": [
@@ -57,7 +57,7 @@
   },
   "46": {
    "name": "Magnesium L-threonate",
-   "dose": "1 to 2 g a day",
+   "dose": "1 to 2 g a day, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -70,7 +70,7 @@
   },
   "73": {
    "name": "L-carnitine",
-   "dose": "2 g a day or more",
+   "dose": "more than 2 g a day, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -83,7 +83,7 @@
   },
   "79": {
    "name": "CDP-choline (citicoline)",
-   "dose": "500 mg a day",
+   "dose": "500 mg a day, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -96,20 +96,20 @@
   },
   "108": {
    "name": "Burdock root",
-   "dose": "6 g of dried root a day, as tea",
+   "dose": "6 g of dried root a day, as tea, or as guided",
    "form": "powder",
-   "note": "Easy to take as a powder.",
+   "note": "Easy to take as a tea.",
    "links": [
     {
      "label": "On Amazon",
-     "url": "https://www.amazon.com/s?k=burdock+root+powder+organic&tag=healoasi02-20",
+     "url": "https://www.amazon.com/s?k=burdock+root+tea+organic&tag=healoasi02-20",
      "kind": "amazon"
     }
    ]
   },
   "131": {
    "name": "Nicotinamide riboside",
-   "dose": "1,000 mg a day",
+   "dose": "1,000 mg a day, or as guided",
    "form": "capsule",
    "note": "Best taken in capsules.",
    "links": [
@@ -122,7 +122,7 @@
   },
   "162": {
    "name": "Olive leaf extract",
-   "dose": "1,000 mg a day, in 2 doses",
+   "dose": "1,000 mg a day, in 2 doses, or as guided",
    "form": "capsule",
    "note": "Best taken in capsules.",
    "links": [
@@ -135,7 +135,7 @@
   },
   "176": {
    "name": "Modified citrus pectin",
-   "dose": "up to 14.4 g a day, in 3 doses",
+   "dose": "14.4 g a day, in 3 doses, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -148,7 +148,7 @@
   },
   "177": {
    "name": "Coriander seed",
-   "dose": "1,000 mg of seed powder a day",
+   "dose": "1,000 mg of seed powder a day, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -161,7 +161,7 @@
   },
   "205": {
    "name": "L-lysine",
-   "dose": "1,000 to 1,250 mg a day",
+   "dose": "1,000 to 1,250 mg a day, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -172,22 +172,9 @@
     }
    ]
   },
-  "233": {
-   "name": "Wormwood extract (thujone-free)",
-   "dose": "1,500 mg a day, in 3 doses",
-   "form": "capsule",
-   "note": "Best taken in capsules.",
-   "links": [
-    {
-     "label": "Capsules on Amazon",
-     "url": "https://www.amazon.com/s?k=wormwood+capsules&tag=healoasi02-20",
-     "kind": "amazon"
-    }
-   ]
-  },
   "260": {
    "name": "Galacto-oligosaccharides (GOS)",
-   "dose": "5.5 g a day",
+   "dose": "5.5 g a day, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -200,7 +187,7 @@
   },
   "267": {
    "name": "Aniseed",
-   "dose": "3 g three times a day",
+   "dose": "3 g three times a day, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -213,7 +200,7 @@
   },
   "292": {
    "name": "TUDCA",
-   "dose": "1,750 mg a day",
+   "dose": "1,750 mg a day, or as guided",
    "form": "capsule",
    "note": "Best taken in capsules.",
    "links": [
@@ -226,7 +213,7 @@
   },
   "326": {
    "name": "L-arginine",
-   "dose": "9 g a day, in 3 doses",
+   "dose": "9 g a day, in 3 doses, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -239,7 +226,7 @@
   },
   "349": {
    "name": "Benfotiamine",
-   "dose": "1,050 mg a day",
+   "dose": "1,050 mg a day, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -252,7 +239,7 @@
   },
   "360": {
    "name": "Artichoke leaf extract",
-   "dose": "600 mg a day",
+   "dose": "600 mg a day, or as guided",
    "form": "capsule",
    "note": "Best taken in capsules.",
    "links": [
@@ -265,7 +252,7 @@
   },
   "441": {
    "name": "Glucomannan",
-   "dose": "about 3 g a day, each dose with a full glass of water",
+   "dose": "about 3 g a day, each dose with a full glass of water, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -278,7 +265,7 @@
   },
   "590": {
    "name": "Moringa leaf",
-   "dose": "5 to 10 g of leaf powder a day",
+   "dose": "5 to 10 g of leaf powder a day, or as guided",
    "form": "powder",
    "note": "Easy to take as a powder.",
    "links": [
@@ -296,7 +283,7 @@
   },
   "965": {
    "name": "Noni fruit extract",
-   "dose": "975 mg a day",
+   "dose": "975 mg a day, or as guided",
    "form": "capsule",
    "note": "Best taken in capsules.",
    "links": [
@@ -312,7 +299,6 @@
   "angiogenx": [
    "19",
    "8",
-   "233",
    "177",
    "46"
   ],
@@ -320,9 +306,9 @@
    "19",
    "441",
    "73",
-   "233",
    "36",
-   "360"
+   "360",
+   "17"
   ],
   "binder-complex": [
    "441",
@@ -337,10 +323,9 @@
   "blood-cleanse": [
    "19",
    "441",
-   "73",
-   "8",
-   "233",
-   "36"
+   "36",
+   "177",
+   "292"
   ],
   "bone-builder": [
    "590",
@@ -364,8 +349,8 @@
    "108",
    "441",
    "73",
-   "233",
-   "36"
+   "36",
+   "360"
   ],
   "chelation": [
    "108",
@@ -378,12 +363,10 @@
   "cistus-shield": [
    "19",
    "108",
-   "233",
    "131"
   ],
   "comfort-synovial-syntropy": [
-   "8",
-   "233"
+   "8"
   ],
   "crystalline-clarity": [
    "267",
@@ -416,7 +399,6 @@
    "19",
    "441",
    "73",
-   "233",
    "177"
   ],
   "fibrosolve": [
@@ -427,17 +409,11 @@
    "590",
    "19",
    "79",
-   "233",
    "177"
   ],
   "free-and-easy": [
    "360",
    "46"
-  ],
-  "fungal-nail-repair": [
-   "590",
-   "233",
-   "177"
   ],
   "gastrozyme": [
    "267"
@@ -446,7 +422,6 @@
    "19",
    "326",
    "8",
-   "233",
    "177",
    "162"
   ],
@@ -455,16 +430,16 @@
    "441",
    "73",
    "46",
-   "17",
-   "177"
+   "177",
+   "292"
   ],
   "glutathione-syntropy": [
    "19",
-   "233",
    "360",
    "17",
    "177",
-   "205"
+   "205",
+   "292"
   ],
   "heart-health": [
    "19",
@@ -472,7 +447,7 @@
    "441",
    "73",
    "8",
-   "233"
+   "177"
   ],
   "immune-intelligence-powder": [
    "176"
@@ -480,22 +455,18 @@
   "immune-modulation": [
    "108",
    "8",
-   "233",
-   "177",
    "131"
   ],
   "iop-syntropy": [
    "19",
    "441",
    "73",
-   "233",
    "177"
   ],
   "lipid-cleanse": [
    "19",
    "441",
    "73",
-   "233",
    "177"
   ],
   "lipid-zyme": [
@@ -507,8 +478,6 @@
    "19",
    "441",
    "73",
-   "233",
-   "17",
    "177"
   ],
   "lymph-flow": [
@@ -520,23 +489,23 @@
    "260",
    "441",
    "73",
-   "233"
+   "360"
   ],
   "macular-wellness-crocin": [
    "590",
    "19",
    "441",
    "73",
-   "233",
-   "360"
+   "360",
+   "177"
   ],
   "macular-wellness-lutein": [
    "590",
    "19",
    "441",
    "73",
-   "233",
-   "360"
+   "360",
+   "177"
   ],
   "macular-wellness-lycopene": [
    "590",
@@ -551,32 +520,32 @@
    "19",
    "441",
    "73",
-   "233",
-   "360"
+   "360",
+   "177"
   ],
   "macular-wellness-safranal": [
    "590",
    "19",
    "79",
    "441",
-   "73",
-   "46"
+   "46",
+   "360"
   ],
   "macular-wellness-zeaxanthin": [
    "590",
    "19",
    "441",
    "73",
-   "233",
-   "360"
+   "360",
+   "177"
   ],
   "magnesium-syntropy": [
    "108",
    "79",
    "441",
    "73",
-   "8",
-   "36"
+   "36",
+   "17"
   ],
   "man-manna": [
    "8",
@@ -596,8 +565,8 @@
    "108",
    "441",
    "73",
-   "233",
-   "17"
+   "17",
+   "177"
   ],
   "moisturize": [
    "108",
@@ -613,7 +582,6 @@
   "mucosa-syntropy-powder": [
    "267",
    "19",
-   "233",
    "177"
   ],
   "nerve-pulse": [
@@ -632,9 +600,9 @@
    "79",
    "441",
    "326",
-   "73",
    "46",
-   "8"
+   "8",
+   "17"
   ],
   "neuro-magnesium": [
    "590",
@@ -661,7 +629,6 @@
    "441",
    "73",
    "8",
-   "233",
    "177"
   ],
   "oxygen-cleanse-watermelon-powder": [
@@ -675,14 +642,10 @@
    "8",
    "965"
   ],
-  "phytolacca-americana-oil-roll-on": [
-   "233"
-  ],
   "pollen-power": [
    "590",
    "19",
-   "8",
-   "233"
+   "8"
   ],
   "psc-protect": [
    "19",
@@ -695,29 +658,23 @@
   "rise--shine": [
    "79",
    "441",
-   "73",
    "46",
-   "8",
-   "36"
-  ],
-  "sanctuary-c60-in-black-seed-oil-drops": [
-   "233"
+   "36",
+   "17",
+   "177"
   ],
   "scar-silk": [
    "590",
    "8",
    "162"
   ],
-  "scar-soft-drink": [
-   "8"
-  ],
   "scar-solve": [
    "19",
    "441",
    "73",
-   "8",
-   "233",
-   "36"
+   "36",
+   "17",
+   "177"
   ],
   "seaamino-syntropy": [
    "360"
@@ -745,7 +702,6 @@
   "spike-shield": [
    "441",
    "73",
-   "233",
    "360",
    "177"
   ],
@@ -754,8 +710,8 @@
    "260",
    "441",
    "73",
-   "233",
-   "36"
+   "36",
+   "360"
   ],
   "stress-release": [
    "590",
@@ -783,15 +739,13 @@
   "thyroid-support": [
    "441",
    "73",
-   "233",
    "36",
    "17",
-   "177"
+   "177",
+   "292"
   ],
   "vein-support": [
-   "19",
-   "8",
-   "233"
+   "19"
   ],
   "virex": [
    "590",
@@ -800,10 +754,10 @@
   "vital-energy-be": [
    "79",
    "441",
-   "73",
    "46",
-   "8",
-   "36"
+   "36",
+   "17",
+   "177"
   ],
   "vitamin-c-syntropy": [
    "19",
@@ -811,12 +765,11 @@
    "441",
    "326",
    "73",
-   "8"
+   "17"
   ],
   "vitamin-d-syntropy": [
    "79",
    "326",
-   "8",
    "177",
    "162"
   ],
@@ -825,7 +778,6 @@
    "441",
    "73",
    "8",
-   "233",
    "177"
   ],
   "vitreous-vitality": [
@@ -834,7 +786,7 @@
    "79",
    "441",
    "73",
-   "233"
+   "36"
   ]
  }
 }

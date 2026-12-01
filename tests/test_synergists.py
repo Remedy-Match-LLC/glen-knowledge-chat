@@ -24,12 +24,14 @@ def _db(path, ranks, contents):
         CREATE TABLE canonical_pathways (id INTEGER PRIMARY KEY, slug TEXT, label TEXT, status TEXT);
         CREATE TABLE ingredient_pathway_rank (ingredient_id INTEGER, canonical_id INTEGER,
             rank INTEGER, dose_text TEXT);
-        CREATE TABLE product_ingredients (product_id TEXT, ingredient_id INTEGER);
+        CREATE TABLE product_ingredients (product_id TEXT, ingredient_id INTEGER, raw_name TEXT);
+        CREATE TABLE ingredients (id INTEGER PRIMARY KEY, name TEXT);
     """)
     cx.executemany("INSERT INTO canonical_pathways VALUES (?,?,?,?)",
                    [(1, "a", "A", "proposed"), (2, "b", "B", "proposed"), (3, "c", "C", "retired")])
     cx.executemany("INSERT INTO ingredient_pathway_rank VALUES (?,?,?,?)", ranks)
-    cx.executemany("INSERT INTO product_ingredients VALUES (?,?)", contents)
+    cx.executemany("INSERT INTO product_ingredients VALUES (?,?,?)",
+                   [tuple(c) + (None,) * (3 - len(c)) for c in contents])
     cx.commit()
     cx.close()
 
@@ -41,8 +43,8 @@ def built(tmp_path):
         if os.path.exists(db):
             os.remove(db)
         _db(db, ranks, contents)
-        prods = products or {"formula": {"fmp_id": 100}, "lcarnosine": {},
-                             "chlorella-powder": {}, "inositol": {}}
+        prods = products or {"formula": {"fmp_id": 100, "bottle_type": "30 Caps"}, "lcarnosine": {"name": "L-Carnosine"},
+                             "chlorella-powder": {"name": "C"}, "inositol": {"name": "I"}}
         pp = tmp_path / "products.json"
         pp.write_text(json.dumps({"products": prods}))
         out = str(tmp_path / "syn.json")
@@ -53,15 +55,25 @@ def built(tmp_path):
 
 
 # The formula contains ingredient 999, rank 7 on pathway 1.
-BASE = [(999, 1, 7, "100 mg a day")]
+BASE = [(999, 1, 7, "100 mg/day")]
 OWN = [("100", 999)]
 
 
-def test_low_end_of_range_decides():
-    assert B.low_daily_mg("1,000-2,000 mg/day") == 1000
-    assert B.low_daily_mg("145 to 3,000 mg/day catechins") == 145
-    assert B.low_daily_mg("about 3 g/day") == 3000
-    assert B.low_daily_mg("2,000 FU/day") is None
+@pytest.mark.parametrize("text,mg", [
+    ("1,000-2,000 mg/day", 1000),
+    ("145 to 3,000 mg/day catechins", 145),
+    ("about 3 g/day", 3000),
+    ("2,000 FU/day", None),
+    ("up to 14.4 g/day", None),            # no minimum
+    ("500 mg once a week", None),          # not daily
+    ("8 g in a single dose", None),        # not daily
+    ("250 mg b.i.d. (500 mg/day)", 500),   # per dose, taken twice
+    ("1200 mg oral twice daily", 2400),
+    ("9 g L-arginine/day", 9000),          # words between amount and day
+    ("PectaSol MCP 14.4 g/day (4.8 g t.i.d.)", 14400),
+])
+def test_low_end_of_a_daily_range_decides(text, mg):
+    assert B.low_daily_mg(text) == mg
 
 
 def test_qualifying_ingredient_is_listed(built):
@@ -94,7 +106,7 @@ def test_ingredient_already_in_formula_is_left_off(built):
 
 def test_at_most_six_highest_rank_first(built):
     ids = [8, 17, 19, 22, 36, 46, 65]
-    ranks = BASE + [(i, 1, 7, "1000 mg/day") for i in ids] + [(73, 1, 9, "2 g/day")]
+    ranks = BASE + [(i, 1, 7, f"{B.SYNERGISTS[i]['basis_mg']} mg/day") for i in ids] + [(73, 1, 9, "2 g/day")]
     got = built(ranks, OWN)["products"]["formula"]
     assert len(got) == 6 and got[0] == "73"
 
@@ -131,7 +143,7 @@ def test_switch_off_drops_our_pure_powder(built, monkeypatch):
 
 
 def test_retired_pure_powder_is_not_linked(built):
-    prods = {"formula": {"fmp_id": 100}, "lcarnosine": {"inactive": True}}
+    prods = {"formula": {"fmp_id": 100, "bottle_type": "30 Caps"}, "lcarnosine": {"name": "L", "inactive": True}}
     out = built(BASE + [(202, 1, 8, "1000 mg/day")], OWN, products=prods)
     assert [l["kind"] for l in out["ingredients"]["202"]["links"]] == ["amazon"]
 
@@ -207,3 +219,54 @@ def test_capsule_best_with_our_powder_still_gets_no_powder_link(monkeypatch):
     monkeypatch.setitem(B.SYNERGISTS, 22, dict(B.SYNERGISTS[22], ours="nacetyl-cysteine"))
     e = B.entry(22, {"nacetyl-cysteine"})
     assert [l["kind"] for l in e["links"]] == ["amazon"]
+
+
+
+def test_formula_containing_another_form_is_left_off(built):
+    """Vitamin C Syntropy holds magnesium ascorbate, not ingredient 8 (review round 1)."""
+    out = built(BASE + [(8, 1, 8, "1000 mg/day")], OWN + [("100", 462, "Magnesium Ascorbate")])
+    assert "formula" not in out["products"]
+
+
+def test_label_name_counts_as_contained(built):
+    prods = {"formula": {"fmp_id": 100, "bottle_type": "30 Caps",
+                         "ingredients": [{"name": "Dihydroberberine 99%"}]}}
+    out = built(BASE + [(17, 1, 8, "1500 mg/day")], OWN, products=prods)
+    assert "formula" not in out["products"]
+
+
+def test_short_word_needs_a_word_start(built):
+    out = built(BASE + [(22, 1, 8, "1200 mg twice daily")], OWN + [("100", 5, "Spinach")])
+    assert out["products"]["formula"] == ["22"]
+
+
+@pytest.mark.parametrize("bottle", ["30roll", "15ml", None])
+def test_only_functional_formulations(built, bottle):
+    prods = {"formula": {"fmp_id": 100, "bottle_type": bottle}}
+    assert "formula" not in built(BASE + [(17, 1, 8, "1500 mg/day")], OWN, products=prods)["products"]
+
+
+def test_dose_line_ends_or_as_guided(built):
+    out = built(BASE + [(17, 1, 8, "1500 mg/day")], OWN)
+    assert out["ingredients"]["17"]["dose"].endswith(", or as guided")
+
+
+def test_dose_line_must_rest_on_a_study_row(built):
+    with pytest.raises(SystemExit):
+        built(BASE + [(17, 1, 8, "500 mg/day")], OWN)   # page says 1,500 mg
+
+
+def test_override_drops_repeats_and_contained(built):
+    out = built(BASE, OWN + [("100", 202)], overrides={"formula": {"ids": [17, 17, 202]}})
+    assert out["products"]["formula"] == ["17"]
+
+
+def test_reader_drops_a_link_to_a_product_now_off_sale(tmp_path):
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"ingredients": {"1": {"name": "X", "links": [
+        {"kind": "ours", "url": "/begin/product/gone"},
+        {"kind": "amazon", "url": "https://www.amazon.com/s?k=x"}]}}, "products": {"f": ["1"]}}))
+    sec = syn.section_for("f", path=str(p), orderable=lambda s: s != "gone")
+    assert [l["kind"] for l in sec["body"]["items"][0]["links"]] == ["amazon"]
+    sec = syn.section_for("f", path=str(p), orderable=lambda s: True)
+    assert [l["kind"] for l in sec["body"]["items"][0]["links"]] == ["ours", "amazon"]
