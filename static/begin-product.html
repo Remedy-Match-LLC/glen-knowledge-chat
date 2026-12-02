@@ -63,6 +63,11 @@
 
     /* ── Accordions ── */
     .sections{ margin-top:24px; }
+    .sp-syn-list{ list-style:none; padding:0; margin:12px 0 0; }
+    .sp-syn-item{ padding:10px 0; border-top:1px solid rgba(127,127,127,0.2); line-height:1.5; }
+    .sp-syn-links{ display:block; margin-top:4px; }
+    .sp-syn-links a{ margin-right:16px; }
+    .sp-syn-disclosure{ font-size:12px; color:var(--muted); margin-top:12px; }
     .acc{ border:1px solid var(--border); border-radius:11px; margin-bottom:10px; overflow:hidden; background:var(--surface-2); }
     .acc-head{ width:100%; display:flex; flex-direction:column; gap:3px; background:transparent; border:none; cursor:pointer;
       padding:13px 16px; text-align:left; font-family:var(--heading); color:var(--cream); }
@@ -602,6 +607,60 @@
         wrapEl.appendChild(np);
       }
       return wrapEl;
+    }
+
+    // Synergists (Glen, 2026-12-01): single ingredients at study doses, with buy links.
+    // Every string is set with textContent; only http(s) and same-site links are drawn.
+    function renderSynergistsBody(body){
+      var wrap = document.createElement('div');
+      wrap.className = 'sp-synergists';
+      ((body && body.intro) || []).forEach(function(line){
+        var intro = document.createElement('p');
+        intro.className = 'sp-text';
+        intro.textContent = line;
+        wrap.appendChild(intro);
+      });
+      var list = document.createElement('ul');
+      list.className = 'sp-syn-list';
+      ((body && body.items) || []).forEach(function(it){
+        var li = document.createElement('li');
+        li.className = 'sp-syn-item';
+        var nm = document.createElement('strong');
+        nm.textContent = it.name || '';
+        li.appendChild(nm);
+        var dose = document.createElement('span');
+        dose.className = 'sp-syn-dose';
+        dose.textContent = ': ' + (it.dose || '') + '. ' + (it.note || '');
+        li.appendChild(dose);
+        if (it.caution){
+          var caution = document.createElement('span');
+          caution.className = 'sp-syn-caution';
+          caution.textContent = ' Caution: ' + it.caution;
+          li.appendChild(caution);
+        }
+        var links = document.createElement('span');
+        links.className = 'sp-syn-links';
+        (it.links || []).forEach(function(l){
+          var url = String(l.url || '');
+          if (!/^(https:\/\/www\.amazon\.com\/|\/begin\/product\/)/.test(url)) return;
+          var a = document.createElement('a');
+          a.href = url;
+          a.textContent = l.label || 'Buy';
+          if (l.kind === 'amazon'){ a.target = '_blank'; a.rel = 'sponsored noopener noreferrer'; }
+          links.appendChild(a);
+        });
+        li.appendChild(links);
+        list.appendChild(li);
+      });
+      // The Amazon disclosure goes before the links it covers (review round 1).
+      if (body && body.disclosure){
+        var d = document.createElement('p');
+        d.className = 'sp-syn-disclosure';
+        d.textContent = body.disclosure;
+        wrap.appendChild(d);
+      }
+      wrap.appendChild(list);
+      return wrap;
     }
 
     function renderRelatedBody(body){
@@ -1442,6 +1501,7 @@
         case 'reviews':     return renderReviewsBody(sec.body);
         case 'images':      return renderImagesBody(sec.body);
         case 'related':     return renderRelatedBody(sec.body);
+        case 'synergists':  return renderSynergistsBody(sec.body);
         case 'cta':         return renderCtaBody(ctaUrl);
         default:
           var p = document.createElement('p');

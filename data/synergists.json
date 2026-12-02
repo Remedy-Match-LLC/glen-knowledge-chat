@@ -1,0 +1,795 @@
+{
+ "_source": "scripts/build_synergists.py from ingredients.db ingredient_pathway_rank",
+ "_ruled": "Glen, 2026-12-01, platform tab",
+ "disclosure": "As an Amazon Associate, Healing Oasis earns from qualifying purchases.",
+ "ingredients": {
+  "8": {
+   "name": "Vitamin C",
+   "dose": "1,000 to 2,000 mg a day, in divided doses, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=vitamin+C+ascorbic+acid+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "17": {
+   "name": "Berberine",
+   "dose": "1,500 mg a day, in 3 doses, or as guided",
+   "form": "capsule",
+   "note": "Best taken in capsules.",
+   "links": [
+    {
+     "label": "Capsules on Amazon",
+     "url": "https://www.amazon.com/s?k=berberine+capsules&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ],
+   "caution": "Avoid if pregnant or nursing; check with your doctor first if you take blood sugar, blood pressure or blood-thinning medicine."
+  },
+  "19": {
+   "name": "Black seed oil",
+   "dose": "2,000 to 3,000 mg of oil a day, or as guided",
+   "form": "capsule",
+   "note": "Best taken in capsules.",
+   "links": [
+    {
+     "label": "Capsules on Amazon",
+     "url": "https://www.amazon.com/s?k=black+seed+oil+softgels&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "36": {
+   "name": "Alpha-lipoic acid",
+   "dose": "600 to 1,800 mg a day, or as guided",
+   "form": "capsule",
+   "note": "Best taken in capsules.",
+   "links": [
+    {
+     "label": "Capsules on Amazon",
+     "url": "https://www.amazon.com/s?k=alpha+lipoic+acid+capsules&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "46": {
+   "name": "Magnesium L-threonate",
+   "dose": "1 to 2 g a day, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=magnesium+l-threonate+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "73": {
+   "name": "L-carnitine",
+   "dose": "more than 2 g a day, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=l-carnitine+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "79": {
+   "name": "CDP-choline (citicoline)",
+   "dose": "500 mg a day, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=citicoline+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "108": {
+   "name": "Burdock root",
+   "dose": "6 g of dried root a day, as tea, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a tea.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=burdock+root+tea+organic&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "131": {
+   "name": "Nicotinamide riboside",
+   "dose": "1,000 mg a day, or as guided",
+   "form": "capsule",
+   "note": "Best taken in capsules.",
+   "links": [
+    {
+     "label": "Capsules on Amazon",
+     "url": "https://www.amazon.com/s?k=nicotinamide+riboside+capsules&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "162": {
+   "name": "Olive leaf extract",
+   "dose": "1,000 mg a day, in 2 doses, or as guided",
+   "form": "capsule",
+   "note": "Best taken in capsules.",
+   "links": [
+    {
+     "label": "Capsules on Amazon",
+     "url": "https://www.amazon.com/s?k=olive+leaf+extract+capsules+oleuropein&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "176": {
+   "name": "Modified citrus pectin",
+   "dose": "14.4 g a day, in 3 doses, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=modified+citrus+pectin+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ],
+   "caution": "Take it apart from your medicines and supplements, since pectin can reduce how well some are absorbed."
+  },
+  "177": {
+   "name": "Coriander seed",
+   "dose": "1,000 mg of seed powder a day, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=coriander+seed+powder+organic&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "205": {
+   "name": "L-lysine",
+   "dose": "1,000 to 1,250 mg a day, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=l-lysine+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "260": {
+   "name": "Galacto-oligosaccharides (GOS)",
+   "dose": "5.5 g a day, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=galacto-oligosaccharides+GOS+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "267": {
+   "name": "Aniseed",
+   "dose": "3 g three times a day, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=anise+seed+powder+organic&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "292": {
+   "name": "TUDCA",
+   "dose": "1,750 mg a day, or as guided",
+   "form": "capsule",
+   "note": "Best taken in capsules.",
+   "links": [
+    {
+     "label": "Capsules on Amazon",
+     "url": "https://www.amazon.com/s?k=TUDCA+capsules&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "326": {
+   "name": "L-arginine",
+   "dose": "9 g a day, in 3 doses, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=l-arginine+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ],
+   "caution": "Avoid after a recent heart attack; ask your doctor first if you take blood pressure, blood sugar or blood-thinning medicine."
+  },
+  "349": {
+   "name": "Benfotiamine",
+   "dose": "1,050 mg a day, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=benfotiamine+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "360": {
+   "name": "Artichoke leaf extract",
+   "dose": "600 mg a day, or as guided",
+   "form": "capsule",
+   "note": "Best taken in capsules.",
+   "links": [
+    {
+     "label": "Capsules on Amazon",
+     "url": "https://www.amazon.com/s?k=artichoke+leaf+extract+capsules&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "441": {
+   "name": "Glucomannan",
+   "dose": "about 3 g a day, each dose with a full glass of water, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=glucomannan+konjac+powder&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "590": {
+   "name": "Moringa leaf",
+   "dose": "5 to 10 g of leaf powder a day, or as guided",
+   "form": "powder",
+   "note": "Easy to take as a powder.",
+   "links": [
+    {
+     "label": "Our pure powder",
+     "url": "/begin/product/miracle-tree",
+     "kind": "ours"
+    },
+    {
+     "label": "On Amazon",
+     "url": "https://www.amazon.com/s?k=moringa+leaf+powder+organic&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  },
+  "965": {
+   "name": "Noni fruit extract",
+   "dose": "975 mg a day, or as guided",
+   "form": "capsule",
+   "note": "Best taken in capsules.",
+   "links": [
+    {
+     "label": "Capsules on Amazon",
+     "url": "https://www.amazon.com/s?k=noni+fruit+extract+capsules&tag=healoasi02-20",
+     "kind": "amazon"
+    }
+   ]
+  }
+ },
+ "products": {
+  "angiogenx": [
+   "19",
+   "8",
+   "177",
+   "46"
+  ],
+  "angiostasis": [
+   "19",
+   "441",
+   "73",
+   "36",
+   "360",
+   "17"
+  ],
+  "binder-complex": [
+   "441",
+   "73"
+  ],
+  "bioavailability-blend": [
+   "8"
+  ],
+  "bioavailability-blend-powder": [
+   "8"
+  ],
+  "blood-cleanse": [
+   "19",
+   "441",
+   "36",
+   "177",
+   "292"
+  ],
+  "bone-builder": [
+   "590",
+   "36",
+   "205",
+   "176",
+   "292"
+  ],
+  "brain-boost": [
+   "46"
+  ],
+  "brain-cleanse": [
+   "79",
+   "73",
+   "46",
+   "177",
+   "162"
+  ],
+  "candida-cleanse": [
+   "19",
+   "108",
+   "441",
+   "73",
+   "36",
+   "360"
+  ],
+  "chelation": [
+   "108",
+   "441",
+   "73",
+   "360",
+   "17",
+   "131"
+  ],
+  "cistus-shield": [
+   "19",
+   "108",
+   "131"
+  ],
+  "comfort-synovial-syntropy": [
+   "8"
+  ],
+  "crystalline-clarity": [
+   "267",
+   "441",
+   "73",
+   "17",
+   "177",
+   "292"
+  ],
+  "endocrine-restore": [
+   "79",
+   "260",
+   "46",
+   "177",
+   "965"
+  ],
+  "estro-clear": [
+   "205"
+  ],
+  "fiber-cleanse": [
+   "267",
+   "441",
+   "36",
+   "17",
+   "177",
+   "205"
+  ],
+  "fibrolysis-factors": [
+   "590",
+   "19",
+   "441",
+   "73",
+   "177"
+  ],
+  "fibrosolve": [
+   "590",
+   "162"
+  ],
+  "focus-neuro-magnesium-powder": [
+   "590",
+   "19",
+   "79",
+   "177"
+  ],
+  "free-and-easy": [
+   "360",
+   "46"
+  ],
+  "gastrozyme": [
+   "267"
+  ],
+  "gerd-guard": [
+   "19",
+   "326",
+   "8",
+   "177",
+   "162"
+  ],
+  "glucose-tolerance": [
+   "79",
+   "441",
+   "73",
+   "46",
+   "177",
+   "292"
+  ],
+  "glutathione-syntropy": [
+   "19",
+   "360",
+   "17",
+   "177",
+   "205",
+   "292"
+  ],
+  "heart-health": [
+   "19",
+   "108",
+   "441",
+   "73",
+   "8",
+   "177"
+  ],
+  "immune-intelligence-powder": [
+   "176"
+  ],
+  "immune-modulation": [
+   "108",
+   "8",
+   "131"
+  ],
+  "iop-syntropy": [
+   "19",
+   "441",
+   "73",
+   "177"
+  ],
+  "lipid-cleanse": [
+   "19",
+   "441",
+   "73",
+   "177"
+  ],
+  "lipid-zyme": [
+   "590",
+   "267",
+   "162"
+  ],
+  "liver-support": [
+   "19",
+   "441",
+   "73",
+   "177"
+  ],
+  "lymph-flow": [
+   "205"
+  ],
+  "macular-wellness-astaxanthin": [
+   "590",
+   "19",
+   "260",
+   "441",
+   "73",
+   "360"
+  ],
+  "macular-wellness-crocin": [
+   "590",
+   "19",
+   "441",
+   "73",
+   "360",
+   "177"
+  ],
+  "macular-wellness-lutein": [
+   "590",
+   "19",
+   "441",
+   "73",
+   "360",
+   "177"
+  ],
+  "macular-wellness-lycopene": [
+   "590",
+   "19",
+   "441",
+   "326",
+   "73",
+   "8"
+  ],
+  "macular-wellness-mesozeaxanthin": [
+   "590",
+   "19",
+   "441",
+   "73",
+   "360",
+   "177"
+  ],
+  "macular-wellness-safranal": [
+   "590",
+   "19",
+   "79",
+   "441",
+   "46",
+   "360"
+  ],
+  "macular-wellness-zeaxanthin": [
+   "590",
+   "19",
+   "441",
+   "73",
+   "360",
+   "177"
+  ],
+  "magnesium-syntropy": [
+   "108",
+   "79",
+   "441",
+   "73",
+   "36",
+   "17"
+  ],
+  "man-manna": [
+   "8",
+   "177"
+  ],
+  "medicinal-mushrooms": [
+   "260",
+   "965"
+  ],
+  "mercury-detox-syntropy-powder": [
+   "360",
+   "17",
+   "292"
+  ],
+  "mitochondrial-biogenesis": [
+   "19",
+   "108",
+   "441",
+   "73",
+   "17",
+   "177"
+  ],
+  "moisturize": [
+   "108",
+   "260",
+   "326",
+   "8",
+   "177",
+   "131"
+  ],
+  "msm-syntropy": [
+   "205"
+  ],
+  "mucosa-syntropy-powder": [
+   "267",
+   "19",
+   "177"
+  ],
+  "nerve-pulse": [
+   "79",
+   "46",
+   "17",
+   "292"
+  ],
+  "nerve-relief-powder": [
+   "79",
+   "46",
+   "17",
+   "292"
+  ],
+  "nerve-repair": [
+   "79",
+   "441",
+   "326",
+   "46",
+   "8",
+   "17"
+  ],
+  "neuro-magnesium": [
+   "590",
+   "79",
+   "46"
+  ],
+  "neuroprotect": [
+   "590",
+   "260",
+   "441",
+   "73",
+   "46",
+   "17"
+  ],
+  "nous-energy": [
+   "260",
+   "441",
+   "73",
+   "349",
+   "177"
+  ],
+  "ocuflow-daytime": [
+   "19",
+   "441",
+   "73",
+   "8",
+   "177"
+  ],
+  "oxygen-cleanse-watermelon-powder": [
+   "205"
+  ],
+  "paracleanse": [
+   "19"
+  ],
+  "perfect-skin": [
+   "260",
+   "8",
+   "965"
+  ],
+  "pollen-power": [
+   "590",
+   "19",
+   "8"
+  ],
+  "psc-protect": [
+   "19",
+   "79",
+   "441",
+   "73",
+   "46",
+   "8"
+  ],
+  "rise--shine": [
+   "79",
+   "441",
+   "46",
+   "36",
+   "17",
+   "177"
+  ],
+  "scar-silk": [
+   "590",
+   "8",
+   "162"
+  ],
+  "scar-solve": [
+   "19",
+   "441",
+   "73",
+   "36",
+   "17",
+   "177"
+  ],
+  "seaamino-syntropy": [
+   "360"
+  ],
+  "sleep-syntropy": [
+   "79",
+   "441",
+   "73",
+   "36",
+   "17",
+   "177"
+  ],
+  "snake--dragon": [
+   "79",
+   "441",
+   "73",
+   "46",
+   "36",
+   "360"
+  ],
+  "soothe-powder": [
+   "73",
+   "177"
+  ],
+  "spike-shield": [
+   "441",
+   "73",
+   "360",
+   "177"
+  ],
+  "spleen-support": [
+   "19",
+   "260",
+   "441",
+   "73",
+   "36",
+   "360"
+  ],
+  "stress-release": [
+   "590",
+   "79",
+   "260",
+   "73",
+   "46",
+   "36"
+  ],
+  "sulfur-syntropy": [
+   "79",
+   "46",
+   "360",
+   "17",
+   "292"
+  ],
+  "thermogenesis": [
+   "590",
+   "267",
+   "441",
+   "36",
+   "17",
+   "177"
+  ],
+  "thyroid-support": [
+   "441",
+   "73",
+   "36",
+   "17",
+   "177",
+   "292"
+  ],
+  "vein-support": [
+   "19"
+  ],
+  "virex": [
+   "590",
+   "177"
+  ],
+  "vital-energy-be": [
+   "79",
+   "441",
+   "46",
+   "36",
+   "17",
+   "177"
+  ],
+  "vitamin-c-syntropy": [
+   "19",
+   "79",
+   "441",
+   "326",
+   "73",
+   "17"
+  ],
+  "vitamin-d-syntropy": [
+   "79",
+   "326",
+   "177",
+   "162"
+  ],
+  "vitamin-p-polyphenols": [
+   "19",
+   "441",
+   "73",
+   "8",
+   "177"
+  ],
+  "vitreous-vitality": [
+   "267",
+   "19",
+   "79",
+   "441",
+   "73",
+   "36"
+  ]
+ }
+}

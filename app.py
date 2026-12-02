@@ -14890,6 +14890,18 @@ def begin_product_page_data(slug):
                              "more": [_card(s) for s in _res["more"]]}})
         except Exception as _e:
             print(f"[related] page-data section skipped: {_e}", flush=True)
+    # Synergists: single ingredients at study doses for this formula's pathways
+    # (Glen, 2026-12-01). Not on a service, a bundle or a never-recommend product.
+    from dashboard import synergists as _syn
+    if (not _is_service and slug not in _NEVER_REC and not p.get("bundle")
+            and p.get("bottle_type") in _syn.FORMULATION_BOTTLES):
+        try:
+            from dashboard import practitioner_portal as _ppo
+            _ssec = _syn.section_for(slug, orderable=_ppo.is_orderable)
+            if _ssec:
+                sections.append(_ssec)
+        except Exception as _e:
+            print(f"[synergists] page-data section skipped: {_e}", flush=True)
     if _REVIEWS_ENABLED:
         from dashboard import product_reviews as _pr
         try:

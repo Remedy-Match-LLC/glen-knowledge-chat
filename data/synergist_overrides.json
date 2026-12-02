@@ -1,0 +1,4 @@
+{
+ "_note": "Formulation's synergist list per product, ingredients.db ids, replaces the computed list. An empty ids list shows none. Rebuild with scripts/build_synergists.py.",
+ "products": {}
+}
