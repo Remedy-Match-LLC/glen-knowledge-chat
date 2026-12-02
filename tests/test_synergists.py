@@ -330,6 +330,8 @@ def test_the_approved_cautions_ship_word_for_word():
     found = {}
     def walk(x):
         if isinstance(x, dict):
+            if "dose" in x and x.get("name") in APPROVED_CAUTIONS:
+                assert x.get("caution") == APPROVED_CAUTIONS[x["name"]], x["name"]
             if "dose" in x and x.get("caution"):
                 found[x["name"]] = x["caution"]
             for v in x.values():
@@ -344,5 +346,10 @@ def test_the_approved_cautions_ship_word_for_word():
     bs = _u.module_from_spec(spec); spec.loader.exec_module(bs)
     built = {s["name"]: s.get("caution") for s in bs.SYNERGISTS.values() if s.get("caution")}
     assert built == APPROVED_CAUTIONS
+    for k, s in bs.SYNERGISTS.items():                # the builder's own output keeps it
+        assert bs.entry(k, set()).get("caution") == APPROVED_CAUTIONS.get(s["name"])
     page = (root / "static" / "begin-product.html").read_text()
-    assert "if (it.caution){" in page and "' Caution: ' + it.caution" in page
+    i = page.index("if (it.caution){")
+    block = page[i:page.index("}", i) + 1]
+    assert "caution.textContent = ' Caution: ' + it.caution;" in block
+    assert "li.appendChild(caution);" in block and "innerHTML" not in block
