@@ -236,7 +236,7 @@ def client_order_history(cx, *, client_id=None, email=None, name=None, fills=Fal
                 "shipping": ivd["shipping"], "outstanding": ivd["outstanding"],
                 "items": [{"description": i["description"], "qty": i["qty"],
                            "price": i["price"], "ext_price": i["ext_price"],
-                           "product_id": i["id_fk_product"]} for i in items],
+                           "product_id": i["id_fk_product"], "line_id": i["id_pk"]} for i in items],
             })
         out.append({
             "client": {"id": cid, "name": (c["name_first"] + " " + c["name_last"]).strip(),

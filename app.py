@@ -64673,9 +64673,10 @@ def _past_invoices_for(cx, email):
     try:
         with open(os.path.join(os.path.dirname(__file__), "data", "fmp_slug_map.json"),
                   encoding="utf-8") as _fh:
-            _fmp_resolved = (json.load(_fh).get("resolved") or {})
+            _fmp_slug_map = json.load(_fh) or {}
     except Exception:
-        _fmp_resolved = {}
+        _fmp_slug_map = {}
+    from dashboard.fmp_history import slug_for_line as _slug_for_line
 
     try:
         from dashboard import fmp_orders as _fmp
@@ -64692,7 +64693,8 @@ def _past_invoices_for(cx, email):
                 physical_items = []
                 for raw_item in inv.get("items") or []:
                     product_id = str(raw_item.get("product_id") or "").strip()
-                    slug = (_fmp_resolved.get(product_id) or "").strip()
+                    # Legacy Healing Oasis lines use their own product numbering.
+                    slug = _slug_for_line(_fmp_slug_map, raw_item.get("line_id"), product_id)
                     product = _get_product(slug) if slug else None
                     qty = _legacy_qty(raw_item.get("qty"))
                     description = (raw_item.get("description") or "").strip()
