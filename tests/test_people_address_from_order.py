@@ -78,10 +78,30 @@ def test_dry_run_shows_and_writes_nothing(env):
     assert _row(db, p["s@x.com"])["city"] == "Pinole"
 
 
+def _fp(c, pid, oid):
+    return c.post(URL.format(pid), json={"order_id": oid}).get_json()["fingerprint"]
+
+
+def test_apply_needs_the_previewed_fingerprint(env):
+    appmod, c, db = env
+    p, o = _ids(db)
+    r = c.post(URL.format(p["s@x.com"]), json={"order_id": o["INH-341"], "apply": True,
+                                               "fingerprint": "stale"})
+    assert r.status_code == 409 and _row(db, p["s@x.com"])["city"] == "Pinole"
+
+
+@pytest.mark.parametrize("oid", [True, 1.0, "1"])
+def test_order_id_must_be_a_whole_number(env, oid):
+    appmod, c, db = env
+    p, o = _ids(db)
+    assert c.post(URL.format(p["s@x.com"]), json={"order_id": oid}).status_code == 400
+
+
 def test_apply_replaces_the_whole_address(env):
     appmod, c, db = env
     p, o = _ids(db)
-    r = c.post(URL.format(p["s@x.com"]), json={"order_id": o["INH-341"], "apply": True}).get_json()
+    r = c.post(URL.format(p["s@x.com"]), json={"order_id": o["INH-341"], "apply": True,
+               "fingerprint": _fp(c, p["s@x.com"], o["INH-341"])}).get_json()
     assert r["ok"] and r["applied"]
     row = _row(db, p["s@x.com"])
     assert (row["address1"], row["address2"], row["city"], row["state"], row["zip"],

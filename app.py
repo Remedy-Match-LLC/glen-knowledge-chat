@@ -66811,10 +66811,9 @@ def api_people_address_from_order(person_id):
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return jsonify({"ok": False, "error": "send a JSON object with order_id"}), 400
-    try:
-        oid = int(body.get("order_id"))
-    except (TypeError, ValueError):
-        return jsonify({"ok": False, "error": "order_id must be a number"}), 400
+    oid = body.get("order_id")
+    if isinstance(oid, bool) or not isinstance(oid, int):
+        return jsonify({"ok": False, "error": "order_id must be a whole number"}), 400
     from dashboard import customers as _cust, orders as _ord
     cx = db.connect(LOG_DB)
     cx.row_factory = _sqlite3.Row
@@ -66851,8 +66850,14 @@ def api_people_address_from_order(person_id):
         new["zip"] = new["zip"] or str(addr.get("postal") or "").strip()
         new["country"] = new["country"].upper()
         before = {k: person.get(k, "") for k in keys}
+        import hashlib as _hl
+        fp = _hl.sha256(json.dumps(new, sort_keys=True).encode()).hexdigest()[:16]
         if body.get("apply") is not True:            # only JSON true writes
-            return jsonify({"ok": True, "applied": False, "before": before, "after": new})
+            return jsonify({"ok": True, "applied": False, "before": before, "after": new,
+                            "fingerprint": fp})
+        if body.get("fingerprint") != fp:            # the address previewed, unchanged
+            return jsonify({"ok": False, "error": "send the fingerprint from a fresh preview",
+                            "fingerprint": fp}), 409
         _cust.upsert_person_address(cx, person_id, new)
         after = _cust.get_person(cx, person_id) or {}
         got = {k: after.get(k, "") for k in keys}
