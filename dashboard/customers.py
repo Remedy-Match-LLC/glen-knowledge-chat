@@ -82,10 +82,40 @@ def find_people(cx, query, limit=10):
     return out
 
 
+_ADDRESS_COLS = ("address1", "address2", "city", "state", "zip", "country")
+
+
 def upsert_person_address(cx, person_id, addr):
     """Save a shipping address back onto a person so it's on file next time.
-    Only non-empty fields overwrite existing values."""
+
+    Two addresses must never mix on one row (2026-12-01: a Newton ZIP and "Apt. 305"
+    outlived a new street, and a Pinole city landed on the Newton street).
+    - A full address (a street plus a city or ZIP), or a new street, replaces the
+      stored address whole, blanks included.
+    - A bare repeat of the stored street changes no address field.
+    - With no street, address fields are written only when no street is stored.
+    - If the stored row cannot be read, no address field is written.
+    - Fields outside the address (phone) overwrite when non-empty, as before."""
     addr = addr or {}
+    try:
+        cur = cx.execute("SELECT * FROM people WHERE id=?", (int(person_id),))
+        row = cur.fetchone()
+        if row is None:
+            stored = {}
+        elif hasattr(row, "keys"):
+            stored = dict(row)
+        else:
+            stored = dict(zip([d[0] for d in cur.description], row))
+        readable = True
+    except Exception:
+        stored, readable = {}, False
+    new_street = str(addr.get("address1") or addr.get("street") or "").strip()
+    old_street = str(stored.get("address1") or "").strip()
+    full = bool(new_street) and any(str(addr.get(k) or "").strip()
+                                    for k in ("city", "zip", "postal"))
+    whole = readable and bool(new_street) and (
+        full or new_street.lower() != old_street.lower())
+    fill = readable and not new_street and not old_street
     field_map = {
         "address1": addr.get("address1") or addr.get("street") or "",
         "address2": addr.get("address2") or "",
@@ -97,9 +127,19 @@ def upsert_person_address(cx, person_id, addr):
     }
     sets, vals = [], []
     for col, val in field_map.items():
-        if str(val).strip():
-            sets.append(f"{col}=?")
-            vals.append(str(val).strip())
+        val = str(val).strip()
+        if col in _ADDRESS_COLS:
+            if whole:
+                pass                                   # replace, blank or not
+            elif not (fill and val):
+                continue                               # never mix into a street
+        elif not val:
+            continue
+        sets.append(f"{col}=?")
+        vals.append(val)
+    if whole and "island" in stored:
+        sets.append("island=?")                        # part of the old address
+        vals.append("")
     if not sets:
         return False
     sets.append("updated_at=?")
@@ -184,6 +224,51 @@ def _order_address_shape(a):
     }
 
 
+_TITLES = {"dr", "mr", "mrs", "ms", "miss", "mx", "prof", "rev"}
+
+
+def _first_word(name):
+    """The first name, lower case, with a leading title such as "Dr." skipped."""
+    w = [x.strip(".,") for x in str(name or "").strip().lower().split()]
+    w = [x for x in w if x]
+    while w and w[0] in _TITLES:
+        w = w[1:]
+    return w[0] if w else ""
+
+
+def _shipped_for_someone_else(address, order_name, items_json):
+    """True when an order clearly went to another person than its payer.
+
+    One sign only: a line noted "For <name>" where <name> is the first name on the
+    ship-to and not the payer's. A name difference alone proves nothing (a nickname,
+    a "Dr." prefix), so it never skips an order by itself (review round 2). A line
+    billed_for another member does not skip either: a merged caregiver invoice and a
+    pet's invoice ship to the payer (review round 1)."""
+    try:
+        items = json.loads(items_json or "[]")
+    except Exception:
+        items = []
+    items = [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+    ship, payer = _first_word(address.get("name")), _first_word(order_name)
+    if not ship or not payer or ship == payer:
+        return False
+    for i in items:
+        words = str(i.get("note") or "").strip().lower().split()
+        if len(words) >= 2 and words[0] == "for" and words[1].strip(".,:;") == ship:
+            return True
+    return False
+
+
+def _col(row, n, key):
+    """A column by position, or by name for a mapping-style row."""
+    if hasattr(row, "keys"):
+        try:
+            return row[key]
+        except (KeyError, IndexError):
+            pass
+    return row[n]
+
+
 def last_address_for(cx, email, accept=None):
     """The most recent shipping address this email shipped to (from orders), so a
     repeat customer without a saved people-address still autofills.
@@ -199,13 +284,19 @@ def last_address_for(cx, email, accept=None):
     if not em:
         return {}
     rows = cx.execute(
-        "SELECT address_json FROM orders WHERE lower(email)=? AND address_json IS NOT NULL "
+        "SELECT address_json, name, items_json FROM orders WHERE lower(email)=? "
+        "AND address_json IS NOT NULL "
         "AND address_json NOT IN ('', '{}') ORDER BY created_at DESC, id DESC",
         (em,)).fetchall()
     for row in rows:
         try:
-            a = json.loads(row[0] if not hasattr(row, "keys") else row["address_json"])
+            a = json.loads(_col(row, 0, "address_json"))
         except Exception:
+            continue
+        # An order paid for someone else ships to them, not to the payer: skip it
+        # (2026-12-01, a son's order got his father's ship-to from a caregiver order).
+        if isinstance(a, dict) and _shipped_for_someone_else(
+                a, _col(row, 1, "name"), _col(row, 2, "items_json")):
             continue
         if isinstance(a, dict) and (a.get("street") or a.get("address1") or "").strip():
             shaped = _order_address_shape(a)

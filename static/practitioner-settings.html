@@ -62,6 +62,7 @@
   <script>(function(){var t=localStorage.getItem('rm-theme');if(t)document.documentElement.setAttribute('data-theme',t);})();</script>
   <script src="/static/theme-mode.js"></script>
   <script src="/static/text-size.js"></script>
+  <script src="/static/js/practitioner-words.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -508,6 +509,7 @@
         document.getElementById('auth-wall').style.display = 'block';
         return;
       }
+      window.PW && PW.setRole(data.portal_role);
       document.getElementById('main-content').style.display = 'block';
 
       // Pricing

@@ -30,7 +30,8 @@ NOTE = (0x5b, 0x56, 0x70)
 FOOT = (0x55, 0x55, 0x55)
 
 # Item, Value, Regular, Price, Qty, Amount, in mm across a Letter page's 7.3in body.
-_COLS = (78, 22, 22, 22, 13, 28)
+# Qty is wide enough for "12 cello packs" (Glen, 2026-12-01).
+_COLS = (64, 22, 22, 22, 27, 28)
 
 
 # Symbols Noto Serif lacks would vanish from the PDF (review round 3), so they become
@@ -64,6 +65,17 @@ def invoice_date(created_at) -> str:
     except ValueError:
         d = date.today()
     return f"{d:%b} {d.day}, {d.year}"
+
+
+def qty_label(l) -> str:
+    """The Qty cell. A capsule product says its form and count, "12 bottles" or
+    "1 cello pack" (Glen, 2026-12-01: "the invoice will show the form cello packs or
+    bottles and how many"). Anything else, such as a service or a powder, is a number."""
+    qty = int(l.get("qty") or 0)
+    if not l.get("refill_eligible"):
+        return str(qty)
+    unit = "cello pack" if l.get("format") == "refill" else "bottle"
+    return f"{qty} {unit}" + ("" if qty == 1 else "s")
 
 
 def svc_first(lines):
@@ -220,7 +232,14 @@ def render_invoice_pdf(o) -> bytes:
         pdf.set_font("Noto", "", 9.5)
         pdf.set_text_color(*INK)
         pdf.cell(_COLS[3], 7, money(price), align="R")
-        pdf.cell(_COLS[4], 7, str(qty), align="R")
+        ql = qty_label(l)
+        # A label too wide for its cell shrinks to fit rather than run into Price
+        # (review round 2: "1000 cello packs").
+        room = _COLS[4] - 2 * pdf.c_margin
+        if pdf.get_string_width(ql) > room:
+            pdf.set_font("Noto", "", max(5.0, 9.5 * room / pdf.get_string_width(ql)))
+        pdf.cell(_COLS[4], 7, ql, align="R")
+        pdf.set_font("Noto", "", 9.5)
         pdf.cell(_COLS[5], 7, money(price * qty), align="R")
         pdf.set_xy(left, y0 + h)
         if note:

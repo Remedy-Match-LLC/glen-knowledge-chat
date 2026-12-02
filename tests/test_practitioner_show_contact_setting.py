@@ -19,7 +19,7 @@ class _FakeCur:
 
     def execute(self, sql, params=()):
         s = " ".join(sql.split())
-        if s.startswith("SELECT show_contact FROM practitioners"):
+        if s.startswith("SELECT show_contact"):
             self._r = self._show_contact_row
             self.executed.append(("SELECT", s, list(params)))
         elif s.startswith("UPDATE practitioners SET show_contact"):
@@ -81,6 +81,16 @@ def test_get_returns_show_contact_true(client, monkeypatch):
     body = r.get_json()
     assert body["ok"] is True
     assert body["show_contact"] is True
+
+
+@pytest.mark.parametrize("role", ["coach", "licensed"])
+def test_get_returns_the_portal_role(client, monkeypatch, role):
+    """The settings page says "client" to a coach (Glen, 2026-12-01)."""
+    c, appmod = client
+    _patch_cursor(monkeypatch, show_contact_row={"show_contact": False, "portal_role": role})
+    body = c.get("/api/practitioner/settings").get_json()
+    assert body["portal_role"] == role
+    assert body["show_contact"] is False
 
 
 def test_get_not_signed_in_401(client, monkeypatch):

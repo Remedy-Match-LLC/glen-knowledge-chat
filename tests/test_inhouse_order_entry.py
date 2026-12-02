@@ -1,5 +1,6 @@
 """Phase 1 in-house order entry: proposed-invoice lifecycle (confirm /
 record_payment), person_id persistence, and dashboard.customers helpers."""
+import pytest
 import sqlite3
 import sys
 from pathlib import Path
@@ -174,3 +175,123 @@ def test_find_or_create_by_email_is_idempotent():
     a = C.find_or_create_by_email(cx, email="dup@x.com", name="Dup")
     b = C.find_or_create_by_email(cx, email="DUP@x.com", name="Dup2")
     assert a == b  # case-insensitive, no duplicate person
+
+
+
+def _orders_for(cx, O, rows):
+    for n, (name, addr, items) in enumerate(rows):
+        O.upsert_order(cx, source="funnel", external_ref=f"INV-{n}", email="steve@x.com",
+                       name=name, address=addr, items=items)
+
+
+HOME = {"name": "Steve Fox", "street": "1 Home Rd", "city": "Hercules", "state": "CA",
+        "zip": "94547"}
+DAD = {"name": "Marvin Fox", "street": "9 Dad St", "city": "Newton", "state": "MA",
+       "zip": "02458"}
+
+
+@pytest.mark.parametrize("caregiver_items,dad_addr", [
+    ([{"slug": "x", "qty": 1, "note": "For Marvin"}], DAD),                      # noted line
+    ([{"slug": "x", "qty": 1, "note": "for marvin."}, {"slug": "z", "qty": 1}], DAD),
+])
+def test_a_caregiver_order_does_not_become_the_payers_address(caregiver_items, dad_addr):
+    """2026-12-01: Steve's own draft got his father's ship-to from the order Steve
+    paid for him. The payer's own older address must win."""
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("Steve Fox", HOME, [{"slug": "y", "qty": 1}]),
+                        ("Steve Fox", dad_addr, caregiver_items)])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
+    assert C.last_address_for(cx, "steve@x.com", accept=lambda a: a)["city"] == "Hercules"
+
+
+@pytest.mark.parametrize("ship_name,payer,note", [
+    ("Bob Jones", "Robert Jones", ""),              # a nickname
+    ("Dr. Steven Jones", "Steven Jones", ""),       # a title
+    ("Steve Fox", "Steve Fox", "For daily use"),    # an ordinary note
+    ("Marvin Fox", "Steve Fox", "For Monday delivery"),  # note names no one on the ship-to
+])
+def test_an_own_order_is_never_skipped_on_a_weak_sign(ship_name, payer, note):
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [(payer, dict(HOME, name="Old"), [{"slug": "y", "qty": 1}]),
+                        (payer, dict(HOME, name=ship_name, city="NewCity"),
+                         [{"slug": "y", "qty": 1, "note": note}])])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "NewCity"
+
+
+def test_a_titled_recipient_is_still_caught():
+    """Round 3: "Dr. Marvin Jones" hid Marvin behind the title."""
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("Steve Fox", HOME, [{"slug": "y", "qty": 1}]),
+                        ("Steve Fox", dict(DAD, name="Dr. Marvin Fox"),
+                         [{"slug": "x", "qty": 1, "note": "For Marvin"}])])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
+
+
+def test_a_blank_payer_name_skips_nothing():
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("", DAD, [{"slug": "x", "qty": 1, "note": "For Marvin"}])])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Newton"
+
+
+def test_odd_item_fields_do_not_break_the_lookup():
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("Steve Fox", HOME, [{"slug": "y", "billed_for": 123},
+                                             {"slug": "z", "note": {"text": "x"}}])])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
+
+
+@pytest.mark.parametrize("items", [
+    [{"slug": "y", "qty": 1, "billed_for": "dad@x.com", "note": "For Marvin"}],  # merged
+    [{"slug": "y", "qty": 1, "note": "For Skylar"}],                             # a pet
+    [{"slug": "y", "qty": 1, "note": "For Steve"}],                              # the payer
+])
+def test_a_caregiver_or_pet_invoice_shipped_to_the_payer_counts(items):
+    """Round 1: a merged caregiver invoice and a pet's invoice ship to the payer, under
+    the payer's own ship-to name, so they are the payer's newest address."""
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("Steve Fox", dict(HOME, city="Old"), [{"slug": "y", "qty": 1}]),
+                        ("Steve Fox", HOME, items)])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
+
+
+def test_order_293s_real_shape_is_skipped():
+    """money-6a read order 293 from prod: ship-to "Marvin Fox", payer "Steve Fox",
+    every line "For Marvin", one "For Marvin; With Pyrite Gem Elixir", no billed_for."""
+    C, O, cx = _people_db()
+    lines = [{"slug": f"s{n}", "qty": 1, "note": "For Marvin"} for n in range(5)]
+    lines.append({"slug": "s5", "qty": 1, "note": "For Marvin; With Pyrite Gem Elixir"})
+    _orders_for(cx, O, [("Steve Fox", HOME, [{"slug": "y", "qty": 1}]),
+                        ("Steve Fox", DAD, lines)])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
+
+
+def test_a_mapping_row_still_reads():
+    from dashboard import customers as C
+
+    class Row(dict):
+        def __getitem__(self, k):
+            if isinstance(k, int):
+                raise KeyError(k)
+            return dict.__getitem__(self, k)
+
+    class Cx:
+        def execute(self, *a):
+            class R:
+                def fetchall(_):
+                    import json
+                    return [Row(address_json=json.dumps(HOME), name="Steve Fox",
+                                items_json="[]")]
+            return R()
+    assert C.last_address_for(Cx(), "steve@x.com")["city"] == "Hercules"
+
+
+def test_a_blank_ship_to_name_is_not_skipped():
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("Steve Fox", dict(HOME, name=""), [{"slug": "y", "qty": 1}])])
+    assert C.last_address_for(cx, "steve@x.com")["city"] == "Hercules"
+
+
+def test_only_caregiver_orders_give_no_address():
+    C, O, cx = _people_db()
+    _orders_for(cx, O, [("Steve Fox", DAD, [{"slug": "x", "qty": 1, "note": "For Marvin"}])])
+    assert C.last_address_for(cx, "steve@x.com") == {}

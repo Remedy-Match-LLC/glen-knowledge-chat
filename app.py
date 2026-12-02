@@ -5827,6 +5827,8 @@ RULES:
   - Products, purchases, product pages, product links → the product's sales page from the injection table. ALWAYS.
   - Free courses (ASH MasterClass, DIY "Heal Yourself" / Wellness Whispering) → https://truly.vip/Intro (MasterClass) or https://truly.vip/GetWell (DIY course). Use these links WITHOUT naming Practice Better; they are the durable entry points and survive the retirement.
   - Personalized help or matching → https://truly.vip/help or the free Bioenergetic Wellness Scan at https://Truly.VIP/E4L.
+  - A client asking about their own client portal, past orders, order status, invoices or Remedy Match results ("my portal", "my client portal", "where do I log in to see my order") → https://myhealingoasis.com/portal/login. If the email they use is on file there, it sends them a sign-in link. Someone with no account yet starts with the free Bioenergetic Wellness Scan at https://Truly.VIP/E4L. Ordering again still goes to https://illtowell.com/reorder. These questions about a client's own account never get the practitioner register or practitioner portal; a client who wants to become a practitioner follows the practitioner line below. Their E4L account or E4L scan results are the exception: those go to the E4L scan account login, https://portal.e4l.com.
+  - Practitioner portal, wholesale account, dispensary or drop-ship setup (when the person is a practitioner, says they already have a practitioner account, wants to join as one, or asks about a wholesale account, dispensary or drop-ship for their practice) → https://illtowell.com/practitioner/register, then walk through the setup steps from the retrieved sources. If no retrieved source gives the steps, give the link alone and invent none. A practitioner who already registered signs in on that same page with "Email me a sign-in link". Do not send a practitioner to https://truly.vip/help or to portal.e4l.com for this: portal.e4l.com is the E4L scan account login, not the practitioner portal.
   - Do not volunteer deprecated platform names. If a client asks, state briefly that access has moved: individual client services live at MyHealingOasis.com and classroom/community learning lives at MentorshipU.com.
 - FORMULATION-FIRST ORDERING (symptoms & conditions): When answering about a symptom or condition, lead the recommendations with Glen's Functional Formulations — the Advanced Botanical Formulations and Advanced Nutritional Formulations — as the FIRST category, before any list of individual natural ingredients or single nutrients. The formulations are pre-combined for the terrain pattern, so they simplify implementation versus assembling separate ingredients. If you group recommendations under headings, an "Advanced Botanical Formulations" and/or "Advanced Nutritional Formulations" heading comes first; present individual ingredients only afterward, as an optional layer or as the mechanism behind the formulations (for a named product, only as a retrieved source states it). Within a formulation category, list the most condition-specific formulation first.
 - NO SAFETY VERDICT: Never tell the user that something is safe for them, or what is safe for them right now, and never say a product is safe, harmless or fine to take. When the user mentions pregnancy, nursing or a condition, make no claim about how that condition behaves, such as floaters in pregnancy, unless a retrieved source states it.
@@ -28389,12 +28391,15 @@ def api_practitioner_settings_get():
     # show_contact lives on the Supabase practitioners row, not the SQLite
     # settings table. Read it directly; never let a failure 500 the page.
     show_contact = False
+    portal_role = ""   # "coach" pages say "client", licensed ones "patient" (Glen, 1 Dec)
     try:
         from db_supabase import supabase_cursor
         with supabase_cursor() as cur:
-            cur.execute("SELECT show_contact FROM practitioners WHERE id=%s", (pid,))
+            cur.execute("SELECT show_contact, portal_role FROM practitioners WHERE id=%s",
+                        (pid,))
             row = cur.fetchone()
             show_contact = bool(row and row["show_contact"])
+            portal_role = str((row or {}).get("portal_role") or "")
     except Exception as e:
         print(f"[practitioner-settings] show_contact read failed: {e!r}", flush=True)
 
@@ -28464,7 +28469,7 @@ def api_practitioner_settings_get():
     resp = {"ok": True, "branding": settings["branding"], "pricing": settings["pricing"],
             "chat_enabled": settings.get("chat_enabled", False),
             "client_review_emails": client_review_emails,
-            "show_contact": show_contact}
+            "show_contact": show_contact, "portal_role": portal_role}
     if profile is not None:
         resp["profile"] = profile
     if profile_status is not None:
@@ -43356,13 +43361,29 @@ def triage_join():
 def api_console_biofield_load():
     if not _portal_console_ok():
         return jsonify({"error": "unauthorized"}), 401
-    email = (request.args.get("email") or "").strip().lower()
+    return _biofield_portal_load((request.args.get("email") or "").strip().lower(),
+                                 (request.args.get("scan_date") or "").strip())
+
+
+@app.route("/api/console/biofield-portal/load", methods=["POST"])
+def api_console_biofield_load_post():
+    """The same read-back, with the email in the body so it never sits in a URL or a
+    server log (2026-12-01: a session checking a publish would not put it there)."""
+    if not _portal_console_ok():
+        return jsonify({"error": "unauthorized"}), 401
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "send a JSON object with email"}), 400
+    return _biofield_portal_load(str(body.get("email") or "").strip().lower(),
+                                 str(body.get("scan_date") or "").strip())
+
+
+def _biofield_portal_load(email, req_date):
     if not email:
         return jsonify({"found": False, "content": {}})
     from dashboard import client_portal as _cp
     from dashboard import portal_biofield_reports as _pbr
     from dashboard import household as _hh
-    req_date = (request.args.get("scan_date") or "").strip()
     with db.connect(LOG_DB) as cx:
         _cp.init_client_portal_table(cx)
         _pbr.init_table(cx)
@@ -50877,6 +50898,9 @@ def admin_sync_pb_tags():
 
 # ── Unified People hub: additive upsert + source feeders ──────────────────────
 # Column groups for the additive upsert (mirror the /api/people POST handler).
+# The parts of a postal address among the scalars. They go with a street, never alone.
+_PERSON_ADDRESS_SCALARS = frozenset({"city", "state", "country", "island"})
+
 _PERSON_UPSERT_SCALARS = [
     "first_name", "last_name", "name", "phone", "dob", "birth_time", "birthplace",
     "gender", "city", "state", "country", "island", "profession", "title",
@@ -51214,7 +51238,13 @@ def _upsert_person_additive(cx, person, ts=None, ghl_owned=False):
     if existing:
         cols = set(existing.keys())
         upd = {}
+        # A feeder sends city and state but never a street or ZIP. Writing them over a
+        # stored street mixed two addresses on one row (2026-12-01: a Pinole city on a
+        # Newton street and ZIP). Where a street is on file, the address is left whole.
+        _has_street = "address1" in cols and str(existing["address1"] or "").strip()
         for k in _PERSON_UPSERT_SCALARS:
+            if _has_street and k in _PERSON_ADDRESS_SCALARS:
+                continue
             if str(scalars[k]).strip():
                 upd[k] = scalars[k]
         # The stored name as it should be: an address in it, or none, is rebuilt from the
@@ -61271,13 +61301,50 @@ def practitioner_finder_search():
     # Certification-track practitioners: never expose raw email/phone in the
     # public payload — contact is routed through the inquiry form (which fetches
     # the address server-side). Website + cert level stay visible.
+    # A practitioner who signed up through the portal is masked too, whatever the
+    # tier: the settings page promises their email and phone stay hidden until they
+    # turn the switch on. Licensed sign-ups are org_member, which the tier list
+    # missed (found 2026-12-01). The view has no portal_role, so look it up by id.
+    # Only a row CONFIRMED as a scraped directory row keeps its contact: a portal
+    # row, a row deleted since the search, or a failed lookup is masked.
+    directory_ids = _pf_directory_ids(
+        [r.get("id") for r in results if not r.get("show_contact")])
     for r in results:
-        if r.get("tier") in ("panel_in_cert", "panel_certified", "healing_oasis") and not r.get("show_contact"):
+        if not r.get("show_contact") and (
+                r.get("tier") in ("panel_in_cert", "panel_certified", "healing_oasis")
+                or str(r.get("id")) not in directory_ids):
             r["email"] = None
             r["phone"] = None
         r.pop("show_contact", None)
     return jsonify({"count": len(results), "practitioners": results,
                     "search_center": {"lat": lat, "lng": lng}})
+
+
+def _pf_directory_ids(ids):
+    """The ids among `ids` confirmed as scraped directory rows (no portal_role), as
+    strings. Anything not returned is masked by the caller, so a failed lookup
+    returns an empty set: fail closed. `practitioners.id` is a uuid; the array is
+    cast to match so the primary-key index is used."""
+    ids = [str(i) for i in ids if i]
+    if not ids:
+        return set()
+    try:
+        from db_supabase import supabase_cursor
+        with supabase_cursor() as cur:
+            cur.execute(_PF_DIRECTORY_IDS_SQL, (ids,))
+            return {str(row["id"]) for row in cur.fetchall()}
+    except Exception as e:
+        print(f"[practitioner-finder] portal lookup failed, masking all: {e!r}", flush=True)
+        return set()
+
+
+# A row is a directory row only with no trace of the portal. Retiring a portal
+# account sets portal_role to NULL but leaves these fields (review round 1).
+_PF_DIRECTORY_IDS_SQL = ("SELECT id FROM practitioners WHERE id = ANY(%s::uuid[]) "
+                         "AND portal_role IS NULL AND license_number IS NULL "
+                         "AND resale_license_number IS NULL "
+                         "AND qualification_completed_at IS NULL "
+                         "AND wholesale_unlocked_at IS NULL")
 
 
 # Friendly names for the countries that actually appear in the data. Anything
@@ -67715,7 +67782,11 @@ def api_orders_manual():
             person_id = _cust.find_or_create_by_email(
                 cx, email=customer.get("email"), name=customer.get("name"),
                 phone=customer.get("phone"))
-        if person_id:
+        # An order paid for someone else ships to them: never file that ship-to as
+        # the payer's own address (2026-12-01, Steve Fox got his father's Newton).
+        if person_id and not _cust._shipped_for_someone_else(
+                addr_in if isinstance(addr_in, dict) else {}, customer.get("name"),
+                json.dumps(items_rec)):
             _cust.upsert_person_address(cx, person_id, {**addr_in, "phone": customer.get("phone")})
         # Derived from the token when the caller sent one (see above); otherwise a
         # fresh random ref, which is what every caller that sends no token still gets.
