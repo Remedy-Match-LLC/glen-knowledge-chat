@@ -45,7 +45,11 @@ def test_a_reviewed_legacy_id_resolves_through_its_own_map():
 def test_the_remedy_match_exclude_list_does_not_apply_to_legacy_ids():
     m = dict(MAP, legacy_resolved={"952": "neuro-magnesium"})
     assert fh.slug_for_line(m, "healing-oasis:500:3", "952") == "neuro-magnesium"
-    assert fh.slug_for_line(m, "it2", "952") == ""
+
+
+def test_the_lookup_matches_the_portal_s_old_resolved_only_behaviour():
+    m = dict(MAP, resolved={"952": "x"}, exclude=[952])
+    assert fh.slug_for_line(m, "it2", "952") == "x"
 
 
 def test_a_map_without_a_legacy_section_maps_no_legacy_line():
@@ -83,3 +87,64 @@ def test_portal_past_invoices_do_not_link_a_legacy_line_to_the_wrong_product(mon
     assert by_desc["BA Biofield Local"]["is_product"] is False
     current = [i for r in out if r.get("legacy_id") == "17000" for i in r["items"]]
     assert current[0]["slug"] == "sulfur-syntropy"
+
+
+def test_a_malformed_map_maps_nothing_and_does_not_raise():
+    assert fh.slug_for_line(["not", "a", "map"], "it9", "385") == ""
+    assert fh.slug_for_line(None, "healing-oasis:500:1", "385") == ""
+
+
+def test_the_helper_does_not_trim_ids_the_rebuild_never_trimmed():
+    assert fh.slug_for_line(MAP, "it9", " 385 ") == ""
+
+
+def test_the_shipped_map_excludes_no_id_it_also_resolves():
+    """The rebuild skips `exclude` ids; the portal never did. They agree only while no
+    id is both excluded and resolved (round 2, 2 Dec)."""
+    import json
+    from pathlib import Path
+    m = json.loads((Path(__file__).resolve().parent.parent / "data" / "fmp_slug_map.json").read_text())
+    assert not ({str(x) for x in m["exclude"]} & set(m["resolved"]))
+    assert m["legacy_resolved"] == {} or all(isinstance(v, str) and v for v in m["legacy_resolved"].values())
+
+
+def _builder_inputs(tmp_path):
+    import json
+    db = tmp_path / "chat.db"
+    cx = _cx()
+    disk = sqlite3.connect(db)
+    cx.backup(disk)
+    disk.close()
+    products = tmp_path / "products.json"
+    products.write_text(json.dumps({"products": {
+        "sulfur-syntropy": {"name": "Sulfur Syntropy", "fmp_id": "385"}}}))
+    return str(db), str(products), str(tmp_path / "no-aliases.json")
+
+
+def test_the_map_builder_ignores_legacy_lines(tmp_path):
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "bfsm", Path(__file__).resolve().parent.parent / "scripts" / "build_fmp_slug_map.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+    db, products, aliases = _builder_inputs(tmp_path)
+    doc = b.build_map(db, products, aliases)
+    seen = set(doc["resolved"]) | set(doc["review"]) | {str(x) for x in doc["exclude"]}
+    assert "77" not in seen                            # a legacy-only product id
+    assert doc["resolved"].get("385") == "sulfur-syntropy"
+
+
+def test_rerunning_the_map_builder_keeps_reviewed_legacy_matches(tmp_path):
+    import importlib.util
+    import json
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "bfsm2", Path(__file__).resolve().parent.parent / "scripts" / "build_fmp_slug_map.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+    db, products, aliases = _builder_inputs(tmp_path)
+    out = tmp_path / "map.json"
+    out.write_text(json.dumps({"resolved": {}, "legacy_resolved": {"77": "neuro-magnesium"}}))
+    assert b.main(["--db", db, "--products", products, "--aliases", aliases, "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["legacy_resolved"] == {"77": "neuro-magnesium"}

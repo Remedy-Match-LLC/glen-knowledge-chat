@@ -28,14 +28,14 @@ def is_legacy_line(line_id):
 
 def slug_for_line(slug_map, line_id, product_id):
     """The catalog slug for one FileMaker invoice line, or "" when unmapped."""
-    m = slug_map or {}
-    pid = str(product_id or "").strip()
+    m = slug_map if isinstance(slug_map, dict) else {}
+    pid = str(product_id or "")   # callers own any trimming, as before
     if not pid:
         return ""
     if is_legacy_line(line_id):
         return str((m.get("legacy_resolved") or {}).get(pid) or "").strip()
-    if pid in {str(x) for x in (m.get("exclude") or [])}:
-        return ""
+    # `exclude` is the rebuild's own filter, applied before this; the portal
+    # never used it, so it is not applied here.
     return str((m.get("resolved") or {}).get(pid) or "").strip()
 
 
