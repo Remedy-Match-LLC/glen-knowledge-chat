@@ -118,3 +118,23 @@ def test_not_owner_is_refused(env, monkeypatch):
     monkeypatch.setattr(appmod, "_bos_actor", lambda: None)
     p, o = _ids(db)
     assert c.post(URL.format(p["s@x.com"]), json={"order_id": o["INH-341"]}).status_code == 401
+
+
+@pytest.mark.parametrize("apply", ["true", "false", 1, "1"])
+def test_only_json_true_writes(env, apply):
+    appmod, c, db = env
+    p, o = _ids(db)
+    r = c.post(URL.format(p["s@x.com"]), json={"order_id": o["INH-341"], "apply": apply}).get_json()
+    assert r["applied"] is False and _row(db, p["s@x.com"])["city"] == "Pinole"
+
+
+def test_a_malformed_ship_to_is_refused(env):
+    appmod, c, db = env
+    from dashboard import orders as O
+    with sqlite3.connect(db) as cx:
+        O.upsert_order(cx, source="in-house", external_ref="INH-11", email="s@x.com",
+                       name="Steve Fox", address={"address1": {"v": "x"}, "city": ["x"]})
+        cx.commit()
+    p, o = _ids(db)
+    r = c.post(URL.format(p["s@x.com"]), json={"order_id": o["INH-11"], "apply": True})
+    assert r.status_code == 422 and _row(db, p["s@x.com"])["city"] == "Pinole"

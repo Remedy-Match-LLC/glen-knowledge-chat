@@ -66837,6 +66837,10 @@ def api_people_address_from_order(person_id):
             except Exception:
                 addr = {}
         addr = addr if isinstance(addr, dict) else {}
+        if any(v is not None and not isinstance(v, str) for k, v in addr.items()
+               if k in ("address1", "street", "address2", "city", "state", "zip",
+                        "postal", "country")):
+            return jsonify({"ok": False, "error": "that order's ship-to is malformed"}), 422
         street = str(addr.get("address1") or addr.get("street") or "").strip()
         if not street or not any(str(addr.get(k) or "").strip()
                                  for k in ("city", "zip", "postal")):
@@ -66847,7 +66851,7 @@ def api_people_address_from_order(person_id):
         new["zip"] = new["zip"] or str(addr.get("postal") or "").strip()
         new["country"] = new["country"].upper()
         before = {k: person.get(k, "") for k in keys}
-        if not body.get("apply"):
+        if body.get("apply") is not True:            # only JSON true writes
             return jsonify({"ok": True, "applied": False, "before": before, "after": new})
         _cust.upsert_person_address(cx, person_id, new)
         after = _cust.get_person(cx, person_id) or {}
