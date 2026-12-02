@@ -309,3 +309,40 @@ def test_route_shows_no_section_on_a_non_formulation(monkeypatch):
     good = sorted(json.load(open(os.path.join(ROOT, "data", "synergists.json")))["products"])[0]
     d = appmod.app.test_client().get(f"/begin/product-page-data/{good}").get_json()
     assert [s for s in d["sections"] if s["id"] == "synergists"]
+
+
+# Glen approved these three caution lines word for word, 2026-12-01.
+APPROVED_CAUTIONS = {
+    "Berberine": "Avoid if pregnant or nursing; check with your doctor first if you take "
+                 "blood sugar, blood pressure or blood-thinning medicine.",
+    "L-arginine": "Avoid after a recent heart attack; ask your doctor first if you take "
+                  "blood pressure, blood sugar or blood-thinning medicine.",
+    "Modified citrus pectin": "Take it apart from your medicines and supplements, since "
+                              "pectin can reduce how well some are absorbed.",
+}
+
+
+def test_the_approved_cautions_ship_word_for_word():
+    import json as _j
+    from pathlib import Path as _P
+    root = _P(__file__).resolve().parent.parent
+    data = _j.loads((root / "data" / "synergists.json").read_text())
+    found = {}
+    def walk(x):
+        if isinstance(x, dict):
+            if "dose" in x and x.get("caution"):
+                found[x["name"]] = x["caution"]
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(data)
+    assert found == APPROVED_CAUTIONS
+    import importlib.util as _u
+    spec = _u.spec_from_file_location("bs", root / "scripts" / "build_synergists.py")
+    bs = _u.module_from_spec(spec); spec.loader.exec_module(bs)
+    built = {s["name"]: s.get("caution") for s in bs.SYNERGISTS.values() if s.get("caution")}
+    assert built == APPROVED_CAUTIONS
+    page = (root / "static" / "begin-product.html").read_text()
+    assert "if (it.caution){" in page and "' Caution: ' + it.caution" in page

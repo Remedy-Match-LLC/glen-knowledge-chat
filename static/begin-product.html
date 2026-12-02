@@ -632,6 +632,12 @@
         dose.className = 'sp-syn-dose';
         dose.textContent = ': ' + (it.dose || '') + '. ' + (it.note || '');
         li.appendChild(dose);
+        if (it.caution){
+          var caution = document.createElement('span');
+          caution.className = 'sp-syn-caution';
+          caution.textContent = ' Caution: ' + it.caution;
+          li.appendChild(caution);
+        }
         var links = document.createElement('span');
         links.className = 'sp-syn-links';
         (it.links || []).forEach(function(l){

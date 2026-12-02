@@ -58,7 +58,7 @@ SYNERGISTS = {
     8:    {"name": "Vitamin C", "dose": "1,000 to 2,000 mg a day, in divided doses",
            "basis_mg": 1000, "form": POWDER, "amazon": "vitamin C ascorbic acid powder",
            "same": ["ascorb", "vitamin c"]},
-    17:   {"name": "Berberine", "dose": "1,500 mg a day, in 3 doses",
+    17:   {"name": "Berberine", "caution": "Avoid if pregnant or nursing; check with your doctor first if you take blood sugar, blood pressure or blood-thinning medicine.", "dose": "1,500 mg a day, in 3 doses",
            "basis_mg": 1500, "form": CAPSULE, "amazon": "berberine capsules",
            "same": ["berberine", "dihydroberberine"]},
     19:   {"name": "Black seed oil", "dose": "2,000 to 3,000 mg of oil a day",
@@ -94,7 +94,7 @@ SYNERGISTS = {
     162:  {"name": "Olive leaf extract", "dose": "1,000 mg a day, in 2 doses",
            "basis_mg": 1000, "form": CAPSULE, "amazon": "olive leaf extract capsules oleuropein",
            "same": ["olive leaf", "oleuropein", "olea europaea (folium"]},
-    176:  {"name": "Modified citrus pectin", "dose": "14.4 g a day, in 3 doses",
+    176:  {"name": "Modified citrus pectin", "caution": "Take it apart from your medicines and supplements, since pectin can reduce how well some are absorbed.", "dose": "14.4 g a day, in 3 doses",
            "basis_mg": 14400, "form": POWDER, "amazon": "modified citrus pectin powder",
            "same": ["citrus pectin"]},
     177:  {"name": "Coriander seed", "dose": "1,000 mg of seed powder a day",
@@ -121,7 +121,7 @@ SYNERGISTS = {
     292:  {"name": "TUDCA", "dose": "1,750 mg a day",
            "basis_mg": 1750, "form": CAPSULE, "amazon": "TUDCA capsules",
            "same": ["tudca", "tauroursodeoxy"]},
-    326:  {"name": "L-arginine", "dose": "9 g a day, in 3 doses",
+    326:  {"name": "L-arginine", "caution": "Avoid after a recent heart attack; ask your doctor first if you take blood pressure, blood sugar or blood-thinning medicine.", "dose": "9 g a day, in 3 doses",
            "basis_mg": 9000, "form": POWDER, "amazon": "l-arginine powder",
            "same": ["arginine"]},
     349:  {"name": "Benfotiamine", "dose": "1,050 mg a day",
@@ -219,8 +219,12 @@ def entry(ing_id, live_slugs):
     note = s.get("note") or ("Best taken in capsules." if s["form"] == CAPSULE
                              else "Easy to take as a powder.")
     # Every dosage line ends "or as guided" (Glen, 2026-10-31).
-    return {"name": s["name"], "dose": s["dose"] + ", or as guided", "form": s["form"],
-            "note": note, "links": links}
+    out = {"name": s["name"], "dose": s["dose"] + ", or as guided", "form": s["form"],
+           "note": note, "links": links}
+    # Glen approved these three caution lines word for word, 2026-12-01.
+    if s.get("caution"):
+        out["caution"] = s["caution"]
+    return out
 
 
 def load_overrides(path):
