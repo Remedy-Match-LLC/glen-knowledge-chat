@@ -16913,6 +16913,7 @@
   },
   "wild-sweet-pea-flower-essence-in-terrain-restore": {
    "name": "Wild Sweet Pea Flower Essence in Terrain Restore",
+   "out_of_stock": true,
    "price_cents": 7000,
    "fixed_price": true,
    "counts_toward_volume": true,
@@ -19478,6 +19479,7 @@
   },
   "star-of-bethlehem-flower-essence-in-terrain-restore": {
    "name": "Star of Bethlehem Flower Essence in Terrain Restore",
+   "out_of_stock": true,
    "price_cents": 7000,
    "fixed_price": true,
    "counts_toward_volume": true,

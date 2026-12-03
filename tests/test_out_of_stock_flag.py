@@ -78,7 +78,9 @@ def test_the_catalog_file_marks_only_the_two_out_of_stock():
     assert not p.get("inactive") and not p.get("waitlist_only")
     assert [s for s, q in _real().items()
             if isinstance(q, dict) and "out_of_stock" in q] == [
-                "seaamino-syntropy", "cds-water-purifier--activator"]
+                "seaamino-syntropy", "cds-water-purifier--activator",
+                "wild-sweet-pea-flower-essence-in-terrain-restore",
+                "star-of-bethlehem-flower-essence-in-terrain-restore"]
 
 
 def test_night_vision_is_orderable_again(client):
@@ -274,3 +276,39 @@ def test_the_chat_is_told_seaamino_is_out_of_stock():
     assert "Availability: SeaAmino Syntropy is out of stock." in b
     assert "SeaAmino Syntropy cannot be ordered now." in b
     assert "$" not in app._alias_price_hint("SeaAmino Syntropy", "seaamino-syntropy")
+
+
+ESSENCES = {"star-of-bethlehem-flower-essence-in-terrain-restore":
+                "Star of Bethlehem Flower Essence in Terrain Restore",
+            "wild-sweet-pea-flower-essence-in-terrain-restore":
+                "Wild Sweet Pea Flower Essence in Terrain Restore"}
+
+
+@pytest.mark.parametrize("slug", sorted(ESSENCES))
+def test_two_flower_essences_are_out_of_stock_with_no_date(client, slug):
+    """Glen, 2026-12-03, on the Bridge: "the status of star of Bethlehem flower essence
+    and wild sweet pea flower essence are both now out of stock." No restock date."""
+    assert _real()[slug]["out_of_stock"] is True
+    products = app._PRODUCTS["products"]
+    assert pp.is_orderable(slug, products) is False
+    line = f"{ESSENCES[slug]} is out of stock."
+    assert pp.waitlist_refusal(pp.waitlist_block(slug, products)) == line
+    d = client.get(f"/begin/product-page-data/{slug}").get_json()
+    assert d["out_of_stock_line"] == line
+    assert d["price_cents"] is None and "cta_url" not in d
+
+
+@pytest.mark.parametrize("slug", sorted(ESSENCES))
+def test_cart_add_refuses_the_two_essences(client, logdb, slug):
+    r = client.post("/api/cart/add", json={"slug": slug})
+    assert r.status_code == 400
+    body = r.get_json() or {}
+    assert body.get("error") == f"{ESSENCES[slug]} is out of stock."
+    assert body.get("url") == f"/begin/product/{slug}"
+
+
+def test_sweet_pea_is_still_on_sale():
+    """Sweet Pea (FileMaker 760) is a different product. Glen did not name it."""
+    slug = "sweet-pea-flower-essence-in-terrain-restore"
+    assert "out_of_stock" not in _real()[slug]
+    assert pp.is_orderable(slug, app._PRODUCTS["products"]) is True
