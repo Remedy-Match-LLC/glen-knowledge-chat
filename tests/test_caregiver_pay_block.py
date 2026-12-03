@@ -6,8 +6,9 @@ def _cx():
     cx = sqlite3.connect(":memory:"); cx.row_factory = sqlite3.Row
     hh.init_household_tables(cx)
     cx.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, email TEXT, total_cents INTEGER, "
-               "invoice_token TEXT, items_json TEXT, pay_status TEXT, status TEXT)")
-    cx.execute("INSERT INTO orders VALUES (1,'michael@x.com',5000,'tok1','[{\"slug\":\"a\"}]','','open')")
+               "invoice_token TEXT, items_json TEXT, pay_status TEXT, status TEXT, "
+               "source TEXT)")   # source: the block skips store orders (2026-12-02)
+    cx.execute("INSERT INTO orders VALUES (1,'michael@x.com',5000,'tok1','[{\"slug\":\"a\"}]','','open','in-house')")
     return cx
 
 def test_block_hides_items_when_amount_only():

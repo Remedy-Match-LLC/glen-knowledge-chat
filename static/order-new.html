@@ -232,6 +232,28 @@ let LAST_ORDER = null;     // {order_id, external_ref, totals}
 // Glen, 2026-10-16: "the 'Confirm' button shows no change when clicked." On a paid order
 // the server refused it and said so only in a two-second corner toast. Null = not known.
 let INV_STATUS = null, INV_PAY = null, INV_SOURCE = null;
+// A line's quantity: an explicit qty wins, 0 included; stock_qty (a GrooveKart line)
+// only when qty is absent; else `dflt`. Always a finite non-negative integer.
+function lineQty(l, dflt){
+  l = l || {};
+  for (const k of ['qty', 'stock_qty']){
+    const v = l[k];
+    if (v === undefined || v === null || v === '') continue;
+    const n = Number(v);
+    if (!Number.isFinite(n)) continue;
+    return Math.max(0, Math.trunc(n));
+  }
+  return dflt;
+}
+// The ledger line. A store order was charged at the store checkout, and a cancelled
+// order owes nothing: neither shows a balance (2026-12-02).
+function balanceText(bal, source, status){
+  const paid = `Paid $${(bal.paid_cents/100).toFixed(2)}`;
+  if (source === "groovekart") return `${paid} · Charged at the store checkout`;
+  if (status === "cancelled")
+    return `${paid} · Refunded $${(bal.refunded_cents/100).toFixed(2)} · Cancelled, nothing owed`;
+  return `${paid} · Refunded $${(bal.refunded_cents/100).toFixed(2)} · Balance $${(bal.balance_cents/100).toFixed(2)}`;
+}
 const EDIT_OID = new URLSearchParams(location.search).get("edit_order");  // edit mode if set
 let POINTS_BAL = 0;        // selected customer's redeemable points balance (cents)
 let PREVIEW = {subtotal_cents:null, lines:[]};  // server price preview
@@ -891,7 +913,8 @@ async function loadOrderForEdit(oid){
   // (turns green + "Invoice Sent" once it's already gone out).
   var _sib = $("send-inv-btn");
   // An auto-paid $0 order is never sent: it would email the customer a $0 receipt.
-  _sib.style.display = (o.pay_method==="zero-total") ? "none" : "inline-block";
+  // A store order was charged at the store checkout: nothing to send (2026-12-02).
+  _sib.style.display = (o.pay_method==="zero-total" || o.source==="groovekart") ? "none" : "inline-block";
   $("print-inv-btn").style.display = "inline-block";
   $("grant-member-btn").style.display = "inline-block";
   loadReviewHold();
@@ -910,7 +933,7 @@ async function loadOrderForEdit(oid){
   // (rec.override) are frozen (edited:true); the rest are re-priced on load/save so
   // the client's current specials — including the all-FFs flat rate — re-apply.
   LINES = (o.items||[]).filter(l=>!l.gift).map(l=>({slug:l.slug||"", name:l.name||l.slug||"",
-            qty:Number(l.qty||l.stock_qty||1), unit_cents:Number(l.unit_cents||0), edited:l.override===true,
+            qty:lineQty(l, 1), unit_cents:Number(l.unit_cents||0), edited:l.override===true,
             note:l.note||"", format:(l.format||'bottle'), source:(l.source||'self'),
             billed_for:l.billed_for||""}));
   if (o.discount_cents) $("o-discount").value = (o.discount_cents/100).toFixed(2);
@@ -949,10 +972,7 @@ function renderPayments(rows, bal){
       +`${esc((r.paid_at||'').slice(0,10))} · ${esc(r.method||'')} · ${amt}${badge} `
       +`<small>[${esc(r.source)}]</small>${sync}${act}</div>`;
   }).join('') || '<em>No payments recorded yet.</em>';
-  // A GrooveKart order was charged at the store checkout: no balance shown (2026-12-02).
-  $("pay-balance").textContent = (INV_SOURCE === "groovekart")
-    ? `Paid $${(bal.paid_cents/100).toFixed(2)} · Charged at the store checkout`
-    : `Paid $${(bal.paid_cents/100).toFixed(2)} · Refunded $${(bal.refunded_cents/100).toFixed(2)} · Balance $${(bal.balance_cents/100).toFixed(2)}`;
+  $("pay-balance").textContent = balanceText(bal, INV_SOURCE, INV_STATUS);
   refreshInvMethod();
 }
 async function reloadPayments(){
@@ -1337,7 +1357,7 @@ function invSendStatus(btn, text, kind){
 // Replies that prove no email was attempted: the route or the dispatcher refused, or
 // _send_invoice_exec raised one of its checks that run before send_email. Any other
 // failure may follow a send that went, so it is reported as uncertain.
-const INV_PRE_SEND = /^(no db connection|invoice pay-link is disabled|order #\d+ (not found|is '|has no customer email|was paid automatically at \$0))/;
+const INV_PRE_SEND = /^(no db connection|invoice pay-link is disabled|order #\d+ (not found|is '|has no customer email|was paid automatically at \$0|is a GrooveKart store order))/;
 function invRefusedBeforeEmail(j){
   if (!j) return null;
   if (j.ok === false && j.error === "unauthorized") return "the page's access key was refused. Reopen this page from the console.";

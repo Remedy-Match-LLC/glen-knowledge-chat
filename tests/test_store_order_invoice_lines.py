@@ -51,6 +51,9 @@ def test_line_qty_prefers_qty_then_stock_qty_then_default():
     assert O.line_qty({"name": "x"}, 0) == 0
     assert O.line_qty({"qty": "junk"}, 0) == 0               # as int(...) or 0 gave
     assert O.line_qty(None, 0) == 0
+    for bad in (float("inf"), float("-inf"), float("nan")):   # treated as absent
+        assert O.line_qty({"qty": bad, "stock_qty": 2}) == 2
+        assert O.line_qty({"qty": bad}, 0) == 0
 
 
 def test_physical_units_and_pack_breakdown_count_store_lines():
@@ -90,10 +93,7 @@ def test_fulfillment_reads_and_records_stock_qty(cx):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    try:
-        app_module = importlib.import_module("app")
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"app not importable here: {e}")
+    app_module = importlib.import_module("app")   # an import failure fails, never skips
     db = str(tmp_path / "inv.db")
     monkeypatch.setattr(app_module, "LOG_DB", db)
     from dashboard import practitioner_portal as PP
@@ -108,6 +108,10 @@ def env(tmp_path, monkeypatch):
     O.init_orders_table(c)
     O.init_fulfillments_table(c)
     OP.ensure_table(c)
+    try:   # app adds this column on its own LOG_DB at import (_migrate_orders_portal_published)
+        c.execute("ALTER TABLE orders ADD COLUMN portal_published INTEGER NOT NULL DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
 
     def order(source, ref, items, total, status="new", **kw):
         oid = O.upsert_order(c, source=source, external_ref=ref, email="t@example.com",
@@ -146,9 +150,9 @@ def test_store_invoice_lines_quantity_and_blank_price(env):
     assert o["physical_units"] == 4
 
 
-def test_store_line_with_no_stock_qty_is_one(env):
+def test_store_line_with_neither_key_is_zero_like_every_reader(env):
     _oid, tok = env["order"]("groovekart", "GK-3", [{"name": "Old Line"}], 4500)
-    assert _invoice(env, tok)["lines"][0]["qty"] == 1
+    assert _invoice(env, tok)["lines"][0]["qty"] == 0
 
 
 def test_store_invoice_asks_for_nothing_and_marks_nothing_paid(env):
@@ -269,6 +273,7 @@ def test_pdf_non_store_order_unchanged(monkeypatch):
 
 INVOICE = repo / "static" / "invoice.html"
 BOARD = repo / "static" / "console-orders.html"
+EDITOR = repo / "static" / "order-new.html"
 
 
 def _fn(page, name):
@@ -338,6 +343,71 @@ def test_board_card_quantity_reads_stock_qty():
     assert json.loads(r.stdout) == [2, 3, 0]
 
 
+def _node(js):
+    r = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+LINEQTY_CASES = ("[{qty:0, stock_qty:5}, {qty:null, stock_qty:3}, {stock_qty:'4'},"
+                 " {qty:'<b>2</b>', stock_qty:1}, {qty:Infinity, stock_qty:6}, {qty:-3},"
+                 " {qty:2.7}, {name:'x'}]")
+
+
+@needs_node
+def test_board_lineqty_explicit_zero_wins_and_output_is_a_safe_integer():
+    out = _node(_fn(BOARD, "lineQty")
+                + "\nconsole.log(JSON.stringify(%s.map(l => lineQty(l))));" % LINEQTY_CASES)
+    assert out == [0, 3, 4, 1, 6, 0, 2, 0]
+
+
+@needs_node
+def test_editor_lineqty_matches_and_defaults_to_one():
+    out = _node(_fn(EDITOR, "lineQty")
+                + "\nconsole.log(JSON.stringify(%s.map(l => lineQty(l, 1))));" % LINEQTY_CASES)
+    assert out == [0, 3, 4, 1, 6, 0, 2, 1]
+
+
+def _board_fns(*names):
+    src = BOARD.read_text()
+    store = src[src.index("var STORE_SOURCES"):src.index(";", src.index("var STORE_SOURCES")) + 1]
+    charged = src[src.index("var STORE_CHARGED"):src.index(";", src.index("var STORE_CHARGED")) + 1]
+    return "\n".join([store, charged, _fn(BOARD, "isStoreOrder")]
+                      + [_fn(BOARD, n) for n in names])
+
+
+@needs_node
+def test_board_ledger_cancelled_and_store_show_no_balance_owed():
+    out = _node(_board_fns("ledgerHtml") + """
+      console.log(JSON.stringify([
+        ledgerHtml({status:'cancelled', source:'in-house', ledger_paid_cents:1000, ledger_balance_cents:3000}),
+        ledgerHtml({status:'new', source:'groovekart', ledger_paid_cents:0, ledger_balance_cents:12300}),
+        ledgerHtml({status:'new', source:'in-house', ledger_paid_cents:1000, ledger_balance_cents:3000})]));""")
+    assert "Bal" not in out[0] and "$30.00" not in out[0] and "nothing owed" in out[0]
+    assert PHRASE in out[1] and "Bal" not in out[1]
+    assert "Bal $30.00" in out[2] and "owed" in out[2]          # non-store unchanged
+
+
+@needs_node
+def test_board_hides_send_invoice_for_a_store_order():
+    src = BOARD.read_text()
+    out = _node(_board_fns("invSentStr", "sendInvBtn") + "\n" + _fn(INVOICE, "esc") + """
+      console.log(JSON.stringify([sendInvBtn({id:1, source:'groovekart'}),
+                                  sendInvBtn({id:2, source:'in-house'})]));""")
+    assert out[0] == "" and "Send &amp; Publish Invoice" in out[1]
+
+
+@needs_node
+def test_editor_balance_text_cancelled_and_store():
+    out = _node(_fn(EDITOR, "balanceText") + """
+      const b = {paid_cents:1000, refunded_cents:0, balance_cents:3000};
+      console.log(JSON.stringify([balanceText(b,'in-house','cancelled'),
+        balanceText(b,'groovekart','new'), balanceText(b,'in-house','new')]));""")
+    assert "Balance" not in out[0] and "nothing owed" in out[0]
+    assert PHRASE in out[1] and "Balance" not in out[1]
+    assert out[2].endswith("Balance $30.00")
+
+
 @needs_node
 def test_page_pay_card_for_a_store_order_shows_the_phrase_and_no_pay_button():
     """setupPay, executed: even if the server slipped and sent payable, a store order
@@ -367,18 +437,21 @@ import pytest as _pytest
 from dashboard import orders as _o
 
 
-@_pytest.mark.parametrize("source,status,tracking,expect", [
-    ("groovekart", "new", "", False),
-    ("in-house", "delivered", "", False),
-    ("in-house", "shipped", "", True),      # a partial shipment still owes the rest
-    ("in-house", "done", "", False),
-    ("in-house", "cancelled", "", False),
-    ("in-house", "packing", "1Z999", True),
-    ("in-house", "new", "", True),
-    ("in-house", "packing", None, True),
+@_pytest.mark.parametrize("source,status,tracking,has_rows,expect", [
+    ("groovekart", "new", "", False, False),
+    ("groovekart", "delivered", "", True, False),   # store orders never
+    ("in-house", "delivered", "", False, False),
+    ("in-house", "delivered", "", True, True),      # a delivered partial shipment
+    ("in-house", "done", "", False, False),
+    ("in-house", "done", "", True, True),
+    ("in-house", "shipped", "", False, True),       # a partial shipment still owes the rest
+    ("in-house", "cancelled", "", True, False),
+    ("in-house", "packing", "1Z999", False, True),
+    ("in-house", "new", "", False, True),
+    ("in-house", "packing", None, False, True),
 ])
-def test_backorder_applies(source, status, tracking, expect):
-    assert _o.backorder_applies(source, status, tracking) is expect
+def test_backorder_applies(source, status, tracking, has_rows, expect):
+    assert _o.backorder_applies(source, status, tracking, has_rows) is expect
 
 
 def _bo_cx():
@@ -410,3 +483,137 @@ def test_only_an_open_unshipped_order_counts_as_backordered():
 def test_the_reorder_list_skips_store_and_shipped_orders():
     cx, _ = _bo_cx()
     assert {r["slug"]: r["units_backordered"] for r in _o.backorder_rollup(cx)} == {"c": 2, "d": 4}
+
+
+def _partial_cx():
+    """Delivered and done orders, each with or without a recorded partial shipment."""
+    import json as _j
+    import sqlite3 as _s
+    cx = _s.connect(":memory:")
+    cx.row_factory = _s.Row
+    _o.init_orders_table(cx)
+    _o.init_fulfillments_table(cx)
+    rows = [("in-house", "delivered", "dp", True), ("in-house", "delivered", "dn", False),
+            ("in-house", "done", "xp", True), ("in-house", "done", "xn", False),
+            ("groovekart", "delivered", "gk", True)]
+    ids = []
+    for i, (src, st, slug, part) in enumerate(rows):
+        oid = cx.execute("INSERT INTO orders (external_ref, source, status, items_json, "
+                         "total_cents, email, name, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                         (f"p{i}", src, st, _j.dumps([{"name": slug, "slug": slug, "qty": 5}]),
+                          100, f"q{i}@x.test", "P", "2026-12-01")).lastrowid
+        if part:
+            cx.execute("INSERT INTO order_fulfillments (order_id, line_index, slug, qty, "
+                       "fulfilled_at) VALUES (?,?,?,?,?)", (oid, 0, slug, 2, "2026-12-01"))
+        ids.append(oid)
+    cx.commit()
+    return cx, ids
+
+
+def test_a_delivered_partial_shipment_keeps_its_backorder():
+    cx, ids = _partial_cx()
+    assert [_o.order_backorder_units(cx, i) for i in ids] == [3, 0, 3, 0, 0]
+    assert {r["slug"]: r["units_backordered"] for r in _o.backorder_rollup(cx)} == {"dp": 3, "xp": 3}
+
+
+def test_board_backorder_for_delivered_partials(env):
+    oid_p, _ = env["order"]("in-house", "BO-P", [{"slug": "a", "name": "A", "qty": 5}], 100,
+                            status="delivered")
+    oid_n, _ = env["order"]("in-house", "BO-N", [{"slug": "b", "name": "B", "qty": 5}], 100,
+                            status="delivered")
+    env["cx"].execute("INSERT INTO order_fulfillments (order_id, line_index, slug, qty, "
+                      "fulfilled_at) VALUES (?,?,?,?,?)", (oid_p, 0, "a", 2, "2026-12-01"))
+    env["cx"].commit()
+    key = env["app"].dashboard.CONSOLE_SECRET or ""
+    data = env["c"].get("/api/orders?include_cancelled=1",
+                        headers={"X-Console-Key": key}).get_json()["data"]
+    by = {o["external_ref"]: o["backorder_units"] for o in data}
+    assert by["BO-P"] == 3 and by["BO-N"] == 0
+
+
+# ── pay, claim, send and the portal: a store or cancelled order is never money to pay ──
+
+def _no_side_effects(env, monkeypatch):
+    seen = {"stripe": 0, "email": 0}
+    from dashboard import stripe_pay, inbox
+    monkeypatch.setattr(stripe_pay, "create_checkout_session",
+                        lambda *a, **k: seen.__setitem__("stripe", seen["stripe"] + 1)
+                        or {"url": "https://stripe.test/s"})
+    monkeypatch.setattr(inbox, "send_email",
+                        lambda *a, **k: seen.__setitem__("email", seen["email"] + 1))
+    return seen
+
+
+@pytest.mark.parametrize("kind", ["store", "cancelled"])
+def test_pay_and_claim_refuse_store_and_cancelled_orders(env, monkeypatch, kind):
+    seen = _no_side_effects(env, monkeypatch)
+    if kind == "store":
+        oid, tok = env["order"]("groovekart", "GK-P", STORE_LINES, 12300)
+    else:   # a cancelled order whose link still opens: part-paid, ledger owing $30
+        oid, tok = env["order"]("in-house", "INH-PC", [{"slug": "x", "name": "X", "qty": 2,
+                                                        "unit_cents": 2000, "line_cents": 4000}],
+                                4000, status="cancelled", pay_status="claimed")
+        env["OP"].add_payment(env["cx"], oid, 1000, "Check", source="manual")
+        env["cx"].execute("UPDATE orders SET pay_status='claimed' WHERE id=?", (oid,))
+        env["cx"].commit()
+    before = O.get_order(env["cx"], oid)["pay_status"]
+    for method in ("card", "zelle", "wise"):
+        r = env["c"].post(f"/api/invoice/{tok}/pay", json={"method": method})
+        assert 400 <= r.status_code < 500, (method, r.status_code)
+        body = r.get_json()
+        assert body["ok"] is False and "pay_instructions" not in body
+    for method in ("zelle", "wise"):
+        r = env["c"].post(f"/api/invoice/{tok}/claim-paid", json={"method": method})
+        assert 400 <= r.status_code < 500 and r.get_json()["ok"] is False
+    assert seen == {"stripe": 0, "email": 0}
+    assert O.get_order(env["cx"], oid)["pay_status"] == before
+
+
+def test_pay_still_works_for_an_open_non_store_order(env, monkeypatch):
+    seen = _no_side_effects(env, monkeypatch)
+    _oid, tok = env["order"]("in-house", "INH-OK", [{"slug": "x", "name": "X", "qty": 2,
+                                                     "unit_cents": 2000, "line_cents": 4000}], 4000)
+    r = env["c"].post(f"/api/invoice/{tok}/pay", json={"method": "card"})
+    assert r.status_code == 200 and seen["stripe"] == 1
+
+
+def test_send_invoice_refuses_a_store_order(env, monkeypatch):
+    seen = _no_side_effects(env, monkeypatch)
+    monkeypatch.setenv("INVOICE_PAYLINK_ENABLED", "1")
+    oid, _ = env["order"]("groovekart", "GK-S", STORE_LINES, 12300)
+    with pytest.raises(ValueError, match="store checkout"):
+        O._send_invoice_exec({"order_id": oid}, {"cx": env["cx"]})
+    row = env["cx"].execute("SELECT COALESCE(portal_published,0) FROM orders WHERE id=?",
+                            (oid,)).fetchone()
+    assert row[0] == 0 and seen["email"] == 0
+
+
+def test_portal_never_lists_a_store_or_cancelled_order_to_pay(env):
+    for src, ref, st in (("groovekart", "GK-V", "new"), ("in-house", "INH-X", "cancelled"),
+                         ("in-house", "INH-V", "new")):
+        oid, tok = env["order"](src, ref, [{"slug": "x", "name": "X", "qty": 1,
+                                            "unit_cents": 100, "line_cents": 100}], 100, status=st)
+        env["cx"].execute("UPDATE orders SET portal_published=1, invoice_token=? WHERE id=?",
+                          (tok, oid))
+    env["cx"].commit()
+    got = env["app"]._published_invoices_for(env["cx"], "t@example.com")
+    assert len(got) == 1   # only the open in-house invoice
+    from dashboard import portal_view as PV, household as HH
+    HH_orig = HH.payable_members_for
+    try:
+        HH.payable_members_for = lambda cx, email: [
+            {"member_email": "t@example.com", "label": "M", "pay_share_scope": "amounts"}]
+        block = PV._caregiver_pay_block(env["cx"], "payer@example.com", True)
+    finally:
+        HH.payable_members_for = HH_orig
+    assert [o["amount_dollars"] for o in block["orders"]] == ["1.00"]
+    assert len(block["orders"]) == 1
+
+
+def test_payment_refusal_names_store_and_cancelled_orders(env):
+    """The refusal itself, not only the route's outcome: a cancelled order is also
+    refused later by is_payable, so the route test alone cannot see this branch."""
+    refuse = env["app"]._invoice_payment_refusal
+    assert "store checkout" in refuse({"source": "groovekart", "status": "new"})
+    assert "cancelled" in refuse({"source": "in-house", "status": "cancelled"})
+    assert refuse({"source": "in-house", "status": "new"}) is None

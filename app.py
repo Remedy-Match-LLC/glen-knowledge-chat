@@ -31992,6 +31992,8 @@ def _portal_reorder_module(email):
             continue
         if (o.get("status") or "") in ("cancelled", "delivered", "done"):
             continue
+        if (o.get("source") or "") == "groovekart":   # charged at the store checkout
+            continue
         token = (o.get("invoice_token") or "").strip()
         if not token:
             continue
@@ -41543,7 +41545,8 @@ def api_portal_caregiver_pay(token):
         if not portal:
             return jsonify({"ok": False, "error": "not found"}), 404
         payer = (portal.get("email") or "").strip().lower()
-        o = cx.execute("SELECT email, total_cents, pay_status, status FROM orders WHERE id=?",
+        o = cx.execute("SELECT email, total_cents, pay_status, status, "
+                       "COALESCE(source,'') AS source FROM orders WHERE id=?",
                        (order_id,)).fetchone()
         _full = _bos_orders.get_order(cx, order_id) if o else None
         if not o:
@@ -41561,6 +41564,9 @@ def api_portal_caregiver_pay(token):
         # status 'open'/'new'). Only block re-charging a paid or terminal order.
         if o["pay_status"] == "paid" or o["status"] in ("cancelled", "delivered", "done"):
             return jsonify({"ok": False, "error": "this order is already paid"}), 409
+        if o["source"] == "groovekart":   # charged at the store checkout (2026-12-02)
+            return jsonify({"ok": False, "error": "this order was charged at the store "
+                                                  "checkout"}), 409
         # An order holding a product not ready to order is refused before any Stripe
         # session, as on the invoice (Alkalize, 2026-10-20).
         _wl = _first_payment_waitlist_refusal(_full or {})
@@ -64619,6 +64625,8 @@ def _published_invoices_for(cx, email):
             "WHERE lower(coalesce(email,''))=? AND portal_published=1 "
             "AND coalesce(pay_status,'')<>'paid' AND coalesce(invoice_token,'')<>'' "
             "AND coalesce(status,'') NOT IN ('cancelled','delivered','done') "
+            # A store order was charged at the store checkout: never money to pay.
+            "AND coalesce(source,'')<>'groovekart' "
             "ORDER BY id DESC", (email,)).fetchall()
     except Exception:
         return []
@@ -68908,11 +68916,11 @@ def _invoice_line_view(l, store=False):
     the invoice can sort it to the top and show them above the per-client Special
     (unit_cents). Public page can't reach the console catalog API, so resolve here.
 
-    `store`: the line is on a GrooveKart order. Its quantity is "stock_qty" (a store
-    line is at least one), and a line with no stored price carries no_price, so the
-    invoice leaves its price blank rather than print $0.00 (2026-12-02)."""
+    The quantity is "qty", else a store line's "stock_qty", else 0 (line_qty).
+    `store`: the line is on a GrooveKart order. A line with no stored price carries
+    no_price, so the invoice leaves its price blank rather than print $0.00 (2026-12-02)."""
     out = {"slug": l.get("slug"), "name": l.get("name"),
-           "qty": _bos_orders.line_qty(l, 1 if store else 0),
+           "qty": _bos_orders.line_qty(l, 0),
            "unit_cents": int(l.get("unit_cents") or 0), "line_cents": int(l.get("line_cents") or 0)}
     if store and l.get("unit_cents") is None and l.get("line_cents") is None:
         out["no_price"] = True
@@ -69018,6 +69026,18 @@ def _invoice_display_name(order):
 
 
 from dashboard import invoice_payability as _invoice_payability
+
+
+def _invoice_payment_refusal(order):
+    """Why this invoice takes no payment at all, or None. A GrooveKart order was
+    charged at the store checkout; a cancelled order owes nothing (2026-12-02). The
+    pay and claim routes refuse these before any Stripe session, Zelle payee, status
+    change or email."""
+    if ((order or {}).get("source") or "") == "groovekart":
+        return "This order was charged at the store checkout. There is nothing to pay here."
+    if ((order or {}).get("status") or "") == "cancelled":
+        return "This order was cancelled. There is nothing to pay."
+    return None
 
 
 def _invoice_balance_cents(order):
@@ -69780,6 +69800,9 @@ def api_invoice_pay(token):
     order = _invoice_order_for_token(token)
     if not order:
         return jsonify({"ok": False, "error": "invalid or expired invoice"}), 404
+    _refusal = _invoice_payment_refusal(order)
+    if _refusal:
+        return jsonify({"ok": False, "error": _refusal}), 409
     # The same test the page uses to show the button, on the ledger balance: a paid
     # order that later gained a line still owes the difference (Glen, 2026-10-19).
     owed = _invoice_balance_cents(order)
@@ -69859,6 +69882,9 @@ def api_invoice_claim_paid(token):
     order = _invoice_order_for_token(token)
     if not order:
         return jsonify({"ok": False, "error": "invalid or expired invoice"}), 404
+    _refusal = _invoice_payment_refusal(order)
+    if _refusal:
+        return jsonify({"ok": False, "error": _refusal}), 409
     owed = _invoice_balance_cents(order)
     if owed is None:
         return jsonify({"ok": False, "error": "Payment is temporarily unavailable. "
@@ -70914,12 +70940,14 @@ def bos_orders_create():
                         "SELECT order_id, line_index, COALESCE(SUM(qty),0) FROM order_fulfillments "
                         "GROUP BY order_id, line_index").fetchall():
                     filled[(int(e[0]), int(e[1]))] = int(e[2])
+                _with_rows = {k[0] for k in filled}
                 for o in rows:
                     oid = int(o.get("id"))
                     back = 0
                     flines = []
                     can_back = _bos_orders.backorder_applies(
-                        o.get("source"), o.get("status"), o.get("tracking_number"))
+                        o.get("source"), o.get("status"), o.get("tracking_number"),
+                        oid in _with_rows)
                     for i, it in enumerate(o.get("items") or []):
                         # A store line carries stock_qty, not qty (dashboard.orders.line_qty).
                         ordered = _bos_orders.line_qty(it, 0)
