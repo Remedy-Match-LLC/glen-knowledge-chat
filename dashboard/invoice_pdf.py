@@ -16,6 +16,8 @@ import os
 import re
 from datetime import date
 
+from dashboard.orders import line_qty
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 FONT_DIR = os.path.join(_HERE, "fonts")
 LOGO = os.path.join(os.path.dirname(_HERE), "static", "favicon.png")
@@ -71,7 +73,7 @@ def qty_label(l) -> str:
     """The Qty cell. A capsule product says its form and count, "12 bottles" or
     "1 cello pack" (Glen, 2026-12-01: "the invoice will show the form cello packs or
     bottles and how many"). Anything else, such as a service or a powder, is a number."""
-    qty = int(l.get("qty") or 0)
+    qty = line_qty(l, 0)
     if not l.get("refill_eligible"):
         return str(qty)
     unit = "cello pack" if l.get("format") == "refill" else "bottle"
@@ -89,9 +91,23 @@ def total_savings(lines) -> int:
                if l.get("srp_cents") and int(l["srp_cents"]) > int(l.get("unit_cents") or 0))
 
 
+def no_amount_due(o) -> bool:
+    """A store order (charged at the store checkout) or a cancelled order: the invoice
+    shows no balance due and no way to pay (2026-12-02)."""
+    return bool(o.get("no_amount_due") or o.get("store_charged")
+                or o.get("status") == "cancelled")
+
+
+def unpriced(lines) -> bool:
+    """Every line lacks a stored price (a GrooveKart order): a $0.00 subtotal would
+    contradict the total, so the subtotal row is left out."""
+    return bool(lines) and all(l.get("no_price") for l in lines)
+
+
 def totals_rows(o):
     """(label, amount text, style) in the order the print view shows them."""
-    rows = [("Subtotal", money(o.get("subtotal_cents")), "")]
+    rows = ([] if unpriced(o.get("lines") or [])
+            else [("Subtotal", money(o.get("subtotal_cents")), "")])
     if o.get("discount_cents"):
         rows.append(("Discount", "−" + money(o["discount_cents"]), ""))
     adj = int(o.get("adjustment_cents") or 0)
@@ -109,7 +125,7 @@ def totals_rows(o):
         refund = p.get("kind") == "refund"
         label = ("Refund" if refund else "Paid") + (f" · {p['method']}" if p.get("method") else "")
         rows.append((label, ("−" if refund else "") + money(p.get("amount_cents")), ""))
-    if int(o.get("balance_due_cents") or 0) > 0:
+    if int(o.get("balance_due_cents") or 0) > 0 and not no_amount_due(o):
         rows.append(("Balance due", money(o["balance_due_cents"]), "grand"))
     saved = total_savings(o.get("lines") or [])
     if saved > 0:
@@ -209,7 +225,9 @@ def render_invoice_pdf(o) -> bytes:
         pdf.ln(7)
     for l in lines:
         note = clean(l.get("note")).strip()
-        price, qty = int(l.get("unit_cents") or 0), int(l.get("qty") or 0)
+        price, qty = int(l.get("unit_cents") or 0), line_qty(l, 0)
+        # No stored price (a GrooveKart line): the price cells stay blank, never $0.00.
+        blank = bool(l.get("no_price"))
         pdf.set_text_color(*INK)
         pdf.set_font("Noto", "B" if l.get("service") else "", 9.5)
         name = clean(l.get("name") or l.get("slug") or "")
@@ -231,7 +249,7 @@ def render_invoice_pdf(o) -> bytes:
             struck(_COLS[i], money(v) if v > price else "")
         pdf.set_font("Noto", "", 9.5)
         pdf.set_text_color(*INK)
-        pdf.cell(_COLS[3], 7, money(price), align="R")
+        pdf.cell(_COLS[3], 7, "" if blank else money(price), align="R")
         ql = qty_label(l)
         # A label too wide for its cell shrinks to fit rather than run into Price
         # (review round 2: "1000 cello packs").
@@ -240,7 +258,7 @@ def render_invoice_pdf(o) -> bytes:
             pdf.set_font("Noto", "", max(5.0, 9.5 * room / pdf.get_string_width(ql)))
         pdf.cell(_COLS[4], 7, ql, align="R")
         pdf.set_font("Noto", "", 9.5)
-        pdf.cell(_COLS[5], 7, money(price * qty), align="R")
+        pdf.cell(_COLS[5], 7, "" if blank else money(price * qty), align="R")
         pdf.set_xy(left, y0 + h)
         if note:
             pdf.set_font("Noto", "", 8)
@@ -277,7 +295,10 @@ def render_invoice_pdf(o) -> bytes:
     pdf.set_font("Noto", "", 9)
     pdf.set_text_color(*INK)
     zp = o.get("zelle_pay") or {}
-    if zp.get("to"):
+    if o.get("store_charged"):
+        pdf.ln(3)
+        pdf.multi_cell(width, 5, clean(o["store_charged"]), new_x="LMARGIN", new_y="NEXT")
+    if zp.get("to") and not no_amount_due(o):
         pdf.ln(3)
         pdf.multi_cell(width, 5, f"Pay by Zelle to {zp.get('name') or ''}, {zp.get('to')}, "
                                  f"memo: {zp.get('memo') or ''}", new_x="LMARGIN", new_y="NEXT")

@@ -68902,13 +68902,20 @@ def _invoice_points_balance(order):
     return _unheld_points_cents(order.get("email"), exclude_order_id=order.get("id"))
 
 
-def _invoice_line_view(l):
+def _invoice_line_view(l, store=False):
     """Customer-safe line + service-fee anchoring. A line whose product is a
     `service` (e.g. Biofield Analysis) carries its catalog Value/Regular anchors so
     the invoice can sort it to the top and show them above the per-client Special
-    (unit_cents). Public page can't reach the console catalog API, so resolve here."""
-    out = {"slug": l.get("slug"), "name": l.get("name"), "qty": int(l.get("qty") or 0),
+    (unit_cents). Public page can't reach the console catalog API, so resolve here.
+
+    `store`: the line is on a GrooveKart order. Its quantity is "stock_qty" (a store
+    line is at least one), and a line with no stored price carries no_price, so the
+    invoice leaves its price blank rather than print $0.00 (2026-12-02)."""
+    out = {"slug": l.get("slug"), "name": l.get("name"),
+           "qty": _bos_orders.line_qty(l, 1 if store else 0),
            "unit_cents": int(l.get("unit_cents") or 0), "line_cents": int(l.get("line_cents") or 0)}
+    if store and l.get("unit_cents") is None and l.get("line_cents") is None:
+        out["no_price"] = True
     # Customer-facing per-line note. The whitelist here would otherwise DROP it —
     # only keys copied into `out` reach the customer invoice page.
     _lnote = (l.get("note") or "").strip()
@@ -69110,6 +69117,9 @@ def _invoice_summary(order):
     lines = order.get("items") or []
     subtotal = sum(int(l.get("line_cents") or 0) for l in lines)
     member_credit_cents = 0
+    # A GrooveKart order was charged at the store's own checkout, and GrooveKart never
+    # tells us it cleared, so pay_status stays unpaid. Its invoice asks for nothing.
+    _store = (order.get("source") or "") == "groovekart"
     owed = _invoice_balance_cents(order)
     _nr_pay = _first_payment_waitlist_refusal(order, owed)
     # Money on the way: no Pay button and no waiting-list line, the claimed wording only.
@@ -69135,7 +69145,7 @@ def _invoice_summary(order):
         "name": _invoice_display_name(order),
         "ship_to": _invoice_ship_to(order),   # Glen 2026-11-23: confirm where it goes
         "invoice_note": order.get("invoice_note") or "",
-        "lines": [_invoice_line_view(l) for l in lines],
+        "lines": [_invoice_line_view(l, store=_store) for l in lines],
         "physical_units": _order_physical_units(order),
         # The customer invoice keeps the original two counts; per-size counts are for
         # the Orders board only (a new field ships through every serializer it touches).
@@ -69155,11 +69165,16 @@ def _invoice_summary(order):
         # client still owe money on it. Two different questions; gating the pay
         # button on `editable` hid it on every shipped-but-unpaid order.
         "editable": order.get("status") in ("proposed", "confirmed"),
-        "payable": _payable,
+        "payable": _payable and not _store,
         # Zelle payee, balance and memo: only when /pay would hand out the same.
         "zelle_pay": (_invoice_zelle_instructions(order, owed)
-                      if (_payable and owed is not None and INVOICE_PAYLINK_ENABLED)
+                      if (_payable and not _store and owed is not None
+                          and INVOICE_PAYLINK_ENABLED)
                       else None),
+        # Shown in place of a balance and payment instructions (2026-12-02).
+        "store_charged": ("Charged at the store checkout" if _store else None),
+        # A store order or a cancelled one: no balance due, no way to pay.
+        "no_amount_due": bool(_store or order.get("status") == "cancelled"),
         # Not ready to order (2026-10-20): the line and its product page, in place of Pay.
         "not_ready": ({"line": str(_nr_pay_shown), "url": _nr_pay_shown.url}
                       if _nr_pay_shown else None),
@@ -70904,7 +70919,8 @@ def bos_orders_create():
                     back = 0
                     flines = []
                     for i, it in enumerate(o.get("items") or []):
-                        ordered = int(it.get("qty") or 0)
+                        # A store line carries stock_qty, not qty (dashboard.orders.line_qty).
+                        ordered = _bos_orders.line_qty(it, 0)
                         f = filled.get((oid, i), 0)
                         bo = max(0, ordered - f)
                         back += bo

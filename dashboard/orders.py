@@ -862,6 +862,26 @@ def init_fulfillments_table(cx):
     cx.commit()
 
 
+def line_qty(item, default=1):
+    """A line's quantity: its "qty", else its "stock_qty", else `default`.
+
+    GrooveKart store lines (source 'groovekart', written by app._gk_order_items) carry
+    "stock_qty" and no "qty", on purpose, so stored data is never rewritten. Readers
+    that show or count a line's quantity call this instead of reading "qty" directly.
+    A line with neither key gets `default`: callers that must leave older lines exactly
+    as before pass 0, the value `int(item.get("qty") or 0)` gave them."""
+    item = item or {}
+    for key in ("qty", "stock_qty"):
+        v = item.get(key)
+        if v is None or v == "":
+            continue
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            continue
+    return default
+
+
 def fulfilled_qty(cx, order_id, line_index):
     row = cx.execute(
         "SELECT COALESCE(SUM(qty),0) FROM order_fulfillments WHERE order_id=? AND line_index=?",
@@ -881,7 +901,7 @@ def record_fulfillment(cx, order_id, line_index, slug, qty, at=None, note=None):
         raise ValueError(f"order #{order_id} not found")
     li = int(line_index)
     items = order.get("items") or []
-    ordered = int(items[li].get("qty") or 0) if 0 <= li < len(items) else 0
+    ordered = line_qty(items[li], 0) if 0 <= li < len(items) else 0
     qty = min(qty, max(0, ordered - fulfilled_qty(cx, order_id, li)))
     if qty <= 0:
         return 0
@@ -909,7 +929,7 @@ def fulfillment_for_order(cx, order_id):
     out = []
     for i, it in enumerate(order.get("items") or []):
         evs = by_line.get(i, [])
-        ordered = int(it.get("qty") or 0)
+        ordered = line_qty(it, 0)
         filled = sum(x["qty"] for x in evs)
         out.append({"index": i, "slug": it.get("slug") or "", "name": it.get("name") or "",
                     "ordered": ordered, "fulfilled": filled,
@@ -933,10 +953,7 @@ def physical_units(items, catalog):
     catalog_list = None
     total = 0
     for it in (items or []):
-        try:
-            qty = int(it.get("qty") or 0)
-        except (TypeError, ValueError):
-            qty = 0
+        qty = line_qty(it, 0)
         if qty <= 0:
             continue
         # A membership line grants access, not a bottle — it ships nothing. Its slug is
@@ -995,10 +1012,7 @@ def pack_breakdown(items, catalog):
         by_size[label] = by_size.get(label, 0) + n
 
     for it in (items or []):
-        try:
-            qty = int(it.get("qty") or 0)
-        except (TypeError, ValueError):
-            qty = 0
+        qty = line_qty(it, 0)
         if qty <= 0:
             continue
         # See physical_units: a membership line grants access, not a bottle.

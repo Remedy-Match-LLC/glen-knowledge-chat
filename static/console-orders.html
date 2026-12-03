@@ -214,6 +214,10 @@
   // tests/test_console_orders_store_lane.js.
   var STORE_SOURCES = ["groovekart"];
   function isStoreOrder(o){ return STORE_SOURCES.indexOf((o && o.source) || '') !== -1; }
+  // A line's quantity: qty, else a store line's stock_qty (dashboard.orders.line_qty).
+  function lineQty(i){ return (i && (i.qty || i.stock_qty)) || 0; }
+  // Said in place of a balance on a store order (2026-12-02).
+  var STORE_CHARGED = 'Charged at the store checkout';
   // Lane: [statusKey, label, optionalPredicate]. Predicate overrides status match.
   //
   // A storefront order arrives as status=new / unpaid, the same shape as an
@@ -308,7 +312,7 @@
       ? (o.name||o.email||'Practitioner')+' dropship to: '
         +((o.address&&o.address.name)||'Client')
       : (o.name||o.email||'Order #'+o.id);
-    var items = (o.items||[]).map(function(i){ return (i.qty?i.qty+'x ':'')+esc(i.name||i.slug||''); }).join(', ');
+    var items = (o.items||[]).map(function(i){ var q = lineQty(i); return (q?q+'x ':'')+esc(i.name||i.slug||''); }).join(', ');
     var acts = '';
     if (o.status==='proposed') acts = editBtn(o.id) + ' ' + btn(o.id,'orders.confirm','Confirm') + ' ' + sendInvBtn(o) + ' ' + payBtn(o.id) + noChargeBtn(o) + ' ' + carerBtn(o);
     else if (o.status==='confirmed') acts = editBtn(o.id) + ' ' + sendInvBtn(o) + ' ' + payBtn(o.id) + noChargeBtn(o) + ' ' + carerBtn(o);
@@ -380,7 +384,8 @@
         + (o.physical_units>0?' &middot; '+Number(o.physical_units)+' unit'+(Number(o.physical_units)===1?'':'s')
             +((o.pack_breakdown&&Number(o.pack_breakdown.cello_pack_units)>0)?' + '+Number(o.pack_breakdown.cello_pack_units)+' cello packs':'')
             +((o.pack_breakdown&&sizeText(o.pack_breakdown.by_size))?' ('+sizeText(o.pack_breakdown.by_size)+')':''):'')
-        + (o.ledger_balance_cents!=null
+        + (isStoreOrder(o) ? ' &middot; <span class="led-bal settled">'+STORE_CHARGED+'</span>'
+          : o.ledger_balance_cents!=null
             ? ' &middot; <span class="led-bal '+(o.ledger_balance_cents>0?'owed':'settled')+'">Paid $'
               +((o.ledger_paid_cents||0)/100).toFixed(2)+' &middot; Bal $'+(o.ledger_balance_cents/100).toFixed(2)+'</span>'
             : '')
@@ -888,7 +893,7 @@
     var tn = ''; ms.forEach(function(m){ if(m.tracking_number) tn = m.tracking_number; });
     var labelOrder = ms.find(function(m){ return !!m.label_url; });
     var who = ms.map(function(m){ return esc(m.name||m.email||('#'+m.id)); }).join(' + ');
-    var items = ms.map(function(m){ return (m.items||[]).map(function(i){ return (i.qty?i.qty+'x ':'')+esc(i.name||''); }).join(', '); }).filter(Boolean).join(' | ');
+    var items = ms.map(function(m){ return (m.items||[]).map(function(i){ var q = lineQty(i); return (q?q+'x ':'')+esc(i.name||''); }).join(', '); }).filter(Boolean).join(' | ');
     // Shipping is blocked until every member is paid — you can group early, but
     // you can't put a label on / ship an unpaid order (backend enforces this too).
     var unpaid = ms.filter(function(m){ return !isPaidReady(m); });
