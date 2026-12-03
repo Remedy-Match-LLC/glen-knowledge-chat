@@ -235,7 +235,8 @@
   // The card's ledger figures. A store order shows the phrase; a cancelled order
   // shows what was paid and owes nothing; anything else shows paid and balance.
   function ledgerHtml(o){
-    if (isStoreOrder(o)) return ' &middot; <span class="led-bal settled">'+STORE_CHARGED+'</span>';
+    if (isStoreOrder(o)) return ' &middot; <span class="led-bal settled">'
+      + (o.status === 'cancelled' ? 'Order cancelled' : STORE_CHARGED) + '</span>';
     if (o.ledger_balance_cents == null) return '';
     var paid = 'Paid $'+((Number(o.ledger_paid_cents)||0)/100).toFixed(2);
     if (o.status === 'cancelled')

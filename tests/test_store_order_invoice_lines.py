@@ -203,7 +203,7 @@ def test_console_pdf_route_for_a_store_order(env, monkeypatch):
     assert r.status_code == 200 and r.data[:5] == b"%PDF-"
     assert PHRASE in texts and "Balance due" not in texts
     assert "3" in texts and "Subtotal" not in texts
-    assert texts.count("$0.00") == 1 and texts[texts.index("$0.00") - 1] == "Shipping"
+    assert "$0.00" not in texts and "Shipping" not in texts   # no store shipping split
 
 
 # ── the PDF, from a summary ───────────────────────────────────────────────────
@@ -242,12 +242,13 @@ def test_pdf_store_order(monkeypatch):
     o = _summary(lines=[{"name": "Neuro Magnesium", "qty": 3, "unit_cents": 0,
                          "line_cents": 0, "no_price": True}],
                  subtotal_cents=0, total_cents=12300, balance_due_cents=12300,
-                 zelle_pay=None, store_charged=PHRASE, no_amount_due=True)
+                 zelle_pay=None, store_charged=PHRASE, no_amount_due=True,
+                 hide_shipping=True)
     P.render_invoice_pdf(o)
     assert "3" in texts and "Neuro Magnesium" in texts
-    # No price, no amount, no subtotal. The one $0.00 left is the Shipping row.
+    # No price, no amount, no subtotal, and no $0.00 Shipping row (money-6a, 2 Dec).
     assert "Subtotal" not in texts
-    assert texts.count("$0.00") == 1 and texts[texts.index("$0.00") - 1] == "Shipping"
+    assert "$0.00" not in texts and "Shipping" not in texts
     assert "$123.00" in texts                   # the total stays
     assert PHRASE in texts
     assert "Balance due" not in texts
@@ -819,3 +820,81 @@ def test_board_card_and_shipment_group_show_store_quantities():
       return {card: cardHtml(o), group: shipmentCardHtml(9, [o])};""" % json.dumps(STORE_LINES))
     for html in (out["card"], out["group"]):
         assert "3x Neuro Magnesium" in html and "1x Lymph Flow" in html
+
+
+# ── money-6a, 2 Dec: a cancelled store order never says "charged"; no $0 shipping ──
+
+def test_cancelled_store_order_says_cancelled_not_charged(env):
+    # pay_status paid keeps the link open, as for the in-house cancelled case above.
+    _oid, tok = env["order"]("groovekart", "GK-C1", STORE_LINES, 12300,
+                             status="cancelled", pay_status="paid")
+    o = _invoice(env, tok)
+    assert o["store_charged"] == "Order cancelled"
+    assert o["no_amount_due"] is True and o["payable"] is False
+
+
+def test_store_invoice_hides_a_zero_shipping_line_only(env):
+    _oid, tok = env["order"]("groovekart", "GK-S1", STORE_LINES, 12300)
+    assert _invoice(env, tok)["hide_shipping"] is True
+    _oid2, tok2 = env["order"]("in-house", "INH-S1", [{"name": "X", "slug": "x", "qty": 1,
+                                                       "unit_cents": 1000}], 1000)
+    assert _invoice(env, tok2)["hide_shipping"] is False
+
+
+def test_pdf_keeps_the_shipping_row_when_not_hidden(monkeypatch):
+    texts = _spy(monkeypatch)
+    P.render_invoice_pdf(_summary())
+    assert "Shipping" in texts
+
+
+@needs_node
+def test_page_store_order_has_no_shipping_row():
+    html = _print_html(_summary(store_charged=PHRASE, no_amount_due=True, hide_shipping=True))
+    assert "Shipping" not in html
+    assert "Shipping" in _print_html(_summary(no_amount_due=False, store_charged=None))
+
+
+@needs_node
+def test_board_and_editor_say_order_cancelled_for_a_cancelled_store_order():
+    out = _node(_board_fns("ledgerHtml") + """
+      console.log(JSON.stringify([ledgerHtml({status:'cancelled', source:'groovekart',
+        ledger_paid_cents:0, ledger_balance_cents:12300})]));""")
+    assert "Order cancelled" in out[0] and "Charged" not in out[0]
+    out = _node(_fn(EDITOR, "balanceText") + """
+      const b = {paid_cents:0, refunded_cents:0, balance_cents:12300};
+      console.log(JSON.stringify([balanceText(b,'groovekart','cancelled')]));""")
+    assert "Order cancelled" in out[0] and "Charged" not in out[0]
+
+
+def test_a_cancelled_store_order_is_refused_as_cancelled_not_charged():
+    import app as appmod
+    msg = appmod._invoice_payment_refusal({"source": "groovekart", "status": "cancelled"})
+    assert "cancelled" in msg and "charged" not in msg
+    assert "charged" in appmod._invoice_payment_refusal({"source": "groovekart", "status": "new"})
+
+
+def test_pdf_cancelled_store_order_says_cancelled(monkeypatch):
+    texts = _spy(monkeypatch)
+    P.render_invoice_pdf(_summary(status="cancelled", store_charged="Order cancelled",
+                                  no_amount_due=True, hide_shipping=True, zelle_pay=None))
+    assert "Order cancelled" in texts and PHRASE not in texts and "Balance due" not in texts
+
+
+def _totals_html(order):
+    js = ("const els = {};\n"
+          "const $ = id => els[id] || (els[id] = {style:{}, textContent:'', innerHTML:''});\n"
+          "const money = c => '$' + ((Number(c)||0)/100).toFixed(2);\n"
+          "const document = { querySelectorAll: () => [] };\n"
+          + "\n".join(_fn(INVOICE, n) for n in ("row", "allUnpriced", "totalSavings", "renderTotals"))
+          + "\nconst ORDER = %s;\nrenderTotals();\nconsole.log(JSON.stringify(els['totals'].innerHTML));"
+          % json.dumps(order))
+    r = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+@needs_node
+def test_on_screen_totals_hide_a_store_zero_shipping_row_only():
+    base = {"lines": [], "subtotal_cents": 0, "shipping_cents": 0, "total_cents": 12300}
+    assert "Shipping" not in _totals_html(dict(base, hide_shipping=True))
+    assert "Shipping" in _totals_html(dict(base, hide_shipping=False))

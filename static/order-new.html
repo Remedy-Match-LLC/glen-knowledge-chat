@@ -249,7 +249,8 @@ function lineQty(l, dflt){
 // order owes nothing: neither shows a balance (2026-12-02).
 function balanceText(bal, source, status){
   const paid = `Paid $${(bal.paid_cents/100).toFixed(2)}`;
-  if (source === "groovekart") return `${paid} · Charged at the store checkout`;
+  if (source === "groovekart")
+    return status === "cancelled" ? `${paid} · Order cancelled` : `${paid} · Charged at the store checkout`;
   if (status === "cancelled")
     return `${paid} · Refunded $${(bal.refunded_cents/100).toFixed(2)} · Cancelled, nothing owed`;
   return `${paid} · Refunded $${(bal.refunded_cents/100).toFixed(2)} · Balance $${(bal.balance_cents/100).toFixed(2)}`;

@@ -306,7 +306,7 @@ function buildInvoicePrintHtml(o){
   let tot = unpriced ? '' : r('Subtotal', o.subtotal_cents);
   if(o.discount_cents) tot += r('Discount', o.discount_cents, true);
   if(o.adjustment_cents) tot += `<div class="r"><span>Adjustment</span><span>${o.adjustment_cents<0?'−':'+'}${money(Math.abs(o.adjustment_cents))}</span></div>`;
-  tot += r('Shipping', o.shipping_cents);
+  if(!o.hide_shipping) tot += r('Shipping', o.shipping_cents);
   if(o.get_cents) tot += r('Hawai‘i GET (absorbed)', o.get_cents);
   if(o.points_redeemed_cents) tot += r('Points', o.points_redeemed_cents, true);
   if(o.ship_credit_applied_cents) tot += r('Shipping credit', o.ship_credit_applied_cents, true);
@@ -435,7 +435,7 @@ function renderTotals() {
   $('totals').innerHTML =
     (allUnpriced(ORDER.lines) ? '' : row('Subtotal', t.subtotal_cents)) + (t.discount_cents?row('Discount','-'+money(t.discount_cents),true):'')
     + (t.adjustment_cents?('<div class="row"><span>Adjustment</span><span>'+(t.adjustment_cents<0?'−':'+')+money(Math.abs(t.adjustment_cents))+'</span></div>'):'')
-    + row('Shipping', t.shipping_cents) + (t.get_cents?row('Hawai‘i GET (absorbed)', t.get_cents):'')
+    + (t.hide_shipping ? '' : row('Shipping', t.shipping_cents)) + (t.get_cents?row('Hawai‘i GET (absorbed)', t.get_cents):'')
     + pointsRow
     + (t.ship_credit_applied_cents?row('Shipping credit','-'+money(t.ship_credit_applied_cents),true):'')
     + '<div class="row grand"><span>Total</span><span>'+money(t.total_cents)+'</span></div>'
