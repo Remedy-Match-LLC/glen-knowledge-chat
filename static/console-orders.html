@@ -214,6 +214,35 @@
   // tests/test_console_orders_store_lane.js.
   var STORE_SOURCES = ["groovekart"];
   function isStoreOrder(o){ return STORE_SOURCES.indexOf((o && o.source) || '') !== -1; }
+  // A line's quantity: qty, else a store line's stock_qty (dashboard.orders.line_qty).
+  // An explicit qty wins, 0 included; stock_qty only when qty is absent. Always a
+  // finite non-negative integer, so it is safe to put into HTML.
+  function lineQty(i){
+    i = i || {};
+    var keys = ['qty', 'stock_qty'];
+    for (var k = 0; k < keys.length; k++){
+      var v = i[keys[k]];
+      if (v === undefined || v === null || v === '') continue;
+      var n = Number(v);
+      if (!isFinite(n)) continue;
+      n = Math.trunc(n);
+      return n > 0 ? n : 0;
+    }
+    return 0;
+  }
+  // Said in place of a balance on a store order (2026-12-02).
+  var STORE_CHARGED = 'Charged at the store checkout';
+  // The card's ledger figures. A store order shows the phrase; a cancelled order
+  // shows what was paid and owes nothing; anything else shows paid and balance.
+  function ledgerHtml(o){
+    if (isStoreOrder(o)) return ' &middot; <span class="led-bal settled">'+STORE_CHARGED+'</span>';
+    if (o.ledger_balance_cents == null) return '';
+    var paid = 'Paid $'+((Number(o.ledger_paid_cents)||0)/100).toFixed(2);
+    if (o.status === 'cancelled')
+      return ' &middot; <span class="led-bal settled">'+paid+' &middot; Cancelled, nothing owed</span>';
+    return ' &middot; <span class="led-bal '+(o.ledger_balance_cents>0?'owed':'settled')+'">'+paid
+      +' &middot; Bal $'+(o.ledger_balance_cents/100).toFixed(2)+'</span>';
+  }
   // Lane: [statusKey, label, optionalPredicate]. Predicate overrides status match.
   //
   // A storefront order arrives as status=new / unpaid, the same shape as an
@@ -308,7 +337,7 @@
       ? (o.name||o.email||'Practitioner')+' dropship to: '
         +((o.address&&o.address.name)||'Client')
       : (o.name||o.email||'Order #'+o.id);
-    var items = (o.items||[]).map(function(i){ return (i.qty?i.qty+'x ':'')+esc(i.name||i.slug||''); }).join(', ');
+    var items = (o.items||[]).map(function(i){ var q = lineQty(i); return (q?q+'x ':'')+esc(i.name||i.slug||''); }).join(', ');
     var acts = '';
     if (o.status==='proposed') acts = editBtn(o.id) + ' ' + btn(o.id,'orders.confirm','Confirm') + ' ' + sendInvBtn(o) + ' ' + payBtn(o.id) + noChargeBtn(o) + ' ' + carerBtn(o);
     else if (o.status==='confirmed') acts = editBtn(o.id) + ' ' + sendInvBtn(o) + ' ' + payBtn(o.id) + noChargeBtn(o) + ' ' + carerBtn(o);
@@ -380,10 +409,7 @@
         + (o.physical_units>0?' &middot; '+Number(o.physical_units)+' unit'+(Number(o.physical_units)===1?'':'s')
             +((o.pack_breakdown&&Number(o.pack_breakdown.cello_pack_units)>0)?' + '+Number(o.pack_breakdown.cello_pack_units)+' cello packs':'')
             +((o.pack_breakdown&&sizeText(o.pack_breakdown.by_size))?' ('+sizeText(o.pack_breakdown.by_size)+')':''):'')
-        + (o.ledger_balance_cents!=null
-            ? ' &middot; <span class="led-bal '+(o.ledger_balance_cents>0?'owed':'settled')+'">Paid $'
-              +((o.ledger_paid_cents||0)/100).toFixed(2)+' &middot; Bal $'+(o.ledger_balance_cents/100).toFixed(2)+'</span>'
-            : '')
+        + ledgerHtml(o)
         +'</div>'
       + '</div>';
     var giftLines = (o.reward_gifts||[]).map(function(g){
@@ -888,7 +914,7 @@
     var tn = ''; ms.forEach(function(m){ if(m.tracking_number) tn = m.tracking_number; });
     var labelOrder = ms.find(function(m){ return !!m.label_url; });
     var who = ms.map(function(m){ return esc(m.name||m.email||('#'+m.id)); }).join(' + ');
-    var items = ms.map(function(m){ return (m.items||[]).map(function(i){ return (i.qty?i.qty+'x ':'')+esc(i.name||''); }).join(', '); }).filter(Boolean).join(' | ');
+    var items = ms.map(function(m){ return (m.items||[]).map(function(i){ var q = lineQty(i); return (q?q+'x ':'')+esc(i.name||''); }).join(', '); }).filter(Boolean).join(' | ');
     // Shipping is blocked until every member is paid — you can group early, but
     // you can't put a label on / ship an unpaid order (backend enforces this too).
     var unpaid = ms.filter(function(m){ return !isPaidReady(m); });
@@ -1068,6 +1094,9 @@
   function sendInvBtn(o){
     // An auto-paid $0 order has no invoice to send: it would email a $0 receipt.
     if (o.pay_method === 'zero-total') return '';
+    // A store order was charged at the store checkout: no invoice to send (2026-12-02).
+    // Spelled out, not isStoreOrder(), so this function stands alone.
+    if (((o && o.source) || '') === 'groovekart') return '';
     var t = 'title="Emails the pay link and shows the invoice on the client\'s portal"';
     if (o.invoice_sent_at){
       return '<button class="inv-sent" onclick="act('+Number(o.id)+',\'orders.send_invoice\',{})" '+t+'>Invoice Sent &amp; Published '+esc(invSentStr(o.invoice_sent_at))+' (re-send)</button>';

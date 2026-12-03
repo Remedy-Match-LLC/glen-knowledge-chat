@@ -491,6 +491,7 @@ def _caregiver_pay_block(cx, email, enabled):
                 "FROM orders WHERE lower(coalesce(email,''))=? "
                 "AND coalesce(pay_status,'')<>'paid' AND coalesce(invoice_token,'')<>'' "
                 "AND coalesce(status,'') NOT IN ('cancelled','delivered','done') "
+                "AND coalesce(source,'')<>'groovekart' "
                 "ORDER BY id DESC", (mem["member_email"],)).fetchall()
         except Exception:
             try:
@@ -500,6 +501,7 @@ def _caregiver_pay_block(cx, email, enabled):
                     "FROM orders WHERE lower(coalesce(email,''))=? "
                     "AND coalesce(pay_status,'')<>'paid' AND coalesce(invoice_token,'')<>'' "
                     "AND coalesce(status,'') NOT IN ('cancelled','delivered','done') "
+                    "AND coalesce(source,'')<>'groovekart' "
                     "ORDER BY id DESC", (mem["member_email"],)).fetchall()
             except Exception:
                 rows = []

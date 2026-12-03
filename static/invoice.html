@@ -204,6 +204,10 @@ function svcAnchor(l, inline){
   return inline ? ' <span class="anchor">'+p.join(' · ')+'</span>'
                 : '<div class="pd-anchor">'+p.join(' · ')+'</div>';
 }
+// Every line lacks a stored price (a GrooveKart order): no $0.00 subtotal.
+function allUnpriced(lines){
+  return Array.isArray(lines) && lines.length>0 && lines.every(l=>l && l.no_price);
+}
 // Total saved vs Value (SRP) across all lines — the comparative-savings figure.
 function totalSavings(lines){
   return (lines||[]).reduce((s,l)=>{ const pr=l.unit_cents||0;
@@ -284,6 +288,8 @@ function buildInvoicePrintHtml(o){
   const anc = (v,price)=> (v && v>price) ? '<s>'+money(v)+'</s>' : '';
   const rows = svcFirst(lines).map(([l])=>{
     const price = l.unit_cents||0, qty = l.qty||0;
+    // No stored price (a GrooveKart line): blank price cells, never $0.00.
+    const pr = l.no_price ? '' : money(price), amt = l.no_price ? '' : money(price*qty);
     const noteRow = (l.note||'').trim()
       ? `<tr class="ln-note"><td colspan="6" style="padding-top:0;font-size:11px;color:#5b5670;white-space:pre-wrap">${esc(l.note)}</td></tr>`
       : '';
@@ -291,11 +297,13 @@ function buildInvoicePrintHtml(o){
       + `<td>${esc(l.name||l.slug||'')}</td>`
       + `<td class="num anc">${anc(l.srp_cents, price)}</td>`
       + `<td class="num anc">${anc(l.regular_cents, price)}</td>`
-      + `<td class="num">${money(price)}</td><td class="num">${esc(qty)}</td>`
-      + `<td class="num">${money(price*qty)}</td></tr>` + noteRow;
+      + `<td class="num">${pr}</td><td class="num">${esc(qty)}</td>`
+      + `<td class="num">${amt}</td></tr>` + noteRow;
   }).join('');
   const r = (lbl,v,neg,cls)=>`<div class="r${cls?' '+cls:''}"><span>${esc(lbl)}</span><span>${neg?'−':''}${money(v)}</span></div>`;
-  let tot = r('Subtotal', o.subtotal_cents);
+  // Every line lacks a stored price (a GrooveKart order): no $0.00 subtotal.
+  const unpriced = lines.length>0 && lines.every(l=>l && l.no_price);
+  let tot = unpriced ? '' : r('Subtotal', o.subtotal_cents);
   if(o.discount_cents) tot += r('Discount', o.discount_cents, true);
   if(o.adjustment_cents) tot += `<div class="r"><span>Adjustment</span><span>${o.adjustment_cents<0?'−':'+'}${money(Math.abs(o.adjustment_cents))}</span></div>`;
   tot += r('Shipping', o.shipping_cents);
@@ -308,7 +316,7 @@ function buildInvoicePrintHtml(o){
   (o.payments||[]).forEach(p => {
     tot += r((p.kind==='refund'?'Refund':'Paid')+(p.method?(' · '+p.method):''), p.amount_cents, p.kind==='refund');
   });
-  if (Number(o.balance_due_cents||0) > 0)
+  if (Number(o.balance_due_cents||0) > 0 && !o.no_amount_due)
     tot += `<div class="r grand"><span>Balance due</span><span>${money(o.balance_due_cents)}</span></div>`;
   const savings = totalSavings(lines);
   if(savings>0) tot += r('You save', savings, false, 'save');
@@ -333,6 +341,7 @@ function buildInvoicePrintHtml(o){
     <table class="pd-lines"><thead><tr><th>Item</th><th class="num">Value</th><th class="num">Regular</th><th class="num">Price</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="6">No items.</td></tr>'}</tbody></table>
     <div class="pd-tot">${tot}</div>
+    ${o.store_charged ? `<div class="pd-pay">${esc(o.store_charged)}</div>` : ''}
     ${zellePrintLine(o)}
     ${(o.pay_status==='paid' && Number(o.balance_due_cents||0)<=0) ? `<div class="pd-paid">Paid. Mahalo 🌿</div>` : ''}
     ${o.invoice_note ? `<div class="pd-note"><span class="pd-note-k">Notes</span>${esc(o.invoice_note)}</div>` : ''}
@@ -343,7 +352,7 @@ function buildInvoicePrintHtml(o){
 // sends zelle_pay only then). Glen, 2026-10-23.
 function zellePrintLine(o){
   const p = o && o.zelle_pay;
-  if(!p || !p.to) return '';
+  if(!p || !p.to || o.no_amount_due) return '';
   return '<div class="pd-pay">Pay by Zelle to '+esc(p.name)+', '+esc(p.to)+', memo: '+esc(p.memo)+'</div>';
 }
 // The on-screen Zelle block: who to pay, the balance, and the memo.
@@ -400,7 +409,7 @@ function renderLines() {
       ? '<div class="line-note" style="font-size:12px;color:#5b5670;padding:1px 0 6px;white-space:pre-wrap">'+esc(l.note)+'</div>'
       : '';
     return '<div class="line'+(l.service?' svc':'')+'"><span class="nm">'+esc(l.name)+svcAnchor(l,true)+'</span>'
-      + packaging + qty + '<span class="pr">'+money(l.unit_cents*l.qty)+'</span>' + del + '</div>' + noteHtml;
+      + packaging + qty + '<span class="pr">'+(l.no_price ? '' : money(l.unit_cents*l.qty))+'</span>' + del + '</div>' + noteHtml;
   }).join('') || '<div class="muted">No items.</div>';
   $('add-row').style.display = ORDER.editable ? 'flex' : 'none';
 }
@@ -424,7 +433,7 @@ function renderTotals() {
       + 'Points from referrals apply toward both products and services.</span></div>';
   }
   $('totals').innerHTML =
-    row('Subtotal', t.subtotal_cents) + (t.discount_cents?row('Discount','-'+money(t.discount_cents),true):'')
+    (allUnpriced(ORDER.lines) ? '' : row('Subtotal', t.subtotal_cents)) + (t.discount_cents?row('Discount','-'+money(t.discount_cents),true):'')
     + (t.adjustment_cents?('<div class="row"><span>Adjustment</span><span>'+(t.adjustment_cents<0?'−':'+')+money(Math.abs(t.adjustment_cents))+'</span></div>'):'')
     + row('Shipping', t.shipping_cents) + (t.get_cents?row('Hawai‘i GET (absorbed)', t.get_cents):'')
     + pointsRow
@@ -449,7 +458,8 @@ function renderPayments(){
   $('payments-card').style.display='';
   let html = pays.map(p=>row(esc((p.date||'')+(p.method?' · '+p.method:'')), p.amount_cents)).join('');
   if(refunded>0) html += row('Refunded','-'+money(refunded),true);
-  html += '<div class="row grand"><span>Balance due</span><span>'+money(ORDER.balance_due_cents)+'</span></div>';
+  if(!ORDER.no_amount_due)
+    html += '<div class="row grand"><span>Balance due</span><span>'+money(ORDER.balance_due_cents)+'</span></div>';
   $('payments-list').innerHTML = html;
 }
 async function applyPoints(){
@@ -597,7 +607,7 @@ function linesFromOrder(){
   return ORDER.lines.map((l,i)=>({i, slug:l.slug, name:l.name, qty:l.qty, unit_cents:l.unit_cents,
     kind:l.kind, tier:l.tier, note:l.note, format:l.format||'bottle',
     service:l.service, srp_cents:l.srp_cents, regular_cents:l.regular_cents,
-    refill_eligible:l.refill_eligible}));
+    refill_eligible:l.refill_eligible, no_price:l.no_price}));
 }
 function renderFromOrder(){ LINES=linesFromOrder(); renderLines(); renderTotals(); }
 function setupPay(){
@@ -614,6 +624,12 @@ function setupPay(){
   $('pay-card').style.display='';
   ['pay-methods','pay-btn'].forEach(id=>{ $(id).style.display=''; });
   $('pay-notice').innerHTML='';
+  // A store order was charged at the store checkout: no Pay button, no balance.
+  if (ORDER.store_charged){
+    ['pay-methods','pay-btn','pay-due'].forEach(id=>{ $(id).style.display='none'; });
+    $('pay-notice').innerHTML = '<div class="notice">'+esc(ORDER.store_charged)+'</div>';
+    return;
+  }
   // Payment reported sent on an order holding a not-ready product: the claimed
   // wording, no Pay button, never the waiting-list line.
   if (ORDER.claim_pending){

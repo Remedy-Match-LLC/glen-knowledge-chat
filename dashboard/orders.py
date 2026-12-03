@@ -862,6 +862,26 @@ def init_fulfillments_table(cx):
     cx.commit()
 
 
+def line_qty(item, default=1):
+    """A line's quantity: its "qty", else its "stock_qty", else `default`.
+
+    GrooveKart store lines (source 'groovekart', written by app._gk_order_items) carry
+    "stock_qty" and no "qty", on purpose, so stored data is never rewritten. Readers
+    that show or count a line's quantity call this instead of reading "qty" directly.
+    A line with neither key gets `default`: callers that must leave older lines exactly
+    as before pass 0, the value `int(item.get("qty") or 0)` gave them."""
+    item = item or {}
+    for key in ("qty", "stock_qty"):
+        v = item.get(key)
+        if v is None or v == "":
+            continue
+        try:
+            return int(v)
+        except (TypeError, ValueError, OverflowError):   # junk, nan, inf: absent
+            continue
+    return default
+
+
 def fulfilled_qty(cx, order_id, line_index):
     row = cx.execute(
         "SELECT COALESCE(SUM(qty),0) FROM order_fulfillments WHERE order_id=? AND line_index=?",
@@ -881,7 +901,7 @@ def record_fulfillment(cx, order_id, line_index, slug, qty, at=None, note=None):
         raise ValueError(f"order #{order_id} not found")
     li = int(line_index)
     items = order.get("items") or []
-    ordered = int(items[li].get("qty") or 0) if 0 <= li < len(items) else 0
+    ordered = line_qty(items[li], 0) if 0 <= li < len(items) else 0
     qty = min(qty, max(0, ordered - fulfilled_qty(cx, order_id, li)))
     if qty <= 0:
         return 0
@@ -909,7 +929,7 @@ def fulfillment_for_order(cx, order_id):
     out = []
     for i, it in enumerate(order.get("items") or []):
         evs = by_line.get(i, [])
-        ordered = int(it.get("qty") or 0)
+        ordered = line_qty(it, 0)
         filled = sum(x["qty"] for x in evs)
         out.append({"index": i, "slug": it.get("slug") or "", "name": it.get("name") or "",
                     "ordered": ordered, "fulfilled": filled,
@@ -917,7 +937,39 @@ def fulfillment_for_order(cx, order_id):
     return out
 
 
+# Fulfillment, 2 Dec 2026: a store order closes through its tracking number and the
+# delivery sync, never a recorded shipment, so it never carries a backorder. A
+# delivered or done order with no recorded shipment is not waiting on stock (order
+# 283 was delivered and still showed 5 backordered). A delivered or done order WITH a
+# recorded shipment that still owes units is a delivered partial shipment: it keeps
+# its backorder. Cancelled never carries one. Shipped and tracked orders are unchanged.
+_DELIVERED_STATUSES = ("delivered", "done")
+
+
+def backorder_applies(source, status, tracking_number=None, has_fulfillment=False):
+    """May this order carry a backorder? `has_fulfillment`: it has at least one
+    order_fulfillments row."""
+    if str(source or "").strip().lower() == "groovekart":
+        return False
+    st = str(status or "").strip().lower()
+    if st == "cancelled":
+        return False
+    if st in _DELIVERED_STATUSES:
+        return bool(has_fulfillment)
+    return True
+
+
+def _has_fulfillment(cx, order_id):
+    return cx.execute("SELECT 1 FROM order_fulfillments WHERE order_id=? LIMIT 1",
+                      (order_id,)).fetchone() is not None
+
+
 def order_backorder_units(cx, order_id):
+    row = cx.execute("SELECT source, status, tracking_number FROM orders WHERE id=?",
+                     (order_id,)).fetchone()
+    if row and not backorder_applies(row[0], row[1], row[2],
+                                     _has_fulfillment(cx, order_id)):
+        return 0
     return sum(l["backordered"] for l in fulfillment_for_order(cx, order_id))
 
 
@@ -933,10 +985,7 @@ def physical_units(items, catalog):
     catalog_list = None
     total = 0
     for it in (items or []):
-        try:
-            qty = int(it.get("qty") or 0)
-        except (TypeError, ValueError):
-            qty = 0
+        qty = line_qty(it, 0)
         if qty <= 0:
             continue
         # A membership line grants access, not a bottle — it ships nothing. Its slug is
@@ -995,10 +1044,7 @@ def pack_breakdown(items, catalog):
         by_size[label] = by_size.get(label, 0) + n
 
     for it in (items or []):
-        try:
-            qty = int(it.get("qty") or 0)
-        except (TypeError, ValueError):
-            qty = 0
+        qty = line_qty(it, 0)
         if qty <= 0:
             continue
         # See physical_units: a membership line grants access, not a bottle.
@@ -1036,22 +1082,25 @@ def pack_breakdown(items, catalog):
 
 
 # Pre-payment invoices (proposed/confirmed) are not committed demand, so they are
-# excluded from the reorder rollup along with done/cancelled.
-_NOT_BACKORDERABLE = ("done", "cancelled", "proposed", "confirmed")
+# excluded from the reorder rollup along with cancelled. A done or delivered order
+# is decided by backorder_applies: only a delivered partial shipment counts.
+_NOT_BACKORDERABLE = ("cancelled", "proposed", "confirmed")
 
 
 def backorder_rollup(cx):
     """Per-product backordered units across committed, open orders — the reorder
     worklist. Returns [{slug, name, units_backordered, order_count}] desc."""
     placeholders = ",".join("?" * len(_NOT_BACKORDERABLE))
-    rows = cx.execute(
-        f"SELECT id, items_json FROM orders WHERE status NOT IN ({placeholders})",
-        _NOT_BACKORDERABLE).fetchall()
     filled = {}
     for e in cx.execute(
             "SELECT order_id, line_index, COALESCE(SUM(qty),0) FROM order_fulfillments "
             "GROUP BY order_id, line_index").fetchall():
         filled[(int(e[0]), int(e[1]))] = int(e[2])
+    with_rows = {oid for oid, _li in filled}
+    rows = [r for r in cx.execute(
+        f"SELECT id, items_json, source, status, tracking_number FROM orders "
+        f"WHERE status NOT IN ({placeholders})", _NOT_BACKORDERABLE).fetchall()
+        if backorder_applies(r[2], r[3], r[4], int(r[0]) in with_rows)]
     agg = {}
     for r in rows:
         oid = int(r[0])
@@ -1497,6 +1546,11 @@ def _send_invoice_exec(params, ctx):
     order = get_order(cx, oid)
     if not order:
         raise ValueError(f"order #{oid} not found")
+    if (order.get("source") or "") == "groovekart":
+        # A store order was charged at the store checkout: the email would ask the
+        # buyer to "pay securely here" and publish a pay card (2026-12-02).
+        raise ValueError(f"order #{oid} is a GrooveKart store order, already charged at "
+                         "the store checkout; there is no invoice to send")
     if is_zero_total_order(order):
         # Sending would email the customer a $0 receipt (Glen, 2026-11-16).
         raise ValueError(f"order #{oid} was paid automatically at $0; there is no "
