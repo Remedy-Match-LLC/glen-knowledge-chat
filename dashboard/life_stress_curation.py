@@ -90,10 +90,6 @@ def apply_data(curation, block, products=None):
             slug, name = _resolve(entry, products)
             if not slug:
                 continue
-            # Out of stock: left off the client's card (Glen, 2026-12-03).
-            from dashboard.life_stress import on_sale
-            if not on_sale(slug, products):
-                continue
             product = ((products or {}).get("products") or {}).get(slug) or {}
             items.append({"slug": slug, "name": name,
                           "url": order_destination.destination_for(slug),
