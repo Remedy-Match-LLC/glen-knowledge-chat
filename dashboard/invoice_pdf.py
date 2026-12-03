@@ -113,7 +113,8 @@ def totals_rows(o):
     adj = int(o.get("adjustment_cents") or 0)
     if adj:
         rows.append(("Adjustment", ("−" if adj < 0 else "+") + money(abs(adj)), ""))
-    rows.append(("Shipping", money(o.get("shipping_cents")), ""))
+    if not o.get("hide_shipping"):
+        rows.append(("Shipping", money(o.get("shipping_cents")), ""))
     if o.get("get_cents"):
         rows.append(("Hawaiʻi GET (absorbed)", money(o["get_cents"]), ""))
     if o.get("points_redeemed_cents"):

@@ -69194,7 +69194,12 @@ def _invoice_summary(order):
                           and INVOICE_PAYLINK_ENABLED)
                       else None),
         # Shown in place of a balance and payment instructions (2026-12-02).
-        "store_charged": ("Charged at the store checkout" if _store else None),
+        # A cancelled store order may have been voided or refunded, so it never
+        # says "charged" (money-6a, 344, 2026-12-02).
+        "store_charged": (("Order cancelled" if order.get("status") == "cancelled"
+                           else "Charged at the store checkout") if _store else None),
+        # The store sends no shipping split, so a $0 shipping line would mislead.
+        "hide_shipping": bool(_store and not int(order.get("shipping_cents") or 0)),
         # A store order or a cancelled one: no balance due, no way to pay.
         "no_amount_due": bool(_store or order.get("status") == "cancelled"),
         # Not ready to order (2026-10-20): the line and its product page, in place of Pay.
