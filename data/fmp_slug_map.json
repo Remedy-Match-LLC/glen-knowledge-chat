@@ -402,5 +402,6 @@
     "976": "terrain-restore",
     "1201": "angiostasis"
   },
-  "review": {}
+  "review": {},
+  "legacy_resolved": {}
 }

@@ -13,6 +13,31 @@ Pure: caller passes cx (and the already-loaded slug_map dict).
 """
 from dashboard import purchase_history as _ph
 
+# Lines merged from the Healing Oasis legacy file (dashboard.legacy_fmp_invoices)
+# carry this id prefix. That file numbers its products differently from Remedy
+# Match, so its product ids must never go through the Remedy Match `resolved`
+# map: legacy 385 is "BA Biofield Local", Remedy Match 385 is Sulfur Syntropy
+# (2 Dec 2026, all 311 shared ids differed). Legacy ids resolve only through
+# `legacy_resolved`, which holds reviewed matches; an unlisted one is skipped.
+LEGACY_LINE_PREFIX = "healing-oasis:"
+
+
+def is_legacy_line(line_id):
+    return str(line_id or "").startswith(LEGACY_LINE_PREFIX)
+
+
+def slug_for_line(slug_map, line_id, product_id):
+    """The catalog slug for one FileMaker invoice line, or "" when unmapped."""
+    m = slug_map if isinstance(slug_map, dict) else {}
+    pid = str(product_id or "")   # callers own any trimming, as before
+    if not pid:
+        return ""
+    if is_legacy_line(line_id):
+        return str((m.get("legacy_resolved") or {}).get(pid) or "").strip()
+    # `exclude` is the rebuild's own filter, applied before this; the portal
+    # never used it, so it is not applied here.
+    return str((m.get("resolved") or {}).get(pid) or "").strip()
+
 
 def rebuild_from_fmp(cx, slug_map):
     """Rebuild the 'fmp' slice of `purchase_history` from the FMP projection
@@ -20,7 +45,6 @@ def rebuild_from_fmp(cx, slug_map):
     fmp_invoice_items — see dashboard.fmp_orders). `slug_map` is the loaded
     data/fmp_slug_map.json dict; only its 'resolved' {id: slug} map is used
     for id->slug resolution. Returns row/skip counts."""
-    resolved = (slug_map or {}).get("resolved") or {}
     exclude = set(str(x) for x in ((slug_map or {}).get("exclude") or []))
 
     rows = []
@@ -35,10 +59,10 @@ def rebuild_from_fmp(cx, slug_map):
         "JOIN fmp_clients cl ON cl.id_pk = inv.id_fk_client")
     for item_id, product_id, invoice_date, email in q.fetchall():
         pid = str(product_id or "")
-        if pid in exclude:
+        if pid in exclude and not is_legacy_line(item_id):
             skipped_excluded += 1
             continue
-        slug = resolved.get(pid)
+        slug = slug_for_line(slug_map, item_id, pid)
         if not slug:
             skipped_unmapped += 1
             continue

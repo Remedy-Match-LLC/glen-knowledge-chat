@@ -118,7 +118,10 @@ def _fetch_id_stats(db_path: str) -> dict:
     try:
         rows = cx.execute(
             "SELECT id_fk_product, description FROM fmp_invoice_items "
-            "WHERE id_fk_product IS NOT NULL AND TRIM(id_fk_product) != ''"
+            "WHERE id_fk_product IS NOT NULL AND TRIM(id_fk_product) != '' "
+            # Legacy Healing Oasis lines number products differently (2 Dec 2026);
+            # they belong in legacy_resolved, never in this map.
+            "AND id_pk NOT LIKE 'healing-oasis:%'"
         ).fetchall()
     finally:
         cx.close()
@@ -202,6 +205,12 @@ def main(argv=None) -> int:
         return 1
 
     doc = build_map(args.db, args.products, args.aliases)
+    # Keep reviewed legacy matches: this builder never computes them.
+    try:
+        with open(args.out) as f:
+            doc["legacy_resolved"] = (json.load(f) or {}).get("legacy_resolved") or {}
+    except (OSError, ValueError):
+        doc["legacy_resolved"] = {}
 
     with open(args.out, "w") as f:
         json.dump(doc, f, indent=2)

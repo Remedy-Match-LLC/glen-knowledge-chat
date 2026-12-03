@@ -185,7 +185,7 @@ def test_console_bundle_flattens_legacy_invoices_and_lists_all_reports(tmp_path)
     assert legacy == [{"id": "i1", "date": "2025-10-19", "status": "Active",
                        "total_cents": 16000, "paid_cents": 14000,
                        "balance_cents": 2000, "items": [{"description": "Remedy",
-                       "qty": "2", "price": "75", "ext_price": "150", "product_id": "p1"}],
+                       "qty": "2", "price": "75", "ext_price": "150", "product_id": "p1", "line_id": "li1"}],
                        "source": "FileMaker"}]
     assert [(r["date"], r["status"]) for r in result["reports"]] == [
         ("2026-08-01", "confirmed"), ("2026-07-01", "ai_draft")]
