@@ -864,3 +864,37 @@ def test_board_and_editor_say_order_cancelled_for_a_cancelled_store_order():
       const b = {paid_cents:0, refunded_cents:0, balance_cents:12300};
       console.log(JSON.stringify([balanceText(b,'groovekart','cancelled')]));""")
     assert "Order cancelled" in out[0] and "Charged" not in out[0]
+
+
+def test_a_cancelled_store_order_is_refused_as_cancelled_not_charged():
+    import app as appmod
+    msg = appmod._invoice_payment_refusal({"source": "groovekart", "status": "cancelled"})
+    assert "cancelled" in msg and "charged" not in msg
+    assert "charged" in appmod._invoice_payment_refusal({"source": "groovekart", "status": "new"})
+
+
+def test_pdf_cancelled_store_order_says_cancelled(monkeypatch):
+    texts = _spy(monkeypatch)
+    P.render_invoice_pdf(_summary(status="cancelled", store_charged="Order cancelled",
+                                  no_amount_due=True, hide_shipping=True, zelle_pay=None))
+    assert "Order cancelled" in texts and PHRASE not in texts and "Balance due" not in texts
+
+
+def _totals_html(order):
+    js = ("const els = {};\n"
+          "const $ = id => els[id] || (els[id] = {style:{}, textContent:'', innerHTML:''});\n"
+          "const money = c => '$' + ((Number(c)||0)/100).toFixed(2);\n"
+          "const document = { querySelectorAll: () => [] };\n"
+          + "\n".join(_fn(INVOICE, n) for n in ("row", "allUnpriced", "totalSavings", "renderTotals"))
+          + "\nconst ORDER = %s;\nrenderTotals();\nconsole.log(JSON.stringify(els['totals'].innerHTML));"
+          % json.dumps(order))
+    r = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+@needs_node
+def test_on_screen_totals_hide_a_store_zero_shipping_row_only():
+    base = {"lines": [], "subtotal_cents": 0, "shipping_cents": 0, "total_cents": 12300}
+    assert "Shipping" not in _totals_html(dict(base, hide_shipping=True))
+    assert "Shipping" in _totals_html(dict(base, hide_shipping=False))

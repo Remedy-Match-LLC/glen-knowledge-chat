@@ -69035,10 +69035,11 @@ def _invoice_payment_refusal(order):
     charged at the store checkout; a cancelled order owes nothing (2026-12-02). The
     pay and claim routes refuse these before any Stripe session, Zelle payee, status
     change or email."""
-    if ((order or {}).get("source") or "") == "groovekart":
-        return "This order was charged at the store checkout. There is nothing to pay here."
+    # Cancelled first: a cancelled store order's charge may have been voided.
     if ((order or {}).get("status") or "") == "cancelled":
         return "This order was cancelled. There is nothing to pay."
+    if ((order or {}).get("source") or "") == "groovekart":
+        return "This order was charged at the store checkout. There is nothing to pay here."
     return None
 
 
