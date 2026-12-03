@@ -617,3 +617,205 @@ def test_payment_refusal_names_store_and_cancelled_orders(env):
     assert "store checkout" in refuse({"source": "groovekart", "status": "new"})
     assert "cancelled" in refuse({"source": "in-house", "status": "cancelled"})
     assert refuse({"source": "in-house", "status": "new"}) is None
+
+
+# ── Round 3: the callers, executed ────────────────────────────────────────────
+
+from tests.test_portal_reorder_module import client  # noqa: E402,F401  (a fixture)
+
+def _scoped(page, names, body, store=None):
+    """Run page functions with every name they do not define resolved through one
+    object: a recorded value if the test or the code set it, else an inert stub. The
+    functions run unedited, so a mutation in them changes the result."""
+    text = page.read_text()
+
+    def one(n):
+        f = _fn(page, n)
+        at = text.index("function %s(" % n)
+        return ("async " + f) if text[max(0, at - 6):at] == "async " else f
+
+    src = "\n".join(one(n) for n in names)
+    js = """
+const STUB = new Proxy(function(){}, {
+  get: (t, k) => k === Symbol.toPrimitive ? (() => '') : (k === 'then' ? undefined : STUB),
+  apply: () => STUB, construct: () => STUB});
+const STORE = %s;
+STORE.ELS = {};
+STORE.STORE = STORE;   // so the test body can read what the code recorded
+STORE.$ = id => STORE.ELS[id] || (STORE.ELS[id] = {id, style:{}, textContent:'', innerHTML:'',
+  value:'', classList:{add(){}, remove(){}}});
+const LOCAL = new Set(%s);
+const SCOPE = new Proxy(STORE, {
+  has: (t, k) => typeof k === 'string' && (k in t || (!LOCAL.has(k) && !(k in globalThis))),
+  get: (t, k) => k === Symbol.unscopables ? undefined : (k in t ? t[k] : STUB),
+  set: (t, k, v) => { t[k] = v; return true; }});
+new Function('SCOPE', 'with (SCOPE) {' + %s + '\\nreturn (async () => {' + %s + '})(); }')(SCOPE)
+  .then(out => console.log(JSON.stringify(out)), e => { console.error(e); process.exit(1); });
+""" % (json.dumps(store or {}), json.dumps(list(names)), json.dumps(src), json.dumps(body))
+    return _node(js)
+
+
+def test_qty_label_falls_back_to_stock_qty():
+    assert P.qty_label({"stock_qty": 3}) == "3"
+    assert P.qty_label({"stock_qty": 2, "refill_eligible": True}) == "2 bottles"
+    assert P.qty_label({"qty": 0, "stock_qty": 5}) == "0"
+
+
+def test_caregiver_pay_refuses_a_store_order(env, monkeypatch):
+    seen = _no_side_effects(env, monkeypatch)
+    monkeypatch.setenv("CAREGIVER_PAY_ENABLED", "1")
+    from dashboard import household as HH
+    monkeypatch.setattr(HH, "can_pay", lambda cx, payer, ben: True)
+    monkeypatch.setattr(env["app"], "_portal_record_for", lambda cx, tok: {"email": "payer@example.com"})
+    gk, _ = env["order"]("groovekart", "GK-CG", STORE_LINES, 12300)
+    ok, _ = env["order"]("in-house", "INH-CG", [{"slug": "x", "name": "X", "qty": 1,
+                                                 "unit_cents": 100, "line_cents": 100}], 100)
+    r = env["c"].post("/api/portal/tok/caregiver-pay", json={"order_id": gk})
+    assert r.status_code == 409 and "store checkout" in r.get_json()["error"]
+    assert seen["stripe"] == 0
+    r = env["c"].post("/api/portal/tok/caregiver-pay", json={"order_id": ok})
+    assert r.status_code == 200 and seen["stripe"] == 1      # the guard is store-only
+
+
+def test_caregiver_block_fallback_query_skips_store_orders():
+    """Force the block's first orders query to fail, so its fallback query runs."""
+    from dashboard import portal_view as PV, household as HH
+    c = sqlite3.connect(":memory:")
+    c.row_factory = sqlite3.Row
+    HH.init_household_tables(c)
+    c.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, email TEXT, total_cents INTEGER, "
+              "invoice_token TEXT, items_json TEXT, pay_status TEXT, status TEXT, source TEXT)")
+    c.execute("INSERT INTO orders VALUES (1,'m@x.com',5000,'t1','[]','','new','groovekart')")
+    c.execute("INSERT INTO orders VALUES (2,'m@x.com',700,'t2','[]','','new','in-house')")
+    HH.add_member(c, "p@x.com", "m@x.com", relationship="partner")
+    HH.set_pay_consent(c, "p@x.com", "m@x.com", 1, share_scope="amount_only")
+
+    class FailFirstOrdersQuery:
+        def __init__(self, cx):
+            self.cx, self.failed = cx, False
+
+        def execute(self, sql, *a):
+            if "FROM orders" in sql and not self.failed:
+                self.failed = True
+                raise sqlite3.OperationalError("forced: first orders query")
+            return self.cx.execute(sql, *a)
+
+        def __getattr__(self, name):
+            return getattr(self.cx, name)
+
+    proxy = FailFirstOrdersQuery(c)
+    block = PV._caregiver_pay_block(proxy, "p@x.com", True)
+    assert proxy.failed, "the first query never ran, so the fallback was not exercised"
+    assert [o["order_id"] for o in block["orders"]] == [2]
+
+
+def test_portal_reorder_list_never_shows_a_store_order_as_money_to_pay(client):
+    from tests.test_portal_reorder_module import _seed_portal, _seed_order as _seed
+    c, appmod = client
+    email = "storebuyer@example.com"
+    tok = _seed_portal(appmod, email)
+    _seed(appmod, source="in-house", email=email, slugs_qty=[("nous-energy", 1)],
+          status="done", external_ref="INH-HIST")
+    _seed(appmod, source="groovekart", email=email, slugs_qty=[("nous-energy", 2)],
+          status="new", external_ref="GK-OPEN")
+    appmod._migrate_orders_portal_published()
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        cx.execute("UPDATE orders SET pay_status='paid' WHERE external_ref='INH-HIST'")
+        cx.execute("UPDATE orders SET portal_published=1, pay_status='unpaid', "
+                   "invoice_token='gk-token' WHERE external_ref='GK-OPEN'")
+        cx.commit()
+    rows = c.get(f"/api/portal/{tok}").get_json()["reorder"]
+    assert any(r["slug"] == "nous-energy" for r in rows)     # the row exists
+    assert all("current_invoice" not in r for r in rows)
+
+
+@needs_node
+def test_page_payments_card_for_a_cancelled_order_shows_no_balance_due():
+    names = ("esc", "row", "renderPayments")
+    body = """
+      STORE.money = c => '$' + (Number(c||0)/100).toFixed(2);
+      STORE.ORDER = %s;
+      renderPayments();
+      return STORE.ELS['payments-list'].innerHTML;"""
+    cancelled = {"status": "cancelled", "no_amount_due": True, "balance_due_cents": 3000,
+                 "payments": [{"kind": "payment", "date": "2026-12-01", "method": "Check",
+                               "amount_cents": 1000}]}
+    html = _scoped(INVOICE, names, body % json.dumps(cancelled))
+    assert "$10.00" in html and "Balance due" not in html
+    html = _scoped(INVOICE, names, body % json.dumps(dict(cancelled, status="new",
+                                                           no_amount_due=False)))
+    assert "Balance due" in html and "$30.00" in html          # non-store unchanged
+
+
+@needs_node
+@pytest.mark.parametrize("kind", ["store", "cancelled"])
+def test_page_pay_block_from_the_real_summary(env, kind):
+    """The server's own summary, fed to the page's setupPay: no pay card to use."""
+    if kind == "store":
+        _oid, tok = env["order"]("groovekart", "GK-PB", STORE_LINES, 12300)
+    else:
+        oid, tok = env["order"]("in-house", "INH-PB", [{"slug": "x", "name": "X", "qty": 2,
+                                                        "unit_cents": 2000, "line_cents": 4000}],
+                                4000, status="cancelled", pay_status="paid")
+        env["OP"].add_payment(env["cx"], oid, 1000, "Check", source="manual")
+        env["cx"].commit()
+    order = _invoice(env, tok)
+    out = _scoped(INVOICE, ("esc", "setupPay"), """
+      STORE.money = c => '$' + (Number(c||0)/100).toFixed(2);
+      STORE.document = {querySelectorAll: () => [], querySelector: () => ({})};
+      STORE.curMethod = 'card'; STORE.PAY_GEN = 0; STORE.ORDER = %s;
+      setupPay();
+      const E = STORE.ELS;
+      return {card: E['pay-card'].style.display, notice: (E['pay-notice']||{}).innerHTML || '',
+              btn: (E['pay-btn']||{}).textContent || '', due: (E['pay-due']||{}).innerHTML || ''};"""
+                  % json.dumps(order))
+    assert "Pay $" not in out["btn"] and "Amount due" not in out["due"]
+    if kind == "store":
+        assert PHRASE in out["notice"]
+    else:
+        assert out["card"] == "none"
+
+
+def _editor_load(order, bal):
+    names = ("esc", "lineQty", "balanceText", "renderPayments", "loadOrderForEdit")
+    return _scoped(EDITOR, names, """
+      const order = %s;
+      STORE.fetch = async () => ({status: 200, json: async () => ({data: [order]})});
+      await loadOrderForEdit(order.id);
+      renderPayments([], %s);
+      return {lines: STORE.LINES, source: STORE.INV_SOURCE,
+              send: STORE.ELS['send-inv-btn'].style.display,
+              balance: STORE.ELS['pay-balance'].textContent};""" % (
+        json.dumps(order), json.dumps(bal)))
+
+
+BAL = {"paid_cents": 0, "refunded_cents": 0, "balance_cents": 12300}
+
+
+@needs_node
+def test_editor_loads_a_store_order():
+    out = _editor_load({"id": 7, "source": "groovekart", "status": "new",
+                        "items": STORE_LINES}, BAL)
+    assert [l["qty"] for l in out["lines"]] == [3, 1]
+    assert out["source"] == "groovekart"
+    assert out["send"] == "none"
+    assert PHRASE in out["balance"] and "Balance $" not in out["balance"]
+
+
+@needs_node
+def test_editor_loads_a_non_store_order_unchanged():
+    out = _editor_load({"id": 8, "source": "in-house", "status": "new",
+                        "items": [{"slug": "x", "name": "X", "qty": 2, "unit_cents": 2000},
+                                  {"slug": "y", "name": "Y"}]}, BAL)
+    assert [l["qty"] for l in out["lines"]] == [2, 1]
+    assert out["send"] == "inline-block" and out["balance"].endswith("Balance $123.00")
+
+
+@needs_node
+def test_board_card_and_shipment_group_show_store_quantities():
+    names = ("esc", "lineQty", "cardHtml", "shipmentCardHtml")
+    out = _scoped(BOARD, names, """
+      const o = {id: 5, source: 'groovekart', status: 'new', items: %s, total_cents: 12300};
+      return {card: cardHtml(o), group: shipmentCardHtml(9, [o])};""" % json.dumps(STORE_LINES))
+    for html in (out["card"], out["group"]):
+        assert "3x Neuro Magnesium" in html and "1x Lymph Flow" in html
