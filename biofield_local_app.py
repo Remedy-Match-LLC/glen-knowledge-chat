@@ -2452,8 +2452,12 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                 # A row counts as checked when it is ticked or any remedy on it is.
                 # The scan panel loads separately; it reads these labels to link a
                 # PRL focus area to this client's own conditions.
-                from dashboard.biofield_prl_section import remember_rows
-                remember_rows(cx, test_id, [_i.get("label") for _i in clinical_checklist])
+                # A failed profile fetch renders without the client's history rows.
+                # Saving that list would overwrite the last good labels the scan panel
+                # reads (Steve Fox, 1 Dec, a reload during a prod restart).
+                if not profile_unavailable:
+                    from dashboard.biofield_prl_section import remember_rows
+                    remember_rows(cx, test_id, [_i.get("label") for _i in clinical_checklist])
                 _cs.flag_food_conflicts([
                     (_item.get("display_label") or _item.get("label"),
                      bool(_item.get("checked") or _item.get("selected_remedies")),
