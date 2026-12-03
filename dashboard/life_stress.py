@@ -37,6 +37,20 @@ def slug_for_essence(name, products=None):
     return ""
 
 
+def on_sale(slug, products=None):
+    """May a client order `slug` now? Glen, 2026-12-03: "leave those out", of essences
+    that are out of stock, on the Life Stress card. Uses the store's own check
+    (practitioner_portal.is_orderable). If that check itself fails, the essence is
+    kept: the cart still refuses it, and a broken check must not empty the card."""
+    try:
+        from dashboard import practitioner_portal
+        if products is None:
+            products = _load_json(_PRODUCTS_PATH)
+        return practitioner_portal.is_orderable(slug, (products or {}).get("products") or {})
+    except Exception:
+        return True
+
+
 def _weight(rank):
     """Higher rank number = lower priority. Rank 1 dominates. None ranks get a small weight."""
     try:
@@ -85,11 +99,13 @@ def recommend_for_findings(findings, *, db_path=None, products=None,
         top = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:max_emotions]
         if emotion_map is None:
             emotion_map = _load_json(_EMOTION_MAP_PATH)
+        if products is None:   # read the catalog once, not twice per essence
+            products = _load_json(_PRODUCTS_PATH)
         items, seen = [], set()
         for emo, _score in top:
             for name in (emotion_map.get(emo) or []):
                 slug = slug_for_essence(name, products)
-                if not slug or slug in seen:
+                if not slug or slug in seen or not on_sale(slug, products):
                     continue
                 seen.add(slug)
                 items.append({"slug": slug,

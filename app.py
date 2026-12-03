@@ -37673,6 +37673,14 @@ def _life_stress_for(email, scan_date=None):
         from dashboard import life_stress_curation
         with db.connect(LOG_DB) as _cx_lsc:
             block = life_stress_curation.apply(_cx_lsc, email, block, _PRODUCTS)
+        # Glen, 2026-12-03: "leave those out". An essence the store will not sell is
+        # left off the portal card, curated or not. Only here: the Biofield report
+        # lists hand-tested essences compounded into the client's Terrain Restore.
+        if block and block.get("items"):
+            block = dict(block, items=[i for i in block["items"]
+                                       if life_stress.on_sale(i.get("slug"), _PRODUCTS)])
+            if not block["items"]:
+                return None
         return block
     except Exception:
         return None
