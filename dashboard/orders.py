@@ -937,7 +937,25 @@ def fulfillment_for_order(cx, order_id):
     return out
 
 
+# Fulfillment, 2 Dec 2026: a store order closes through its tracking number and the
+# delivery sync, never a recorded shipment, and a delivered or done order is not
+# waiting on stock whatever its fulfillment rows say (order 283 was delivered and
+# still showed 5 backordered). Neither may carry a backorder. "shipped" stays
+# backorderable: a partial shipment ships with the rest still owed.
+_CLOSED_STATUSES = ("delivered", "done", "cancelled")
+
+
+def backorder_applies(source, status, tracking_number=None):
+    if str(source or "").strip().lower() == "groovekart":
+        return False
+    return str(status or "").strip().lower() not in _CLOSED_STATUSES
+
+
 def order_backorder_units(cx, order_id):
+    row = cx.execute("SELECT source, status, tracking_number FROM orders WHERE id=?",
+                     (order_id,)).fetchone()
+    if row and not backorder_applies(row[0], row[1], row[2]):
+        return 0
     return sum(l["backordered"] for l in fulfillment_for_order(cx, order_id))
 
 
@@ -1058,9 +1076,10 @@ def backorder_rollup(cx):
     """Per-product backordered units across committed, open orders — the reorder
     worklist. Returns [{slug, name, units_backordered, order_count}] desc."""
     placeholders = ",".join("?" * len(_NOT_BACKORDERABLE))
-    rows = cx.execute(
-        f"SELECT id, items_json FROM orders WHERE status NOT IN ({placeholders})",
-        _NOT_BACKORDERABLE).fetchall()
+    rows = [r for r in cx.execute(
+        f"SELECT id, items_json, source, status, tracking_number FROM orders "
+        f"WHERE status NOT IN ({placeholders})", _NOT_BACKORDERABLE).fetchall()
+        if backorder_applies(r[2], r[3], r[4])]
     filled = {}
     for e in cx.execute(
             "SELECT order_id, line_index, COALESCE(SUM(qty),0) FROM order_fulfillments "

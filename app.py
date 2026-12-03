@@ -70918,11 +70918,13 @@ def bos_orders_create():
                     oid = int(o.get("id"))
                     back = 0
                     flines = []
+                    can_back = _bos_orders.backorder_applies(
+                        o.get("source"), o.get("status"), o.get("tracking_number"))
                     for i, it in enumerate(o.get("items") or []):
                         # A store line carries stock_qty, not qty (dashboard.orders.line_qty).
                         ordered = _bos_orders.line_qty(it, 0)
                         f = filled.get((oid, i), 0)
-                        bo = max(0, ordered - f)
+                        bo = max(0, ordered - f) if can_back else 0
                         back += bo
                         flines.append({"index": i, "ordered": ordered, "fulfilled": f, "backordered": bo})
                     o["fulfillment"] = flines

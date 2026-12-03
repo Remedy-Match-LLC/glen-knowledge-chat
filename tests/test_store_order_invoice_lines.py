@@ -80,7 +80,8 @@ def test_fulfillment_reads_and_records_stock_qty(cx):
     f = O.fulfillment_for_order(cx, oid)
     assert [(x["ordered"], x["backordered"]) for x in f] == [(3, 3), (1, 1)]
     assert O.record_fulfillment(cx, oid, 0, "", 9) == 3   # capped at stock_qty
-    assert O.order_backorder_units(cx, oid) == 1
+    # A store order never carries a backorder (fulfillment, 2 Dec): it closes by tracking.
+    assert O.order_backorder_units(cx, oid) == 0
     # Nothing was written into the stored lines.
     assert O.get_order(cx, oid)["items"] == STORE_LINES
 
@@ -358,3 +359,54 @@ def test_page_pay_card_for_a_store_order_shows_the_phrase_and_no_pay_button():
     out = json.loads(r.stdout)
     assert PHRASE in out["notice"]
     assert out["hidden"] == ["none", "none", "none"] and "Pay" not in out["btn"]
+
+
+# ── Fulfillment, 2 Dec: no backorder on store or shipped orders ──────────────
+
+import pytest as _pytest
+from dashboard import orders as _o
+
+
+@_pytest.mark.parametrize("source,status,tracking,expect", [
+    ("groovekart", "new", "", False),
+    ("in-house", "delivered", "", False),
+    ("in-house", "shipped", "", True),      # a partial shipment still owes the rest
+    ("in-house", "done", "", False),
+    ("in-house", "cancelled", "", False),
+    ("in-house", "packing", "1Z999", True),
+    ("in-house", "new", "", True),
+    ("in-house", "packing", None, True),
+])
+def test_backorder_applies(source, status, tracking, expect):
+    assert _o.backorder_applies(source, status, tracking) is expect
+
+
+def _bo_cx():
+    import json as _j
+    import sqlite3 as _s
+    cx = _s.connect(":memory:")
+    cx.row_factory = _s.Row
+    _o.init_orders_table(cx)
+    _o.init_fulfillments_table(cx)
+    rows = [("groovekart", "new", "", [{"name": "A", "stock_qty": 3, "stock_slug": "a"}]),
+            ("in-house", "delivered", "", [{"name": "B", "slug": "b", "qty": 5}]),
+            ("in-house", "packing", "1Z1", [{"name": "C", "slug": "c", "qty": 2}]),
+            ("in-house", "new", "", [{"name": "D", "slug": "d", "qty": 4}])]
+    ids = []
+    for i, (src, st, tn, items) in enumerate(rows):
+        cur = cx.execute("INSERT INTO orders (external_ref, source, status, tracking_number, "
+                         "items_json, total_cents, email, name, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (f"r{i}", src, st, tn, _j.dumps(items), 100, f"p{i}@x.test", "P", "2026-12-01"))
+        ids.append(cur.lastrowid)
+    cx.commit()
+    return cx, ids
+
+
+def test_only_an_open_unshipped_order_counts_as_backordered():
+    cx, ids = _bo_cx()
+    assert [_o.order_backorder_units(cx, i) for i in ids] == [0, 0, 2, 4]
+
+
+def test_the_reorder_list_skips_store_and_shipped_orders():
+    cx, _ = _bo_cx()
+    assert {r["slug"]: r["units_backordered"] for r in _o.backorder_rollup(cx)} == {"c": 2, "d": 4}
