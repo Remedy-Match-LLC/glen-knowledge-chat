@@ -87,3 +87,31 @@ def test_the_client_token_path_is_screened(monkeypatch, tmp_path):
     ok, row = app._biofield_verify_token(th)
     assert ok is True
     assert _slugs(row) == ["microbiome"], "a never-list product reached a client route"
+
+
+# ── Holy Grail ORMUS: already in Terrain Restore (Glen, 2026-12-04) ──────────
+
+HG = _rem("holy-grail-ormus", "Holy Grail Full Spectrum M-10 ORMUS")
+HG_NAME_ONLY = _rem("", "Holy Grail Full Spectrum ORMUS")
+TR = _rem("terrain-restore", "Terrain Restore")
+TR_ORMUS = _rem("x-ormus-in-terrain-restore", "Holy Grail ORMUS in Terrain Restore")
+
+
+def test_holy_grail_is_removed_from_a_reveal_by_slug_or_name():
+    out = rs.screen(_row(TR, HG, HG_NAME_ONLY))
+    assert _slugs(out) == ["terrain-restore"]
+
+
+def test_terrain_restore_products_are_never_removed():
+    out = rs.screen(_row(TR, TR_ORMUS))
+    assert _slugs(out) == ["terrain-restore", "x-ormus-in-terrain-restore"]
+
+
+def test_holy_grail_is_removed_by_slug_whatever_its_name():
+    out = rs.screen(_row(TR, _rem("holy-grail-ormus", "HG 2 oz")))
+    assert _slugs(out) == ["terrain-restore"]
+
+
+def test_holy_grail_anywhere_in_the_name_is_removed():
+    out = rs.screen(_row(TR, _rem("", "Full Spectrum Holy Grail ORMUS")))
+    assert _slugs(out) == ["terrain-restore"]
