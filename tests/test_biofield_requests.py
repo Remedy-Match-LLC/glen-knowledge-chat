@@ -334,12 +334,39 @@ def test_start_creates_and_links_the_test(cx):
     assert cx.execute("SELECT COUNT(*) FROM biofield_auth_tests").fetchone()[0] == 1
 
 
-def test_start_refuses_a_line_waiting_for_yes(cx):
-    a = br.record(cx, req("m1", certainty="possible"))
-    tid, err = br.start(cx, a["id"])
-    assert tid is None and err
+def test_start_takes_a_possible_line_in_one_click(cx):
+    """Glen, 2026-12-03: one click from Possible to a test, two clicks still one test."""
+    a = br.record(cx, req("m1", certainty="possible", name="Jane Doe"))
+    assert br.get(cx, a["id"])["status"] == "pending_yes"
+    tid, err = br.start(cx, a["id"], date="2026-12-03")
+    assert err is None and tid.startswith("a")
+    r = br.get(cx, a["id"])
+    assert r["status"] == "started" and r["test_id"] == tid and r["decided_at"]
+    assert br.start(cx, a["id"]) == (tid, None)
+    assert cx.execute("SELECT COUNT(*) FROM biofield_auth_tests").fetchone()[0] == 1
+
+
+def test_start_still_refuses_a_declined_or_done_line(cx):
+    for st in ("declined", "done"):
+        a = br.record(cx, req("m-" + st, certainty="possible", email=st + "@x.com"))
+        cx.execute("UPDATE biofield_test_requests SET status=? WHERE id=?", (st, a["id"]))
+        cx.commit()
+        tid, err = br.start(cx, a["id"])
+        assert tid is None and err
     init_auth_tables(cx)
     assert cx.execute("SELECT COUNT(*) FROM biofield_auth_tests").fetchone()[0] == 0
+
+
+def test_a_failed_create_puts_a_possible_line_back_to_possible(cx, monkeypatch):
+    a = br.record(cx, req("m1", certainty="possible"))
+    before = br.get(cx, a["id"])["decided_at"]
+    import dashboard.biofield_authoring as ba
+    monkeypatch.setattr(ba, "create_test", lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("disk")))
+    with pytest.raises(RuntimeError):
+        br.start(cx, a["id"])
+    r = br.get(cx, a["id"])
+    assert r["status"] == "pending_yes" and r["decided_at"] == before and r["test_id"] is None
 
 
 def test_a_failed_create_puts_the_request_back(cx, monkeypatch):
@@ -401,7 +428,7 @@ def test_the_list_shows_requested_lines_with_their_steps(tmp_path):
     assert f'data-url="/request/{a["id"]}/start"' in html and "Start test" in html
     assert f'data-url="/request/{b["id"]}/yes"' in html
     assert f'data-url="/request/{b["id"]}/no"' in html
-    assert f'data-url="/request/{b["id"]}/start"' not in html
+    assert f'data-url="/request/{b["id"]}/start"' in html      # Possible starts too (12-03)
     assert "<span class=pill>Possible</span> Bob" in html
     assert "<span class=pill>Requested</span> Jane Doe" in html
     assert "function reqAct" in html
@@ -413,8 +440,10 @@ def test_the_routes_start_yes_and_no(tmp_path):
         a = br.record(cx, req("m1"))
         b = br.record(cx, req("m2", certainty="possible", email="bob@x.com"))
         c = br.record(cx, req("m3", certainty="possible", email="cy@x.com"))
-    r = client.post(f"/request/{b['id']}/start", json={})
-    assert r.status_code == 409
+        d = br.record(cx, req("m4", certainty="possible", email="di@x.com"))
+    # A Possible line starts in one click (Glen, 2026-12-03); it once returned 409.
+    jd = client.post(f"/request/{d['id']}/start", json={}).get_json()
+    assert jd["ok"] and jd["url"] == f"/author/{jd['test_id']}"
     assert client.post(f"/request/{b['id']}/yes", json={}).get_json()["ok"]
     assert client.post(f"/request/{c['id']}/no", json={}).get_json()["ok"]
     j = client.post(f"/request/{a['id']}/start", json={}).get_json()
@@ -864,3 +893,30 @@ def test_the_done_route_moves_a_possible_line_to_finished(tmp_path):
     html = client.get("/").get_data(as_text=True)
     assert "<span class=pill>Done</span> Bob" in html and "Done without a test here" in html
     assert f"/request/{b['id']}/" not in html
+
+
+def test_a_failed_create_keeps_the_yes_time_on_a_requested_line(cx, monkeypatch):
+    a = br.record(cx, req("m1", certainty="possible"))
+    br.approve(cx, a["id"])
+    yes_at = br.get(cx, a["id"])["decided_at"]
+    assert yes_at
+    import dashboard.biofield_authoring as ba
+    monkeypatch.setattr(ba, "create_test", lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("disk")))
+    with pytest.raises(RuntimeError):
+        br.start(cx, a["id"])
+    r = br.get(cx, a["id"])
+    assert r["status"] == "requested" and r["decided_at"] == yes_at
+
+
+def test_the_claim_itself_refuses_a_line_declined_after_it_was_read(cx, monkeypatch):
+    """The conditional update is the guard, not the read before it."""
+    a = br.record(cx, req("m1", certainty="possible"))
+    stale = br.get(cx, a["id"])
+    cx.execute("UPDATE biofield_test_requests SET status='declined' WHERE id=?", (a["id"],))
+    cx.commit()
+    monkeypatch.setattr(br, "get", lambda c, rid: stale)
+    tid, err = br.start(cx, a["id"])
+    assert tid is None and err
+    init_auth_tables(cx)
+    assert cx.execute("SELECT COUNT(*) FROM biofield_auth_tests").fetchone()[0] == 0

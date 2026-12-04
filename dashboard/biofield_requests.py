@@ -535,7 +535,11 @@ def start(cx, rid, date=None, now=None):
     it is being made. The test is created with its name, email and date in one call,
     so no blank test is left. A failed create puts the request back. A claim left at
     started with no test for more than STUCK_AFTER (a crash mid-start) can be taken
-    again."""
+    again.
+
+    A Possible line (pending_yes) starts in one click too (Glen, 2026-12-03: "I need a
+    way to turn that 'possible' to a new test"). A failed create puts the line back to
+    the status and decided_at it came from, so a Possible line never becomes Requested."""
     from dashboard.biofield_authoring import create_test, init_auth_tables
     ensure_schema(cx)
     now = now or _dt.datetime.now(_dt.timezone.utc)
@@ -548,11 +552,15 @@ def start(cx, rid, date=None, now=None):
     stuck = row["status"] == "started" and str(row.get("decided_at") or "") < cutoff
     if row["status"] == "started" and not stuck:
         return None, "This test is being created. Reload the list."
-    if row["status"] != "requested" and not stuck:
-        return None, "Only a Requested line can start a test."
+    if row["status"] not in ("requested", "pending_yes") and not stuck:
+        return None, "Only a Requested or Possible line can start a test."
+    # What a failed create restores. A reclaimed stuck line goes back to Requested,
+    # as before: what it was before its first start is not recorded.
+    back_status = row["status"] if row["status"] in ("requested", "pending_yes") else "requested"
+    back_decided = row.get("decided_at") if back_status == row["status"] else None
     init_auth_tables(cx)
     n = cx.execute(f"UPDATE {TABLE} SET status='started', decided_at=? "
-                   "WHERE id=? AND test_id IS NULL AND (status='requested' OR "
+                   "WHERE id=? AND test_id IS NULL AND (status IN ('requested','pending_yes') OR "
                    "(status='started' AND COALESCE(decided_at,'')<?))",
                    (now.strftime("%Y-%m-%dT%H:%M:%SZ"), int(rid), cutoff)).rowcount
     cx.commit()
@@ -565,8 +573,9 @@ def start(cx, rid, date=None, now=None):
         cx.commit()
     except Exception:
         cx.rollback()
-        cx.execute(f"UPDATE {TABLE} SET status='requested', decided_at=NULL "
-                   "WHERE id=? AND test_id IS NULL", (int(rid),))
+        cx.execute(f"UPDATE {TABLE} SET status=?, decided_at=? "
+                   "WHERE id=? AND test_id IS NULL AND status='started'",
+                   (back_status, back_decided, int(rid)))
         cx.commit()
         raise
     return tid, None
