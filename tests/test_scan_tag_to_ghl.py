@@ -138,6 +138,16 @@ def test_the_route_computes_new_scanners_before_upserting():
 # the route: tag the NEW ones only
 # ---------------------------------------------------------------------------
 
+def _baseline(path):
+    """An empty store is always quiet since 4 Dec 2026 (nothing to compare against), so
+    a test of tagging starts from a store that already holds someone else's date."""
+    import sqlite3
+    c = sqlite3.connect(path)
+    sf.init_table(c)
+    sf.upsert(c, [{"email": "already-known@x.com", "last_scan_date": "2020-01-01"}])
+    c.close()
+
+
 def test_the_route_tags_only_new_scanners_not_every_row(monkeypatch, tmp_path):
     """The guard that matters. The ingest is a cron re-sending the same rows —
     up to 5000 — every run. Tagging per row instead of per NEW scanner would fire
@@ -145,6 +155,7 @@ def test_the_route_tags_only_new_scanners_not_every_row(monkeypatch, tmp_path):
     in isolation does not catch that: the route can still loop over `rows`."""
     app = _app()
     monkeypatch.setattr(app, "LOG_DB", str(tmp_path / "chat_log.db"))
+    _baseline(str(tmp_path / "chat_log.db"))
     monkeypatch.setattr(app, "CONSOLE_SECRET", "ci-secret")
     monkeypatch.setenv("CRON_SECRET", "ci-secret")
     monkeypatch.setattr(app, "_record_entry_unlock", lambda *a, **k: None)
@@ -187,6 +198,7 @@ def test_a_backfill_is_capped_and_the_cap_is_reported(monkeypatch, tmp_path, cap
     next run, because they are still new relative to what was stored."""
     app = _app()
     monkeypatch.setattr(app, "LOG_DB", str(tmp_path / "chat_log.db"))
+    _baseline(str(tmp_path / "chat_log.db"))
     monkeypatch.setattr(app, "CONSOLE_SECRET", "ci-secret")
     monkeypatch.setenv("CRON_SECRET", "ci-secret")
     monkeypatch.setattr(app, "_record_entry_unlock", lambda *a, **k: None)

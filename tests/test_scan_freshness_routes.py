@@ -120,3 +120,70 @@ def test_gate_auto_verifies_fresh_scan(monkeypatch, tmp_path):
     body = c.get("/api/biofield/ready").get_json()
     assert body["items"]["scan"]["status"] == "green"
     assert body["booking_unlocked"] is True
+
+
+# ── Quiet catch-up (Glen, 3 Dec 2026) ───────────────────────────────────────
+
+def _tag_spy(monkeypatch):
+    tagged = []
+    monkeypatch.setattr(appmod, "_tag_scanned_in_ghl", lambda em: tagged.append(em) or True)
+    return tagged
+
+
+def test_a_quiet_push_stores_the_date_and_tags_nobody(monkeypatch, tmp_path):
+    db = _db(monkeypatch, tmp_path)
+    tagged = _tag_spy(monkeypatch)
+    d = _two_days_ago_iso()
+    r = appmod.app.test_client().post(
+        "/api/e4l/scan-freshness", headers={"X-Cron-Secret": _cron_secret()},
+        json={"quiet": True, "rows": [{"email": TEST_EMAIL, "last_scan_date": d}]})
+    j = r.get_json()
+    assert r.status_code == 200 and j["quiet"] is True
+    assert j["new_scanners"] == 1 and j["ghl_tagged"] == 0 and tagged == []
+    cx = sqlite3.connect(db)
+    try:
+        assert sf.latest_scan_date(cx, TEST_EMAIL) == d
+    finally:
+        cx.close()
+
+
+def test_after_a_quiet_push_only_a_newer_scan_is_tagged(monkeypatch, tmp_path):
+    _db(monkeypatch, tmp_path)
+    tagged = _tag_spy(monkeypatch)
+    c = appmod.app.test_client()
+    h = {"X-Cron-Secret": _cron_secret()}
+    old = _two_days_ago_iso()
+    c.post("/api/e4l/scan-freshness", headers=h,
+           json={"quiet": True, "rows": [{"email": TEST_EMAIL, "last_scan_date": old}]})
+    c.post("/api/e4l/scan-freshness", headers=h,
+           json={"rows": [{"email": TEST_EMAIL, "last_scan_date": old}]})
+    assert tagged == []
+    c.post("/api/e4l/scan-freshness", headers=h,
+           json={"rows": [{"email": TEST_EMAIL, "last_scan_date": _dt.date.today().isoformat()}]})
+    assert tagged == [TEST_EMAIL]
+
+
+def _seed_other(db):
+    cx = sqlite3.connect(db)
+    cx.execute("INSERT OR REPLACE INTO scan_freshness (email,last_scan_date,updated_at) "
+               "VALUES ('someone-else@x.com','2020-01-01','x')")
+    cx.commit(); cx.close()
+
+
+def test_only_a_literal_true_is_quiet(monkeypatch, tmp_path):
+    _seed_other(_db(monkeypatch, tmp_path))
+    tagged = _tag_spy(monkeypatch)
+    r = appmod.app.test_client().post(
+        "/api/e4l/scan-freshness", headers={"X-Cron-Secret": _cron_secret()},
+        json={"quiet": "no", "rows": [{"email": TEST_EMAIL, "last_scan_date": _two_days_ago_iso()}]})
+    assert r.get_json()["quiet"] is False and tagged == [TEST_EMAIL]
+
+
+def test_an_empty_store_is_quiet_even_when_not_asked(monkeypatch, tmp_path):
+    db = _db(monkeypatch, tmp_path)
+    cx = sqlite3.connect(db); cx.execute("DELETE FROM scan_freshness"); cx.commit(); cx.close()
+    tagged = _tag_spy(monkeypatch)
+    r = appmod.app.test_client().post(
+        "/api/e4l/scan-freshness", headers={"X-Cron-Secret": _cron_secret()},
+        json={"rows": [{"email": TEST_EMAIL, "last_scan_date": _two_days_ago_iso()}]})
+    assert r.get_json()["quiet"] is True and tagged == []
