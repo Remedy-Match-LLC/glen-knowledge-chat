@@ -11,7 +11,10 @@ def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 def upsert(cx, rows):
-    """rows: [{email, last_scan_date}]. Keeps the NEWEST date per email (ISO dates sort lexically)."""
+    """rows: [{email, last_scan_date}]. Keeps the NEWEST date per email (ISO dates sort lexically).
+
+    A CASE, not MAX(a, b): two-argument MAX is SQLite only. On Postgres it raised
+    UndefinedFunction, so every push returned 500 and nothing was stored (found 3 Dec 2026)."""
     for r in rows or []:
         email = (r.get("email") or "").strip().lower()
         d = (r.get("last_scan_date") or "").strip()
@@ -20,7 +23,11 @@ def upsert(cx, rows):
         cx.execute("""INSERT INTO scan_freshness (email, last_scan_date, updated_at)
                       VALUES (?,?,?)
                       ON CONFLICT(email) DO UPDATE SET
-                        last_scan_date=MAX(scan_freshness.last_scan_date, excluded.last_scan_date),
+                        last_scan_date=CASE
+                          WHEN scan_freshness.last_scan_date IS NULL
+                            OR excluded.last_scan_date > scan_freshness.last_scan_date
+                          THEN excluded.last_scan_date
+                          ELSE scan_freshness.last_scan_date END,
                         updated_at=excluded.updated_at""",
                    (email, d, _now()))
     cx.commit()

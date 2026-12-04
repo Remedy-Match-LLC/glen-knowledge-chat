@@ -47394,10 +47394,20 @@ def api_e4l_scan_freshness():
     expected = os.environ.get("CRON_SECRET") or os.environ.get("CONSOLE_SECRET", "")
     if not expected or key != expected:
         return jsonify({"error": "unauthorized"}), 401
-    rows = ((request.get_json(silent=True) or {}).get("rows") or [])[:5000]
+    _body = request.get_json(silent=True) or {}
+    rows = (_body.get("rows") or [])[:5000]
+    # A quiet push stores dates and unlocks but tags nobody in GHL. Glen, 3 Dec 2026:
+    # "fix it with a quiet catch-up". Every push had failed on Postgres, so the first
+    # working one would otherwise count most scanned clients as new and tag them.
+    quiet = _body.get("quiet") is True
     from dashboard import scan_freshness as _sf
     with db.connect(LOG_DB) as cx:
         _sf.init_table(cx)
+        # An empty store means nothing has a baseline yet (a new or restored database,
+        # or the first push since the Postgres fix), so every row would look new.
+        # Stay quiet whatever the caller asked (review round 2, 4 Dec 2026).
+        if not quiet and cx.execute("SELECT 1 FROM scan_freshness LIMIT 1").fetchone() is None:
+            quiet = True
         # BEFORE the upsert -- afterwards every row looks unchanged.
         fresh = _sf.new_scanners(cx, rows)
         _sf.upsert(cx, rows)
@@ -47408,13 +47418,16 @@ def api_e4l_scan_freshness():
     # has already scanned. Capped, and the cap is logged rather than silent: the
     # first run after a backfill could otherwise fire thousands of API calls.
     tagged = 0
-    for _em in fresh[:E4L_SCAN_TAG_MAX_PER_RUN]:
+    for _em in ([] if quiet else fresh[:E4L_SCAN_TAG_MAX_PER_RUN]):
         tagged += int(bool(_tag_scanned_in_ghl(_em)))
-    if len(fresh) > E4L_SCAN_TAG_MAX_PER_RUN:
+    if quiet:
+        print("[scan-tag] quiet push: %d new scanners stored, none tagged" % len(fresh),
+              flush=True)
+    elif len(fresh) > E4L_SCAN_TAG_MAX_PER_RUN:
         print("[scan-tag] %d new scanners this run, tagged the first %d; %d deferred "
               "to the next run" % (len(fresh), E4L_SCAN_TAG_MAX_PER_RUN,
                                    len(fresh) - E4L_SCAN_TAG_MAX_PER_RUN), flush=True)
-    return jsonify({"ok": True, "upserted": len(rows),
+    return jsonify({"ok": True, "upserted": len(rows), "quiet": quiet,
                     "new_scanners": len(fresh), "ghl_tagged": tagged})
 
 
