@@ -93,3 +93,11 @@ def test_a_name_variant_never_reaches_either_matcher_path(monkeypatch):
     app._make_ff_items_for("a@b.com")
     assert [c["slug"] for c in seen["llm"]] == ["terrain-restore"]
     assert seen["fallback"] is None
+
+
+def test_the_e4l_stressor_map_never_suggests_holy_grail():
+    """Glen, 2026-12-04, "yes" in the clinical tab: off the Source Driver layers too."""
+    raw = open(os.path.join(ROOT, "data", "e4l_stressor_map.json"), encoding="utf-8").read()
+    assert "holy grail" not in raw.lower()
+    assert raw.count("Consider: ") >= 7
+    assert "Consider: \"" not in raw and "Consider: \\n" not in raw   # none left empty

@@ -29,6 +29,9 @@ NEVER = {
     "electrolyte-mineral-manna": "Electrolyte Mineral Manna",
     "bioavailability-blend": "Bioavailability Blend",
     "bioavailability-blend-powder": "Bioavailability Blend",
+    # Already in Terrain Restore: never a reveal remedy on its own (Glen 2026-12-04).
+    "holy-grail-ormus": "Holy Grail Full Spectrum M-10 ORMUS",
+    "holy-grail-full-spectrum-drops": "Holy Grail Full Spectrum Drops",
 }
 _NEVER_NAMES = ("electrolyte mineral manna", "bioavailability blend")
 FUNGIFUGE = "fungifuge"
@@ -43,10 +46,15 @@ def _key(remedy):
     return slug, name
 
 
+def _is_holy_grail(name):
+    """Holy Grail ORMUS by name, never a "... in Terrain Restore" product."""
+    return name.startswith("holy grail") and "terrain restore" not in name
+
+
 def _is_never(remedy):
     slug, name = _key(remedy)
     return (slug in NEVER or any(name.startswith(n) for n in _NEVER_NAMES)
-            or is_pure_powder(slug=slug, name=name))
+            or _is_holy_grail(name) or is_pure_powder(slug=slug, name=name))
 
 
 def _is_fungifuge(remedy):
