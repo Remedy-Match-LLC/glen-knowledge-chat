@@ -2140,27 +2140,35 @@ def correct_name(cx, oid, old_name, new_name):
     """Correct the customer name an order copied (Glen, 2026-12-04: "Dalla Guardia",
     two words). Compare-and-set: the order's name must still read exactly `old_name`.
     The ship-to name in the address is corrected too when it reads the same. Nothing
-    else changes: no totals, status, stock, mail or ledger."""
-    old = (old_name or "").strip()
+    else changes but updated_at: no totals, status, stock, mail or ledger."""
+    old = old_name or ""
     new = " ".join((new_name or "").split())
-    if not old or not new:
+    if not old.strip() or not new:
         raise ValueError("both the old and the new name are needed")
     if old == new:
         raise ValueError("the new name is the same as the old one")
-    o = get_order(cx, oid)
-    if not o:
+    row = cx.execute("SELECT name, address_json FROM orders WHERE id=?", (oid,)).fetchone()
+    if not row:
         raise ValueError(f"order #{oid} not found")
-    if (o.get("name") or "").strip() != old:
+    cur_name, raw_addr = row[0], row[1]
+    if (cur_name or "") != old:      # exact, as stored (review round 2)
         raise ValueError(f"order #{oid} does not read {old!r}; nothing changed")
-    addr = dict(o.get("address") or {})
-    addr_changed = (addr.get("name") or "").strip() == old
+    try:
+        addr = json.loads(raw_addr or "{}")
+    except ValueError:
+        addr = None
+    addr_changed = isinstance(addr, dict) and (addr.get("name") or "") == old
+    new_addr = raw_addr
     if addr_changed:
         addr["name"] = new
+        new_addr = json.dumps(addr)
     try:
+        # Compare-and-set on BOTH columns as read, so an address edited in between is
+        # never overwritten with a stale copy. updated_at records the correction.
         cur = cx.execute("UPDATE orders SET name=?, address_json=?, updated_at=? "
-                         "WHERE id=? AND name=?",
-                         (new, json.dumps(addr), _now(), oid, o.get("name")))
-        if cur.rowcount != 1:
+                         "WHERE id=? AND name=? AND COALESCE(address_json,'')=?",
+                         (new, new_addr, _now(), oid, cur_name, raw_addr or "")).rowcount
+        if cur != 1:
             raise ValueError(f"order #{oid} changed while its name was being corrected")
         cx.commit()
     except Exception:

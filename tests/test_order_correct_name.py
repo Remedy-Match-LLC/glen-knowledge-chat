@@ -31,9 +31,7 @@ def _order(cx, name=OLD, ship=OLD, status="delivered"):
 
 
 def _snapshot(cx, oid):
-    r = dict(cx.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone())
-    r.pop("updated_at", None)
-    return r
+    return dict(cx.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone())
 
 
 def test_it_corrects_the_name_and_a_matching_ship_to_and_nothing_else(cx):
@@ -43,7 +41,8 @@ def test_it_corrects_the_name_and_a_matching_ship_to_and_nothing_else(cx):
     assert o["name"] == NEW and o["address"]["name"] == NEW and addr is True
     after = _snapshot(cx, oid)
     changed = {k for k in before if before[k] != after[k]}
-    assert changed == {"name", "address_json"}
+    assert changed <= {"name", "address_json", "updated_at"} and \
+        {"name", "address_json"} <= changed
     assert json.loads(after["address_json"])["city"] == "Hilo"
 
 
@@ -70,3 +69,33 @@ def test_it_refuses_blank_or_unchanged_names(cx, old, new):
 def test_the_action_is_owner_only():
     a = A.get_action("orders.correct_name")
     assert a is not None and tuple(a.permission) == ("owner",)
+
+
+def test_the_old_name_must_match_exactly_as_stored(cx):
+    oid = _order(cx, name=OLD + " ", ship=" " + OLD)
+    with pytest.raises(ValueError):
+        O.correct_name(cx, oid, OLD, NEW)
+    o, addr = O.correct_name(cx, oid, OLD + " ", NEW)
+    assert o["name"] == NEW and addr is False and o["address"]["name"] == " " + OLD
+
+
+def test_an_address_edited_in_between_is_never_overwritten(cx, monkeypatch):
+    """Round 2: the write compares the address as read, so a stale copy cannot land."""
+    oid = _order(cx)
+    real_dumps = O.json.dumps
+
+    path = cx.execute("PRAGMA database_list").fetchone()[2]
+
+    def edit_then_dump(obj, *a, **k):
+        other = sqlite3.connect(path)          # another session edits the address
+        other.execute("UPDATE orders SET address_json=? WHERE id=?",
+                      (real_dumps({"name": OLD, "city": "Kona"}), oid))
+        other.commit()
+        other.close()
+        return real_dumps(obj, *a, **k)
+    monkeypatch.setattr(O.json, "dumps", edit_then_dump)
+    with pytest.raises(ValueError):
+        O.correct_name(cx, oid, OLD, NEW)
+    monkeypatch.undo()
+    r = _snapshot(cx, oid)
+    assert r["name"] == OLD and json.loads(r["address_json"])["city"] == "Kona"
