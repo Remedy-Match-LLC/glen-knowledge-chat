@@ -145,6 +145,9 @@ def test_a_possible_item_has_a_start_test_button_too():
     assert html.count('data-url="/request/1/start"') == 1
     for b in ("yes", "no", "done"):
         assert html.count(f'data-url="/request/1/{b}"') == 1
+    # First in the row (Glen, 2026-12-04), before Yes, No and Done.
+    pos = [html.index(f'data-url="/request/1/{b}"') for b in ("start", "yes", "no", "done")]
+    assert pos == sorted(pos)
 
 
 def test_a_requested_item_has_no_done_button():

@@ -4735,16 +4735,16 @@ def _request_row(r):
                 "<td class=food>Done without a test here</td>"
                 + "".join(_step_none() for _ in range(6)) + "</tr>")
     if r.get("status") == "pending_yes":
-        act = (f"<td><button type=button class=step data-url=\"/request/{rid}/yes\" "
+        # Start test first (Glen, 2026-12-04: "the first button"), then Yes, No, Done.
+        act = (f"<td><button type=button class=step data-url=\"/request/{rid}/start\" "
+               f"onclick=\"reqAct(this)\">Start test</button> "
+               f"<button type=button class=step data-url=\"/request/{rid}/yes\" "
                f"onclick=\"reqAct(this)\">Yes</button> "
                f"<button type=button class=step data-url=\"/request/{rid}/no\" "
                f"onclick=\"reqAct(this)\">No</button> "
                f"<button type=button class=step data-url=\"/request/{rid}/done\" "
                f"title=\"Handled elsewhere: moves to Finished\" "
-               f"onclick=\"reqAct(this)\">Done</button> "
-               # One click from Possible to a test (Glen, 2026-12-03).
-               f"<button type=button class=step data-url=\"/request/{rid}/start\" "
-               f"onclick=\"reqAct(this)\">Start test</button></td>")
+               f"onclick=\"reqAct(this)\">Done</button></td>")
     else:
         act = (f"<td><button type=button class=step data-url=\"/request/{rid}/start\" "
                f"onclick=\"reqAct(this)\">Start test</button></td>")
