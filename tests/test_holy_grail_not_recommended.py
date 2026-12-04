@@ -43,8 +43,53 @@ def test_terrain_restore_products_are_never_caught():
 
 
 def test_the_chat_and_the_matcher_are_told():
-    assert "never recommend it on its own: it is already an ingredient in Terrain Restore" \
-        in app._SYSTEM_BASE
+    assert "never recommend it separately, not even beside Terrain Restore" in app._SYSTEM_BASE
     import inspect
-    assert "Never select \\\"Holy Grail Full Spectrum ORMUS\\\" on its own" \
+    assert "Never select \\\"Holy Grail Full Spectrum ORMUS\\\" at all" \
         in inspect.getsource(app._ff_llm_rank)
+
+
+VARIANT = "Holy Grail Full Spectrum M-10 ORMUS 2 oz"   # not an exact blocked name
+
+
+def _matcher(monkeypatch):
+    """Drive _make_ff_items_for with a fake scan and a fake vector hit whose variant
+    name resolves to holy-grail-ormus. Returns what each path was handed."""
+    seen = {}
+    monkeypatch.setattr(app, "_scan_recommendations_for",
+                        lambda *a, **k: {"infoceuticals": [{"label": "ED1 layer"}]})
+    monkeypatch.setattr(app, "_ff_query_specific_formulations",
+                        lambda *a, **k: [{"metadata": {"name": VARIANT, "meaning": "m"}}])
+    monkeypatch.setattr(app, "_broad_benefit_slug_set", lambda: set())
+    real = app._resolve_buy_slug
+    monkeypatch.setattr(app, "_resolve_buy_slug",
+                        lambda n: "holy-grail-ormus" if n == VARIANT else real(n))
+    monkeypatch.setattr(app, "_is_formula", lambda p: True)
+    monkeypatch.setattr(app, "_qty_eligible", lambda p: True)
+    monkeypatch.setattr(app, "_ff_llm_rank",
+                        lambda labels, cands: seen.setdefault("llm", cands) and [])
+
+    def fake_fallback(items, *, resolve_slug, **k):
+        seen["fallback"] = resolve_slug(VARIANT)
+        return []
+    monkeypatch.setattr(app.ff_matcher, "generate_ff_matches", fake_fallback)
+    return seen
+
+
+def test_a_name_variant_never_reaches_either_matcher_path(monkeypatch):
+    """Round 2: blocked by identity, so a title the name list misses still cannot match."""
+    assert app._ff_auto_excluded(VARIANT) is False
+    seen = _matcher(monkeypatch)
+    assert app._make_ff_items_for("a@b.com") == []
+    assert "llm" not in seen                 # no candidate survived to the LLM ranker
+    # The vector fallback runs only when there were candidates; drive its resolver too.
+    monkeypatch.setattr(app, "_ff_query_specific_formulations",
+                        lambda *a, **k: [{"metadata": {"name": VARIANT, "meaning": "m"}},
+                                         {"metadata": {"name": "Terrain Restore", "meaning": "m"}}])
+    monkeypatch.setattr(app, "_resolve_buy_slug",
+                        lambda n: {"Terrain Restore": "terrain-restore"}.get(n, "holy-grail-ormus"))
+    monkeypatch.setattr(app, "_get_product", lambda s: {"name": s})
+    seen.clear()
+    app._make_ff_items_for("a@b.com")
+    assert [c["slug"] for c in seen["llm"]] == ["terrain-restore"]
+    assert seen["fallback"] is None
