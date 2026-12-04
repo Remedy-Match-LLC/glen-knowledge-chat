@@ -99,3 +99,13 @@ def test_an_address_edited_in_between_is_never_overwritten(cx, monkeypatch):
     monkeypatch.undo()
     r = _snapshot(cx, oid)
     assert r["name"] == OLD and json.loads(r["address_json"])["city"] == "Kona"
+
+
+@pytest.mark.parametrize("raw", [None, ""])
+def test_an_order_with_no_address_keeps_no_address(cx, raw):
+    """Round 1: an empty address must not become '{}', or it would win newest-address."""
+    oid = _order(cx)
+    cx.execute("UPDATE orders SET address_json=? WHERE id=?", (raw, oid))
+    cx.commit()
+    o, addr = O.correct_name(cx, oid, OLD, NEW)
+    assert addr is False and _snapshot(cx, oid)["address_json"] == raw
