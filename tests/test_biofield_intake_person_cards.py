@@ -139,6 +139,14 @@ def test_a_possible_item_has_a_done_button_beside_yes_and_no():
     assert "/request/1/yes" in html and "/request/1/no" in html
 
 
+def test_a_possible_item_has_a_start_test_button_too():
+    """Glen, 2026-12-03: "another button in there to say 'start'"."""
+    html = render_list_html([], "", [], [_req(1, "a@x.com", "A")])
+    assert html.count('data-url="/request/1/start"') == 1
+    for b in ("yes", "no", "done"):
+        assert html.count(f'data-url="/request/1/{b}"') == 1
+
+
 def test_a_requested_item_has_no_done_button():
     html = render_list_html([], "", [], [_req(2, "a@x.com", "A", "requested")])
     assert "/request/2/done" not in html

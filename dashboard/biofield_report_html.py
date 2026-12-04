@@ -4741,7 +4741,10 @@ def _request_row(r):
                f"onclick=\"reqAct(this)\">No</button> "
                f"<button type=button class=step data-url=\"/request/{rid}/done\" "
                f"title=\"Handled elsewhere: moves to Finished\" "
-               f"onclick=\"reqAct(this)\">Done</button></td>")
+               f"onclick=\"reqAct(this)\">Done</button> "
+               # One click from Possible to a test (Glen, 2026-12-03).
+               f"<button type=button class=step data-url=\"/request/{rid}/start\" "
+               f"onclick=\"reqAct(this)\">Start test</button></td>")
     else:
         act = (f"<td><button type=button class=step data-url=\"/request/{rid}/start\" "
                f"onclick=\"reqAct(this)\">Start test</button></td>")
