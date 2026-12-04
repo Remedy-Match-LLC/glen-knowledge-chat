@@ -110,3 +110,8 @@ def test_terrain_restore_products_are_never_removed():
 def test_holy_grail_is_removed_by_slug_whatever_its_name():
     out = rs.screen(_row(TR, _rem("holy-grail-ormus", "HG 2 oz")))
     assert _slugs(out) == ["terrain-restore"]
+
+
+def test_holy_grail_anywhere_in_the_name_is_removed():
+    out = rs.screen(_row(TR, _rem("", "Full Spectrum Holy Grail ORMUS")))
+    assert _slugs(out) == ["terrain-restore"]

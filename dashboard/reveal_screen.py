@@ -48,7 +48,7 @@ def _key(remedy):
 
 def _is_holy_grail(name):
     """Holy Grail ORMUS by name, never a "... in Terrain Restore" product."""
-    return name.startswith("holy grail") and "terrain restore" not in name
+    return "holy grail" in name and "terrain restore" not in name
 
 
 def _is_never(remedy):
