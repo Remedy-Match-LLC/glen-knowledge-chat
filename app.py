@@ -66618,6 +66618,11 @@ def _reprice_and_persist_invoice(cx, order, lines_in, *, pickup, discount_cents_
     # (settle_order_points is idempotent per order_ref, so a changed points figure
     # would silently desync the ledger). We carry the order's already-redeemed points
     # forward unchanged and apply them to the recomputed total.
+    if adjustment_cents_in is None:
+        # Not given = keep the order's own adjustment (2026-12-04). Granting member
+        # access, caregiver billing, the Biofield re-raise and plan changes reprice
+        # without one, and each used to drop a credit Glen had set (order 198).
+        adjustment_cents_in = int(order.get("adjustment_cents") or 0)
     priced = _price_inhouse_invoice(
         _mark_issued_units(order, lines_in), email=email, pickup=pickup, ship=ship,
         discount_cents_in=discount_cents_in,
@@ -69812,9 +69817,12 @@ def api_invoice_apply_points(token):
             email=order.get("email") or "", name=order.get("name") or "",
             phone=order.get("phone") or "", person_id=order.get("person_id"),
             items=items, total_cents=new_total, address=order.get("address") or {},
-            channel="retail", get_cents=int(order.get("get_cents") or 0),
+            channel=order.get("channel") or "retail",   # a pickup stays pickup
+            get_cents=int(order.get("get_cents") or 0),
             discount_cents=int(order.get("discount_cents") or 0),
-            points_redeemed_cents=new_points, shipping_cents=int(order.get("shipping_cents") or 0))
+            points_redeemed_cents=new_points, shipping_cents=int(order.get("shipping_cents") or 0),
+            # Carried, never reset: new_total already includes it (money-6a, 2026-12-04).
+            adjustment_cents=int(order.get("adjustment_cents") or 0))
         updated = _bos_orders.get_order(cx, order["id"])
     finally:
         cx.close()

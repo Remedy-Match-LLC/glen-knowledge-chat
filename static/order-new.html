@@ -1018,7 +1018,8 @@ function editBody(){
   const body = { lines: linesPayload(), pickup: $("pickup").checked, invoice_note: $("o-note").value.trim(), address: addrFromForm() };
   if (dRaw!=="") body.discount_cents = Math.round(parseFloat(dRaw)*100);
   const aRaw=$("o-adjust").value.trim();
-  if (aRaw!=="") body.adjustment_cents = Math.round(parseFloat(aRaw)*100);   // signed
+  // Always sent: a blank field clears it, because the server keeps an absent one (2026-12-04).
+  body.adjustment_cents = aRaw!=="" ? Math.round(parseFloat(aRaw)*100) : 0;   // signed
   const pRaw=$("o-points").value.trim();
   if (pRaw!=="") body.points_redeem_cents = Math.round(parseFloat(pRaw)*100);
   const sRaw=$("o-shipping").value.trim();
@@ -1121,7 +1122,8 @@ async function createInvoice(){
   };
   if (dRaw!=="") body.discount_cents = Math.round(parseFloat(dRaw)*100);
   const aRaw=$("o-adjust").value.trim();
-  if (aRaw!=="") body.adjustment_cents = Math.round(parseFloat(aRaw)*100);   // signed
+  // Always sent: a blank field clears it, because the server keeps an absent one (2026-12-04).
+  body.adjustment_cents = aRaw!=="" ? Math.round(parseFloat(aRaw)*100) : 0;   // signed
   const pRaw=$("o-points").value.trim();
   if (pRaw!=="") body.points_redeem_cents = Math.round(parseFloat(pRaw)*100);
   const sRaw=$("o-shipping").value.trim();
