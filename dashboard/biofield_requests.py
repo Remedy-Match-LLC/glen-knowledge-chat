@@ -245,7 +245,11 @@ def ensure_schema(cx):
 _LATER_COLUMNS = {
     "biofield_test_requests": (("note", "TEXT"), ("decided_at", "TEXT"),
                                ("alerted_at", "TEXT"), ("noted_at", "TEXT"),
-                               ("quiet", "INTEGER NOT NULL DEFAULT 0")),
+                               ("quiet", "INTEGER NOT NULL DEFAULT 0"),
+                               # What a Start test claimed the line from, so a failed
+                               # create restores it even after a crash (2026-12-03).
+                               ("start_from_status", "TEXT"),
+                               ("start_from_decided", "TEXT")),
     "biofield_request_flags": (("note", "TEXT"),),
 }
 
@@ -554,30 +558,48 @@ def start(cx, rid, date=None, now=None):
         return None, "This test is being created. Reload the list."
     if row["status"] not in ("requested", "pending_yes") and not stuck:
         return None, "Only a Requested or Possible line can start a test."
-    # What a failed create restores. A reclaimed stuck line goes back to Requested,
-    # as before: what it was before its first start is not recorded.
-    back_status = row["status"] if row["status"] in ("requested", "pending_yes") else "requested"
-    back_decided = row.get("decided_at") if back_status == row["status"] else None
+    # The claim names the exact state it read, so a line approved, declined or reclaimed
+    # in between is not taken. A first claim records where the line came from; a
+    # reclaim of a stuck start keeps that record. The claim time is the claim's token:
+    # a failed create releases only its own claim, never a later starter's.
+    token = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     init_auth_tables(cx)
-    n = cx.execute(f"UPDATE {TABLE} SET status='started', decided_at=? "
-                   "WHERE id=? AND test_id IS NULL AND (status IN ('requested','pending_yes') OR "
-                   "(status='started' AND COALESCE(decided_at,'')<?))",
-                   (now.strftime("%Y-%m-%dT%H:%M:%SZ"), int(rid), cutoff)).rowcount
+    if stuck:
+        n = cx.execute(f"UPDATE {TABLE} SET decided_at=? WHERE id=? AND test_id IS NULL "
+                       "AND status='started' AND COALESCE(decided_at,'')<? "
+                       "AND COALESCE(decided_at,'')=?",
+                       (token, int(rid), cutoff, row.get("decided_at") or "")).rowcount
+    else:
+        n = cx.execute(f"UPDATE {TABLE} SET status='started', decided_at=?, "
+                       "start_from_status=status, start_from_decided=decided_at "
+                       "WHERE id=? AND test_id IS NULL AND status=? "
+                       "AND COALESCE(decided_at,'')=?",
+                       (token, int(rid), row["status"], row.get("decided_at") or "")).rowcount
     cx.commit()
     if n != 1:
-        return None, "This request was started already. Reload the list."
+        return None, "This request changed or was started already. Reload the list."
     try:
         tid = create_test(cx, row.get("name") or "", row.get("email") or "",
                           date or today_hst())
-        cx.execute(f"UPDATE {TABLE} SET test_id=? WHERE id=?", (tid, int(rid)))
+        linked = cx.execute(f"UPDATE {TABLE} SET test_id=? WHERE id=? AND decided_at=? "
+                            "AND test_id IS NULL", (tid, int(rid), token)).rowcount
         cx.commit()
     except Exception:
         cx.rollback()
-        cx.execute(f"UPDATE {TABLE} SET status=?, decided_at=? "
-                   "WHERE id=? AND test_id IS NULL AND status='started'",
-                   (back_status, back_decided, int(rid)))
+        # Back to where the line came from. A line started before this column existed
+        # has no record and goes back to Requested, as it always did.
+        cx.execute(f"UPDATE {TABLE} SET status=COALESCE(start_from_status,'requested'), "
+                   "decided_at=start_from_decided, start_from_status=NULL, "
+                   "start_from_decided=NULL "
+                   "WHERE id=? AND test_id IS NULL AND status='started' AND decided_at=?",
+                   (int(rid), token))
         cx.commit()
         raise
+    if linked != 1:
+        # This claim went stale and another start took the line: open that one's test.
+        cur = get(cx, rid) or {}
+        return (cur["test_id"], None) if cur.get("test_id") else (
+            None, "This request was started again elsewhere. Reload the list.")
     return tid, None
 
 

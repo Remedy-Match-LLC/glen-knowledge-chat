@@ -920,3 +920,78 @@ def test_the_claim_itself_refuses_a_line_declined_after_it_was_read(cx, monkeypa
     assert tid is None and err
     init_auth_tables(cx)
     assert cx.execute("SELECT COUNT(*) FROM biofield_auth_tests").fetchone()[0] == 0
+
+
+def test_a_line_approved_after_it_was_read_is_not_claimed(cx, monkeypatch):
+    """Round 2: the claim names the exact state read, so a Yes in between is not undone."""
+    a = br.record(cx, req("m1", certainty="possible"))
+    stale = br.get(cx, a["id"])
+    br.approve(cx, a["id"])
+    monkeypatch.setattr(br, "get", lambda c, rid: stale)
+    tid, err = br.start(cx, a["id"])
+    assert tid is None and err
+    monkeypatch.undo()
+    assert br.get(cx, a["id"])["status"] == "requested"
+
+
+def test_a_possible_line_restores_to_possible_after_a_crash_and_a_failed_retry(cx, monkeypatch):
+    """Round 2: the origin is stored with the claim, so a reclaim still knows it."""
+    import datetime as dt
+    import dashboard.biofield_authoring as ba
+    a = br.record(cx, req("m1", certainty="possible"))
+    t0 = dt.datetime(2026, 12, 3, 20, 0, tzinfo=dt.timezone.utc)
+    real = ba.create_test
+    # A first start crashed after its claim: the row is left as start() claims it.
+    cx.execute("UPDATE biofield_test_requests SET status='started', decided_at=?, "
+               "start_from_status='pending_yes', start_from_decided=NULL WHERE id=?",
+               ("2026-12-03T19:00:00Z", a["id"]))
+    cx.commit()
+    monkeypatch.setattr(ba, "create_test", lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("disk")))
+    with pytest.raises(RuntimeError):
+        br.start(cx, a["id"], now=t0)
+    r = br.get(cx, a["id"])
+    assert r["status"] == "pending_yes" and r["decided_at"] is None
+    monkeypatch.setattr(ba, "create_test", real)
+    tid, err = br.start(cx, a["id"], now=t0)
+    assert err is None and br.get(cx, a["id"])["test_id"] == tid
+
+
+def test_a_stale_starters_failure_does_not_release_a_later_claim(cx, monkeypatch):
+    """Round 2: A stalls past STUCK_AFTER, B reclaims; A's failure must not free B's claim."""
+    import datetime as dt
+    import dashboard.biofield_authoring as ba
+    a = br.record(cx, req("m1"))
+    t_a = dt.datetime(2026, 12, 3, 19, 0, tzinfo=dt.timezone.utc)
+    t_b = dt.datetime(2026, 12, 3, 20, 0, tzinfo=dt.timezone.utc)
+
+    def a_create(c, *args):
+        # While A is creating, B reclaims the line (A's claim is now stale).
+        c.execute("UPDATE biofield_test_requests SET decided_at=? WHERE id=?",
+                  (t_b.strftime("%Y-%m-%dT%H:%M:%SZ"), a["id"]))
+        c.commit()
+        raise RuntimeError("disk")
+    monkeypatch.setattr(ba, "create_test", a_create)
+    with pytest.raises(RuntimeError):
+        br.start(cx, a["id"], now=t_a)
+    r = br.get(cx, a["id"])
+    assert r["status"] == "started" and r["decided_at"] == "2026-12-03T20:00:00Z"
+
+
+def test_a_stale_starter_that_succeeds_opens_the_line_s_linked_test(cx, monkeypatch):
+    """If another start linked a test while this one was creating, open that test."""
+    import datetime as dt
+    import dashboard.biofield_authoring as ba
+    a = br.record(cx, req("m1"))
+    real = ba.create_test
+
+    def slow_create(c, *args):
+        mine = real(c, *args)
+        c.execute("UPDATE biofield_test_requests SET decided_at=?, test_id='a999' WHERE id=?",
+                  ("2026-12-03T20:00:00Z", a["id"]))
+        c.commit()
+        return mine
+    monkeypatch.setattr(ba, "create_test", slow_create)
+    tid, err = br.start(cx, a["id"], now=dt.datetime(2026, 12, 3, 19, 0, tzinfo=dt.timezone.utc))
+    assert (tid, err) == ("a999", None)
+    assert br.get(cx, a["id"])["test_id"] == "a999"
