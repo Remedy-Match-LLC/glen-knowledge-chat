@@ -14,6 +14,10 @@ DO_NOT_RECOMMEND = frozenset({
     # Food Tolerance: available, not promoted; Immune Modulation instead (Glen 2026-10-03).
     "food-tolerance",
     "food-tolerance-homeoenergetic-drops",
+    # Holy Grail ORMUS: already an ingredient in Terrain Restore, so never recommended
+    # on its own (Glen 2026-12-04). It stays on sale. The retired drops listing too.
+    "holy-grail-ormus",
+    "holy-grail-full-spectrum-drops",
 })
 
 
