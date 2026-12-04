@@ -2136,6 +2136,64 @@ action(key="orders.set_delivered_on", module="orders", title="Set delivered date
        risk_tier=LOW_WRITE, permission=(OWNER,))(_set_delivered_on_exec)
 
 
+def correct_name(cx, oid, old_name, new_name):
+    """Correct the customer name an order copied (Glen, 2026-12-04: "Dalla Guardia",
+    two words). Compare-and-set: the order's name must still read exactly `old_name`.
+    The ship-to name in the address is corrected too when it reads the same. Nothing
+    else changes but updated_at: no totals, status, stock, mail or ledger."""
+    old = old_name or ""
+    new = " ".join((new_name or "").split())
+    if not old.strip() or not new:
+        raise ValueError("both the old and the new name are needed")
+    if old == new:
+        raise ValueError("the new name is the same as the old one")
+    row = cx.execute("SELECT name, address_json FROM orders WHERE id=?", (oid,)).fetchone()
+    if not row:
+        raise ValueError(f"order #{oid} not found")
+    cur_name, raw_addr = row[0], row[1]
+    if (cur_name or "") != old:      # exact, as stored (review round 2)
+        raise ValueError(f"order #{oid} does not read {old!r}; nothing changed")
+    try:
+        addr = json.loads(raw_addr or "{}")
+    except ValueError:
+        addr = None
+    addr_changed = isinstance(addr, dict) and (addr.get("name") or "") == old
+    new_addr = raw_addr
+    if addr_changed:
+        addr["name"] = new
+        new_addr = json.dumps(addr)
+    try:
+        # Compare-and-set on BOTH columns as read, so an address edited in between is
+        # never overwritten with a stale copy. updated_at records the correction.
+        cur = cx.execute("UPDATE orders SET name=?, address_json=?, updated_at=? "
+                         "WHERE id=? AND name=? AND COALESCE(address_json,'')=?",
+                         (new, new_addr, _now(), oid, cur_name, raw_addr or "")).rowcount
+        if cur != 1:
+            raise ValueError(f"order #{oid} changed while its name was being corrected")
+        cx.commit()
+    except Exception:
+        _safe_rollback(cx)
+        raise
+    return get_order(cx, oid), addr_changed
+
+
+def _correct_name_exec(params, ctx):
+    cx = (ctx or {}).get("cx") or (params or {}).get("cx")
+    if cx is None:
+        raise ValueError("no db connection")
+    oid = int(params["order_id"])
+    o, addr_changed = correct_name(cx, oid, params.get("old_name"), params.get("new_name"))
+    return {"order_id": oid, "name": o.get("name"), "ship_to_changed": addr_changed,
+            "message": f"Order #{oid} name corrected"
+                       + (" (and its ship-to)." if addr_changed else ".")}
+
+
+action(key="orders.correct_name", module="orders", title="Correct customer name",
+       description="Fix the spelling of the name an order copied. Changes only the name "
+                   "and a matching ship-to name; nothing is sent.",
+       risk_tier=LOW_WRITE, permission=(OWNER,))(_correct_name_exec)
+
+
 def _mark_no_charge_exec(params, ctx):
     cx = (ctx or {}).get("cx") or (params or {}).get("cx")
     if cx is None:
