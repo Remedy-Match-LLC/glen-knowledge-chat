@@ -75,8 +75,11 @@ def add_message_once(cx, email, role, content, author=None):
     return add_message(cx, e, role, c, author=author), True
 
 
-def import_email_once(cx, email, content, source_message_id, author=None):
-    """Import one Gmail message as client-authored context exactly once.
+def import_email_once(cx, email, content, source_message_id, author=None, role=CLIENT):
+    """Import one Gmail message into a client's thread exactly once.
+
+    ``role`` is CLIENT for a client's own email and PRACTITIONER for a reply we
+    sent by email (Glen, 6 Dec 2026: "show replies in their chat").
 
     ``source_message_id`` is Gmail's immutable message id. Exact-content
     deduplication remains as a compatibility fallback for imports made before
@@ -94,7 +97,7 @@ def import_email_once(cx, email, content, source_message_id, author=None):
         return int(existing_id), False
 
     message_id, created = add_message_once(
-        cx, email, CLIENT, content, author=author)
+        cx, email, role, content, author=author)
     if message_id is None:
         return None, False
     cx.execute(
@@ -103,6 +106,30 @@ def import_email_once(cx, email, content, source_message_id, author=None):
         (source_id, int(message_id), (email or "").strip().lower(), _now()))
     cx.commit()
     return int(message_id), bool(created)
+
+
+def init_sent_seen_table(cx):
+    """Sent Gmail messages already looked at by the sent-reply import, whatever the
+    outcome, so each run reads only new ones."""
+    cx.execute("""CREATE TABLE IF NOT EXISTS portal_sent_seen(
+        message_id TEXT PRIMARY KEY, outcome TEXT, seen_at TEXT)""")
+    cx.commit()
+
+
+def sent_seen(cx, message_id):
+    init_sent_seen_table(cx)
+    return cx.execute("SELECT 1 FROM portal_sent_seen WHERE message_id=?",
+                      ((message_id or "").strip(),)).fetchone() is not None
+
+
+def mark_sent_seen(cx, message_id, outcome):
+    init_sent_seen_table(cx)
+    mid = (message_id or "").strip()
+    if not mid or sent_seen(cx, mid):
+        return
+    cx.execute("INSERT INTO portal_sent_seen(message_id,outcome,seen_at) VALUES(?,?,?)",
+               (mid, (outcome or "")[:40], _now()))
+    cx.commit()
 
 
 def list_messages(cx, email, limit=100):
