@@ -190,8 +190,11 @@ def _portal_exists(email: str, db_path: str) -> bool:
         return client_portal.get_portal_content_by_email(cx, email) is not None
 
 
-def _import_portal_email(db_path, email, sender_name, headers, body, payload, msg_id):
-    """Persist a Gmail reply in an existing client's portal conversation."""
+def _import_portal_email(db_path, email, sender_name, headers, body, payload, msg_id,
+                         triage=True):
+    """Persist a Gmail reply in an existing client's portal conversation. ``triage``
+    is False for mail already opened in Gmail: someone has seen it, so it is copied
+    for the record without adding a to-do."""
     label = ("Imported from email for reference. (You can now communicate directly "
              "in here, either in writing or by voice.)")
     received_at = (headers.get("date") or "Unknown").strip()
@@ -206,7 +209,7 @@ def _import_portal_email(db_path, email, sender_name, headers, body, payload, ms
     with db.connect(db_path) as cx:
         message_id, created = portal_chat.import_email_once(
             cx, email, content, msg_id, author=sender_name)
-        if created:
+        if created and triage:
             portal_triage.add_item(
                 cx, email, sender_name, "question", "medium",
                 f"Email imported: {subject}",
@@ -216,9 +219,10 @@ def _import_portal_email(db_path, email, sender_name, headers, body, payload, ms
 
 
 SENT_PREFIX = "Sent by email."
-SENT_PAGES = 3          # pages of 100 Sent messages read per run, newest first
-SENT_MAX_RECIPIENTS = 10  # more To/Cc than this is a mailing, not a reply
-SENT_FETCH_MAX = 60     # Sent messages opened per run; a backlog drains over runs
+SENT_PAGES = 10         # most pages of 100 Sent ids listed in one run
+SENT_MAX_RECIPIENTS = 10  # more To/Cc/Bcc than this is a mailing, not a reply
+SENT_FETCH_MAX = 25     # Sent messages opened per run; a backlog drains over runs
+SENT_MAX_TRIES = 3      # a message failing this often is given up, not retried forever
 
 
 def _addresses(value: str) -> list:
@@ -227,24 +231,37 @@ def _addresses(value: str) -> list:
             if a and "@" in a]
 
 
-def _inbound_earlier(svc, thread_id, recipient, our_date, cache):
-    """True when the thread holds an earlier message FROM this recipient that we did
-    not send. That is what makes our message a reply to them, and it keeps automated
-    notices (reports, receipts, portal notices) out of the chat."""
+def _msg_ids(value: str) -> set:
+    return {m.strip().lower() for m in re.findall(r"<[^<>\s]+>", value or "")}
+
+
+def _hdrs(m: dict) -> dict:
+    return {h["name"].lower(): h["value"]
+            for h in ((m.get("payload") or {}).get("headers") or [])}
+
+
+def _answers_client(svc, msg, recipient, cache):
+    """True when our message answers an email FROM this recipient: its In-Reply-To or
+    References names the Message-ID of a message in the thread that the recipient sent
+    and we did not. A message we start, or an automated one that only shares the
+    thread, carries no such header (review round 2)."""
+    h = _hdrs(msg)
+    if not h.get("in-reply-to"):
+        return False
+    refs = _msg_ids(h.get("in-reply-to", "")) | _msg_ids(h.get("references", ""))
+    if not refs:
+        return False
+    thread_id = msg.get("threadId") or ""
     if thread_id not in cache:
         cache[thread_id] = svc.users().threads().get(
             userId="me", id=thread_id, format="metadata",
-            metadataHeaders=["From"]).execute()
+            metadataHeaders=["From", "Message-ID"]).execute()
     for m in (cache[thread_id].get("messages") or []):
         if "SENT" in (m.get("labelIds") or []):
             continue
-        hdrs = {h["name"].lower(): h["value"]
-                for h in ((m.get("payload") or {}).get("headers") or [])}
-        try:
-            when = int(m.get("internalDate") or 0)
-        except (TypeError, ValueError):
-            continue
-        if _extract_sender_email(hdrs) == recipient and when < our_date:
+        mh = _hdrs(m)
+        if (_extract_sender_email(mh) == recipient
+                and _msg_ids(mh.get("message-id", "")) & refs):
             return True
     return False
 
@@ -254,34 +271,46 @@ def import_sent_replies(svc, db_path, dry_run=False, pages=SENT_PAGES) -> dict:
     "yes, build both, show replies in their chat").
 
     A Sent message is copied to a To or Cc address only when that address has a portal
-    and wrote to us earlier in the same thread. It is stored as a practitioner message
-    headed "Sent by email." No portal notice is sent: the client already has the email.
-    Gmail is only read here, so no label changes and nothing is marked read. Each Sent
-    message is looked at once (portal_sent_seen); each copy is stored once per client
-    (portal_email_imports)."""
+    and the message answers an email that address sent us. It is stored as a
+    practitioner message headed "Sent by email." No portal notice is sent: the client
+    already has the email. Gmail is only read here: no labels, nothing marked read.
+
+    Only mail sent after this step first ran is copied. An older reply landing below a
+    newer client message would make that message look answered (review round 2).
+    Each Sent message is looked at once (portal_sent_seen); each copy is stored once
+    per client (portal_email_imports)."""
     from dashboard import db, portal_chat
     out = {"sent_seen": 0, "sent_imported": 0, "sent_already_imported": 0,
            "sent_errored": 0}
-    ids, token = [], None
-    for _ in range(max(1, int(pages))):
-        kw = {"userId": "me", "q": "in:sent newer_than:7d", "maxResults": 100}
-        if token:
-            kw["pageToken"] = token
-        resp = svc.users().messages().list(**kw).execute()
-        ids += [m["id"] for m in (resp.get("messages") or []) if m.get("id")]
-        token = resp.get("nextPageToken")
-        if not token:
-            break
     with db.connect(db_path) as cx:
-        fresh = [i for i in dict.fromkeys(ids) if not portal_chat.sent_seen(cx, i)]
+        start = portal_chat.sent_start_ms(cx, create=not dry_run)
+    if start is None:              # dry run before the first real run
+        return out
+    after = max(0, start // 1000 - 60)
+    fresh, token = [], None
+    with db.connect(db_path) as cx:
+        for _ in range(max(1, int(pages))):
+            kw = {"userId": "me", "q": f"in:sent after:{after}", "maxResults": 100}
+            if token:
+                kw["pageToken"] = token
+            resp = svc.users().messages().list(**kw).execute()
+            ids = [m["id"] for m in (resp.get("messages") or []) if m.get("id")]
+            unseen = portal_chat.unseen_sent(cx, ids)
+            fresh += unseen
+            token = resp.get("nextPageToken")
+            # Listed newest first, so a page with nothing new means the rest is done.
+            if not token or not unseen:
+                break
     threads = {}
-    # Oldest first, so a thread reads in order. Capped, so a first run over a week of
-    # Sent mail cannot hold the web request open for minutes.
-    for mid in list(reversed(fresh))[:SENT_FETCH_MAX]:
+    # Oldest first, so a thread reads in order. Capped, so one run cannot hold the web
+    # request open for minutes.
+    for mid in list(reversed(list(dict.fromkeys(fresh))))[:SENT_FETCH_MAX]:
         try:
             msg = svc.users().messages().get(userId="me", id=mid, format="full").execute()
             if "SENT" not in (msg.get("labelIds") or []):
                 outcome = "not sent"
+            elif int(msg.get("internalDate") or 0) < start:
+                outcome = "before start"
             else:
                 outcome = _import_one_sent(svc, db_path, msg, dry_run, threads, out)
             out["sent_seen"] += 1
@@ -291,32 +320,37 @@ def import_sent_replies(svc, db_path, dry_run=False, pages=SENT_PAGES) -> dict:
         except Exception as e:  # one bad message must not stop the rest
             out["sent_errored"] += 1
             print(f"[reply-watcher] sent message failed: {type(e).__name__}", flush=True)
+            if not dry_run:
+                try:
+                    with db.connect(db_path) as cx:
+                        portal_chat.mark_sent_failed(cx, mid, SENT_MAX_TRIES)
+                except Exception:
+                    pass
     return out
 
 
 def _import_one_sent(svc, db_path, msg, dry_run, threads, out) -> str:
-    hdrs = {h["name"].lower(): h["value"]
-            for h in ((msg.get("payload") or {}).get("headers") or [])}
+    hdrs = _hdrs(msg)
     ours = _extract_sender_email(hdrs)
-    recipients = list(dict.fromkeys(_addresses(hdrs.get("to", "")) +
-                                    _addresses(hdrs.get("cc", ""))))
-    recipients = [r for r in recipients if r != ours]
+    to_cc = list(dict.fromkeys(_addresses(hdrs.get("to", "")) +
+                               _addresses(hdrs.get("cc", ""))))
+    everyone = set(to_cc) | set(_addresses(hdrs.get("bcc", "")))
+    everyone.discard(ours)
+    recipients = [r for r in to_cc if r != ours]
     if not recipients:
         return "no recipient"
-    if len(recipients) > SENT_MAX_RECIPIENTS:
+    if len(everyone) > SENT_MAX_RECIPIENTS:
         return "mailing"
-    try:
-        our_date = int(msg.get("internalDate") or 0)
-    except (TypeError, ValueError):
-        return "no date"
     targets = [r for r in recipients if _portal_exists(r, db_path)
-               and _inbound_earlier(svc, msg.get("threadId") or "", r, our_date, threads)]
+               and _answers_client(svc, msg, r, threads)]
     if not targets:
         return "not a reply to a portal client"
-    body = _extract_plain_body(msg.get("payload") or {}) or msg.get("snippet", "")
-    body = _strip_quoted_reply(body).strip() or (msg.get("snippet") or "").strip()
+    # Only our own new words. No snippet fallback: Gmail's snippet still holds the
+    # quoted history (review round 2).
+    # The leading newline lets an "On ... wrote:" first line be found too.
+    body = _strip_quoted_reply("\n" + _extract_plain_body(msg.get("payload") or {})).strip()
     if not body:
-        return "empty"
+        return "no new text"
     author = _extract_sender_name(hdrs)
     if author == ours:
         author = "Dr. Glen"
@@ -381,17 +415,19 @@ def process_inbox_replies(
         print(f"[reply-watcher] Zelle scan failed: {e!r}", flush=True)
         zelle_counts = {"zelle_applied": 0, "zelle_review": 0,
                         "zelle_errored": 1, "zelle_details": []}
+    # Our replies BEFORE the inbox. A reply to question A sent while follow-up B sat
+    # unread then lands above B, so B never looks answered by it (review round 2).
+    try:
+        sent_counts = import_sent_replies(svc, db_path, dry_run=dry_run)
+    except Exception as e:  # additive: never take down the inbox watcher
+        print(f"[reply-watcher] sent-reply import failed: {type(e).__name__}", flush=True)
+        sent_counts = {"sent_imported": 0, "sent_errored": 1}
     counts = _scan_and_process(
         svc, db_path, dry_run, max_messages,
         processed_label_id, nonuser_label_id,
     )
     counts.update(zelle_counts)
-    # After the inbox, so a client's email lands in the chat before our reply to it.
-    try:
-        counts.update(import_sent_replies(svc, db_path, dry_run=dry_run))
-    except Exception as e:  # additive: never take down the inbox watcher
-        print(f"[reply-watcher] sent-reply import failed: {type(e).__name__}", flush=True)
-        counts.update({"sent_imported": 0, "sent_errored": 1})
+    counts.update(sent_counts)
 
     if loaded is not None:
         try:
@@ -457,10 +493,17 @@ def _scan_and_process(
             if not cleaned.strip():
                 cleaned = msg.get("snippet", "")
 
+            # Read mail is picked up now (6 Dec 2026) only so it reaches the portal
+            # chat. It skips the personalization loop and the to-do, which only ever
+            # saw unread mail (review round 2). No label list means an old fixture.
+            labels = msg.get("labelIds")
+            already_read = labels is not None and "UNREAD" not in labels
+
             if not dry_run and _portal_exists(sender, db_path):
                 _portal_mid, portal_created = _import_portal_email(
                     db_path, sender, _extract_sender_name(headers_lower),
-                    headers_lower, cleaned, msg.get("payload", {}), mid)
+                    headers_lower, cleaned, msg.get("payload", {}), mid,
+                    triage=not already_read)
                 if portal_created:
                     counts["portal_imported"] += 1
                 else:
@@ -482,6 +525,15 @@ def _scan_and_process(
                         "action": "skipped_nonuser",
                     }
                 )
+                continue
+
+            if already_read:
+                if not dry_run:
+                    svc.users().messages().modify(
+                        userId="me", id=mid,
+                        body={"addLabelIds": [processed_label_id]},
+                    ).execute()
+                counts["read_not_personalized"] = counts.get("read_not_personalized", 0) + 1
                 continue
 
             result = process_reply(
