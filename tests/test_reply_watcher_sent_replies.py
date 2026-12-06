@@ -84,7 +84,11 @@ class _FakeGmail:
 
             def get(self, **kw):
                 outer.calls.append(("get", kw["id"]))
-                m = outer.sent.get(kw["id"]) or outer.inbox.get(kw["id"])
+                m = outer.sent.get(kw["id"]) or outer.inbox.get(kw["id"]) or next(
+                    (x for t in outer.threads_map.values() for x in t
+                     if x["id"] == kw["id"]), None)
+                if m is None:
+                    raise KeyError(kw["id"])
                 return _Call(lambda: m)
 
             def modify(self, **kw):
@@ -140,8 +144,8 @@ def test_reply_to_portal_client_is_copied_as_a_practitioner_message(tmp_path):
     out = rw.import_sent_replies(svc, db)
     rows = _rows(db)
     assert out["sent_imported"] == 1
-    assert len(rows) == 1
-    email, role, author, content = rows[0]
+    assert [r[1] for r in rows] == ["client", "practitioner"]   # question, then answer
+    email, role, author, content = rows[1]
     assert (email, role, author) == ("client@x.com", "practitioner", "Dr. Glen Swartwout")
     assert content.startswith("Sent by email.")
     assert "Two capsules at night." in content
@@ -157,7 +161,7 @@ def test_each_sent_message_is_read_once_and_copied_once(tmp_path):
     out = rw.import_sent_replies(svc, db)
     assert out["sent_seen"] == 0 and out["sent_imported"] == 0
     assert not [c for c in svc.calls if c[0] == "get"]
-    assert len(_rows(db)) == 1
+    assert len(_rows(db)) == 2
 
 
 def test_a_new_thread_we_started_is_not_copied(tmp_path):
@@ -353,7 +357,7 @@ def test_reply_lands_above_a_follow_up_still_unread(tmp_path, monkeypatch):
     svc = _FakeGmail(sent=[REPLY], inbox=[follow],
                      threads={"t1": [CLIENT_IN, REPLY, follow]})
     rw.process_inbox_replies(svc=svc, db_path=db)
-    assert [r[1] for r in _rows(db)] == ["practitioner", "client"]
+    assert [r[1] for r in _rows(db)] == ["client", "practitioner", "client"]
     from dashboard import db as _dbm, portal_chat
     with _dbm.connect(db) as cx:
         msgs, _ = portal_chat.inbound_since(cx, "2000-01-01T00:00:00Z")
@@ -392,3 +396,69 @@ def test_mixed_case_recipient_matches_the_portal(tmp_path):
                 reply_to="in1", body="Yes, with food.")
     svc = _FakeGmail(sent=[ours], threads={"t1": [CLIENT_IN, ours]})
     assert rw.import_sent_replies(svc, db)["sent_imported"] == 1
+
+
+def test_question_and_answer_in_one_cycle_land_in_order(tmp_path, monkeypatch):
+    """The client writes, Glen reads and replies, and one run sees both. The question
+    must sit above the answer and count as answered."""
+    db = _db(tmp_path)
+    monkeypatch.setattr("dashboard.zelle_email_import.process_notifications",
+                        lambda *a, **k: {})
+    svc = _FakeGmail(sent=[REPLY], inbox=[CLIENT_IN], threads={"t1": [CLIENT_IN, REPLY]})
+    out = rw.process_inbox_replies(svc=svc, db_path=db)
+    assert [r[1] for r in _rows(db)] == ["client", "practitioner"]
+    assert out["portal_already_imported"] == 1          # the inbox scan found it done
+    from dashboard import db as _dbm, portal_chat
+    with _dbm.connect(db) as cx:
+        msgs, _ = portal_chat.inbound_since(cx, "2000-01-01T00:00:00Z")
+    assert msgs[0]["human_reply_after"] is True
+    with sqlite3.connect(db) as cx:
+        try:
+            n = cx.execute("SELECT COUNT(*) FROM portal_triage").fetchone()[0]
+        except sqlite3.OperationalError:
+            n = 0
+    assert n == 0                                       # answered, so no to-do
+
+
+def test_references_alone_without_in_reply_to_is_not_a_reply(tmp_path):
+    db = _db(tmp_path)
+    ours = _msg("s12", "t1", "Dr. Glen <me@x.com>", to="client@x.com", date=900,
+                body="Hello")
+    ours["payload"]["headers"].append({"name": "References", "value": "<in1@mail>"})
+    svc = _FakeGmail(sent=[ours], threads={"t1": [CLIENT_IN, ours]})
+    assert rw.import_sent_replies(svc, db)["sent_imported"] == 0
+
+
+def test_ten_recipients_is_a_reply_eleven_is_a_mailing(tmp_path):
+    nine = ", ".join(f"p{i}@x.com" for i in range(9))
+    db = _db(tmp_path)
+    ten = _msg("s13", "t1", "Dr. Glen <me@x.com>", to="client@x.com, " + nine, date=900,
+               reply_to="in1", body="To ten.")
+    svc = _FakeGmail(sent=[ten], threads={"t1": [CLIENT_IN, ten]})
+    assert rw.import_sent_replies(svc, db)["sent_imported"] == 1
+    db2 = _db(tmp_path / "b", start=0) if (tmp_path / "b").mkdir() is None else None
+    eleven = _msg("s14", "t1", "Dr. Glen <me@x.com>", to="client@x.com, " + nine,
+                  cc="p99@x.com", date=900, reply_to="in1", body="To eleven.")
+    svc2 = _FakeGmail(sent=[eleven], threads={"t1": [CLIENT_IN, eleven]})
+    assert rw.import_sent_replies(svc2, db2)["sent_imported"] == 0
+
+
+def test_our_own_address_never_gets_a_copy(tmp_path):
+    db = _db(tmp_path, portals=("client@x.com", "me@x.com"))
+    mine_in = _msg("in9", "t1", "me@x.com", to="me@x.com", date=600, labels=("INBOX",))
+    ours = _msg("s15", "t1", "Dr. Glen <me@x.com>", to="me@x.com, client@x.com", date=900,
+                reply_to="in1", body="Noted.")
+    ours["payload"]["headers"].append({"name": "References", "value": "<in9@mail>"})
+    svc = _FakeGmail(sent=[ours], threads={"t1": [CLIENT_IN, mine_in, ours]})
+    rw.import_sent_replies(svc, db)
+    assert [r[0] for r in _rows(db) if r[1] == "practitioner"] == ["client@x.com"]
+
+
+def test_dry_run_with_a_table_but_no_start_row_records_nothing(tmp_path):
+    db = _db(tmp_path, start=None)
+    from dashboard import db as _dbm, portal_chat
+    with _dbm.connect(db) as cx:
+        portal_chat.init_sent_seen_table(cx)
+    rw.import_sent_replies(_FakeGmail(), db, dry_run=True)
+    with _dbm.connect(db) as cx:
+        assert portal_chat.sent_start_ms(cx, create=False) is None

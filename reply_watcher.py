@@ -240,17 +240,17 @@ def _hdrs(m: dict) -> dict:
             for h in ((m.get("payload") or {}).get("headers") or [])}
 
 
-def _answers_client(svc, msg, recipient, cache):
+def _answered_message(svc, msg, recipient, cache):
     """True when our message answers an email FROM this recipient: its In-Reply-To or
     References names the Message-ID of a message in the thread that the recipient sent
     and we did not. A message we start, or an automated one that only shares the
     thread, carries no such header (review round 2)."""
     h = _hdrs(msg)
     if not h.get("in-reply-to"):
-        return False
+        return None
     refs = _msg_ids(h.get("in-reply-to", "")) | _msg_ids(h.get("references", ""))
     if not refs:
-        return False
+        return None
     thread_id = msg.get("threadId") or ""
     if thread_id not in cache:
         cache[thread_id] = svc.users().threads().get(
@@ -262,8 +262,8 @@ def _answers_client(svc, msg, recipient, cache):
         mh = _hdrs(m)
         if (_extract_sender_email(mh) == recipient
                 and _msg_ids(mh.get("message-id", "")) & refs):
-            return True
-    return False
+            return m.get("id")       # the client's Gmail message we answered
+    return None
 
 
 def import_sent_replies(svc, db_path, dry_run=False, pages=SENT_PAGES) -> dict:
@@ -329,6 +329,21 @@ def import_sent_replies(svc, db_path, dry_run=False, pages=SENT_PAGES) -> dict:
     return out
 
 
+def _ensure_client_email_imported(svc, db_path, email, gmail_id):
+    from dashboard import db, portal_chat
+    with db.connect(db_path) as cx:
+        portal_chat.init_email_import_table(cx)
+        if cx.execute("SELECT 1 FROM portal_email_imports WHERE source_message_id=?",
+                      (gmail_id,)).fetchone():
+            return
+    m = svc.users().messages().get(userId="me", id=gmail_id, format="full").execute()
+    h = {k.lower(): v for k, v in _hdrs(m).items()}
+    body = _strip_quoted_reply(_extract_plain_body(m.get("payload") or {}))
+    body = body.strip() or (m.get("snippet") or "")
+    _import_portal_email(db_path, email, _extract_sender_name(h), h, body,
+                         m.get("payload") or {}, gmail_id, triage=False)
+
+
 def _import_one_sent(svc, db_path, msg, dry_run, threads, out) -> str:
     hdrs = _hdrs(msg)
     ours = _extract_sender_email(hdrs)
@@ -341,8 +356,13 @@ def _import_one_sent(svc, db_path, msg, dry_run, threads, out) -> str:
         return "no recipient"
     if len(everyone) > SENT_MAX_RECIPIENTS:
         return "mailing"
-    targets = [r for r in recipients if _portal_exists(r, db_path)
-               and _answers_client(svc, msg, r, threads)]
+    answered = {}
+    for r in recipients:
+        if _portal_exists(r, db_path):
+            got = _answered_message(svc, msg, r, threads)
+            if got is not None:
+                answered[r] = got
+    targets = list(answered)
     if not targets:
         return "not a reply to a portal client"
     # Only our own new words. No snippet fallback: Gmail's snippet still holds the
@@ -365,6 +385,12 @@ def _import_one_sent(svc, db_path, msg, dry_run, threads, out) -> str:
         return "dry run"
     from dashboard import db, portal_chat
     for r in targets:
+        # The client's email goes in first when the inbox scan has not reached it yet
+        # (written and answered inside one 15-minute cycle), so the question never
+        # sits below its answer (review round 3). The inbox scan then finds it
+        # already imported. No to-do: it has been answered.
+        if answered[r]:
+            _ensure_client_email_imported(svc, db_path, r, answered[r])
         with db.connect(db_path) as cx:
             _id, created = portal_chat.import_email_once(
                 cx, r, content, f"sent:{msg['id']}:{r}", author=author,
