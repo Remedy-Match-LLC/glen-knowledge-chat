@@ -61,12 +61,14 @@ def test_client_edit_keeps_the_owner_box_and_cannot_set_one():
     assert [l.get("box") for l in out] == [1, 2, None]
 
 
-def _cells(monkeypatch):
+def _cells(monkeypatch, widths=None):
     cells = []
     real = FPDF.cell
 
     def spy(self, w=None, h=None, text="", *a, **k):
         cells.append(text)
+        if widths is not None:
+            widths.append((w, text, self.get_y()))
         return real(self, w, h, text, *a, **k)
 
     monkeypatch.setattr(FPDF, "cell", spy)
@@ -79,10 +81,34 @@ def _two_lines(b1, b2):
 
 
 def test_pdf_shows_a_box_column_for_two_boxes(monkeypatch):
-    cells = _cells(monkeypatch)
-    b = P.render_invoice_pdf(_summary(lines=_two_lines(1, 2)))
+    widths = []
+    _cells(monkeypatch, widths)
+    b = P.render_invoice_pdf(_summary(lines=_two_lines(3, 7)))
     assert b[:5] == b"%PDF-"
-    assert "Box" in cells and "1" in cells and "2" in cells
+    # The Box cells, in order: the header, then each line's own box.
+    assert [t for w, t, _ in widths if w == P._BOX_W] == ["Box", "3", "7"]
+
+
+def test_pdf_box_column_blank_for_an_unboxed_line(monkeypatch):
+    widths = []
+    _cells(monkeypatch, widths)
+    lines = _two_lines(1, 2) + [{"slug": "c", "name": "C", "qty": 1, "unit_cents": 100}]
+    P.render_invoice_pdf(_summary(lines=lines))
+    assert [t for w, t, _ in widths if w == P._BOX_W] == ["Box", "1", "2", ""]
+
+
+def test_pdf_multi_box_long_names_across_pages(monkeypatch):
+    widths = []
+    _cells(monkeypatch, widths)
+    long = "Very Long Product Name That Must Wrap Within The Narrower Item Column " * 2
+    lines = [{"slug": f"s{i}", "name": long + str(i), "qty": 1, "unit_cents": 100,
+              "box": 1 + i % 3} for i in range(40)]
+    b = P.render_invoice_pdf(_summary(lines=lines))
+    assert b[:5] == b"%PDF-"
+    boxes = [t for w, t, _ in widths if w == P._BOX_W]
+    # One header per page, and every line's box in order.
+    assert [t for t in boxes if t != "Box"] == [str(1 + i % 3) for i in range(40)]
+    assert boxes.count("Box") >= 2
 
 
 def test_pdf_has_no_box_column_for_one_box(monkeypatch):
@@ -91,9 +117,16 @@ def test_pdf_has_no_box_column_for_one_box(monkeypatch):
     assert "Box" not in cells
 
 
-def test_pdf_box_column_keeps_the_table_width():
-    # Box takes its width from Item, so the columns still fill the page.
-    assert P._BOX_W < P._COLS[0]
+def test_pdf_box_column_keeps_the_table_width(monkeypatch):
+    # Box takes its width from Item, so the header row still sums to the page width.
+    widths = []
+    _cells(monkeypatch, widths)
+    P.render_invoice_pdf(_summary(lines=_two_lines(1, 2)))
+    heads = ["Box", "Item", "Value", "Regular", "Price", "Qty", "Amount"]
+    y = next(yy for w, t, yy in widths if t == "Box")
+    row = [(w, t) for w, t, yy in widths if yy == y and t in heads]
+    assert [t for _, t in row] == heads
+    assert abs(sum(w for w, _ in row) - sum(P._COLS)) < 0.01
 
 
 def test_pdf_prints_the_phone_only_when_on_file(monkeypatch):
@@ -140,12 +173,10 @@ def test_invoice_page_box_rule_matches_the_server():
 
 
 def _app(tmp_path, monkeypatch):
+    # No skip on an import failure: a broken app must fail these tests (review round 2).
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    try:
-        import app as a
-        importlib.reload(a)
-    except Exception as e:
-        pytest.skip(f"app not importable: {e}")
+    import app as a
+    importlib.reload(a)
     return a
 
 
@@ -179,9 +210,15 @@ def test_phone_comes_from_people_then_the_order(tmp_path, monkeypatch):
     a = _app(tmp_path, monkeypatch)
     db = tmp_path / "people.db"
     _people_db(db, [("payer@example.com", "Payer", ""),
-                    ("payer@example.com", "Payer", "808-555-0199")])
+                    ("payer@example.com", "Payer", "808-555-0199"),
+                    ("payer@example.com", "Payer", " 808-555-0199 "),
+                    ("house@example.com", "Parent", "808-555-0001"),
+                    ("house@example.com", "Child", "808-555-0002")])
     monkeypatch.setattr(a, "LOG_DB", str(db))
     assert a._invoice_phone({"email": "Payer@Example.com", "phone": "111"}) == "808-555-0199"
+    # A shared household email with two different phones: neither is guessed.
+    assert a._invoice_phone({"email": "house@example.com", "phone": "444"}) == "444"
+    assert a._invoice_phone({"email": "house@example.com"}) == ""
     # No phone on the person record: the order's own phone.
     assert a._invoice_phone({"email": "none@example.com", "phone": " 222 "}) == "222"
     # Nothing on file: left out.
@@ -200,3 +237,31 @@ def test_invoice_summary_sends_the_phone(tmp_path, monkeypatch):
     s = a._invoice_summary({"id": 1, "email": "x@example.com", "status": "proposed",
                             "items": [], "total_cents": 0})
     assert s["phone"] == "808-555-0142"
+
+
+def test_linked_person_phone_wins_and_never_falls_to_the_email(tmp_path, monkeypatch):
+    a = _app(tmp_path, monkeypatch)
+    db = tmp_path / "people.db"
+    _people_db(db, [("house@example.com", "Other", "808-555-0002")])
+    monkeypatch.setattr(a, "LOG_DB", str(db))
+    from dashboard import customers as cust
+    phones = {7: "808-555-0007", 8: ""}
+    monkeypatch.setattr(cust, "get_person", lambda cx, pid: {"phone": phones.get(pid, "")})
+    assert a._invoice_phone({"person_id": 7, "email": "house@example.com"}) == "808-555-0007"
+    # The linked record has no phone: the order's own, never another record on the email.
+    assert a._invoice_phone({"person_id": 8, "email": "house@example.com", "phone": "555"}) == "555"
+    assert a._invoice_phone({"person_id": 8, "email": "house@example.com"}) == ""
+
+
+def test_printed_header_shows_a_phone_without_a_name():
+    js = (_js_fn(INVOICE_HTML, "esc") + "\n"
+          + INVOICE_HTML[INVOICE_HTML.index("const PRINT_HEADER"):
+                         INVOICE_HTML.index("function buildInvoicePrintHtml")]
+          + "\nconst a = PRINT_HEADER('Invoice', '', '808-555-0101');"
+          + "\nconst b = PRINT_HEADER('Invoice', 'N', '');"
+          + "\nif (!a.includes('808-555-0101') || b.includes('pd-title-ph')) process.exit(1);")
+    try:
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    except FileNotFoundError:
+        pytest.skip("node not installed")
+    assert r.returncode == 0, r.stdout + r.stderr

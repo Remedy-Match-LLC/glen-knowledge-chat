@@ -69075,9 +69075,15 @@ def _invoice_display_name(order):
 def _invoice_phone(order):
     """The billed-to client's main phone for the invoice (Glen, 2026-11-25: "Add the
     client's main phone number to their invoices as well."). The order belongs to
-    whoever pays, so a caregiver-paid order shows the caregiver's number. Resolve in
-    order: linked person record, then the people table by email, then the phone the
-    order itself was placed with. Blank when none is on file. Never raises."""
+    whoever pays, so a caregiver-paid order shows the caregiver's number.
+
+    A linked person record is the client: its phone, else the phone the order was
+    placed with. With no linked record, the people table by email is used only when
+    every record on that email carries the same phone, because a household (a pet, a
+    family member) can share one address (review round 2). Otherwise the order's own
+    phone. Blank when none is on file. Never raises."""
+    own = str(order.get("phone") or "").strip()
+
     def _resolve():
         try:
             from dashboard import customers as _cust
@@ -69087,21 +69093,20 @@ def _invoice_phone(order):
                 pid = order.get("person_id")
                 if pid:
                     p = _cust.get_person(cx, pid)
-                    if p and str(p.get("phone") or "").strip():
-                        return str(p["phone"]).strip()
+                    return str((p or {}).get("phone") or "").strip() or own
                 em = (order.get("email") or "").strip().lower()
                 if em:
-                    row = cx.execute(
-                        "SELECT phone FROM people WHERE lower(email)=? "
-                        "AND TRIM(COALESCE(phone,''))<>'' ORDER BY id LIMIT 1",
-                        (em,)).fetchone()
-                    if row and str(row["phone"] or "").strip():
-                        return str(row["phone"]).strip()
+                    rows = cx.execute(
+                        "SELECT DISTINCT TRIM(phone) AS phone FROM people "
+                        "WHERE lower(email)=? AND TRIM(COALESCE(phone,''))<>''",
+                        (em,)).fetchall()
+                    if len(rows) == 1:
+                        return str(rows[0]["phone"] or "").strip() or own
             finally:
                 cx.close()
         except Exception as e:  # noqa: BLE001 — the phone is a courtesy; never break the invoice
             print(f"[invoice] phone lookup skipped: {e!r}", flush=True)
-        return str(order.get("phone") or "").strip()
+        return own
     return _resolve()[:40]
 
 

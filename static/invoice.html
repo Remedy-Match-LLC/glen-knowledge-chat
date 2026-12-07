@@ -283,8 +283,8 @@ const PRINT_HEADER = (title, name, phone)=>`
       <div class="pd-org-line">351 Wailuku Drive, Hilo, Hawai‘i 96720</div>
       <div class="pd-org-line">(808) 217-9647 · illtowell.com</div>
     </div>
-    <div class="pd-title">${name
-      ? `<div class="pd-title-k">${esc(title)}</div><div class="pd-title-nm">${esc(name)}</div>${phone ? `<div class="pd-title-ph">${esc(phone)}</div>` : ''}`
+    <div class="pd-title">${(name || phone)
+      ? `<div class="pd-title-k">${esc(title)}</div>${name ? `<div class="pd-title-nm">${esc(name)}</div>` : ''}${phone ? `<div class="pd-title-ph">${esc(phone)}</div>` : ''}`
       : `<div class="pd-title-only">${esc(title)}</div>`}</div>
   </div>`;
 function buildInvoicePrintHtml(o){
