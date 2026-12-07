@@ -105,6 +105,16 @@ def _sequence_live(cx, slug):
     return bool(s and s.get("active") and s.get("steps"))
 
 
+def _live_slugs(slug):
+    # GHL's welcome workflow also starts its scan reminder. Taking the welcome from
+    # GHL without the reminder would leave new people with no reminder at all
+    # (review round 2, final). So the app owns the welcome only while it can send
+    # both scan reminder wordings too.
+    if slug == WELCOME_SLUG:
+        return (WELCOME_SLUG,) + SCAN_REMINDER_SLUGS
+    return (slug,)
+
+
 def owns(cx, slug):
     """True when the app, not GHL, sends this workflow's emails: its flag is on and
     its sequence is stored and active. Any error reads as False, which leaves GHL's
@@ -114,8 +124,10 @@ def owns(cx, slug):
             REORDER_SLUG: reorder_flag}.get(slug)
     if not flag or not flag():
         return False
+    if slug == WELCOME_SLUG and not scan_reminder_flag():
+        return False
     try:
-        return _sequence_live(cx, slug)
+        return all(_sequence_live(cx, s) for s in _live_slugs(slug))
     except Exception:  # noqa: BLE001
         _rollback(cx)
         return False
@@ -320,7 +332,12 @@ def start_reorder(cx, email):
     contacts never reached GHL, so they never got these emails (review round 1)."""
     from dashboard import email_suppression as _es, sequences as _seq
     e = _norm(email)
-    if not owns(cx, REORDER_SLUG):
+    if not reorder_flag():
+        return "not owned"
+    # A lookup error must read "error", not "not owned": the classifier retries only
+    # an error, and would otherwise write the tags and lose the enrolment for good
+    # (review round 2, final). Errors raise to the caller, which reports "error".
+    if not _sequence_live(cx, REORDER_SLUG):
         return "not owned"
     if not e or "@" not in e:
         return "no address"

@@ -125,10 +125,13 @@ def test_welcome_and_scan_reminder_enrol_the_reminder_an_hour_later(cx, monkeypa
     assert r - w == datetime.timedelta(minutes=60)
 
 
-def test_welcome_without_the_scan_flag_enrols_only_the_welcome(cx, monkeypatch):
+def test_welcome_without_the_scan_flag_stays_with_ghl(cx, monkeypatch):
+    """GHL's welcome also starts its scan reminder. Taking the welcome alone would
+    leave new people with no reminder, so the welcome stays with GHL (round 2, final)."""
     monkeypatch.setenv(st.FLAG_WELCOME, "1")
     out = st.start_welcome(cx, "new@x.com")
-    assert out["welcome"] == "enrolled" and out["scan_reminder"] == "not owned"
+    assert out["owned"] is False
+    assert _enrolled(cx, st.WELCOME_SLUG) == []
     assert all(_enrolled(cx, s) == [] for s in st.SCAN_REMINDER_SLUGS)
 
 
@@ -701,3 +704,39 @@ def test_the_new_account_reminder_needs_the_welcome_flag_too(cx, monkeypatch):
     assert st.owns(cx, st.SCAN_REMINDER_NEW_SLUG) is False
     monkeypatch.setenv(st.FLAG_WELCOME, "1")
     assert st.owns(cx, st.SCAN_REMINDER_NEW_SLUG) is True
+
+
+# ── review round 2, final ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("slug", [st.SCAN_REMINDER_SLUG, st.SCAN_REMINDER_NEW_SLUG])
+def test_the_welcome_is_not_owned_while_either_scan_wording_is_off(cx, monkeypatch, slug):
+    _all_on(monkeypatch)
+    sequences.set_active(cx, slug, False)
+    assert st.owns(cx, st.WELCOME_SLUG) is False
+    assert st.start_welcome(cx, "new@x.com")["owned"] is False
+
+
+def test_a_reorder_lookup_error_is_an_error_not_a_hand_back(cx, monkeypatch):
+    """The classifier retries only "error". "not owned" would write the tags and lose
+    the enrolment for good."""
+    _all_on(monkeypatch)
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("db gone")
+    monkeypatch.setattr(st, "_sequence_live", boom)
+    with pytest.raises(sqlite3.OperationalError):
+        st.start_reorder(cx, "new@x.com")
+
+
+def test_a_reorder_lookup_error_is_retried_through_the_classifier(app_db, monkeypatch):
+    app, path = app_db
+    monkeypatch.setenv(st.FLAG_REORDER, "1")
+    _seed(app, [{"email": "new@x.com", "tags": ["nes client"]}])
+    real = st._sequence_live
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("db gone")
+    monkeypatch.setattr(st, "_sequence_live", boom)
+    assert app.classify_people()["reorder_reminder"] == {"error": 1}
+    monkeypatch.setattr(st, "_sequence_live", real)
+    assert app.classify_people()["reorder_reminder"] == {"enrolled": 1}
