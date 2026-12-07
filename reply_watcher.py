@@ -465,6 +465,12 @@ def process_inbox_replies(
     return counts
 
 
+def _already_read(labels):
+    """True when Gmail's label list says the message was opened. Reads labels only; nothing
+    here or anywhere may remove UNREAD (Glen, 2026-09-07). No list means an old fixture."""
+    return labels is not None and "UNREAD" not in labels
+
+
 def _scan_and_process(
     svc, db_path, dry_run, max_messages, processed_label_id, nonuser_label_id
 ) -> dict:
@@ -523,7 +529,7 @@ def _scan_and_process(
             # chat. It skips the personalization loop and the to-do, which only ever
             # saw unread mail (review round 2). No label list means an old fixture.
             labels = msg.get("labelIds")
-            already_read = labels is not None and "UNREAD" not in labels
+            already_read = _already_read(labels)
 
             if not dry_run and _portal_exists(sender, db_path):
                 _portal_mid, portal_created = _import_portal_email(
