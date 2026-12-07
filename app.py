@@ -48222,6 +48222,24 @@ def api_console_practitioners_list():
     return jsonify({"ok": True, "rows": rows})
 
 
+@app.route("/api/console/live-invitation", methods=["GET"])
+def api_console_live_invitation():
+    """Console-gated, read-only: the weekly live invitation's send record for one
+    Wednesday (?date=YYYY-MM-DD). Counts by default; ?rows=1 adds one row per person,
+    with the address, for check_invitation_delivery.py. Replaces sampling GoHighLevel.
+    A database error is a 500, never an empty record, so the gate fails closed."""
+    if not _console_key_ok():
+        return jsonify({"error": "Unauthorized"}), 401
+    from dashboard import live_invitation_record as _lir
+    want_rows = (request.args.get("rows") or "").strip() == "1"
+    try:
+        _lir.campaign_id_for(request.args.get("date"))
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    with db.connect(LOG_DB) as cx:
+        return jsonify(_lir.summary(cx, request.args.get("date"), rows=want_rows))
+
+
 @app.route("/api/console/practitioners/duplicates", methods=["GET"])
 def api_console_practitioners_duplicates():
     """Console-gated, read-only: every email carrying more than one practitioners row.
