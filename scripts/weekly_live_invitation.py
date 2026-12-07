@@ -364,7 +364,9 @@ def _built_from_address(first_name, email):
     return len(shown) > 10 or any(ch.isdigit() for ch in shown)
 
 
-def _copy(first_name, portal_url, eligible, target_date, email=""):
+def _copy(first_name, portal_url, eligible, target_date, email="", *, footer=True):
+    """footer=False leaves the unsubscribe footer off, for the SES path: ses_mail adds the
+    same footer (same scope, same words) itself, with the one-click headers."""
     date_label = target_date.strftime("%A, %B %-d")
     if _built_from_address(first_name, email):
         first_name = ""
@@ -382,7 +384,7 @@ def _copy(first_name, portal_url, eligible, target_date, email=""):
             f"{portal_url}\n\nPlease do not share your private portal or join link.\n\n"
             "With aloha,\nDr. Glen Swartwout")
     body_html = _html_body(text, portal_url)
-    if email:
+    if email and footer:
         # Appended AFTER html.escape so the anchor stays markup. GHL adds no
         # unsubscribe footer to conversations-API mail; this sender adds its own.
         from dashboard import unsubscribe as _un
@@ -489,6 +491,7 @@ def run(args):
     campaign_name = f"Weekly Live Community | {target_date.isoformat()}"
     subject = _subject(target_date)
     _refuse_em_dash(subject, target_date)
+    transport = _transport()
     # The hard rule: mail only what filter_audience.py returned, because it reads
     # both consent stores and this script reads neither fully. A send without the
     # list refuses before any contact is read.
@@ -501,6 +504,9 @@ def run(args):
     gate = _event_gate(target_date)
     if not gate["ok"]:
         raise RuntimeError("event safety gate failed: " + "; ".join(gate["issues"]))
+    if transport == "ses":
+        return _run_ses(args, target_date, campaign_id, campaign_name, subject,
+                        fingerprints, allowed, gate)
     audience, tag_sets, paid, certification, missing_ghl = _build_audience(
         create_missing_contacts=args.send, allowed=allowed)
     built_total = len(audience)
@@ -567,9 +573,9 @@ def run(args):
         sendable = []
         for email, contact in sorted(audience.items()):
             prior = _existing_status(cx, campaign_id, email)
-            if prior == "unknown":
-                # GHL may already have this message. A person checks GHL and changes
-                # the row; a re-run never guesses.
+            if prior in ("unknown", "sending"):
+                # GHL may already have this message, or an SES run stopped mid-call
+                # ("sending"). A person checks and changes the row; a re-run never guesses.
                 counts["skipped_unknown"] += 1
                 continue
             if prior in {"queued", "sent", "delivered", "opened", "clicked"}:
@@ -655,6 +661,396 @@ def run(args):
     if final == "stopped_unknown":
         return 3
     return 0 if final == "verified_queued" else 2
+
+
+# ---------------------------------------------------------------------------
+# Amazon SES path. GoHighLevel is cancelled on 12 December 2026, so this path reads no
+# GHL at all: the audience comes from the People hub's copy of the same two tags plus
+# the app's own rosters, and the mail goes through dashboard/ses_mail.py.
+#
+# Off unless LIVE_INVITE_TRANSPORT=ses. Unset or empty keeps the GHL path above. Any
+# other value refuses, so a typo can never pick a transport.
+#
+# The ledger is the same weekly_live_invitation_recipients table, keyed by campaign and
+# address. Each person is claimed ("sending") and committed BEFORE the SES call, so a
+# crash mid-call leaves a row that every later run, on either transport, skips.
+#
+# The send goes in steps, smallest first. Before each step after the first, the run
+# waits, then counts SES complaints from this campaign's own recipients (the SNS events
+# land in email_suppression as bounce_type 'complaint'). Above the threshold it halts.
+# ---------------------------------------------------------------------------
+TRANSPORT_ENV = "LIVE_INVITE_TRANSPORT"
+TRANSPORTS = ("ghl", "ses")
+STEPS_ENV = "LIVE_INVITE_STEPS"
+STEP_WAIT_ENV = "LIVE_INVITE_STEP_WAIT_MINUTES"
+COMPLAINT_MAX_ENV = "LIVE_INVITE_COMPLAINT_MAX"
+DEFAULT_STEPS = (25, 100, 250)          # then everyone left, in one final step
+DEFAULT_STEP_WAIT_MINUTES = 30.0
+DEFAULT_COMPLAINT_MAX = 0.001           # 0.1%, the rate at which Amazon reviews an account
+UNSUB_SCOPE = "weekly-live"
+SES_PAUSE_SECONDS = 0.2
+MAX_CONSECUTIVE_FAILURES = 5
+# A row in one of these states means the person may already hold this invitation.
+# No run mails them again on either transport.
+HOLD_STATES = ("queued", "sent", "delivered", "opened", "clicked", "sending", "unknown")
+# A row in one of these states may be claimed again: nothing went out.
+RETRYABLE_STATES = ("failed", "suppressed", "dnd")
+
+
+def _transport():
+    raw = (os.environ.get(TRANSPORT_ENV) or "").strip().lower()
+    if not raw:
+        return "ghl"
+    if raw not in TRANSPORTS:
+        raise RuntimeError(f"{TRANSPORT_ENV} must be 'ghl' or 'ses'; refusing to guess")
+    return raw
+
+
+def _ramp_config(args):
+    """(steps, wait_minutes, complaint_max) from the arguments, else the env, else defaults."""
+    raw = getattr(args, "steps", None) or os.environ.get(STEPS_ENV) or ""
+    if raw.strip():
+        try:
+            steps = [int(part) for part in raw.split(",") if part.strip()]
+        except ValueError:
+            raise RuntimeError("steps must be whole numbers, like 25,100,250")
+        while steps and steps[-1] == 0:      # a trailing 0 means "the rest", as the default
+            steps.pop()
+        if not steps or any(step <= 0 for step in steps):
+            raise RuntimeError("steps must be positive whole numbers, like 25,100,250")
+    else:
+        steps = list(DEFAULT_STEPS)
+    try:
+        wait = getattr(args, "step_wait_minutes", None)
+        wait = float(wait if wait is not None else
+                     os.environ.get(STEP_WAIT_ENV) or DEFAULT_STEP_WAIT_MINUTES)
+        cmax = getattr(args, "complaint_max", None)
+        cmax = float(cmax if cmax is not None else
+                     os.environ.get(COMPLAINT_MAX_ENV) or DEFAULT_COMPLAINT_MAX)
+    except (TypeError, ValueError):
+        raise RuntimeError("step wait and complaint threshold must be numbers")
+    if wait < 0:
+        raise RuntimeError("step wait cannot be negative")
+    if not 0 <= cmax < 1:
+        raise RuntimeError("complaint threshold is a fraction: 0.001 means 0.1%")
+    return steps, wait, cmax
+
+
+def _step_slices(total, steps):
+    """[(start, end)] over `total` people: each listed step size, then one step with the rest."""
+    out, start = [], 0
+    for size in steps:
+        if start >= total:
+            return out
+        out.append((start, min(total, start + size)))
+        start += size
+    if start < total:
+        out.append((start, total))
+    return out
+
+
+def _hub_people():
+    """{email: (first name, full name, tags)} from the People hub, one row per address."""
+    with appmod.db.connect(appmod.LOG_DB) as cx:
+        rows = cx.execute("SELECT email, first_name, name, tags FROM people").fetchall()
+    out = {}
+    for row in rows:
+        email = _email(row[0])
+        if email and email not in out:
+            out[email] = ((row[1] or "").strip(), (row[2] or "").strip(),
+                          email_suppression._tags_of(row[3]))
+    return out
+
+
+def _build_audience_local():
+    """The GHL audience, read without GHL: the hub's copy of the two source tags (the
+    hourly GHL sync wrote them), plus paid members, certification and the members board.
+    A tag the hub holds nobody for refuses, because an empty set means the read failed."""
+    hub = _hub_people()
+    tag_sets = {}
+    for tag in SOURCE_TAGS:
+        tag_sets[tag] = {email for email, (_, _, tags) in hub.items()
+                         if any(isinstance(t, str) and t.strip().lower() == tag for t in tags)}
+        if not tag_sets[tag]:
+            raise RuntimeError(f"the People hub holds nobody tagged {tag!r}; "
+                               "refusing to build the audience")
+    paid, certification = _authoritative_access_sets()
+    board = _board_emails()
+    everyone = set().union(*tag_sets.values()) | paid | certification | board
+    everyone.discard("")
+    audience = {}
+    for email in everyone:
+        first, name, _ = hub.get(email, ("", "", []))
+        audience[email] = {"firstName": first, "name": name}
+    return audience, tag_sets, paid, certification
+
+
+def _claim(cx, campaign_id, email):
+    """Mark this person 'sending' before any SES call, committed. True only for the one
+    run that wins the row: an existing row in a hold state is never claimed again."""
+    now = _now()
+    cur = cx.execute(
+        "INSERT INTO weekly_live_invitation_recipients "
+        "(campaign_id,email,contact_id,message_id,status,error,queued_at,updated_at) "
+        "VALUES (?,?,'','','sending','',NULL,?) ON CONFLICT(campaign_id,email) DO NOTHING",
+        (campaign_id, email, now))
+    won = cur.rowcount == 1
+    if not won:
+        marks = ",".join("?" * len(RETRYABLE_STATES))
+        cur = cx.execute(
+            "UPDATE weekly_live_invitation_recipients SET status='sending',error='',"
+            f"updated_at=? WHERE campaign_id=? AND email=? AND status IN ({marks})",
+            (now, campaign_id, email, *RETRYABLE_STATES))
+        won = cur.rowcount == 1
+    cx.commit()
+    return won
+
+
+def _ses_send_one(email, subject, text, body_html):
+    """One invitation through SES. Returns (status, message_id, error) with status
+    'sent', 'unknown' (SES may have it: never re-send) or 'failed' (surely not sent).
+    The suppression check has already run, so ses_mail.send is told prechecked."""
+    from dashboard import ses_mail
+    try:
+        result = ses_mail.send(None, email, subject, text, body_html, marketing=True,
+                               scope=UNSUB_SCOPE, from_addr=FROM_ADDRESS,
+                               reply_to=ses_mail.REPLY_TO, prechecked=True)
+    except Exception as exc:
+        return (ses_mail.failure_outcome(exc) or "failed"), "", type(exc).__name__
+    if result.get("sent"):
+        return "sent", result.get("message_id") or "", ""
+    return "failed", "", f"not sent: {result.get('skipped') or 'no reason'}"
+
+
+def _campaign_reputation(cx, campaign_id):
+    """{sent, complaints, hard_bounces} for this campaign's SES recipients."""
+    email_suppression.init_table(cx)
+    sent = cx.execute("SELECT COUNT(*) FROM weekly_live_invitation_recipients "
+                      "WHERE campaign_id=? AND status='sent'", (campaign_id,)).fetchone()[0]
+    by_type = {row[0]: row[1] for row in cx.execute(
+        "SELECT s.bounce_type, COUNT(*) FROM weekly_live_invitation_recipients r "
+        "JOIN email_suppression s ON s.email=lower(r.email) "
+        "WHERE r.campaign_id=? AND r.status='sent' AND s.bounce_type IN ('complaint','hard') "
+        "GROUP BY s.bounce_type", (campaign_id,)).fetchall()}
+    return {"sent": int(sent or 0), "complaints": int(by_type.get("complaint") or 0),
+            "hard_bounces": int(by_type.get("hard") or 0)}
+
+
+def _over_threshold(rep, complaint_max):
+    return rep["sent"] > 0 and rep["complaints"] / rep["sent"] > complaint_max
+
+
+def _require_ses_on():
+    from dashboard import ses_mail
+    if not ses_mail.enabled():
+        raise RuntimeError("SES is off here: SES_SEND_ENABLED and SES_CONFIGURATION_SET "
+                           "must both be set")
+
+
+def _send_and_record(connect, campaign_id, email, contact, waived, eligible, target_date,
+                     subject, send_one):
+    """Check, claim, build, send and record one person. Returns the row's final status,
+    or 'held' when another run holds the row."""
+    with connect() as cx:
+        if _suppressed_for_invitation(cx, email, waived):
+            if _existing_status(cx, campaign_id, email) not in HOLD_STATES:
+                _record_recipient(cx, campaign_id, email, "", "", "suppressed")
+                return "suppressed"
+            return "held"
+        if not _claim(cx, campaign_id, email):
+            return "held"
+    try:
+        # Anything raised before the SES call frees the claim: nothing went out.
+        with connect() as cx:
+            token = client_portal.ensure_token(cx, email, contact.get("name") or "")
+            cx.commit()
+        text, body_html = _copy((contact.get("firstName") or "").strip(), portal_link(token),
+                                email in eligible, target_date, email, footer=False)
+        if any(bad in (text + body_html).lower()
+               for bad in ("practicebetter", "practice better", "skool", "zoom.us/")):
+            raise RuntimeError("deprecated or private destination found in invitation copy")
+    except Exception as exc:
+        with connect() as cx:
+            _record_recipient(cx, campaign_id, email, "", "", "failed",
+                              f"before send: {type(exc).__name__}")
+        raise
+    status, message_id, error = send_one(email, subject, text, body_html)
+    with connect() as cx:
+        _record_recipient(cx, campaign_id, email, "", message_id, status, error)
+    return status
+
+
+def _run_ses(args, target_date, campaign_id, campaign_name, subject, fingerprints,
+             allowed, gate, *, send_one=None, sleep=None):
+    steps, wait_minutes, complaint_max = _ramp_config(args)
+    send_one = send_one or _ses_send_one
+    sleep = sleep or time.sleep
+    if args.send:
+        _require_ses_on()
+    audience, tag_sets, paid, certification = _build_audience_local()
+    built_total = len(audience)
+    if allowed is not None:
+        audience = {email: c for email, c in audience.items() if allowed(email)}
+    waived = paid | certification
+    eligible = waived | _spend_set()
+    counts = {"pb_member": len(tag_sets["pb:member"]),
+              "e4l_account": len(tag_sets["e4l account"]),
+              "certification": len(certification), "paid_full": len(paid),
+              "deduplicated_total": built_total, "audience": len(audience),
+              "group_eligible": len(set(audience) & eligible),
+              "suppressed": 0, "already_sent": 0, "skipped_unknown": 0, "would_send": 0,
+              "sent": 0, "failed": 0, "unknown": 0, "held_by_other_run": 0,
+              "complaints": 0, "hard_bounces": 0, "steps_done": 0}
+    if fingerprints is not None:
+        counts.update({"allowlist_size": len(fingerprints),
+                       "allowlist_matched": len(audience),
+                       "allowlist_not_in_audience": len(fingerprints) - len(audience),
+                       "outside_allowlist_skipped": built_total - len(audience)})
+        if args.send and not audience:
+            raise RuntimeError("no audience member matches the list; "
+                               "check the list was built with the production key")
+    not_reached = counts.get("allowlist_not_in_audience", 0)
+    problem = (f"{not_reached} address(es) on the consent list are not in the audience "
+               "and were not mailed" if not_reached > 0 else "")
+    connect = lambda: appmod.db.connect(appmod.LOG_DB)
+
+    with connect() as cx:
+        _init_run_tables(cx)
+        sendable, suppressed_now = [], []
+        for email in sorted(audience):
+            prior = _existing_status(cx, campaign_id, email)
+            if prior in ("unknown", "sending"):
+                counts["skipped_unknown"] += 1
+            elif prior in HOLD_STATES:
+                counts["already_sent"] += 1
+            elif _suppressed_for_invitation(cx, email, waived):
+                counts["suppressed"] += 1
+                suppressed_now.append(email)
+            else:
+                sendable.append(email)
+        counts["would_send"] = len(sendable)
+        plan = [end - start for start, end in _step_slices(len(sendable), steps)]
+        if args.dry_run:
+            print(json.dumps({"status": "DRY_RUN_NEEDS_ATTENTION" if problem else "DRY_RUN",
+                              "transport": "ses", "campaign_id": campaign_id,
+                              "subject": subject, "counts": counts, "step_sizes": plan,
+                              "step_wait_minutes": wait_minutes,
+                              "complaint_max": complaint_max,
+                              "event_gate_ok": gate["ok"], "problem": problem},
+                             sort_keys=True))
+            return 0
+        _refuse_if_running(cx, campaign_id)
+        cx.execute(
+            "INSERT INTO weekly_live_invitation_runs "
+            "(campaign_id,target_date,campaign_name,subject,status,counts_json,started_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id) DO UPDATE SET "
+            "campaign_name=excluded.campaign_name,subject=excluded.subject,"
+            "status=excluded.status,counts_json=excluded.counts_json,updated_at=excluded.updated_at",
+            (campaign_id, target_date.isoformat(), campaign_name, subject, "sending",
+             json.dumps({**counts, "transport": "ses"}, sort_keys=True), _now(), _now()))
+        cx.commit()
+        for email in suppressed_now:
+            _record_recipient(cx, campaign_id, email, "", "", "suppressed")
+
+    final, failures_in_a_row = None, 0
+    for step_no, (start, end) in enumerate(_step_slices(len(sendable), steps), start=1):
+        if step_no > 1 and wait_minutes:
+            sleep(wait_minutes * 60)
+        with connect() as cx:
+            rep = _campaign_reputation(cx, campaign_id)
+        counts["complaints"], counts["hard_bounces"] = rep["complaints"], rep["hard_bounces"]
+        if _over_threshold(rep, complaint_max):
+            final = "halted_complaints"
+            break
+        for email in sendable[start:end]:
+            status = _send_and_record(connect, campaign_id, email, audience[email], waived,
+                                      eligible, target_date, subject, send_one)
+            if status == "held":
+                counts["held_by_other_run"] += 1
+                continue
+            counts[status] = counts.get(status, 0) + 1
+            if status == "unknown":
+                final = "stopped_unknown"
+                break
+            failures_in_a_row = failures_in_a_row + 1 if status == "failed" else 0
+            if failures_in_a_row >= MAX_CONSECUTIVE_FAILURES:
+                final = "stopped_failures"
+                break
+            sleep(SES_PAUSE_SECONDS)
+        counts["steps_done"] = step_no
+        print(json.dumps({"campaign_id": campaign_id, "transport": "ses", "step": step_no,
+                          "step_size": end - start, "sent_total": counts["sent"],
+                          "failed_total": counts["failed"],
+                          "complaints_before_step": rep["complaints"],
+                          "time_hst": datetime.now(HST).isoformat()},
+                         sort_keys=True), flush=True)
+        if final:
+            break
+
+    with connect() as cx:
+        rep = _campaign_reputation(cx, campaign_id)
+        counts["complaints"], counts["hard_bounces"] = rep["complaints"], rep["hard_bounces"]
+        if final is None:
+            final = ("verified_sent" if counts["failed"] == 0 and not problem
+                     and counts["held_by_other_run"] == 0 else "needs_attention")
+        cx.execute("UPDATE weekly_live_invitation_runs SET status=?,counts_json=?,updated_at=? "
+                   "WHERE campaign_id=?",
+                   (final, json.dumps({**counts, "transport": "ses"}, sort_keys=True), _now(),
+                    campaign_id))
+        cx.commit()
+    print(json.dumps({"status": final, "transport": "ses", "campaign_id": campaign_id,
+                      "campaign_name": campaign_name, "subject": subject, "counts": counts,
+                      "step_sizes": plan, "step_wait_minutes": wait_minutes,
+                      "complaint_max": complaint_max, "sender": FROM_ADDRESS,
+                      "problem": problem}, sort_keys=True))
+    return {"verified_sent": 0, "needs_attention": 2, "stopped_unknown": 3,
+            "halted_complaints": 4, "stopped_failures": 5}[final]
+
+
+def _address_hash(email):
+    import hashlib
+    return hashlib.sha256(_email(email).encode()).hexdigest()[:12]
+
+
+def run_test(args, *, send_one=None):
+    """One invitation to one named address, through SES whatever the transport flag says,
+    so SES can be proved before the flag moves. Its own campaign id, so the test never
+    uses up that person's place in the real send. Prints a hash, never the address."""
+    if not args.send:
+        raise RuntimeError("--test-to needs --send")
+    to = _email(args.test_to)
+    if "@" not in to:
+        raise RuntimeError("--test-to needs one email address")
+    target_date = datetime.fromisoformat(args.date).date()
+    campaign_id = f"weekly-live-community-{target_date.isoformat()}-test"
+    subject = _subject(target_date)
+    _refuse_em_dash(subject, target_date)
+    gate = _event_gate(target_date)
+    if not gate["ok"]:
+        raise RuntimeError("event safety gate failed: " + "; ".join(gate["issues"]))
+    _require_ses_on()
+    paid, certification = _authoritative_access_sets()
+    waived = paid | certification
+    eligible = waived | _spend_set()
+    first, name, _ = _hub_people().get(to, ("", "", []))
+    connect = lambda: appmod.db.connect(appmod.LOG_DB)
+    with connect() as cx:
+        _init_run_tables(cx)
+        cx.execute(
+            "INSERT INTO weekly_live_invitation_runs "
+            "(campaign_id,target_date,campaign_name,subject,status,counts_json,started_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id) DO UPDATE SET "
+            "status=excluded.status,updated_at=excluded.updated_at",
+            (campaign_id, target_date.isoformat(), f"Weekly Live Test | {target_date}",
+             subject, "test", "{}", _now(), _now()))
+        cx.commit()
+    status = _send_and_record(connect, campaign_id, to, {"firstName": first, "name": name},
+                              waived, eligible, target_date, subject,
+                              send_one or _ses_send_one)
+    print(json.dumps({"status": f"TEST_{status.upper()}", "transport": "ses",
+                      "campaign_id": campaign_id, "to_hash": _address_hash(to),
+                      "group_eligible": to in eligible}, sort_keys=True))
+    return 0 if status == "sent" else 2
 
 
 # ---------------------------------------------------------------------------
@@ -904,8 +1300,22 @@ def main():
                         help="send the Live Calendar link correction for --date's campaign")
     parser.add_argument("--only-list", dest="only_list", default=None,
                         help="fingerprints from live_invitation_allowlist.py; required with --send")
+    parser.add_argument("--test-to", dest="test_to", default=None,
+                        help="with --send: one invitation to this one address, through SES")
+    parser.add_argument("--steps", default=None,
+                        help=f"SES step sizes, smallest first, e.g. 25,100,250 (or {STEPS_ENV})")
+    parser.add_argument("--step-wait-minutes", dest="step_wait_minutes", type=float,
+                        default=None, help=f"SES wait before each later step ({STEP_WAIT_ENV})")
+    parser.add_argument("--complaint-max", dest="complaint_max", type=float, default=None,
+                        help=f"SES halt above this complaint fraction ({COMPLAINT_MAX_ENV})")
     args = parser.parse_args()
     try:
+        if args.test_to:
+            if args.correction:
+                raise RuntimeError("--test-to cannot be combined with --correction")
+            raise SystemExit(run_test(args))
+        if args.correction and _transport() == "ses":
+            raise RuntimeError("the correction sends through GHL only; it has no SES path")
         raise SystemExit(run_correction(args) if args.correction else run(args))
     except Exception as exc:
         print(json.dumps({"status": "FAILED", "error": str(exc)}), flush=True)
