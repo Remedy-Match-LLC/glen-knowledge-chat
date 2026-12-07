@@ -37,8 +37,9 @@
   table.lines { width:100%; min-width:1000px; border-collapse:collapse; }
   table.lines th { text-align:left; font-size:10px; text-transform:uppercase; color:var(--muted); padding:6px 6px; border-bottom:1px solid var(--border); }
   table.lines td { padding:6px 6px; border-bottom:1px solid var(--border); vertical-align:middle; }
-  table.lines th:nth-child(8), table.lines td:nth-child(8) { min-width:310px; }
-  table.lines th:nth-child(9), table.lines td:nth-child(9) { min-width:74px; text-align:right; }
+  /* Column 8 is Box (2026-12-06), so Note is 9 and the buttons are 10. */
+  table.lines th:nth-child(9), table.lines td:nth-child(9) { min-width:310px; }
+  table.lines th:nth-child(10), table.lines td:nth-child(10) { min-width:74px; text-align:right; }
   table.lines input { width:100%; }
   .drag-cell { white-space:nowrap; }
   .product-cell { display:flex; align-items:center; gap:6px; min-width:170px; }
@@ -132,7 +133,7 @@
       <div id="snippet-mgr-list"></div>
     </div>
     <div class="lines-scroll">
-      <table class="lines"><thead><tr><th>Product / order</th><th>Qty</th><th>Format</th><th>Unit $</th><th>Vol price</th><th>Line</th><th>Source</th><th>Note (shown to customer)</th><th></th></tr></thead>
+      <table class="lines"><thead><tr><th>Product / order</th><th>Qty</th><th>Format</th><th>Unit $</th><th>Vol price</th><th>Line</th><th>Source</th><th title="Which box this line ships in. Leave blank for a one-box order. The invoice shows a Box column only when two or more boxes are used.">Box</th><th>Note (shown to customer)</th><th></th></tr></thead>
         <tbody id="lines"></tbody></table>
     </div>
     <div class="addline">
@@ -554,6 +555,7 @@ function renderLines(){
     <td id="vp-${i}" style="font-size:12px;color:var(--muted)">…</td>
     <td id="ln-${i}">${dollars(l.qty*l.unit_cents)}</td>
     <td><select onchange="setSource(${i},this.value)">${SOURCE_OPTS.map(o=>`<option value="${o}"${(l.source||'self')===o?' selected':''}>${o}</option>`).join("")}</select></td>
+    <td><input type="number" min="1" max="99" step="1" id="box-${i}" value="${boxNum(l.box)||''}" oninput="setBox(${i},this.value)" placeholder="—" aria-label="Box number for ${esc(l.name)}" style="width:52px"></td>
     <td style="white-space:nowrap">
       <input type="text" id="note-${i}" value="${esc(l.note||'')}" oninput="setNote(${i},this.value)" placeholder="note (optional)" style="width:150px">
       <select onchange="applySnippet(${i},this.value); this.selectedIndex=0" title="Insert a saved message" style="max-width:130px">${snippetOptions()}</select>
@@ -613,7 +615,11 @@ function rmLine(i){
 }
 // Send a line's unit_cents only when the owner manually overrode it; otherwise
 // let the server price it (FF capsules get the volume rate).
-function linesPayload(){ return LINES.map(l=>{ const b = l.edited ? {slug:l.slug, qty:l.qty, unit_cents:l.unit_cents} : {slug:l.slug, qty:l.qty}; const n=(l.note||"").trim(); if(n) b.note=n; if((l.format||'bottle')!=='bottle') b.format=l.format; b.source = l.source || 'self'; if(l.billed_for) b.billed_for=l.billed_for; return b; }); }
+function linesPayload(){ return LINES.map(l=>{ const b = l.edited ? {slug:l.slug, qty:l.qty, unit_cents:l.unit_cents} : {slug:l.slug, qty:l.qty}; const n=(l.note||"").trim(); if(n) b.note=n; if((l.format||'bottle')!=='bottle') b.format=l.format; b.source = l.source || 'self'; if(l.billed_for) b.billed_for=l.billed_for; const bx=boxNum(l.box); if(bx) b.box=bx; return b; }); }
+// Box numbers (Glen, 2026-12-06): which box a line ships in, 1 to 99, blank for none.
+// Like the note it changes no price, so setBox updates the model without a re-render.
+function boxNum(v){ const n = Number(v); return (v!=='' && v!=null && Number.isInteger(n) && n>=1 && n<=99) ? n : 0; }
+function setBox(i,v){ if(LINES[i]) { LINES[i].box = boxNum(v) || ''; setTimeout(checkDirty,0); } }
 // Per-line note helpers. setNote updates the model without a re-render (re-rendering
 // on each keystroke would drop focus mid-typing); the note doesn't affect pricing.
 function setNote(i,v){ if(LINES[i]) LINES[i].note=v; }
@@ -936,7 +942,7 @@ async function loadOrderForEdit(oid){
   LINES = (o.items||[]).filter(l=>!l.gift).map(l=>({slug:l.slug||"", name:l.name||l.slug||"",
             qty:lineQty(l, 1), unit_cents:Number(l.unit_cents||0), edited:l.override===true,
             note:l.note||"", format:(l.format||'bottle'), source:(l.source||'self'),
-            billed_for:l.billed_for||""}));
+            billed_for:l.billed_for||"", box:l.box||""}));
   if (o.discount_cents) $("o-discount").value = (o.discount_cents/100).toFixed(2);
   if (o.adjustment_cents) $("o-adjust").value = (o.adjustment_cents/100).toFixed(2);  // signed
   // Prefill the shipping fee from the stored order so it's visible and STICKY — editing

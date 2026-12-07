@@ -16007,9 +16007,21 @@ def api_submit_review():
     from dashboard import points as _points
     with db.connect(LOG_DB) as cx:
         _points.init_points_table(cx)
-        if not _review_verified_buyer(cx, email, slug):
+        # A review link we sent counts as proof of purchase for its product, whoever
+        # submits it (Glen, 2026-12-06: "yes, link counts"). A buyer often forwards the
+        # link to the family member who used the product.
+        _link = ("" if _review_verified_buyer(cx, email, slug)
+                 else _review_link_proves(data.get("rt"), slug, email))
+        if _link is None:
             return jsonify({"ok": False, "error": "no verified purchase"}), 403
-        rid = _pr.upsert_review(cx, slug, email, name, rating, body, video_kind, video_ref)
+        try:
+            rid = _pr.upsert_review(cx, slug, email, name, rating, body, video_kind, video_ref)
+        except Exception:
+            # The review was not saved, so a link THIS submit claimed is freed again
+            # (review round 1). An earlier claim stays (round 3).
+            if _link == "claimed":
+                _review_link_release(data.get("rt"), email)
+            raise
         score = _rs.score_review(_cl, p, body, strip=_strip_dash) if body else {
             "compliance_ok": True, "reasons": "", "quality_points": 0, "recommend_publish": False}
         _pr.set_ai_result(cx, rid, score["quality_points"], score["reasons"], score["recommend_publish"])
@@ -16077,6 +16089,17 @@ def _init_review_link_tokens():
             "(token TEXT PRIMARY KEY, email TEXT, product_slug TEXT, created_at TEXT)"
         )
         cx.commit()
+        # The one email a forwarded link verifies (2026-12-06, review round 2).
+        try:
+            # Postgres skips an existing column quietly; SQLite has no IF NOT EXISTS here.
+            _ine = "IF NOT EXISTS " if db.backend_of(cx) == "postgres" else ""
+            cx.execute(f"ALTER TABLE review_link_tokens ADD COLUMN {_ine}redeemed_email TEXT")
+            cx.commit()
+        except Exception:  # noqa: BLE001 - already present
+            try:
+                cx.rollback()   # Postgres: a failed ALTER aborts the transaction
+            except Exception:  # noqa: BLE001
+                pass
 
 _init_review_link_tokens()
 
@@ -16105,6 +16128,59 @@ def _review_token_verify(tok: str):
     if not row:
         return (None, None)
     return (row[0], row[1])
+
+
+def _review_link_proves(tok, slug, email):
+    """How `tok` proves a purchase of this product for this email, or None.
+
+    "buyer": the link was sent to this email. "held": this email claimed it earlier.
+    "claimed": this submit just claimed it.
+
+    The buyer it was sent to may always use it. Anyone else may too, since buyers
+    forward it to whoever used the product, but only one other email per link: the
+    first to submit with it claims it. So one link cannot verify reviews, or earn
+    points, for many addresses (review round 2). Never raises."""
+    tok = tok.strip() if isinstance(tok, str) else ""
+    email = (email or "").strip().lower()
+    if not tok or not slug or not email:
+        return None
+    try:
+        with _db_lock, db.connect(LOG_DB) as cx:
+            row = cx.execute("SELECT email, product_slug, redeemed_email FROM "
+                             "review_link_tokens WHERE token=?", (tok,)).fetchone()
+            # A renamed product's link still counts: both sides follow superseded_by to
+            # the live record, as the product page does (review round 1).
+            if (not row or not row[0]
+                    or (_superseded(row[1]) or row[1]) != (_superseded(slug) or slug)):
+                return None
+            if (row[0] or "").strip().lower() == email:
+                return "buyer"
+            if row[2]:
+                return "held" if (row[2] or "").strip().lower() == email else None
+            cx.execute("UPDATE review_link_tokens SET redeemed_email=? "
+                       "WHERE token=? AND redeemed_email IS NULL", (email, tok))
+            cx.commit()
+            got = cx.execute("SELECT redeemed_email FROM review_link_tokens WHERE token=?",
+                             (tok,)).fetchone()
+            return "claimed" if got and (got[0] or "").strip().lower() == email else None
+    except Exception as e:  # noqa: BLE001 - an unreadable token proves nothing
+        print(f"[reviews] review link check skipped: {e!r}", flush=True)
+        return None
+
+
+def _review_link_release(tok, email):
+    """Free a link's claim held by `email`. Never raises."""
+    tok = tok.strip() if isinstance(tok, str) else ""
+    email = (email or "").strip().lower()
+    if not tok or not email:
+        return
+    try:
+        with _db_lock, db.connect(LOG_DB) as cx:
+            cx.execute("UPDATE review_link_tokens SET redeemed_email=NULL "
+                       "WHERE token=? AND redeemed_email=?", (tok, email))
+            cx.commit()
+    except Exception as e:  # noqa: BLE001
+        print(f"[reviews] review link release skipped: {e!r}", flush=True)
 
 
 @app.route("/review/<token>")
@@ -66446,6 +66522,10 @@ def _price_inhouse_invoice(lines_in, *, email, pickup, ship,
         _bf = (ln.get("billed_for") or "").strip().lower()
         if _bf:
             rec["billed_for"] = _bf
+        # Which box the line ships in, when one shipment takes several (2026-12-06).
+        _box = _invoice_boxes.clean_box(ln.get("box"))
+        if _box:
+            rec["box"] = _box
         if _fmt and _fmt != "bottle":
             rec["format"] = _fmt
         # Mark ONLY owner-typed per-line overrides, so Edit Invoice can tell them
@@ -67049,7 +67129,7 @@ def _lines_from_items(items):
         ln = {"slug": i["slug"], "qty": int(i.get("qty") or 1)}
         if i.get("override"):
             ln["unit_cents"] = i.get("unit_cents")
-        for k in ("note", "source", "format", "billed_for"):
+        for k in ("note", "source", "format", "billed_for", "box"):
             if i.get(k):
                 ln[k] = i[k]
         out.append(ln)
@@ -67481,6 +67561,8 @@ def api_orders_grant_member_access(oid):
             ln = {"slug": it.get("slug"), "qty": it.get("qty") or 1}
             if it.get("override") is True:
                 ln["unit_cents"] = it.get("unit_cents")
+            if it.get("box"):
+                ln["box"] = it["box"]     # box numbers survive the re-price (2026-12-06)
             lines_in.append(ln)
         if not lines_in:
             return jsonify({"ok": False, "error": "this order has no repriceable line items"}), 400
@@ -68971,6 +69053,11 @@ def _invoice_line_view(l, store=False):
     _lsrc = (l.get("source") or "").strip()
     if _lsrc:
         out["source"] = _lsrc
+    # Which box this line ships in (2026-12-06). The page shows a Box column only
+    # when the lines name two or more boxes.
+    _lbox = _invoice_boxes.clean_box(l.get("box"))
+    if _lbox:
+        out["box"] = _lbox
     # Packaging is customer-editable on an unpaid invoice.  Keep the stored value in
     # the public view so a capsule refill does not silently render/re-save as a bottle.
     _fmt = (l.get("format") or "bottle").strip().lower()
@@ -69063,7 +69150,46 @@ def _invoice_display_name(order):
     return _titlecase_name(_resolve())
 
 
+def _invoice_phone(order):
+    """The billed-to client's main phone for the invoice (Glen, 2026-11-25: "Add the
+    client's main phone number to their invoices as well."). The order belongs to
+    whoever pays, so a caregiver-paid order shows the caregiver's number.
+
+    A linked person record is the client: its phone, else the phone the order was
+    placed with. With no linked record, the people table by email is used only when
+    every record on that email carries the same phone, because a household (a pet, a
+    family member) can share one address (review round 2). Otherwise the order's own
+    phone. Blank when none is on file. Never raises."""
+    own = str(order.get("phone") or "").strip()
+
+    def _resolve():
+        try:
+            from dashboard import customers as _cust
+            cx = db.connect(LOG_DB)
+            cx.row_factory = _sqlite3.Row
+            try:
+                pid = order.get("person_id")
+                if pid:
+                    p = _cust.get_person(cx, pid)
+                    return str((p or {}).get("phone") or "").strip() or own
+                em = (order.get("email") or "").strip().lower()
+                if em:
+                    rows = cx.execute(
+                        "SELECT DISTINCT TRIM(phone) AS phone FROM people "
+                        "WHERE lower(email)=? AND TRIM(COALESCE(phone,''))<>''",
+                        (em,)).fetchall()
+                    if len(rows) == 1:
+                        return str(rows[0]["phone"] or "").strip() or own
+            finally:
+                cx.close()
+        except Exception as e:  # noqa: BLE001 — the phone is a courtesy; never break the invoice
+            print(f"[invoice] phone lookup skipped: {e!r}", flush=True)
+        return own
+    return _resolve()[:40]
+
+
 from dashboard import invoice_payability as _invoice_payability
+from dashboard import invoice_boxes as _invoice_boxes
 
 
 def _invoice_payment_refusal(order):
@@ -69171,8 +69297,9 @@ def _invoice_ship_to(order):
 
 
 def _invoice_summary(order):
-    """Customer-safe view: no person_id, notes or phone. The ship-to address shows only as
-    ship_to {kind, lines}, so the client can confirm where it goes (Glen, 2026-11-23)."""
+    """Customer-safe view: no person_id or notes. The ship-to address shows only as
+    ship_to {kind, lines}, so the client can confirm where it goes (Glen, 2026-11-23).
+    The billed-to client's own phone shows under their name (Glen, 2026-11-25)."""
     lines = order.get("items") or []
     subtotal = sum(int(l.get("line_cents") or 0) for l in lines)
     member_credit_cents = 0
@@ -69202,6 +69329,7 @@ def _invoice_summary(order):
         "external_ref": order.get("external_ref"),
         "created_at": order.get("created_at"),
         "name": _invoice_display_name(order),
+        "phone": _invoice_phone(order),       # Glen 2026-11-25: the client's main phone
         "ship_to": _invoice_ship_to(order),   # Glen 2026-11-23: confirm where it goes
         "invoice_note": order.get("invoice_note") or "",
         "lines": [_invoice_line_view(l, store=_store) for l in lines],
@@ -69543,8 +69671,11 @@ def api_invoice_membership(token):
     # Rebuild the reprice payload: slug + qty, carrying an owner override forward.
     # A zero-quantity line is a reorder reference and must stay zero; `or 1` turned
     # each one into a charge (review round 3, 2026-10-13). Only a missing qty is 1.
+    # A line's box number rides along: the client's membership choice never moves or
+    # clears one (2026-12-06, review round 1).
     payload = [{"slug": l["slug"], "qty": 1 if l.get("qty") is None else int(l.get("qty") or 0),
-                **({"unit_cents": l["unit_cents"]} if l.get("override") else {})}
+                **({"unit_cents": l["unit_cents"]} if l.get("override") else {}),
+                **({"box": l["box"]} if l.get("box") else {})}
                for l in lines]
     cx = db.connect(LOG_DB); cx.row_factory = _sqlite3.Row
     try:
