@@ -67485,6 +67485,8 @@ def api_orders_grant_member_access(oid):
             ln = {"slug": it.get("slug"), "qty": it.get("qty") or 1}
             if it.get("override") is True:
                 ln["unit_cents"] = it.get("unit_cents")
+            if it.get("box"):
+                ln["box"] = it["box"]     # box numbers survive the re-price (2026-12-06)
             lines_in.append(ln)
         if not lines_in:
             return jsonify({"ok": False, "error": "this order has no repriceable line items"}), 400
@@ -69593,8 +69595,11 @@ def api_invoice_membership(token):
     # Rebuild the reprice payload: slug + qty, carrying an owner override forward.
     # A zero-quantity line is a reorder reference and must stay zero; `or 1` turned
     # each one into a charge (review round 3, 2026-10-13). Only a missing qty is 1.
+    # A line's box number rides along: the client's membership choice never moves or
+    # clears one (2026-12-06, review round 1).
     payload = [{"slug": l["slug"], "qty": 1 if l.get("qty") is None else int(l.get("qty") or 0),
-                **({"unit_cents": l["unit_cents"]} if l.get("override") else {})}
+                **({"unit_cents": l["unit_cents"]} if l.get("override") else {}),
+                **({"box": l["box"]} if l.get("box") else {})}
                for l in lines]
     cx = db.connect(LOG_DB); cx.row_factory = _sqlite3.Row
     try:

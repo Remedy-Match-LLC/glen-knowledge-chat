@@ -265,3 +265,51 @@ def test_printed_header_shows_a_phone_without_a_name():
     except FileNotFoundError:
         pytest.skip("node not installed")
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# Round 1: two re-pricing routes rebuilt lines from slug, qty and price only, so a
+# box was erased. The client's membership choice and the owner's grant keep it.
+from tests.test_grant_member_access import _seed_order, _spy_pricer, env  # noqa: E402,F401
+
+BOXED = [{"slug": "fiber-cleanse", "name": "Fiber Cleanse", "qty": 1, "unit_cents": 6997,
+          "box": 1},
+         {"slug": "lymph-flow", "name": "Lymph Flow", "qty": 2, "unit_cents": 6997, "box": 2}]
+
+
+def test_grant_member_access_keeps_boxes(env, monkeypatch):
+    appmod, db, O = env
+    oid = _seed_order(appmod, db, O, items=BOXED)
+    captured = {}
+    _spy_pricer(appmod, monkeypatch, captured)
+    r = appmod.app.test_client().post(f"/api/orders/{oid}/grant-member-access", json={})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert {l["slug"]: l.get("box") for l in captured["lines"]} == {
+        "fiber-cleanse": 1, "lymph-flow": 2}
+
+
+def test_client_membership_toggle_keeps_boxes(env, monkeypatch):
+    appmod, db, O = env
+    items = BOXED + [{"slug": "membership:month", "name": "Membership", "qty": 1,
+                      "unit_cents": 0, "kind": "membership"}]
+    oid = _seed_order(appmod, db, O, items=items)
+    with sqlite3.connect(db) as cx:
+        cx.row_factory = sqlite3.Row
+        order = O.get_order(cx, oid)
+    monkeypatch.setattr(appmod, "_invoice_order_for_token", lambda _t: order)
+    calls = []
+    real = appmod._reprice_and_persist_invoice
+
+    def spy(cx, order_, lines_in, **k):
+        calls.append([dict(l) for l in lines_in])
+        return real(cx, order_, lines_in, **k)
+
+    # The persisting re-price, not the membership offer preview that follows it.
+    monkeypatch.setattr(appmod, "_reprice_and_persist_invoice", spy)
+    r = appmod.app.test_client().post("/api/invoice/tok/membership", json={"action": "remove"})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert len(calls) == 1
+    assert {l["slug"]: l.get("box") for l in calls[0]} == {"fiber-cleanse": 1, "lymph-flow": 2}
+    with sqlite3.connect(db) as cx:
+        cx.row_factory = sqlite3.Row
+        saved = O.get_order(cx, oid)["items"]
+    assert {l["slug"]: l.get("box") for l in saved} == {"fiber-cleanse": 1, "lymph-flow": 2}
