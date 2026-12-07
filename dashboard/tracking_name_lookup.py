@@ -8,7 +8,9 @@ Order:
   1. The People hub, through dashboard.customers.find_people, the console picker's
      reader over the live `people` table.
   2. E4L account holders, through dashboard.biofield_e4l.search_clients, the intake
-     picker's reader over e4l.db.
+     picker's reader over e4l.db. When e4l.db is absent on this host (production has
+     no copy until /api/console/e4l/db-sync runs) this step is skipped. When it is
+     present but unreadable, the name goes to review.
 The first source with an exact name match decides. A later source is never consulted
 to break a tie in an earlier one.
 
@@ -24,6 +26,8 @@ Returns None (no match), or a dict:
   {"email": None, "confidence": "lookup-failed", "source", "reason"}
 `contact_id` is always None: there is no GHL contact any more.
 """
+import os
+
 from dashboard import tracking_recipient as _trc
 
 # find_people orders by order count and stops at its limit. When it returns this many
@@ -118,9 +122,14 @@ def _e4l_matches(label, label_words):
     # "nobody has this name" and let the name-only harvest guess (review round 1).
     # Prove the database is there and readable first; this raises when it is not.
     path = _e4l._db_path()
+    if not os.path.exists(path):
+        # No copy on this host. Production has none until /api/console/e4l/db-sync
+        # runs, so the step is skipped and the watcher falls through to orders,
+        # FileMaker and the harvest, as before E4L was added.
+        return None, False
     ecx = _e4l._connect_ro(path)
     if ecx is None:
-        raise FileNotFoundError("e4l.db is missing")
+        raise OSError("e4l.db exists but cannot be opened")
     try:
         # The same tables search_clients reads, which answers [] on any error.
         ecx.execute("SELECT c.name, c.email, (SELECT MAX(s.scan_date) FROM e4l_scans s "
@@ -152,8 +161,11 @@ def _decide(emails, truncated, source, label):
     return None
 
 
-def find_by_name(cx, label):
-    """The recipient for a ship-to name, from the People hub, then E4L. Never raises."""
+def find_by_name(cx, label, stats=None):
+    """The recipient for a ship-to name, from the People hub, then E4L. Never raises.
+
+    stats, when given, counts lookups that skipped E4L because e4l.db is absent on this
+    host (stats["e4l_absent"]), so the caller can log it once per run."""
     label = (label or "").strip()
     label_words = _words(label)
     if len(label_words) < 2 or not _search_key(label):
@@ -171,6 +183,11 @@ def find_by_name(cx, label):
     try:
         emails, truncated = _e4l_matches(label, label_words)
     except Exception as exc:
+        # Present but unreadable or broken: never guessed past.
         return _result(None, "lookup-failed", "E4L",
                        f"E4L could not be read: {type(exc).__name__}")
+    if emails is None:
+        if stats is not None:
+            stats["e4l_absent"] = stats.get("e4l_absent", 0) + 1
+        return None
     return _decide(emails, truncated, "E4L", label)

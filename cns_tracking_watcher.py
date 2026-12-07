@@ -807,6 +807,7 @@ def run_watch(*, live=False, auto_send=False, days=14, max_messages=25,
 
     totals = {}
     shipments = 0
+    lookup_stats = {}
     with db.connect(db_file) as cx:
         init_tracking_schema(cx)
         for mid in msg_ids:
@@ -815,7 +816,8 @@ def run_watch(*, live=False, auto_send=False, days=14, max_messages=25,
             html = _extract_html(msg.get("payload", {}))
             from dashboard import tracking_recipient as _trc
             for r in handle_confirmation(html, mid, cx,
-                                         lambda name, _cx=cx: _tnl.find_by_name(_cx, name),
+                                         lambda name, _cx=cx: _tnl.find_by_name(
+                                             _cx, name, stats=lookup_stats),
                                          draft_fn, harvest_fn=harvest_fn,
                                          persist_contact=persist_contact,
                                          send_fn=send_fn, auto_send=auto_send,
@@ -831,7 +833,13 @@ def run_watch(*, live=False, auto_send=False, days=14, max_messages=25,
                     log(f"           order-link: {link['status']} "
                         f"{link.get('order_ids') or ''} — {link.get('reason','')}")
 
+    e4l_absent = lookup_stats.get("e4l_absent", 0)
+    if e4l_absent:
+        # Once per run, a count only. Printed so the cron's container log has it.
+        print(f"[cns-tracking] e4l.db absent on this host: E4L skipped for "
+              f"{e4l_absent} name lookup(s)", flush=True)
     return {"mode": mode, "dry_run": dry_run, "auto_send": bool(auto_send),
+            "e4l_absent_lookups": e4l_absent,
             "days": days, "mailbox": mailbox, "emails": len(msg_ids),
             "shipments": shipments, "actions": totals, "db": db_file,
             "transport": transport_name or "invalid"}

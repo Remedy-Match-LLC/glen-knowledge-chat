@@ -299,7 +299,7 @@ def test_the_search_key(label, key):
     assert tnl._search_key(label) == key
 
 
-@pytest.mark.parametrize("kind", ["missing", "corrupt", "no-table"])
+@pytest.mark.parametrize("kind", ["corrupt", "no-table"])
 def test_an_unreadable_e4l_is_never_guessed_past(tmp_path, monkeypatch, kind):
     path = tmp_path / "e4l.db"
     if kind == "corrupt":
@@ -365,3 +365,44 @@ def test_a_failing_ghl_contact_save_does_not_stop_the_tracking_email(cx):
                               persist_contact=persist, send_fn=sends, auto_send=True,
                               dry_run=False)
     assert [s["to"] for s in sends.calls] == ["tq@example.com"] and res[0]["status"] == "sent"
+
+
+# ── e4l.db absent on this host (production, 7 Dec 2026) ───────────────────
+
+def test_an_absent_e4l_is_skipped_and_the_harvest_still_runs(tmp_path, monkeypatch):
+    """Production has no e4l.db until the db-sync runs. Absent must not send every
+    name the hub misses to review; it falls through as before E4L was added."""
+    monkeypatch.setenv("E4L_DB", str(tmp_path / "absent-e4l.db"))
+    conn = sqlite3.connect(str(tmp_path / "chat_log.db"))
+    init_tracking_schema(conn)
+    _people_table(conn)
+    stats = {}
+    assert tnl.find_by_name(conn, "Tobias Quill", stats=stats) is None
+    assert stats == {"e4l_absent": 1}
+    r, sends, _ = run(conn, "Tobias Quill", harvest=lambda n: {"email": "tq@example.com"})
+    assert r["confidence"] == "harvested" and [s["to"] for s in sends] == ["tq@example.com"]
+
+
+def test_an_absent_e4l_still_lets_the_address_step_send(tmp_path, monkeypatch):
+    monkeypatch.setenv("E4L_DB", str(tmp_path / "absent-e4l.db"))
+    conn = sqlite3.connect(str(tmp_path / "chat_log.db"))
+    init_tracking_schema(conn)
+    _people_table(conn)
+    r, sends, _ = run(conn, "Tobias Quill",
+                      addr={"email": "fmp.tq@example.com", "source": "fmp", "conflict": False})
+    assert r["confidence"] == "address-fmp" and [s["to"] for s in sends] == ["fmp.tq@example.com"]
+
+
+def test_an_absent_e4l_is_logged_once_per_run_with_a_count(tmp_path, monkeypatch, capsys):
+    from tests.test_cns_cron_endpoint import FakeGmail
+    monkeypatch.setenv("E4L_DB", str(tmp_path / "absent-e4l.db"))
+    db_file = str(tmp_path / "w.db")
+    with sqlite3.connect(db_file) as c:
+        init_tracking_schema(c)
+        _people_table(c)
+    monkeypatch.setattr(cns, "make_persist_contact", lambda: None)
+    summary = cns.run_watch(live=False, days=1, db_file=db_file, service=FakeGmail())
+    out = capsys.readouterr().out
+    assert summary["e4l_absent_lookups"] >= 1
+    assert out.count("e4l.db absent on this host") == 1
+    assert "@" not in out.split("e4l.db absent")[1].splitlines()[0]
