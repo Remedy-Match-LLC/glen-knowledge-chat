@@ -292,7 +292,7 @@ def _fn(page, name):
 
 
 def _print_html(order):
-    names = ("esc", "svcFirst", "allUnpriced", "totalSavings", "shipToText",
+    names = ("esc", "boxNum", "boxesShown", "svcFirst", "allUnpriced", "totalSavings", "shipToText",
              "zellePrintLine", "buildInvoicePrintHtml")
     src = INVOICE.read_text()
     header = src[src.index("const PRINT_HEADER"):src.index("function buildInvoicePrintHtml")]

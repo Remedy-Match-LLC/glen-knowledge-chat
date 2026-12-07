@@ -16,6 +16,7 @@ import os
 import re
 from datetime import date
 
+from dashboard.invoice_boxes import boxes_shown, clean_box
 from dashboard.orders import line_qty
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -34,6 +35,7 @@ FOOT = (0x55, 0x55, 0x55)
 # Item, Value, Regular, Price, Qty, Amount, in mm across a Letter page's 7.3in body.
 # Qty is wide enough for "12 cello packs" (Glen, 2026-12-01).
 _COLS = (64, 22, 22, 22, 27, 28)
+_BOX_W = 12   # the Box column, taken from Item when an invoice ships in several boxes
 
 
 # Symbols Noto Serif lacks would vanish from the PDF (review round 3), so they become
@@ -178,6 +180,13 @@ def render_invoice_pdf(o) -> bytes:
         pdf.set_text_color(*INK)
         pdf.multi_cell(width - 100, 6.5, clean(o["name"]), align="R",
                        new_x="LMARGIN", new_y="NEXT")
+    if clean(o.get("phone")).strip():
+        # The client's main phone under their name (Glen, 2026-11-25).
+        pdf.set_xy(left + 100, pdf.get_y() if o.get("name") else top + 7.5)
+        pdf.set_font("Noto", "", 9.5)
+        pdf.set_text_color(*INK)
+        pdf.cell(width - 100, 5, clean(o["phone"]).strip(), align="R",
+                 new_x="LMARGIN", new_y="NEXT")
     y = max(top + 23, pdf.get_y() + 1)
     pdf.set_draw_color(*GOLD)
     pdf.set_line_width(0.6)
@@ -197,11 +206,19 @@ def render_invoice_pdf(o) -> bytes:
     pdf.cell(40, 6, invoice_date(o.get("created_at")))
     pdf.ln(10)
 
+    lines = svc_first(o.get("lines") or [])
+    # A Box column only when the lines name two or more boxes (Glen, 2026-12-06). Its
+    # width comes out of the Item column, so the table keeps its overall width.
+    show_box = boxes_shown(lines)
+    cols = ((_COLS[0] - _BOX_W,) if show_box else (_COLS[0],)) + _COLS[1:]
+
     def head_row():
         pdf.set_font("Noto", "B", 8.5)
         pdf.set_text_color(*GREEN)
+        if show_box:
+            pdf.cell(_BOX_W, 6, "Box", align="L")
         for i, h in enumerate(("Item", "Value", "Regular", "Price", "Qty", "Amount")):
-            pdf.cell(_COLS[i], 6, h, align="L" if i == 0 else "R")
+            pdf.cell(cols[i], 6, h, align="L" if i == 0 else "R")
         pdf.ln(6)
         pdf.set_draw_color(*GREEN)
         pdf.set_line_width(0.4)
@@ -218,7 +235,6 @@ def render_invoice_pdf(o) -> bytes:
             pdf.line(x + w - pdf.c_margin - tw, yy + 3.6, x + w - pdf.c_margin, yy + 3.6)
 
     head_row()
-    lines = svc_first(o.get("lines") or [])
     if not lines:
         pdf.set_font("Noto", "", 9.5)
         pdf.set_text_color(*INK)
@@ -234,32 +250,36 @@ def render_invoice_pdf(o) -> bytes:
         name = clean(l.get("name") or l.get("slug") or "")
         # A long name wraps, as on the page: two products differing only in a
         # suffix must not print alike (review round 2).
-        wrapped = pdf.multi_cell(_COLS[0], 5, name, align="L", dry_run=True, output="LINES")
+        wrapped = pdf.multi_cell(cols[0], 5, name, align="L", dry_run=True, output="LINES")
         h = max(7, 5 * len(wrapped) + 2)
         if pdf.will_page_break(h + (5 if note else 0)):
             pdf.add_page()
             head_row()
         x0, y0 = pdf.get_x(), pdf.get_y()
+        if show_box:
+            b = clean_box(l.get("box"))
+            pdf.cell(_BOX_W, 7, str(b) if b else "", align="L")
+            x0 = pdf.get_x()
         pdf.set_xy(x0, y0 + 1)
-        pdf.multi_cell(_COLS[0], 5, name, align="L", new_x="RIGHT", new_y="TOP")
-        pdf.set_xy(x0 + _COLS[0], y0)
+        pdf.multi_cell(cols[0], 5, name, align="L", new_x="RIGHT", new_y="TOP")
+        pdf.set_xy(x0 + cols[0], y0)
         pdf.set_font("Noto", "", 8.5)
         pdf.set_text_color(*ANCHOR)
         for i, key in ((1, "srp_cents"), (2, "regular_cents")):
             v = int(l.get(key) or 0)
-            struck(_COLS[i], money(v) if v > price else "")
+            struck(cols[i], money(v) if v > price else "")
         pdf.set_font("Noto", "", 9.5)
         pdf.set_text_color(*INK)
-        pdf.cell(_COLS[3], 7, "" if blank else money(price), align="R")
+        pdf.cell(cols[3], 7, "" if blank else money(price), align="R")
         ql = qty_label(l)
         # A label too wide for its cell shrinks to fit rather than run into Price
         # (review round 2: "1000 cello packs").
-        room = _COLS[4] - 2 * pdf.c_margin
+        room = cols[4] - 2 * pdf.c_margin
         if pdf.get_string_width(ql) > room:
             pdf.set_font("Noto", "", max(5.0, 9.5 * room / pdf.get_string_width(ql)))
-        pdf.cell(_COLS[4], 7, ql, align="R")
+        pdf.cell(cols[4], 7, ql, align="R")
         pdf.set_font("Noto", "", 9.5)
-        pdf.cell(_COLS[5], 7, "" if blank else money(price * qty), align="R")
+        pdf.cell(cols[5], 7, "" if blank else money(price * qty), align="R")
         pdf.set_xy(left, y0 + h)
         if note:
             pdf.set_font("Noto", "", 8)

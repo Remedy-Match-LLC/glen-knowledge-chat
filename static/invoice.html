@@ -14,12 +14,14 @@
   .billto { margin:6px 0 4px; }
   .billto-k { display:block; font-size:11px; letter-spacing:.02em; color:var(--muted); }
   .billto-nm { font-size:22px; font-weight:700; color:#1c1830; }
+  .billto-ph { display:block; font-size:14px; color:#1c1830; margin-top:2px; }
   .ref { color:var(--muted); font-size:13px; margin-bottom:18px; }
   .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:18px; margin-bottom:16px; }
   .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 12px; }
   .line { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border); }
   .line:last-child { border-bottom:0; }
   .line .nm { flex:1; font-size:14px; }
+  .line .bx { flex:0 0 auto; min-width:48px; font-size:12px; color:var(--muted); }
   .line .pr { color:var(--muted); font-size:13px; min-width:72px; text-align:right; }
   .line.svc .nm { font-weight:600; }
   .line .anchor { display:block; color:var(--muted); font-size:11px; margin-top:2px; }
@@ -82,6 +84,7 @@
   #print-root .pd-title{ margin-left:auto; text-align:right; }
   #print-root .pd-title-k{ font-size:11px; letter-spacing:.4px; text-transform:uppercase; color:#b8902f; font-weight:700; }
   #print-root .pd-title-nm{ font-size:20px; font-weight:700; color:#1b1b1b; letter-spacing:.2px; }
+  #print-root .pd-title-ph{ font-size:12px; color:#1b1b1b; margin-top:2px; }
   #print-root .pd-title-only{ font-size:20px; font-weight:700; color:#b8902f; letter-spacing:.4px; }
   #print-root .pd-meta{ display:flex; flex-wrap:wrap; gap:8px 26px; font-size:12px; margin-bottom:14px; }
   #print-root .pd-k{ color:#8a8a8a; }
@@ -108,7 +111,7 @@
 <body>
 <div class="wrap">
   <h1>Your Remedy Match invoice</h1>
-  <div class="billto" id="billto" style="display:none"><span class="billto-k">Billed to</span><span class="billto-nm" id="billto-nm"></span></div>
+  <div class="billto" id="billto" style="display:none"><span class="billto-k">Billed to</span><span class="billto-nm" id="billto-nm"></span><span class="billto-ph" id="billto-ph" style="display:none"></span></div>
   <div class="billto" id="shipto" style="display:none"><span class="billto-k" id="shipto-k">Ships to</span><span id="shipto-v" style="white-space:pre-line"></span></div>
   <div class="ref" id="ref">Loading…</div>
   <button class="ghost" id="print-btn" onclick="printInvoice()" style="display:none;margin-bottom:16px">🖨 Save Invoice as PDF</button>
@@ -224,6 +227,8 @@ async function load() {
   if (!r.ok) { $('ref').textContent = 'This invoice link is invalid or expired.'; return; }
   const j = await r.json(); ORDER = j.order;
   if (ORDER.name){ $('billto-nm').textContent = ORDER.name; $('billto').style.display = ''; }
+  // The client's main phone, under their name (Glen, 2026-11-25). Left out when none is on file.
+  if (ORDER.phone){ $('billto-ph').textContent = ORDER.phone; $('billto-ph').style.display = ''; $('billto').style.display = ''; }
   { const st = shipToText(ORDER.ship_to);
     if (st){ $('shipto-k').textContent = st.k; $('shipto-v').textContent = st.v; $('shipto').style.display = ''; } }
   $('ref').textContent = 'Invoice ' + (ORDER.external_ref||'');
@@ -270,7 +275,7 @@ function recordOpenOnFirstUse(token){
 
 // ── Print / Save-as-PDF: a self-contained invoice (logo header + line items +
 // totals only) into #print-root; @media print hides the rest (chat, pay UI). ──
-const PRINT_HEADER = (title, name)=>`
+const PRINT_HEADER = (title, name, phone)=>`
   <div class="pd-head">
     <img class="pd-logo" src="/static/favicon.png" alt="Remedy Match LLC logo">
     <div class="pd-org">
@@ -278,22 +283,25 @@ const PRINT_HEADER = (title, name)=>`
       <div class="pd-org-line">351 Wailuku Drive, Hilo, Hawai‘i 96720</div>
       <div class="pd-org-line">(808) 217-9647 · illtowell.com</div>
     </div>
-    <div class="pd-title">${name
-      ? `<div class="pd-title-k">${esc(title)}</div><div class="pd-title-nm">${esc(name)}</div>`
+    <div class="pd-title">${(name || phone)
+      ? `<div class="pd-title-k">${esc(title)}</div>${name ? `<div class="pd-title-nm">${esc(name)}</div>` : ''}${phone ? `<div class="pd-title-ph">${esc(phone)}</div>` : ''}`
       : `<div class="pd-title-only">${esc(title)}</div>`}</div>
   </div>`;
 function buildInvoicePrintHtml(o){
   o = o || {};
   const lines = Array.isArray(o.lines) ? o.lines : [];
   const anc = (v,price)=> (v && v>price) ? '<s>'+money(v)+'</s>' : '';
+  // A Box column only when the lines name two or more boxes (Glen, 2026-12-06).
+  const showBox = boxesShown(lines), ncol = showBox ? 7 : 6;
   const rows = svcFirst(lines).map(([l])=>{
     const price = l.unit_cents||0, qty = l.qty||0;
     // No stored price (a GrooveKart line): blank price cells, never $0.00.
     const pr = l.no_price ? '' : money(price), amt = l.no_price ? '' : money(price*qty);
     const noteRow = (l.note||'').trim()
-      ? `<tr class="ln-note"><td colspan="6" style="padding-top:0;font-size:11px;color:#5b5670;white-space:pre-wrap">${esc(l.note)}</td></tr>`
+      ? `<tr class="ln-note"><td colspan="${ncol}" style="padding-top:0;font-size:11px;color:#5b5670;white-space:pre-wrap">${esc(l.note)}</td></tr>`
       : '';
     return `<tr${l.service?' class="svc"':''}>`
+      + (showBox ? `<td>${boxNum(l.box) ? esc(boxNum(l.box)) : ''}</td>` : '')
       + `<td>${esc(l.name||l.slug||'')}</td>`
       + `<td class="num anc">${anc(l.srp_cents, price)}</td>`
       + `<td class="num anc">${anc(l.regular_cents, price)}</td>`
@@ -332,14 +340,14 @@ function buildInvoicePrintHtml(o){
         'en-US', {month:'short', day:'numeric', year:'numeric'})
     : new Date().toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'});
   return `<div class="pd invoice">
-    ${PRINT_HEADER("Invoice", o.name)}
+    ${PRINT_HEADER("Invoice", o.name, o.phone)}
     <div class="pd-meta">
       ${o.external_ref?`<div><span class="pd-k">Invoice</span> ${esc(o.external_ref)}</div>`:""}
       <div><span class="pd-k">Date</span> ${esc(invoiceDate)}</div>
       ${(function(){ const st = shipToText(o.ship_to); return st ? `<div><span class="pd-k">${esc(st.k)}</span> <span style="white-space:pre-line">${esc(st.v)}</span></div>` : ""; })()}
     </div>
-    <table class="pd-lines"><thead><tr><th>Item</th><th class="num">Value</th><th class="num">Regular</th><th class="num">Price</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="6">No items.</td></tr>'}</tbody></table>
+    <table class="pd-lines"><thead><tr>${showBox ? '<th>Box</th>' : ''}<th>Item</th><th class="num">Value</th><th class="num">Regular</th><th class="num">Price</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="${ncol}">No items.</td></tr>`}</tbody></table>
     <div class="pd-tot">${tot}</div>
     ${o.store_charged ? `<div class="pd-pay">${esc(o.store_charged)}</div>` : ''}
     ${zellePrintLine(o)}
@@ -386,7 +394,16 @@ function printInvoice(){
   if(img && !img.complete){ img.onload = go; img.onerror = go; setTimeout(go, 1200); }
   else { go(); }
 }
+// Box numbers (Glen, 2026-12-06): a whole number from 1 to 99, else none. Shown only
+// when the lines name two or more different boxes, so a single-box invoice is unchanged.
+function boxNum(v){ const n = Number(v); return (Number.isInteger(n) && n>=1 && n<=99) ? n : 0; }
+function boxesShown(lines){
+  const seen = new Set();
+  (lines||[]).forEach(l => { const b = boxNum(l && l.box); if (b) seen.add(b); });
+  return seen.size >= 2;
+}
 function renderLines() {
+  const showBox = boxesShown(LINES);
   // Services to the top; keep the ORIGINAL index for the qty controls (LINES order
   // is unchanged, so bump/setQty/pushUpdate still address the right line).
   $('lines').innerHTML = svcFirst(LINES).map(([l,i]) => {
@@ -408,7 +425,8 @@ function renderLines() {
     const noteHtml = (l.note||'').trim()
       ? '<div class="line-note" style="font-size:12px;color:#5b5670;padding:1px 0 6px;white-space:pre-wrap">'+esc(l.note)+'</div>'
       : '';
-    return '<div class="line'+(l.service?' svc':'')+'"><span class="nm">'+esc(l.name)+svcAnchor(l,true)+'</span>'
+    const bx = showBox ? '<span class="bx">'+(boxNum(l.box) ? 'Box '+boxNum(l.box) : '')+'</span>' : '';
+    return '<div class="line'+(l.service?' svc':'')+'">'+bx+'<span class="nm">'+esc(l.name)+svcAnchor(l,true)+'</span>'
       + packaging + qty + '<span class="pr">'+(l.no_price ? '' : money(l.unit_cents*l.qty))+'</span>' + del + '</div>' + noteHtml;
   }).join('') || '<div class="muted">No items.</div>';
   $('add-row').style.display = ORDER.editable ? 'flex' : 'none';
@@ -607,7 +625,7 @@ function linesFromOrder(){
   return ORDER.lines.map((l,i)=>({i, slug:l.slug, name:l.name, qty:l.qty, unit_cents:l.unit_cents,
     kind:l.kind, tier:l.tier, note:l.note, format:l.format||'bottle',
     service:l.service, srp_cents:l.srp_cents, regular_cents:l.regular_cents,
-    refill_eligible:l.refill_eligible, no_price:l.no_price}));
+    refill_eligible:l.refill_eligible, no_price:l.no_price, box:l.box}));
 }
 function renderFromOrder(){ LINES=linesFromOrder(); renderLines(); renderTotals(); }
 function setupPay(){
