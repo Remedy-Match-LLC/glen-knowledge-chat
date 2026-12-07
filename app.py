@@ -55807,6 +55807,44 @@ def _merge_actor():
     return f"owner:user:{uid}" if uid is not None else "owner:master"
 
 
+@app.route("/api/console/people/by-tag", methods=["GET"])
+def api_console_people_by_tag():
+    """Addresses in the People hub holding one tag. ?tag=<tag>, matched as a whole tag,
+    case and surrounding spaces ignored.
+
+    Marketing's filter_audience.py reads this in place of GoHighLevel's contact search.
+    It reads through dashboard.people_by_tag, the same function the weekly live
+    invitation's SES sender uses, so the two cannot drift.
+
+    Answers {"ok": true, "tag", "count", "emails"}: lowercased, deduplicated, sorted,
+    usable addresses only, no names. It does NOT apply suppression (unsubscribes,
+    bounces, opt-outs): marketing and the sender each do that. A tag nobody holds is
+    ok with count 0. Any failure is a 500 with ok false, never an empty list. Unlike
+    other console gates this one refuses when CONSOLE_SECRET is unset."""
+    if not CONSOLE_SECRET or not _portal_console_ok():
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    tags = request.args.getlist("tag")
+    try:
+        from dashboard import people_by_tag as _pbt
+    except Exception as exc:  # noqa: BLE001 - must answer 500 JSON, never an empty list
+        app.logger.exception("people by-tag: import failed")
+        return jsonify({"ok": False, "error": f"people read failed: {type(exc).__name__}"}), 500
+    if len(tags) != 1 or not _pbt.valid_tag(tags[0]):
+        return jsonify({"ok": False, "error": "give exactly one non-blank tag of at most "
+                                              f"{_pbt.MAX_TAG_LENGTH} printable characters"}), 400
+    tag = tags[0]
+    try:
+        with db.connect(LOG_DB) as cx:
+            hub = _pbt.hub_people(cx)
+        emails = _pbt.emails_with_tag(hub, tag)
+    except Exception as exc:  # noqa: BLE001 - must answer 500 JSON, never an empty list
+        app.logger.exception("people by-tag: read failed")
+        return jsonify({"ok": False, "error": f"people read failed: {type(exc).__name__}"}), 500
+    resp = jsonify({"ok": True, "tag": tag, "count": len(emails), "emails": emails})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.route("/api/console/people/merge/preview", methods=["GET"])
 def api_person_merge_preview():
     if not _portal_console_ok() or not _is_staff_request():
