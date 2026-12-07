@@ -2,7 +2,9 @@
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Appointment Proposals</title><style>
 body{margin:0;background:#0a150d;color:#f3efe2;font:16px/1.5 system-ui}.wrap{max-width:850px;margin:auto;padding:28px 18px}.card{background:#13241a;border:1px solid #274033;border-radius:14px;padding:18px;margin:14px 0}input,select,textarea,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #456451;background:#16291d;color:#f3efe2}form{display:grid;gap:9px}.btn{background:#d4a843;color:#0a150d;font-weight:700;cursor:pointer}.secondary{background:#274033;color:#f3efe2;margin-left:8px}.msg{background:#1b3022;border-radius:8px;padding:8px;margin:6px 0}.muted{color:#9fb0a4}.badge{display:inline-block;background:#274033;padding:2px 9px;border-radius:99px}audio{width:100%}
-</style></head><body><main class="wrap"><h1>Appointment Proposals</h1><p class="muted">Propose and confirm private client sessions. Messages and audio stay attached to the appointment.</p>
+</style></head><body>
+<script src="/static/op-nav.js" data-active="people"></script>
+<main class="wrap"><h1>Appointment Proposals</h1><p class="muted">Propose and confirm private client sessions. Messages and audio stay attached to the appointment.</p>
 <section class="card"><h2>Propose a time</h2><p class="muted">Times entered here use Hawaiʻi time.</p><form id="new"><input name="email" type="email" placeholder="Client email" required><select name="session_type"><option value="biofield-consult">Biofield Analysis Consultation</option><option value="evox">EVOX Session</option></select><input name="proposed_start" type="datetime-local" required><select name="billing_mode"><option value="paid">Paid</option><option value="prepaid">Pre-paid / credit</option></select><input name="price_cents" type="number" min="0" placeholder="Price in cents (optional)"><button class="btn">Send proposal</button></form></section><div id="list">Loading…</div></main>
 <script>
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
