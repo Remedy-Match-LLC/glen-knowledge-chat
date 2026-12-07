@@ -51738,7 +51738,7 @@ def sync_people_to_ghl(dry_run=False, limit=None):
         # While the app's reorder reminder owns it, GHL is not sent type:client: adding
         # that tag in GHL starts GHL's copy of the same emails (GHL December cut, item 8).
         from dashboard import sequence_triggers as _st
-        reorder_owned = _st.owns(cx, _st.REORDER_SLUG)
+        reorder_owned, reorder_started = _st.type_client_hold_back(cx)
         summary["type_client_held_back"] = reorder_owned
         # Dedup against tags already queued (pending) per email.
         pending = {}
@@ -51752,8 +51752,9 @@ def sync_people_to_ghl(dry_run=False, limit=None):
                 tags = set(json.loads(r["tags"] or "[]"))
             except Exception:
                 tags = set()
+            hold_client = reorder_owned or email in reorder_started
             type_tags = sorted(t for t in tags if t.startswith("type:")
-                               and not (t == "type:client" and reorder_owned))
+                               and not (t == "type:client" and hold_client))
             if not type_tags:
                 summary["skipped_no_type"] += 1
                 continue

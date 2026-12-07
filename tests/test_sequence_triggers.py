@@ -740,3 +740,44 @@ def test_a_reorder_lookup_error_is_retried_through_the_classifier(app_db, monkey
     assert app.classify_people()["reorder_reminder"] == {"error": 1}
     monkeypatch.setattr(st, "_sequence_live", real)
     assert app.classify_people()["reorder_reminder"] == {"enrolled": 1}
+
+
+# ── review round 1, final ────────────────────────────────────────────────────
+
+def test_a_client_the_app_enrolled_never_gets_type_client_in_ghl_after_a_hand_back(app_db, monkeypatch):
+    """Flag turned off: GHL takes new clients again, but someone who already had the
+    app's emails must not start GHL's copy of the same five."""
+    app, path = app_db
+    _seed(app, [{"email": "had@x.com", "tags": ["type:client", "consent:opted-in"]},
+                {"email": "new@x.com", "tags": ["type:client", "consent:opted-in"]}])
+    with db.connect(path) as c:
+        sequences.enroll(c, st.REORDER_SLUG, "had@x.com")
+    s = app.sync_people_to_ghl()                       # every flag off
+    assert s["type_client_held_back"] is False
+    with sqlite3.connect(path) as c:
+        rows = c.execute("SELECT email FROM ghl_write_queue").fetchall()
+    assert [r[0] for r in rows] == ["new@x.com"]
+
+
+def test_a_reorder_lookup_error_holds_type_client_back_from_ghl(app_db, monkeypatch):
+    app, path = app_db
+    monkeypatch.setenv(st.FLAG_REORDER, "1")
+    _seed(app, [{"email": "c@x.com", "tags": ["type:client", "consent:opted-in"]}])
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("db gone")
+    monkeypatch.setattr(st, "_sequence_live", boom)
+    s = app.sync_people_to_ghl()
+    assert s["type_client_held_back"] is True and _queue(path) == []
+
+
+def test_the_welcome_and_reminder_share_one_clock_reading(cx, monkeypatch):
+    _all_on(monkeypatch)
+    ticks = iter([datetime.datetime(2026, 12, 7, 0, 0, 0, 999000),
+                  datetime.datetime(2026, 12, 7, 0, 0, 1, 1000)])
+    monkeypatch.setattr(sequences, "_utcnow", lambda: next(ticks))
+    st.start_welcome(cx, "new@x.com")
+    rows = dict(cx.execute("SELECT slug, enrolled_at FROM sequence_enrollments").fetchall())
+    gap = (sequences._parse(rows[st.SCAN_REMINDER_NEW_SLUG])
+           - sequences._parse(rows[st.WELCOME_SLUG]))
+    assert gap == datetime.timedelta(minutes=60)

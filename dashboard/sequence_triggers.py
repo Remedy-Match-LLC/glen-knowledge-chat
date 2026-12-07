@@ -229,10 +229,10 @@ def _enrolled(cx, slug, email):
                       (slug, _norm(email))).fetchone() is not None
 
 
-def _enroll_at(minutes=0):
+def _enroll_at(minutes=0, base=None):
     import datetime as _dt
     from dashboard import sequences as _seq
-    return _seq._now_iso(_seq._utcnow() + _dt.timedelta(minutes=minutes))
+    return _seq._now_iso((base or _seq._utcnow()) + _dt.timedelta(minutes=minutes))
 
 
 def start_welcome(cx, email):
@@ -261,10 +261,12 @@ def start_welcome(cx, email):
         # only contacts it had just created (review round 1).
         out["welcome"] = out["scan_reminder"] = "existing client"
         return out
+    # One clock reading for both, so the reminder is exactly an hour after the welcome.
+    now = _seq._utcnow()
     if _enrolled(cx, WELCOME_SLUG, e):
         out["welcome"] = "already enrolled"
     else:
-        _seq.enroll(cx, WELCOME_SLUG, e, enrolled_at=_enroll_at())
+        _seq.enroll(cx, WELCOME_SLUG, e, enrolled_at=_enroll_at(base=now))
         out["welcome"] = "enrolled"
     # From here the welcome is the app's and stored. An error in the reminder part
     # must not report owned=False, or the caller would start GHL's welcome as well
@@ -282,7 +284,7 @@ def start_welcome(cx, email):
             out["scan_reminder"] = "already enrolled"
         else:
             _seq.enroll(cx, slug, e,
-                        enrolled_at=_enroll_at(SCAN_REMINDER_OFFSET_MINUTES))
+                        enrolled_at=_enroll_at(SCAN_REMINDER_OFFSET_MINUTES, base=now))
             out["scan_reminder"] = "enrolled"
     except Exception as ex:  # noqa: BLE001
         _rollback(cx)
@@ -350,6 +352,28 @@ def start_reorder(cx, email):
         return "already enrolled"
     _seq.enroll(cx, REORDER_SLUG, e, enrolled_at=_enroll_at())
     return "enrolled"
+
+
+def type_client_hold_back(cx):
+    """Who must not be sent type:client in GHL now, for the people mirror.
+    Returns (hold_all, started): hold_all is True while the app owns the reorder
+    reminder, or when that cannot be read; started is every address the app has ever
+    put on the reorder reminder. Those keep the tag out of GHL even after a hand
+    back, or GHL would start the five emails they already had from the app (review
+    rounds 1 and 2, final). Holding a tag back for one run costs nothing: the mirror
+    runs again."""
+    try:
+        if reorder_flag() and _sequence_live(cx, REORDER_SLUG):
+            return True, set()
+        from dashboard import sequences as _seq
+        _seq.init_tables(cx)   # a database that never had sequences has no enrolments
+        rows = cx.execute("SELECT email FROM sequence_enrollments WHERE slug=?",
+                          (REORDER_SLUG,)).fetchall()
+        return False, {_norm(r[0]) for r in rows}
+    except Exception as ex:  # noqa: BLE001
+        _rollback(cx)
+        print(f"[seq-reorder] hold-back lookup failed: {type(ex).__name__}", flush=True)
+        return True, set()
 
 
 def held(cx, slug):
