@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ["NO_BACKGROUND_SCHEDULER"] = "1"
 
 import app as appmod
-from dashboard import client_portal, email_suppression
+from dashboard import client_portal, email_suppression, people_by_tag
 from scripts import live_invitation_allowlist as allowlist
 
 
@@ -755,15 +755,9 @@ def _step_slices(total, steps):
 
 def _hub_people():
     """{email: (first name, full name, tags)} from the People hub, one row per address."""
+    # Shared with GET /api/console/people/by-tag, so the route and this sender agree.
     with appmod.db.connect(appmod.LOG_DB) as cx:
-        rows = cx.execute("SELECT email, first_name, name, tags FROM people").fetchall()
-    out = {}
-    for row in rows:
-        email = _email(row[0])
-        if email and email not in out:
-            out[email] = ((row[1] or "").strip(), (row[2] or "").strip(),
-                          email_suppression._tags_of(row[3]))
-    return out
+        return people_by_tag.hub_people(cx)
 
 
 def _build_audience_local():
@@ -773,8 +767,7 @@ def _build_audience_local():
     hub = _hub_people()
     tag_sets = {}
     for tag in SOURCE_TAGS:
-        tag_sets[tag] = {email for email, (_, _, tags) in hub.items()
-                         if any(isinstance(t, str) and t.strip().lower() == tag for t in tags)}
+        tag_sets[tag] = set(people_by_tag.emails_with_tag(hub, tag))
         if not tag_sets[tag]:
             raise RuntimeError(f"the People hub holds nobody tagged {tag!r}; "
                                "refusing to build the audience")
