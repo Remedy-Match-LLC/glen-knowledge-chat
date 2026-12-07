@@ -1,0 +1,433 @@
+"""GHL December cut, items 3 and 8: welcome, scan reminder and reorder reminder in the app.
+
+The safety properties tested here:
+  - each flag is off unless set to exactly "1", and off means GHL's path is unchanged;
+  - the app owns a workflow only with its flag on AND its sequence stored and active;
+  - while the app owns one, GHL is not started for it (no enrolment, no trigger tag);
+  - suppressed, already-welcomed, already-scanned and nurture people are not enrolled;
+  - the scan reminder ends at send time once a scan is on record.
+"""
+import datetime
+import importlib
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from dashboard import db, email_suppression as es, scan_freshness, sequences  # noqa: E402
+from dashboard import sequence_triggers as st  # noqa: E402
+
+STEPS = [{"step_no": 1, "subject": "one", "body_md": "Aloha,\n\nOne.", "delay_days": 0},
+         {"step_no": 2, "subject": "two", "body_md": "Two.", "delay_days": 3}]
+FLAGS = (st.FLAG_WELCOME, st.FLAG_SCAN_REMINDER, st.FLAG_REORDER)
+
+
+@pytest.fixture(autouse=True)
+def _flags_off(monkeypatch):
+    for f in FLAGS:
+        monkeypatch.delenv(f, raising=False)
+
+
+def _people_table(cx):
+    cx.execute("""CREATE TABLE IF NOT EXISTS people (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL,
+        name TEXT DEFAULT '', tags TEXT DEFAULT '[]')""")
+    cx.commit()
+
+
+@pytest.fixture()
+def cx(tmp_path):
+    c = db.connect(str(tmp_path / "log.db"))
+    sequences.init_tables(c)
+    es.init_table(c)
+    scan_freshness.init_table(c)
+    _people_table(c)
+    for slug in (st.WELCOME_SLUG, st.SCAN_REMINDER_SLUG, st.REORDER_SLUG):
+        sequences.upsert(c, slug=slug, name=slug, trigger_kind="manual", steps=STEPS)
+        sequences.set_active(c, slug, True)
+    return c
+
+
+def _person(cx, email, tags):
+    cx.execute("INSERT INTO people (email, tags) VALUES (?,?)", (email, json.dumps(tags)))
+    cx.commit()
+
+
+def _enrolled(cx, slug):
+    return [r[0] for r in cx.execute(
+        "SELECT email FROM sequence_enrollments WHERE slug=? ORDER BY email",
+        (slug,)).fetchall()]
+
+
+def _all_on(monkeypatch):
+    for f in FLAGS:
+        monkeypatch.setenv(f, "1")
+
+
+# ── flags ────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("value", ["", "0", "true", "yes", "on", " 2"])
+def test_a_flag_is_off_unless_exactly_1(monkeypatch, value):
+    monkeypatch.setenv(st.FLAG_WELCOME, value)
+    monkeypatch.setenv(st.FLAG_REORDER, value)
+    assert not st.welcome_flag() and not st.reorder_flag()
+
+
+def test_with_every_flag_off_nothing_is_owned_or_enrolled(cx):
+    out = st.start_welcome(cx, "new@x.com")
+    assert out["owned"] is False
+    assert st.start_reorder(cx, "new@x.com") == "not owned"
+    assert _enrolled(cx, st.WELCOME_SLUG) == [] and _enrolled(cx, st.REORDER_SLUG) == []
+
+
+def test_a_flag_on_with_the_sequence_inactive_leaves_it_with_ghl(cx, monkeypatch):
+    _all_on(monkeypatch)
+    sequences.set_active(cx, st.WELCOME_SLUG, False)
+    assert st.start_welcome(cx, "new@x.com")["owned"] is False
+    assert _enrolled(cx, st.WELCOME_SLUG) == []
+
+
+def test_a_flag_on_with_no_sequence_stored_leaves_it_with_ghl(tmp_path, monkeypatch):
+    _all_on(monkeypatch)
+    c = db.connect(str(tmp_path / "empty.db"))
+    _people_table(c)
+    assert st.owns(c, st.WELCOME_SLUG) is False
+    assert st.owns(c, st.REORDER_SLUG) is False
+
+
+def test_the_scan_reminder_needs_the_welcome_flag_too(cx, monkeypatch):
+    """GHL starts its scan reminder from its own welcome. While GHL sends the welcome,
+    the app must not send the reminder as well."""
+    monkeypatch.setenv(st.FLAG_SCAN_REMINDER, "1")
+    assert st.owns(cx, st.SCAN_REMINDER_SLUG) is False
+
+
+# ── welcome and scan reminder ────────────────────────────────────────────────
+
+def test_welcome_and_scan_reminder_enrol_the_reminder_an_hour_later(cx, monkeypatch):
+    _all_on(monkeypatch)
+    out = st.start_welcome(cx, " New@X.com ")
+    assert out == {"owned": True, "welcome": "enrolled", "scan_reminder": "enrolled"}
+    rows = dict(cx.execute("SELECT slug, enrolled_at FROM sequence_enrollments "
+                           "WHERE email='new@x.com'").fetchall())
+    w = sequences._parse(rows[st.WELCOME_SLUG])
+    r = sequences._parse(rows[st.SCAN_REMINDER_SLUG])
+    assert r - w == datetime.timedelta(minutes=60)
+
+
+def test_welcome_without_the_scan_flag_enrols_only_the_welcome(cx, monkeypatch):
+    monkeypatch.setenv(st.FLAG_WELCOME, "1")
+    out = st.start_welcome(cx, "new@x.com")
+    assert out["welcome"] == "enrolled" and out["scan_reminder"] == "not owned"
+    assert _enrolled(cx, st.SCAN_REMINDER_SLUG) == []
+
+
+def test_a_suppressed_address_is_not_enrolled(cx, monkeypatch):
+    _all_on(monkeypatch)
+    es.add(cx, "gone@x.com", "optout", "test", "test")
+    out = st.start_welcome(cx, "gone@x.com")
+    assert out["owned"] is True and out["welcome"] == "suppressed"
+    assert _enrolled(cx, st.WELCOME_SLUG) == []
+
+
+def test_a_hub_unsubscribe_is_not_enrolled(cx, monkeypatch):
+    _all_on(monkeypatch)
+    _person(cx, "unsub@x.com", ["consent:unsubscribed"])
+    assert st.start_welcome(cx, "unsub@x.com")["welcome"] == "suppressed"
+    assert st.start_reorder(cx, "unsub@x.com") == "suppressed"
+
+
+def test_someone_ghl_already_welcomed_is_not_welcomed_again(cx, monkeypatch):
+    _all_on(monkeypatch)
+    _person(cx, "old@x.com", ["E4L Account"])
+    assert st.start_welcome(cx, "old@x.com")["welcome"] == "GHL already welcomed"
+    assert _enrolled(cx, st.WELCOME_SLUG) == []
+
+
+def test_someone_who_has_scanned_gets_no_scan_reminder(cx, monkeypatch):
+    _all_on(monkeypatch)
+    scan_freshness.upsert(cx, [{"email": "s@x.com", "last_scan_date": "2026-11-01"}])
+    out = st.start_welcome(cx, "s@x.com")
+    assert out["welcome"] == "enrolled" and out["scan_reminder"] == "already scanned"
+    _person(cx, "t@x.com", ["e4l:scanned"])
+    assert st.start_welcome(cx, "t@x.com")["scan_reminder"] == "already scanned"
+
+
+def test_a_second_trigger_does_not_restart_anyone(cx, monkeypatch):
+    _all_on(monkeypatch)
+    st.start_welcome(cx, "new@x.com")
+    before = cx.execute("SELECT slug, enrolled_at FROM sequence_enrollments").fetchall()
+    out = st.start_welcome(cx, "new@x.com")
+    assert out["welcome"] == "already enrolled"
+    assert cx.execute("SELECT slug, enrolled_at FROM sequence_enrollments").fetchall() == before
+
+
+def test_trigger_tags_are_held_back_only_while_the_app_owns_the_welcome():
+    tags = ["source:gk-purchase", "source:scoreapp", "source:pb-signup", "source:podcast",
+            "source:referral", "tracking-harvest", "source:phone-email-order"]
+    assert st.hold_back_welcome_triggers(tags) == ["tracking-harvest",
+                                                   "source:phone-email-order"]
+
+
+# ── reorder reminder ─────────────────────────────────────────────────────────
+
+def test_a_new_client_is_enrolled_on_the_reorder_reminder(cx, monkeypatch):
+    monkeypatch.setenv(st.FLAG_REORDER, "1")
+    assert st.start_reorder(cx, "C@x.com") == "enrolled"
+    assert _enrolled(cx, st.REORDER_SLUG) == ["c@x.com"]
+
+
+def test_someone_on_nurture_is_not_given_the_same_emails_again(cx, monkeypatch):
+    monkeypatch.setenv(st.FLAG_REORDER, "1")
+    sequences.upsert(cx, slug="nurture", name="n", trigger_kind="manual", steps=STEPS)
+    sequences.enroll(cx, "nurture", "c@x.com")
+    assert st.start_reorder(cx, "c@x.com") == "on nurture"
+    assert _enrolled(cx, st.REORDER_SLUG) == []
+
+
+# ── the runner ends the scan reminder at send time ───────────────────────────
+
+NOW = datetime.datetime(2026, 12, 10, 12, 0, 0)
+
+
+@pytest.fixture()
+def runner(monkeypatch):
+    from scripts import sequence_runner as sr
+    importlib.reload(sr)
+    monkeypatch.setattr(sr, "_UNDER_TEST", False, raising=False)
+    sent = []
+    monkeypatch.setattr(sr, "send_one",
+                        lambda c, **kw: (sent.append(kw), ("ses", "m-1"))[1])
+    sr._sent = sent
+    return sr
+
+
+def test_the_scan_reminder_stops_once_a_scan_is_on_record(cx, runner):
+    sequences.enroll(cx, st.SCAN_REMINDER_SLUG, "s@x.com",
+                     enrolled_at=sequences._now_iso(NOW))
+    scan_freshness.upsert(cx, [{"email": "s@x.com", "last_scan_date": "2026-12-10"}])
+    counts = runner.run_once(cx, now=NOW)
+    assert runner._sent == [] and counts["ended"] == 1
+    status = cx.execute("SELECT status FROM sequence_enrollments WHERE slug=? AND email=?",
+                        (st.SCAN_REMINDER_SLUG, "s@x.com")).fetchone()[0]
+    assert status == "completed"
+    later = NOW + datetime.timedelta(days=3)
+    runner.run_once(cx, now=later)
+    assert runner._sent == []
+
+
+def test_the_scan_reminder_sends_to_someone_who_has_not_scanned(cx, runner):
+    sequences.enroll(cx, st.SCAN_REMINDER_SLUG, "s@x.com",
+                     enrolled_at=sequences._now_iso(NOW))
+    counts = runner.run_once(cx, now=NOW)
+    assert counts["sent"] == 1 and runner._sent[0]["to_email"] == "s@x.com"
+
+
+def test_a_failed_end_check_sends_nothing_and_frees_the_claim(cx, runner, monkeypatch):
+    sequences.enroll(cx, st.SCAN_REMINDER_SLUG, "s@x.com",
+                     enrolled_at=sequences._now_iso(NOW))
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("db gone")
+    monkeypatch.setattr(st, "has_scanned", boom)
+    counts = runner.run_once(cx, now=NOW)
+    assert runner._sent == [] and counts["failed"] == 1
+    assert cx.execute("SELECT COUNT(*) FROM sequence_sends").fetchone()[0] == 0
+
+
+def test_other_sequences_have_no_end_check(cx, runner):
+    sequences.enroll(cx, st.WELCOME_SLUG, "s@x.com", enrolled_at=sequences._now_iso(NOW))
+    scan_freshness.upsert(cx, [{"email": "s@x.com", "last_scan_date": "2026-12-10"}])
+    counts = runner.run_once(cx, now=NOW)
+    assert counts["sent"] == 1 and counts["ended"] == 0
+
+
+# ── through the real callers in app.py ───────────────────────────────────────
+
+def _app():
+    os.environ.setdefault("OPENAI_API_KEY", "sk-dummy")
+    os.environ.setdefault("PINECONE_API_KEY", "pc-dummy")
+    try:
+        return importlib.import_module("app")
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"app not importable: {e}")
+
+
+@pytest.fixture()
+def app_db(monkeypatch, tmp_path):
+    app = _app()
+    path = str(tmp_path / "chat_log.db")
+    monkeypatch.setattr(app, "LOG_DB", path)
+    monkeypatch.setattr(app, "CONSOLE_SECRET", "testkey")
+    app._init_people_table()
+    with db.connect(path) as c:
+        app._bos_ghl_queue.init_ghl_queue_table(c)
+        sequences.init_tables(c)
+        es.init_table(c)
+        for slug in (st.WELCOME_SLUG, st.SCAN_REMINDER_SLUG, st.REORDER_SLUG):
+            sequences.upsert(c, slug=slug, name=slug, trigger_kind="manual", steps=STEPS)
+            sequences.set_active(c, slug, True)
+        c.commit()
+    return app, path
+
+
+def _ghl_fakes(app, monkeypatch):
+    calls = {"enroll": [], "tags": []}
+    def upsert(email, first="", last="", phone="", source_tag="", extra_tags=None, **k):
+        # The real tag rule, with GHL's HTTP calls left out.
+        calls["tags"].append(app._ghl_new_tags(source_tag, extra_tags))
+        return "cid-1", True, None
+    monkeypatch.setattr(app, "ghl_upsert_contact", upsert)
+    monkeypatch.setattr(app, "ghl_add_to_pipeline", lambda *a, **k: ("opp-1", None))
+    monkeypatch.setattr(app, "ghl_enroll_workflow",
+                        lambda cid: (calls["enroll"].append(cid), ({}, None))[1])
+    return calls
+
+
+def test_onboarding_with_the_flag_off_still_starts_ghl(app_db, monkeypatch):
+    app, path = app_db
+    calls = _ghl_fakes(app, monkeypatch)
+    r = app.ghl_onboard_contact("new@x.com", source_tag="source:gk-purchase")
+    assert calls["enroll"] == ["cid-1"] and r["workflow_enrolled"] is True
+    assert calls["tags"] == [{"source:gk-purchase"}]
+    with db.connect(path) as c:
+        assert _enrolled(c, st.WELCOME_SLUG) == []
+
+
+def test_onboarding_owned_by_the_app_never_starts_ghl(app_db, monkeypatch):
+    app, path = app_db
+    _all_on(monkeypatch)
+    calls = _ghl_fakes(app, monkeypatch)
+    r = app.ghl_onboard_contact("new@x.com", source_tag="source:gk-purchase",
+                                extra_tags=["chatbot-lead"])
+    assert calls["enroll"] == [] and r["workflow_enrolled"] is False
+    assert calls["tags"] == [{"chatbot-lead"}]          # GHL's trigger tag held back
+    assert r["app_welcome"] == "enrolled" and r["app_scan_reminder"] == "enrolled"
+    with db.connect(path) as c:
+        assert _enrolled(c, st.WELCOME_SLUG) == ["new@x.com"]
+
+
+def test_onboarding_still_welcomes_when_ghl_is_down(app_db, monkeypatch):
+    app, path = app_db
+    _all_on(monkeypatch)
+    _ghl_fakes(app, monkeypatch)
+    monkeypatch.setattr(app, "ghl_upsert_contact", lambda *a, **k: (None, False, "HTTP 503"))
+    r = app.ghl_onboard_contact("new@x.com", source_tag="source:scoreapp")
+    assert r["app_welcome"] == "enrolled"
+    with db.connect(path) as c:
+        assert _enrolled(c, st.WELCOME_SLUG) == ["new@x.com"]
+
+
+def _queue(path):
+    with sqlite3.connect(path) as c:
+        return [json.loads(r[0])["tags"] for r in c.execute(
+            "SELECT payload_json FROM ghl_write_queue WHERE status='pending'")]
+
+
+def _seed(app, people):
+    app.app.test_client().post("/api/people?merge_tags=1", json=people,
+                               headers={"X-Console-Key": "testkey"})
+
+
+def test_classifier_enrols_only_people_who_just_became_clients(app_db, monkeypatch):
+    app, path = app_db
+    monkeypatch.setenv(st.FLAG_REORDER, "1")
+    _seed(app, [{"email": "new@x.com", "tags": ["nes client"]},
+                {"email": "old@x.com", "tags": ["nes client", "type:client"]},
+                {"email": "lead@x.com", "tags": []}])
+    s = app.classify_people()
+    assert s["reorder_reminder"] == {"enrolled": 1}
+    with db.connect(path) as c:
+        assert _enrolled(c, st.REORDER_SLUG) == ["new@x.com"]
+    app.classify_people()                    # the tag is there now: no second trigger
+    with db.connect(path) as c:
+        assert _enrolled(c, st.REORDER_SLUG) == ["new@x.com"]
+
+
+def test_classifier_with_the_flag_off_enrols_nobody(app_db):
+    app, path = app_db
+    _seed(app, [{"email": "new@x.com", "tags": ["nes client"]}])
+    s = app.classify_people()
+    assert s["reorder_reminder"] == {}
+    with db.connect(path) as c:
+        assert _enrolled(c, st.REORDER_SLUG) == []
+
+
+def test_classifier_dry_run_enrols_nobody(app_db, monkeypatch):
+    app, path = app_db
+    monkeypatch.setenv(st.FLAG_REORDER, "1")
+    _seed(app, [{"email": "new@x.com", "tags": ["nes client"]}])
+    app.classify_people(dry_run=True)
+    with db.connect(path) as c:
+        assert _enrolled(c, st.REORDER_SLUG) == []
+
+
+def test_mirror_sends_type_client_to_ghl_only_while_ghl_owns_the_reminder(app_db, monkeypatch):
+    app, path = app_db
+    _seed(app, [{"email": "c@x.com", "tags": ["type:client", "consent:opted-in"]}])
+    app.sync_people_to_ghl()
+    assert _queue(path) == [["type:client"]]
+    with sqlite3.connect(path) as c:
+        c.execute("DELETE FROM ghl_write_queue")
+        c.commit()
+    monkeypatch.setenv(st.FLAG_REORDER, "1")
+    s = app.sync_people_to_ghl()
+    assert s["type_client_held_back"] is True and _queue(path) == []
+
+
+# ── the tracking watcher's storefront buyer ─────────────────────────────────
+
+def _watcher(app, monkeypatch, created, err):
+    import cns_tracking_watcher as w
+    calls = {"enroll": []}
+    monkeypatch.setattr(app, "ghl_upsert_contact",
+                        lambda *a, **k: ("cid-1" if not err else None, created, err))
+    monkeypatch.setattr(app, "ghl_add_to_pipeline", lambda *a, **k: ("opp-1", None))
+    monkeypatch.setattr(app, "ghl_enroll_workflow",
+                        lambda cid: (calls["enroll"].append(cid), ({}, None))[1])
+    return w.make_persist_contact(), calls
+
+
+def test_watcher_new_buyer_goes_to_the_app_not_ghl(app_db, monkeypatch):
+    app, path = app_db
+    _all_on(monkeypatch)
+    persist, calls = _watcher(app, monkeypatch, created=True, err=None)
+    out = persist({"email": "buyer@x.com", "source": "neworder"}, "Buyer")
+    assert calls["enroll"] == [] and out["onboarded"] is True
+    with db.connect(path) as c:
+        assert _enrolled(c, st.WELCOME_SLUG) == ["buyer@x.com"]
+
+
+def test_watcher_known_buyer_gets_no_welcome(app_db, monkeypatch):
+    app, path = app_db
+    _all_on(monkeypatch)
+    persist, calls = _watcher(app, monkeypatch, created=False, err=None)
+    out = persist({"email": "buyer@x.com", "source": "neworder"}, "Buyer")
+    assert calls["enroll"] == [] and out["onboarded"] is False
+    with db.connect(path) as c:
+        assert _enrolled(c, st.WELCOME_SLUG) == []
+
+
+def test_watcher_with_ghl_down_welcomes_a_buyer_the_hub_does_not_know(app_db, monkeypatch):
+    app, path = app_db
+    _all_on(monkeypatch)
+    _seed(app, [{"email": "client@x.com", "tags": ["type:client"]}])
+    persist, _ = _watcher(app, monkeypatch, created=False, err="HTTP 503")
+    persist({"email": "buyer@x.com", "source": "neworder"}, "Buyer")
+    persist({"email": "client@x.com", "source": "neworder"}, "Client")
+    with db.connect(path) as c:
+        assert _enrolled(c, st.WELCOME_SLUG) == ["buyer@x.com"]
+
+
+def test_watcher_with_the_flag_off_is_unchanged(app_db, monkeypatch):
+    app, path = app_db
+    persist, calls = _watcher(app, monkeypatch, created=True, err=None)
+    out = persist({"email": "buyer@x.com", "source": "neworder"}, "Buyer")
+    assert calls["enroll"] == ["cid-1"] and out["onboarded"] is True

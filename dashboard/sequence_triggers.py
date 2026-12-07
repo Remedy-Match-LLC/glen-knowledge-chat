@@ -1,0 +1,267 @@
+"""In-app replacements for three GoHighLevel workflows, on the sequence engine.
+
+GHL December cut, items 3 and 8 (platform handoff 2026-11-24). GHL is cancelled on
+12 Dec 2026. These put the same emails on the app's own sequence engine, sent by SES.
+
+  welcome          replaces "E4L Onboarding Workflow" (its email "Your two free courses
+                   are open"). Started where the app starts that workflow today:
+                   ghl_onboard_contact and the tracking watcher's new-buyer path.
+  scan-reminder    replaces "Reminder (Voice Scan) - How to Scan", which GHL chains on
+                   from the welcome. Stops as soon as the person has scanned.
+  reorder-reminder replaces "Client Reorder/Retention", which GHL starts when the tag
+                   type:client is added. Started where the app adds that tag.
+
+Each is behind its own environment flag, OFF unless set to exactly "1". This module
+decides; it never sends. Sending stays in scripts/sequence_runner.py, which checks
+suppression again at send time.
+
+Never twice: the app "owns" a workflow only when its flag is on AND its sequence is
+stored and active. While it owns one, the app stops every trigger it feeds the GHL
+workflow: no direct GHL enrolment, none of GHL's trigger tags for the welcome, and no
+type:client tag mirrored to GHL for the reorder reminder. While it does not own one,
+nothing here changes what GHL gets. A GHL workflow can still be started from inside
+GHL itself (a tag added by hand, an inbound webhook), so the GHL workflow must also be
+paused when a flag is turned on. That is an operational step, stated in the PR.
+
+Only someone GHL has not already welcomed is enrolled: the hub's copy of GHL's
+"e4l account" tag means GHL's welcome already ran for that address.
+"""
+from __future__ import annotations
+
+import json
+import os
+
+WELCOME_SLUG = "welcome"
+SCAN_REMINDER_SLUG = "scan-reminder"
+REORDER_SLUG = "reorder-reminder"
+# The pre-existing manual sequence that carries the same five reorder emails. Anyone
+# on it already has, or will get, these emails, so they are not enrolled twice.
+NURTURE_SLUG = "nurture"
+
+FLAG_WELCOME = "SEQ_WELCOME_ENABLED"
+FLAG_SCAN_REMINDER = "SEQ_SCAN_REMINDER_ENABLED"
+FLAG_REORDER = "SEQ_REORDER_REMINDER_ENABLED"
+
+# Added by GHL's own E4L Onboarding workflow ("Add Tag" step), synced into the hub.
+GHL_WELCOMED_TAG = "e4l account"
+SCANNED_TAG = "e4l:scanned"
+CLIENT_TAG = "type:client"
+
+# GHL's E4L Onboarding triggers: "Tag added includes ...". The builder showed these
+# cut off, so they are matched as prefixes. Held back from GHL while the app owns the
+# welcome, or adding the tag would start GHL's copy of the same email.
+GHL_WELCOME_TRIGGER_PREFIXES = ("source:pb-sig", "source:scorea", "source:podcast",
+                                "source:gk-pur", "source:referral")
+
+# GHL waits one hour after the welcome before the first scan reminder.
+SCAN_REMINDER_OFFSET_MINUTES = 60
+
+
+def _on(name):
+    return os.environ.get(name, "").strip() == "1"
+
+
+def welcome_flag():
+    return _on(FLAG_WELCOME)
+
+
+def scan_reminder_flag():
+    # GHL starts its scan reminder from inside its welcome workflow. While GHL still
+    # sends the welcome it also sends the reminder, so the app's reminder may only run
+    # when the app owns the welcome too.
+    return _on(FLAG_SCAN_REMINDER) and _on(FLAG_WELCOME)
+
+
+def reorder_flag():
+    return _on(FLAG_REORDER)
+
+
+def _norm(email):
+    return (email or "").strip().lower()
+
+
+def _rollback(cx):
+    try:
+        cx.rollback()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _sequence_live(cx, slug):
+    from dashboard import sequences as _seq
+    _seq.init_tables(cx)
+    s = _seq.get(cx, slug)
+    return bool(s and s.get("active") and s.get("steps"))
+
+
+def owns(cx, slug):
+    """True when the app, not GHL, sends this workflow's emails: its flag is on and
+    its sequence is stored and active. Any error reads as False, which leaves GHL's
+    path exactly as it was."""
+    flag = {WELCOME_SLUG: welcome_flag, SCAN_REMINDER_SLUG: scan_reminder_flag,
+            REORDER_SLUG: reorder_flag}.get(slug)
+    if not flag or not flag():
+        return False
+    try:
+        return _sequence_live(cx, slug)
+    except Exception:  # noqa: BLE001
+        _rollback(cx)
+        return False
+
+
+def owns_now(slug):
+    """owns() on its own connection, for callers that hold none. Never raises."""
+    try:
+        from dashboard import db
+        import app as _app
+        with db.connect(_app.LOG_DB) as cx:
+            return owns(cx, slug)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def hub_tags(cx, email):
+    """Lower-cased tags on every hub row for this address."""
+    rows = cx.execute("SELECT tags FROM people WHERE lower(email)=?",
+                      (_norm(email),)).fetchall()
+    out = set()
+    for r in rows:
+        raw = r[0]
+        try:
+            tags = json.loads(raw) if isinstance(raw, str) else (raw or [])
+        except Exception:  # noqa: BLE001
+            tags = []
+        out.update(str(t).strip().lower() for t in tags or [])
+    return out
+
+
+def has_scanned(cx, email):
+    """A Bioenergetic Wellness Scan is on record: the scan mirror holds a date, or the
+    hub carries the scanned tag. Raises on a database error, so a caller can hold the
+    reminder rather than send it to someone who may have scanned."""
+    from dashboard import scan_freshness
+    scan_freshness.init_table(cx)
+    if scan_freshness.latest_scan_date(cx, _norm(email)):
+        return True
+    return SCANNED_TAG in hub_tags(cx, email)
+
+
+def hold_back_welcome_triggers(tags):
+    """The tags minus GHL's welcome triggers. Used only while the app owns the welcome."""
+    return [t for t in (tags or [])
+            if not str(t or "").strip().lower().startswith(GHL_WELCOME_TRIGGER_PREFIXES)]
+
+
+def _enrolled(cx, slug, email):
+    return cx.execute("SELECT 1 FROM sequence_enrollments WHERE slug=? AND email=?",
+                      (slug, _norm(email))).fetchone() is not None
+
+
+def _enroll_at(minutes=0):
+    import datetime as _dt
+    from dashboard import sequences as _seq
+    return _seq._now_iso(_seq._utcnow() + _dt.timedelta(minutes=minutes))
+
+
+def start_welcome(cx, email):
+    """Enrol a new contact on the welcome and, when that flag is on too, the scan
+    reminder an hour later. Returns {"owned": bool, "welcome": outcome,
+    "scan_reminder": outcome}. "owned" False means GHL keeps the contact, unchanged."""
+    from dashboard import email_suppression as _es, sequences as _seq
+    e = _norm(email)
+    out = {"owned": False, "welcome": "not owned", "scan_reminder": "not owned"}
+    if not owns(cx, WELCOME_SLUG):
+        return out
+    out["owned"] = True
+    if not e or "@" not in e:
+        out["welcome"] = out["scan_reminder"] = "no address"
+        return out
+    _es.init_table(cx)
+    if _es.is_suppressed(cx, e):
+        out["welcome"] = out["scan_reminder"] = "suppressed"
+        return out
+    if GHL_WELCOMED_TAG in hub_tags(cx, e):
+        out["welcome"] = out["scan_reminder"] = "GHL already welcomed"
+        return out
+    if _enrolled(cx, WELCOME_SLUG, e):
+        out["welcome"] = "already enrolled"
+    else:
+        _seq.enroll(cx, WELCOME_SLUG, e, enrolled_at=_enroll_at())
+        out["welcome"] = "enrolled"
+    if not owns(cx, SCAN_REMINDER_SLUG):
+        out["scan_reminder"] = "not owned"
+    elif has_scanned(cx, e):
+        out["scan_reminder"] = "already scanned"
+    elif _enrolled(cx, SCAN_REMINDER_SLUG, e):
+        out["scan_reminder"] = "already enrolled"
+    else:
+        _seq.enroll(cx, SCAN_REMINDER_SLUG, e,
+                    enrolled_at=_enroll_at(SCAN_REMINDER_OFFSET_MINUTES))
+        out["scan_reminder"] = "enrolled"
+    return out
+
+
+def start_welcome_now(email):
+    """start_welcome on its own connection. Never raises: a failure here must not
+    break a sign-up or an order. On any error it reports owned=False, so the caller
+    keeps GHL's path, exactly as before this module existed."""
+    try:
+        from dashboard import db
+        import app as _app
+        with db.connect(_app.LOG_DB) as cx:
+            return start_welcome(cx, email)
+    except Exception as e:  # noqa: BLE001
+        print(f"[seq-welcome] enrol failed: {type(e).__name__}", flush=True)
+        return {"owned": False, "welcome": "error", "scan_reminder": "error"}
+
+
+def start_welcome_for_buyer(cx, email, ghl_created, ghl_error):
+    """The tracking watcher's storefront buyer. GHL welcomed only a buyer it had just
+    created. When GHL answered, that rule stands. When GHL failed, a buyer the hub
+    already holds as a client is treated as known and gets no welcome."""
+    if not owns(cx, WELCOME_SLUG):
+        return {"owned": False, "welcome": "not owned", "scan_reminder": "not owned"}
+    known = (not ghl_created) if not ghl_error else (CLIENT_TAG in hub_tags(cx, email))
+    if known:
+        return {"owned": True, "welcome": "known buyer", "scan_reminder": "known buyer"}
+    return start_welcome(cx, email)
+
+
+def start_welcome_for_buyer_now(email, ghl_created, ghl_error):
+    """start_welcome_for_buyer on its own connection. Never raises; owned=False on error."""
+    try:
+        from dashboard import db
+        import app as _app
+        with db.connect(_app.LOG_DB) as cx:
+            return start_welcome_for_buyer(cx, email, ghl_created, ghl_error)
+    except Exception as e:  # noqa: BLE001
+        print(f"[seq-welcome] buyer enrol failed: {type(e).__name__}", flush=True)
+        return {"owned": False, "welcome": "error", "scan_reminder": "error"}
+
+
+def start_reorder(cx, email):
+    """Enrol a new client on the reorder reminder. Called where the app first adds
+    type:client to a hub row, which is the moment GHL's tag trigger fired."""
+    from dashboard import email_suppression as _es, sequences as _seq
+    e = _norm(email)
+    if not owns(cx, REORDER_SLUG):
+        return "not owned"
+    if not e or "@" not in e:
+        return "no address"
+    _es.init_table(cx)
+    if _es.is_suppressed(cx, e):
+        return "suppressed"
+    if _enrolled(cx, NURTURE_SLUG, e):
+        return "on nurture"
+    if _enrolled(cx, REORDER_SLUG, e):
+        return "already enrolled"
+    _seq.enroll(cx, REORDER_SLUG, e, enrolled_at=_enroll_at())
+    return "enrolled"
+
+
+def exit_reason(cx, slug, email):
+    """Why an enrolled person should get no more of this sequence, or None.
+    The scan reminder ends once a scan is on record. Raises on a database error."""
+    if slug == SCAN_REMINDER_SLUG and has_scanned(cx, email):
+        return "scanned"
+    return None

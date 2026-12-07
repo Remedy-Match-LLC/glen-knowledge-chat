@@ -182,6 +182,14 @@ def make_persist_contact():
             last_name=identity.get("last") or "", phone=identity.get("phone") or "",
             source_tag=tag, extra_tags=["tracking-harvest"])
         onboarded = False
+        if identity.get("source") == "neworder":
+            # The app's own welcome (GHL December cut, item 3). When it owns the
+            # welcome, GHL's workflow is not started.
+            from dashboard import sequence_triggers as _st
+            app_welcome = _st.start_welcome_for_buyer_now(identity["email"], created, err)
+            if app_welcome.get("owned"):
+                return {"contact_id": cid,
+                        "onboarded": app_welcome.get("welcome") == "enrolled"}
         if not err and cid and identity.get("source") == "neworder" and created:
             _opp, e_pipe = ghl_add_to_pipeline(cid, ship_to_name, identity["email"])
             _wf, e_wf = ghl_enroll_workflow(cid)
