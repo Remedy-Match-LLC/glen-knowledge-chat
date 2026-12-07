@@ -214,3 +214,41 @@ def test_the_sender_and_the_route_share_the_hub_reader(client, monkeypatch):
     assert tag_sets == {t: {"reader@example.com"} for t in weekly.SOURCE_TAGS}
     assert c.get(URL + "?tag=pb:member", headers=OWNER).get_json()["emails"] == [
         "reader@example.com"]
+
+
+def test_case_duplicates_keep_the_tag_and_the_lower_id_names_in_either_order(client):
+    """Tagged row first, untagged row after: the later row must not overwrite the tag.
+    The greeting name the sender reads comes from the lower id (review round 3)."""
+    c, appmod = client
+    from dashboard import people_by_tag
+    cx = sqlite3.connect(appmod.LOG_DB)
+    cx.execute("INSERT INTO people (email, first_name, name, tags, created_at, updated_at) "
+               "VALUES ('rev@example.com', 'Low', 'Low Id', '[\"pb:member\"]', 't', 't')")
+    cx.execute("INSERT INTO people (email, first_name, name, tags, created_at, updated_at) "
+               "VALUES ('Rev@Example.com', 'High', 'High Id', '[]', 't', 't')")
+    cx.commit()
+    hub = people_by_tag.hub_people(cx)
+    cx.close()
+    assert hub["rev@example.com"][:2] == ("Low", "Low Id")
+    d = c.get(URL + "?tag=pb:member", headers=OWNER).get_json()
+    assert "rev@example.com" in d["emails"]
+
+
+def test_non_string_tag_elements_are_ignored_not_a_500(client):
+    c, appmod = client
+    _insert(appmod.LOG_DB, [("odd@example.com", '[1, null, {"a": 2}, "pb:member"]')])
+    r = c.get(URL + "?tag=pb:member", headers=OWNER)
+    assert r.status_code == 200 and "odd@example.com" in r.get_json()["emails"]
+
+
+def test_a_broken_shared_module_is_a_500_not_an_empty_list(client, monkeypatch):
+    import sys
+    c, _ = client
+    import dashboard
+    import dashboard.people_by_tag  # noqa: F401 - loaded, so delattr below has a target
+    monkeypatch.setitem(sys.modules, "dashboard.people_by_tag", None)
+    monkeypatch.delattr(dashboard, "people_by_tag")
+    r = c.get(URL + "?tag=pb:member", headers=OWNER)
+    assert r.status_code == 500
+    d = r.get_json()
+    assert d["ok"] is False and "emails" not in d
