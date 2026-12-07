@@ -781,3 +781,39 @@ def test_the_welcome_and_reminder_share_one_clock_reading(cx, monkeypatch):
     gap = (sequences._parse(rows[st.SCAN_REMINDER_NEW_SLUG])
            - sequences._parse(rows[st.WELCOME_SLUG]))
     assert gap == datetime.timedelta(minutes=60)
+
+
+# ── review round 3, final: survivors ─────────────────────────────────────────
+
+def test_a_scan_mirror_error_in_the_account_check_picks_the_new_account_wording(cx, monkeypatch):
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("db gone")
+    monkeypatch.setattr(scan_freshness, "latest_scan_date", boom)
+    assert st.has_e4l_account(cx, "x@x.com") is False
+    assert st.scan_reminder_slug_for(cx, "x@x.com") == st.SCAN_REMINDER_NEW_SLUG
+
+
+def test_an_e4l_db_reader_error_picks_the_new_account_wording(cx, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("reader broke")
+    monkeypatch.setattr(st, "_e4l_db_has_client", boom)
+    assert st.has_e4l_account(cx, "x@x.com") is False
+
+
+@pytest.mark.parametrize("owned", [True, False])
+def test_new_tags_with_no_caller_decision_asks_ownership(app_db, monkeypatch, owned):
+    app, _ = app_db
+    monkeypatch.setattr(st, "welcome_flag", lambda: owned)
+    monkeypatch.setattr(st, "owns_now", lambda slug: owned)
+    tags = set(app._ghl_new_tags("source:referral", ["other"]))
+    assert ("source:referral" in tags) is (not owned)
+    assert "other" in tags
+
+
+def test_watcher_phone_order_gets_no_app_welcome(app_db, monkeypatch):
+    app, path = app_db
+    _all_on(monkeypatch)
+    persist, calls = _watcher(app, monkeypatch, created=True, err=None)
+    persist({"email": "phone@x.com", "source": "phone"}, "Caller")
+    with db.connect(path) as c:
+        assert _enrolled(c, st.WELCOME_SLUG) == []

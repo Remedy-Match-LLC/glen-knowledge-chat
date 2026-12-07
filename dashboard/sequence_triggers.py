@@ -202,8 +202,11 @@ def has_e4l_account(cx, email):
             return True
     except Exception:  # noqa: BLE001
         _rollback(cx)
-    if _e4l_db_has_client(e):
-        return True
+    try:
+        if _e4l_db_has_client(e):
+            return True
+    except Exception:  # noqa: BLE001
+        pass
     try:
         from dashboard import scan_freshness
         scan_freshness.init_table(cx)
