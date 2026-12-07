@@ -35,15 +35,23 @@ def holds_tag(tags, tag):
 
 def hub_people(cx):
     """{email: (first name, full name, tags)}, one entry per normalised address. Rows
-    whose address is unusable are left out. When two rows normalise to one address the
-    lower id wins. Database errors propagate: an empty dict means an empty table."""
+    whose address is unusable are left out. When two rows normalise to one address
+    (people.email is unique only as written), their tags are combined, so a tag on
+    either row counts; the names come from the lower id. Database errors propagate:
+    an empty dict means an empty table."""
     rows = cx.execute(
         "SELECT email, first_name, name, tags FROM people ORDER BY id").fetchall()
     out = {}
     for row in rows:
         email = normalize_email(row[0])
-        if email and email not in out:
-            out[email] = ((row[1] or "").strip(), (row[2] or "").strip(), _tags_of(row[3]))
+        if not email:
+            continue
+        tags = _tags_of(row[3])
+        if email in out:
+            first, name, held = out[email]
+            out[email] = (first, name, held + tags)
+        else:
+            out[email] = ((row[1] or "").strip(), (row[2] or "").strip(), tags)
     return out
 
 

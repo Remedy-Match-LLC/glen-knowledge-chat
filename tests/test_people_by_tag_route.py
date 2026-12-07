@@ -183,3 +183,34 @@ def test_a_va_token_is_refused(client):
         cx.commit()
     r = c.get(URL + "?tag=pb:member", headers={"X-Console-Key": "va-tok"})
     assert r.status_code == 401
+
+
+def test_a_tag_on_either_of_two_case_duplicate_rows_counts(client):
+    """people.email is unique only as written. The lower id holding no tag must not hide
+    the tag on the other row (review round 2)."""
+    c, appmod = client
+    _insert(appmod.LOG_DB, [("Dup@Example.com", []), ("dup@example.com", ["pb:member"])])
+    d = c.get(URL + "?tag=pb:member", headers=OWNER).get_json()
+    assert d["emails"].count("dup@example.com") == 1
+    assert d["count"] == len(d["emails"]) == 5
+
+
+def test_the_sender_and_the_route_share_the_hub_reader(client, monkeypatch):
+    """Through the caller: replacing the shared reader changes both, so the sender cannot
+    go back to its own SQL or address rule unnoticed (review round 1)."""
+    c, appmod = client
+    from dashboard import people_by_tag
+    spec = importlib.util.spec_from_file_location(
+        "weekly_live_invitation_bytag_reader",
+        Path(__file__).parents[1] / "scripts" / "weekly_live_invitation.py")
+    weekly = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(weekly)
+    monkeypatch.setattr(weekly.appmod, "LOG_DB", appmod.LOG_DB)
+    monkeypatch.setattr(weekly, "_authoritative_access_sets", lambda: (set(), set()))
+    monkeypatch.setattr(weekly, "_board_emails", lambda: set())
+    fake = {"reader@example.com": ("R", "R R", list(weekly.SOURCE_TAGS))}
+    monkeypatch.setattr(people_by_tag, "hub_people", lambda cx: fake)
+    _, tag_sets, _, _ = weekly._build_audience_local()
+    assert tag_sets == {t: {"reader@example.com"} for t in weekly.SOURCE_TAGS}
+    assert c.get(URL + "?tag=pb:member", headers=OWNER).get_json()["emails"] == [
+        "reader@example.com"]
