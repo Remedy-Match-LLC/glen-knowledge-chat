@@ -24,7 +24,14 @@ GHL itself (a tag added by hand, an inbound webhook), so the GHL workflow must a
 paused when a flag is turned on. That is an operational step, stated in the PR.
 
 Only someone GHL has not already welcomed is enrolled: the hub's copy of GHL's
-"e4l account" tag means GHL's welcome already ran for that address.
+"e4l account" tag means GHL's welcome already ran for that address. That tag is read
+for that one purpose, never-twice with GHL. It is never read as account status.
+
+The scan reminder comes in two wordings, picked at enrolment from the app's own record
+of an Energy4Life account (has_e4l_account), never from a GHL tag or a GHL error:
+  scan-reminder      for someone with an account: sign in and scan.
+  scan-reminder-new  for someone without one: create the free account, then scan.
+Both run under the scan reminder's flag and both end once a scan is on record.
 """
 from __future__ import annotations
 
@@ -33,6 +40,9 @@ import os
 
 WELCOME_SLUG = "welcome"
 SCAN_REMINDER_SLUG = "scan-reminder"
+# The same reminder for someone with no Energy4Life account on record.
+SCAN_REMINDER_NEW_SLUG = "scan-reminder-new"
+SCAN_REMINDER_SLUGS = (SCAN_REMINDER_SLUG, SCAN_REMINDER_NEW_SLUG)
 REORDER_SLUG = "reorder-reminder"
 # The pre-existing manual sequence that carries the same five reorder emails. Anyone
 # on it already has, or will get, these emails, so they are not enrolled twice.
@@ -100,6 +110,7 @@ def owns(cx, slug):
     its sequence is stored and active. Any error reads as False, which leaves GHL's
     path exactly as it was."""
     flag = {WELCOME_SLUG: welcome_flag, SCAN_REMINDER_SLUG: scan_reminder_flag,
+            SCAN_REMINDER_NEW_SLUG: scan_reminder_flag,
             REORDER_SLUG: reorder_flag}.get(slug)
     if not flag or not flag():
         return False
@@ -145,6 +156,54 @@ def has_scanned(cx, email):
     if scan_freshness.latest_scan_date(cx, _norm(email)):
         return True
     return SCANNED_TAG in hub_tags(cx, email)
+
+
+def _e4l_db_has_client(email):
+    """The synced e4l.db lists this address in e4l_clients. Read through the app's own
+    reader, read-only. A missing or unreadable file reads as False."""
+    from dashboard import biofield_e4l
+    ecx = biofield_e4l._connect_ro(biofield_e4l._db_path())
+    if ecx is None:
+        return False
+    try:
+        return ecx.execute("SELECT 1 FROM e4l_clients WHERE lower(trim(email))=? LIMIT 1",
+                           (_norm(email),)).fetchone() is not None
+    except Exception:  # noqa: BLE001
+        return False
+    finally:
+        ecx.close()
+
+
+def has_e4l_account(cx, email):
+    """An Energy4Life account is on the app's own record for this address: an E4L
+    sign-up notice (e4l_accounts), a client row in the synced e4l.db, or a scan.
+    No GHL tag and no GHL error is read. Any failure reads as False: the no-account
+    wording still works for someone who has one, because the scan page it links
+    recognises an existing account. The reverse would tell someone to sign in to an
+    account they do not have."""
+    e = _norm(email)
+    if not e:
+        return False
+    try:
+        from dashboard import e4l_account_notifications as _accts
+        if _accts.has_account(cx, e):
+            return True
+    except Exception:  # noqa: BLE001
+        _rollback(cx)
+    if _e4l_db_has_client(e):
+        return True
+    try:
+        from dashboard import scan_freshness
+        scan_freshness.init_table(cx)
+        return bool(scan_freshness.latest_scan_date(cx, e))
+    except Exception:  # noqa: BLE001
+        _rollback(cx)
+        return False
+
+
+def scan_reminder_slug_for(cx, email):
+    """Which scan reminder wording this person gets."""
+    return SCAN_REMINDER_SLUG if has_e4l_account(cx, email) else SCAN_REMINDER_NEW_SLUG
 
 
 def hold_back_welcome_triggers(tags):
@@ -199,16 +258,18 @@ def start_welcome(cx, email):
     # must not report owned=False, or the caller would start GHL's welcome as well
     # (review round 1). The reminder is then missed, which is logged.
     try:
-        if not owns(cx, SCAN_REMINDER_SLUG):
+        slug = scan_reminder_slug_for(cx, e)
+        out["scan_reminder_variant"] = slug
+        if not owns(cx, slug):
             out["scan_reminder"] = "not owned"
             print("[seq-welcome] scan reminder not owned while the welcome is",
                   flush=True)
         elif has_scanned(cx, e):
             out["scan_reminder"] = "already scanned"
-        elif _enrolled(cx, SCAN_REMINDER_SLUG, e):
+        elif any(_enrolled(cx, s, e) for s in SCAN_REMINDER_SLUGS):
             out["scan_reminder"] = "already enrolled"
         else:
-            _seq.enroll(cx, SCAN_REMINDER_SLUG, e,
+            _seq.enroll(cx, slug, e,
                         enrolled_at=_enroll_at(SCAN_REMINDER_OFFSET_MINUTES))
             out["scan_reminder"] = "enrolled"
     except Exception as ex:  # noqa: BLE001
@@ -275,11 +336,11 @@ def start_reorder(cx, email):
 
 
 def held(cx, slug):
-    """True when this is one of the three GHL replacements and the app does not own it
+    """True when this is one of the GHL replacements and the app does not own it
     now. Its due steps then wait instead of sending: a flag turned off hands the work
     back to GHL, and the app must not keep sending its copy beside GHL's (review
     round 2). Turned back on, waiting steps resume inside the catch-up window."""
-    if slug not in (WELCOME_SLUG, SCAN_REMINDER_SLUG, REORDER_SLUG):
+    if slug not in (WELCOME_SLUG, REORDER_SLUG) + SCAN_REMINDER_SLUGS:
         return False
     return not owns(cx, slug)
 
@@ -287,6 +348,6 @@ def held(cx, slug):
 def exit_reason(cx, slug, email):
     """Why an enrolled person should get no more of this sequence, or None.
     The scan reminder ends once a scan is on record. Raises on a database error."""
-    if slug == SCAN_REMINDER_SLUG and has_scanned(cx, email):
+    if slug in SCAN_REMINDER_SLUGS and has_scanned(cx, email):
         return "scanned"
     return None

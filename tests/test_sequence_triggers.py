@@ -30,9 +30,11 @@ FLAGS = (st.FLAG_WELCOME, st.FLAG_SCAN_REMINDER, st.FLAG_REORDER)
 
 
 @pytest.fixture(autouse=True)
-def _flags_off(monkeypatch):
+def _flags_off(monkeypatch, tmp_path):
     for f in FLAGS:
         monkeypatch.delenv(f, raising=False)
+    # Never read the real e4l.db on this Mac: point the reader at an absent file.
+    monkeypatch.setenv("E4L_DB", str(tmp_path / "no-e4l.db"))
 
 
 def _people_table(cx):
@@ -49,7 +51,7 @@ def cx(tmp_path):
     es.init_table(c)
     scan_freshness.init_table(c)
     _people_table(c)
-    for slug in (st.WELCOME_SLUG, st.SCAN_REMINDER_SLUG, st.REORDER_SLUG):
+    for slug in (st.WELCOME_SLUG, st.REORDER_SLUG) + st.SCAN_REMINDER_SLUGS:
         sequences.upsert(c, slug=slug, name=slug, trigger_kind="manual", steps=STEPS)
         sequences.set_active(c, slug, True)
     return c
@@ -114,11 +116,12 @@ def test_the_scan_reminder_needs_the_welcome_flag_too(cx, monkeypatch):
 def test_welcome_and_scan_reminder_enrol_the_reminder_an_hour_later(cx, monkeypatch):
     _all_on(monkeypatch)
     out = st.start_welcome(cx, " New@X.com ")
-    assert out == {"owned": True, "welcome": "enrolled", "scan_reminder": "enrolled"}
+    assert out == {"owned": True, "welcome": "enrolled", "scan_reminder": "enrolled",
+                   "scan_reminder_variant": st.SCAN_REMINDER_NEW_SLUG}
     rows = dict(cx.execute("SELECT slug, enrolled_at FROM sequence_enrollments "
                            "WHERE email='new@x.com'").fetchall())
     w = sequences._parse(rows[st.WELCOME_SLUG])
-    r = sequences._parse(rows[st.SCAN_REMINDER_SLUG])
+    r = sequences._parse(rows[st.SCAN_REMINDER_NEW_SLUG])
     assert r - w == datetime.timedelta(minutes=60)
 
 
@@ -126,7 +129,7 @@ def test_welcome_without_the_scan_flag_enrols_only_the_welcome(cx, monkeypatch):
     monkeypatch.setenv(st.FLAG_WELCOME, "1")
     out = st.start_welcome(cx, "new@x.com")
     assert out["welcome"] == "enrolled" and out["scan_reminder"] == "not owned"
-    assert _enrolled(cx, st.SCAN_REMINDER_SLUG) == []
+    assert all(_enrolled(cx, s) == [] for s in st.SCAN_REMINDER_SLUGS)
 
 
 def test_a_suppressed_address_is_not_enrolled(cx, monkeypatch):
@@ -272,7 +275,7 @@ def app_db(monkeypatch, tmp_path):
         app._bos_ghl_queue.init_ghl_queue_table(c)
         sequences.init_tables(c)
         es.init_table(c)
-        for slug in (st.WELCOME_SLUG, st.SCAN_REMINDER_SLUG, st.REORDER_SLUG):
+        for slug in (st.WELCOME_SLUG, st.REORDER_SLUG) + st.SCAN_REMINDER_SLUGS:
             sequences.upsert(c, slug=slug, name=slug, trigger_kind="manual", steps=STEPS)
             sequences.set_active(c, slug, True)
         c.commit()
@@ -593,3 +596,108 @@ def test_mirror_keeps_type_client_while_the_reorder_sequence_is_off(app_db, monk
     _seed(app, [{"email": "c@x.com", "tags": ["type:client", "consent:opted-in"]}])
     s = app.sync_people_to_ghl()
     assert s["type_client_held_back"] is False and _queue(path) == [["type:client"]]
+
+
+# ── E4L account targeting (phase 2, Glen 7 Dec) ──────────────────────────────
+
+def _e4l_db(path, emails):
+    c = sqlite3.connect(path)
+    c.execute("CREATE TABLE e4l_clients (client_id INTEGER PRIMARY KEY, name TEXT, email TEXT)")
+    c.executemany("INSERT INTO e4l_clients (name, email) VALUES ('x', ?)", [(e,) for e in emails])
+    c.commit()
+    c.close()
+
+
+def _notice(cx, email):
+    from dashboard import e4l_account_notifications as acc
+    acc.init_table(cx)
+    cx.execute("INSERT INTO e4l_accounts (email, gmail_msg_id, ingested_at) VALUES (?,?,?)",
+               (email, "m-" + email, "2026-12-07"))
+    cx.commit()
+
+
+def test_someone_with_no_account_on_record_gets_the_new_account_wording(cx, monkeypatch):
+    _all_on(monkeypatch)
+    out = st.start_welcome(cx, "new@x.com")
+    assert out["scan_reminder"] == "enrolled"
+    assert _enrolled(cx, st.SCAN_REMINDER_NEW_SLUG) == ["new@x.com"]
+    assert _enrolled(cx, st.SCAN_REMINDER_SLUG) == []
+
+
+def test_an_e4l_signup_notice_gets_the_has_account_wording(cx, monkeypatch):
+    _all_on(monkeypatch)
+    _notice(cx, "acct@x.com")
+    st.start_welcome(cx, "Acct@X.com")
+    assert _enrolled(cx, st.SCAN_REMINDER_SLUG) == ["acct@x.com"]
+    assert _enrolled(cx, st.SCAN_REMINDER_NEW_SLUG) == []
+
+
+def test_a_client_row_in_the_synced_e4l_db_gets_the_has_account_wording(cx, monkeypatch, tmp_path):
+    _all_on(monkeypatch)
+    path = str(tmp_path / "e4l.db")
+    _e4l_db(path, [" Client@X.com "])
+    monkeypatch.setenv("E4L_DB", path)
+    assert st.has_e4l_account(cx, "client@x.com") is True
+    st.start_welcome(cx, "client@x.com")
+    assert _enrolled(cx, st.SCAN_REMINDER_SLUG) == ["client@x.com"]
+
+
+def test_a_ghl_tag_is_never_read_as_an_e4l_account(cx):
+    _person(cx, "tagged@x.com", ["e4l account", "e4l", "e4l:account"])
+    assert st.has_e4l_account(cx, "tagged@x.com") is False
+
+
+def test_a_scan_on_record_counts_as_an_account(cx):
+    scan_freshness.upsert(cx, [{"email": "s@x.com", "last_scan_date": "2026-12-01"}])
+    assert st.has_e4l_account(cx, "s@x.com") is True
+
+
+def test_a_failed_account_lookup_falls_back_to_the_new_account_wording(cx, monkeypatch):
+    from dashboard import e4l_account_notifications as acc
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("db gone")
+    _notice(cx, "acct@x.com")
+    monkeypatch.setattr(acc, "has_account", boom)
+    assert st.has_e4l_account(cx, "acct@x.com") is False
+    assert st.scan_reminder_slug_for(cx, "acct@x.com") == st.SCAN_REMINDER_NEW_SLUG
+
+
+def test_an_unreadable_e4l_db_reads_as_no_account(cx, monkeypatch, tmp_path):
+    bad = tmp_path / "bad.db"
+    bad.write_bytes(b"not a database")
+    monkeypatch.setenv("E4L_DB", str(bad))
+    assert st.has_e4l_account(cx, "x@x.com") is False
+
+
+def test_someone_on_either_wording_is_not_enrolled_on_the_other(cx, monkeypatch):
+    _all_on(monkeypatch)
+    sequences.enroll(cx, st.SCAN_REMINDER_NEW_SLUG, "acct@x.com",
+                     enrolled_at=sequences._now_iso(NOW))
+    _notice(cx, "acct@x.com")
+    out = st.start_welcome(cx, "acct@x.com")
+    assert out["scan_reminder"] == "already enrolled"
+    assert _enrolled(cx, st.SCAN_REMINDER_SLUG) == []
+
+
+def test_the_new_account_reminder_stops_once_a_scan_is_on_record(cx, runner):
+    sequences.enroll(cx, st.SCAN_REMINDER_NEW_SLUG, "s@x.com",
+                     enrolled_at=sequences._now_iso(NOW))
+    scan_freshness.upsert(cx, [{"email": "s@x.com", "last_scan_date": "2026-12-10"}])
+    counts = runner.run_once(cx, now=NOW)
+    assert runner._sent == [] and counts["ended"] == 1
+
+
+def test_the_new_account_reminder_is_held_when_its_flag_is_off(cx, runner, monkeypatch):
+    sequences.enroll(cx, st.SCAN_REMINDER_NEW_SLUG, "s@x.com",
+                     enrolled_at=sequences._now_iso(NOW))
+    monkeypatch.delenv(st.FLAG_SCAN_REMINDER)
+    counts = runner.run_once(cx, now=NOW)
+    assert runner._sent == [] and counts["held"] == 1
+
+
+def test_the_new_account_reminder_needs_the_welcome_flag_too(cx, monkeypatch):
+    monkeypatch.setenv(st.FLAG_SCAN_REMINDER, "1")
+    assert st.owns(cx, st.SCAN_REMINDER_NEW_SLUG) is False
+    monkeypatch.setenv(st.FLAG_WELCOME, "1")
+    assert st.owns(cx, st.SCAN_REMINDER_NEW_SLUG) is True
