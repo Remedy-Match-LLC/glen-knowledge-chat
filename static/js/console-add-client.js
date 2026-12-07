@@ -19,6 +19,8 @@
     + '.rm-addc pre{white-space:pre-wrap;padding:10px;border-radius:8px;font-size:13px;'
     + 'border:1px solid rgba(127,140,135,.35)}'
     + '.rm-addc .rm-ok{color:#2f8f5e}.rm-addc .rm-warn{color:#b8862b}.rm-addc .rm-err{color:#c0392b}'
+    + ':root[data-theme="dark"] .rm-addc .rm-ok{color:#8fd39a}:root[data-theme="dark"] .rm-addc .rm-warn{color:#d4a843}'
+    + ':root[data-theme="dark"] .rm-addc .rm-err{color:#ee8888}'
     + '.rm-addc .rm-out{margin-top:6px;font-size:13px}';
 
   function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : s); return d.innerHTML; }
