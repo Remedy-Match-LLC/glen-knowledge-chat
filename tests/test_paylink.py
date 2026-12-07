@@ -316,3 +316,13 @@ def test_unknown_balance_is_never_nothing_owed(client, monkeypatch):
     assert resp.status_code == 503
     assert "Nothing is owed" not in resp.get_json()["error"]
     assert client.sent == []
+
+
+def test_a_zero_balance_is_paid_not_unknown(client, monkeypatch):
+    """Zero owed is a real answer: the row leaves the list and the draft says so (409)."""
+    import app as appmod
+    monkeypatch.setattr(appmod, "_invoice_balance_cents", lambda o: 0)
+    r = client.get("/api/console/paylink/search?q=donna", headers=H).get_json()
+    assert r["rows"] == []
+    resp = client.post(f"/api/console/paylink/{client.oid}/draft", headers=H)
+    assert resp.status_code == 409
