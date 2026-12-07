@@ -20572,22 +20572,30 @@ def _ghl_get(path, params=None):
         return None, str(e)
 
 
-def _ghl_new_tags(source_tag="", extra_tags=None):
+def _ghl_new_tags(source_tag="", extra_tags=None, hold_back_welcome=None):
     """The tags an upsert adds. While the app's own welcome sequence owns the welcome
     (dashboard.sequence_triggers), GHL's welcome trigger tags are held back: adding one
-    would start GHL's copy of the same email (GHL December cut, item 3)."""
+    would start GHL's copy of the same email (GHL December cut, item 3).
+
+    hold_back_welcome: the caller's own ownership decision, so the app enrolment and both
+    GHL paths follow ONE decision (review round 2). None asks here, for callers that
+    start no app welcome themselves."""
     tags = set()
     if source_tag:
         tags.add(source_tag)
     if extra_tags:
         tags.update(extra_tags)
-    from dashboard import sequence_triggers as _st
-    if tags and _st.welcome_flag() and _st.owns_now(_st.WELCOME_SLUG):
+    if hold_back_welcome is None and tags:
+        from dashboard import sequence_triggers as _st
+        hold_back_welcome = _st.welcome_flag() and _st.owns_now(_st.WELCOME_SLUG)
+    if tags and hold_back_welcome:
+        from dashboard import sequence_triggers as _st
         tags = set(_st.hold_back_welcome_triggers(tags))
     return tags
 
 
-def ghl_upsert_contact(email, first_name="", last_name="", phone="", source_tag="", extra_tags=None, custom_fields=None):
+def ghl_upsert_contact(email, first_name="", last_name="", phone="", source_tag="", extra_tags=None, custom_fields=None,
+                       hold_back_welcome=None):
     """Find or create a GHL contact. Returns (contact_id, created_bool, error).
 
     custom_fields: optional dict of {field_key: value} pairs sent as GHL
@@ -20603,7 +20611,7 @@ def ghl_upsert_contact(email, first_name="", last_name="", phone="", source_tag=
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return None, False, "skipped: pytest"
 
-    all_new_tags = _ghl_new_tags(source_tag, extra_tags)
+    all_new_tags = _ghl_new_tags(source_tag, extra_tags, hold_back_welcome)
 
     custom_field_payload = None
     if custom_fields:
@@ -20777,7 +20785,8 @@ def ghl_onboard_contact(email, first_name="", last_name="", phone="", source_tag
 
     contact_id, created, err = ghl_upsert_contact(email, first_name, last_name, phone,
                                                   source_tag, extra_tags,
-                                                  custom_fields=custom_fields)
+                                                  custom_fields=custom_fields,
+                                                  hold_back_welcome=bool(app_welcome.get("owned")))
     result["contact_id"] = contact_id
     result["contact_created"] = created
     if err:
@@ -51648,13 +51657,24 @@ def classify_people(dry_run=False, limit=None):
             q += f" LIMIT {int(limit)}"
         rows = cx.execute(q).fetchall()
         summary["scanned"] = len(rows)
-        new_clients = []
+        from dashboard import sequence_triggers as _st
+        reorder_on = (not dry_run) and _st.reorder_flag()
+        reorder_counts = {}
         for r in rows:
             add = _classify_person(dict(r), tos_agreed=(r["email"] or "").lower() in tos)
             if not add:
                 continue
-            if "type:client" in add and "type:client" not in _person_tagset(r["tags"]):
-                new_clients.append(r["email"])
+            before = _person_tagset(r["tags"])
+            after = before | set(add)
+            if (reorder_on and _REORDER_TRIGGER <= after
+                    and not _REORDER_TRIGGER <= before):
+                # The enrolment is made BEFORE the tag is written. If it fails, the tag is
+                # not written either, so the next run sees a new client again and retries.
+                # The other order lost the reminder for good (review round 2).
+                outcome = _start_reorder_reminder(cx, r["email"])
+                reorder_counts[outcome] = reorder_counts.get(outcome, 0) + 1
+                if outcome == "error":
+                    continue
             summary["updated"] += 1
             for t in add:
                 summary["added_client"]   += (t == "type:client")
@@ -51665,9 +51685,14 @@ def classify_people(dry_run=False, limit=None):
                 _upsert_person_additive(cx, {"email": r["email"], "tags": sorted(add)}, ts)
         if not dry_run:
             cx.commit()
-            summary["reorder_reminder"] = _start_reorder_reminders(cx, new_clients)
+            summary["reorder_reminder"] = reorder_counts
     summary["elapsed_sec"] = round(_pb_time.time() - started, 2)
     return summary
+
+
+# GHL's "Client Reorder/Retention" started when type:client reached GHL, and only opted-in
+# people are mirrored there. So the app's trigger is a row first holding both tags.
+_REORDER_TRIGGER = frozenset({"type:client", "consent:opted-in"})
 
 
 def _person_tagset(raw):
@@ -51678,26 +51703,22 @@ def _person_tagset(raw):
     return {str(t) for t in tags}
 
 
-def _start_reorder_reminders(cx, emails):
-    """The app's reorder reminder for each person who just became type:client, the
+def _start_reorder_reminder(cx, email):
+    """The app's reorder reminder for someone who is just becoming type:client, the
     moment GHL's "Client Reorder/Retention" tag trigger fired (GHL December cut, item 8).
-    Runs after the classifier's commit. One failure never stops the rest."""
+    Commits the classifier's earlier rows first, so a failure here rolls back nothing
+    but itself. Returns the outcome, or "error"."""
     from dashboard import sequence_triggers as _st
-    counts = {}
-    if not emails or not _st.reorder_flag():
-        return counts
-    for e in emails:
+    try:
+        cx.commit()
+        return _st.start_reorder(cx, email)
+    except Exception as ex:  # noqa: BLE001
         try:
-            outcome = _st.start_reorder(cx, e)
-        except Exception as ex:  # noqa: BLE001
-            try:
-                cx.rollback()
-            except Exception:
-                pass
-            outcome = "error"
-            print(f"[seq-reorder] enrol failed: {type(ex).__name__}", flush=True)
-        counts[outcome] = counts.get(outcome, 0) + 1
-    return counts
+            cx.rollback()
+        except Exception:
+            pass
+        print(f"[seq-reorder] enrol failed: {type(ex).__name__}", flush=True)
+        return "error"
 
 
 def sync_people_to_ghl(dry_run=False, limit=None):

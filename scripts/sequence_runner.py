@@ -133,7 +133,7 @@ def run_once(cx, *, now=None, dry_run=False, max_catchup_days=MAX_CATCHUP_DAYS):
 
     counts = {"abandoned": 0, "skipped_stale": 0, "would_send": 0,
               "sent": 0, "failed": 0, "suppressed": 0, "unknown": 0, "not_sent": 0,
-              "ended": 0}
+              "ended": 0, "held": 0}
 
     if not dry_run:
         counts["abandoned"] = _seq.abandon_stale_claims(
@@ -158,6 +158,11 @@ def run_once(cx, *, now=None, dry_run=False, max_catchup_days=MAX_CATCHUP_DAYS):
         # record). Checked at send time, like suppression. If the check itself fails,
         # nothing is sent and the claim is freed for the next tick.
         try:
+            if _st.held(cx, d["slug"]):
+                # A GHL replacement whose flag is off: GHL has it back, so the step waits.
+                _release(cx, d["slug"], d["step_no"], d["email"])
+                counts["held"] += 1
+                continue
             stop = _st.exit_reason(cx, d["slug"], d["email"])
         except Exception as e:  # noqa: BLE001
             _release(cx, d["slug"], d["step_no"], d["email"])

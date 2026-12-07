@@ -58,7 +58,8 @@ SCAN_REMINDER_OFFSET_MINUTES = 60
 
 
 def _on(name):
-    return os.environ.get(name, "").strip() == "1"
+    # Exactly "1". Not stripped: " 1" is a typo, and a typo must leave GHL in charge.
+    return os.environ.get(name, "") == "1"
 
 
 def welcome_flag():
@@ -180,24 +181,40 @@ def start_welcome(cx, email):
     if _es.is_suppressed(cx, e):
         out["welcome"] = out["scan_reminder"] = "suppressed"
         return out
-    if GHL_WELCOMED_TAG in hub_tags(cx, e):
+    tags = hub_tags(cx, e)
+    if GHL_WELCOMED_TAG in tags:
         out["welcome"] = out["scan_reminder"] = "GHL already welcomed"
+        return out
+    if CLIENT_TAG in tags:
+        # An existing client passing through a sign-up form is not new. GHL welcomed
+        # only contacts it had just created (review round 1).
+        out["welcome"] = out["scan_reminder"] = "existing client"
         return out
     if _enrolled(cx, WELCOME_SLUG, e):
         out["welcome"] = "already enrolled"
     else:
         _seq.enroll(cx, WELCOME_SLUG, e, enrolled_at=_enroll_at())
         out["welcome"] = "enrolled"
-    if not owns(cx, SCAN_REMINDER_SLUG):
-        out["scan_reminder"] = "not owned"
-    elif has_scanned(cx, e):
-        out["scan_reminder"] = "already scanned"
-    elif _enrolled(cx, SCAN_REMINDER_SLUG, e):
-        out["scan_reminder"] = "already enrolled"
-    else:
-        _seq.enroll(cx, SCAN_REMINDER_SLUG, e,
-                    enrolled_at=_enroll_at(SCAN_REMINDER_OFFSET_MINUTES))
-        out["scan_reminder"] = "enrolled"
+    # From here the welcome is the app's and stored. An error in the reminder part
+    # must not report owned=False, or the caller would start GHL's welcome as well
+    # (review round 1). The reminder is then missed, which is logged.
+    try:
+        if not owns(cx, SCAN_REMINDER_SLUG):
+            out["scan_reminder"] = "not owned"
+            print("[seq-welcome] scan reminder not owned while the welcome is",
+                  flush=True)
+        elif has_scanned(cx, e):
+            out["scan_reminder"] = "already scanned"
+        elif _enrolled(cx, SCAN_REMINDER_SLUG, e):
+            out["scan_reminder"] = "already enrolled"
+        else:
+            _seq.enroll(cx, SCAN_REMINDER_SLUG, e,
+                        enrolled_at=_enroll_at(SCAN_REMINDER_OFFSET_MINUTES))
+            out["scan_reminder"] = "enrolled"
+    except Exception as ex:  # noqa: BLE001
+        _rollback(cx)
+        out["scan_reminder"] = "error"
+        print(f"[seq-welcome] scan reminder enrol failed: {type(ex).__name__}", flush=True)
     return out
 
 
@@ -215,33 +232,31 @@ def start_welcome_now(email):
         return {"owned": False, "welcome": "error", "scan_reminder": "error"}
 
 
-def start_welcome_for_buyer(cx, email, ghl_created, ghl_error):
+def start_welcome_for_buyer(cx, email):
     """The tracking watcher's storefront buyer. GHL welcomed only a buyer it had just
-    created. When GHL answered, that rule stands. When GHL failed, a buyer the hub
-    already holds as a client is treated as known and gets no welcome."""
-    if not owns(cx, WELCOME_SLUG):
-        return {"owned": False, "welcome": "not owned", "scan_reminder": "not owned"}
-    known = (not ghl_created) if not ghl_error else (CLIENT_TAG in hub_tags(cx, email))
-    if known:
-        return {"owned": True, "welcome": "known buyer", "scan_reminder": "known buyer"}
+    created. The app decides from its own hub instead, before GHL is called, so a GHL
+    outage or a crash between the two cannot lose the welcome (review round 2).
+    start_welcome already skips an existing client."""
     return start_welcome(cx, email)
 
 
-def start_welcome_for_buyer_now(email, ghl_created, ghl_error):
+def start_welcome_for_buyer_now(email):
     """start_welcome_for_buyer on its own connection. Never raises; owned=False on error."""
     try:
         from dashboard import db
         import app as _app
         with db.connect(_app.LOG_DB) as cx:
-            return start_welcome_for_buyer(cx, email, ghl_created, ghl_error)
+            return start_welcome_for_buyer(cx, email)
     except Exception as e:  # noqa: BLE001
         print(f"[seq-welcome] buyer enrol failed: {type(e).__name__}", flush=True)
         return {"owned": False, "welcome": "error", "scan_reminder": "error"}
 
 
 def start_reorder(cx, email):
-    """Enrol a new client on the reorder reminder. Called where the app first adds
-    type:client to a hub row, which is the moment GHL's tag trigger fired."""
+    """Enrol a new client on the reorder reminder. Called by the classifier at the
+    moment a hub row first holds both type:client and consent:opted-in. That is the
+    moment the tag was first mirrored to GHL, where its tag trigger fired; cold
+    contacts never reached GHL, so they never got these emails (review round 1)."""
     from dashboard import email_suppression as _es, sequences as _seq
     e = _norm(email)
     if not owns(cx, REORDER_SLUG):
@@ -257,6 +272,16 @@ def start_reorder(cx, email):
         return "already enrolled"
     _seq.enroll(cx, REORDER_SLUG, e, enrolled_at=_enroll_at())
     return "enrolled"
+
+
+def held(cx, slug):
+    """True when this is one of the three GHL replacements and the app does not own it
+    now. Its due steps then wait instead of sending: a flag turned off hands the work
+    back to GHL, and the app must not keep sending its copy beside GHL's (review
+    round 2). Turned back on, waiting steps resume inside the catch-up window."""
+    if slug not in (WELCOME_SLUG, SCAN_REMINDER_SLUG, REORDER_SLUG):
+        return False
+    return not owns(cx, slug)
 
 
 def exit_reason(cx, slug, email):

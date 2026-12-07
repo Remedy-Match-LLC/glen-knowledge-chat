@@ -177,19 +177,28 @@ def make_persist_contact():
     def persist(identity, ship_to_name):
         tag = ("source:gk-purchase" if identity.get("source") == "neworder"
                else "source:phone-email-order")
+        # The app's own welcome (GHL December cut, item 3) is decided first, from the
+        # app's hub, so a GHL outage cannot lose it. One decision covers both GHL paths:
+        # the trigger tag held back and the direct enrolment skipped (review round 2).
+        app_welcome = {"owned": False}
+        if identity.get("source") == "neworder":
+            from dashboard import sequence_triggers as _st
+            app_welcome = _st.start_welcome_for_buyer_now(identity["email"])
+        owned = bool(app_welcome.get("owned"))
         cid, created, err = ghl_upsert_contact(
             identity["email"], first_name=identity.get("first") or "",
             last_name=identity.get("last") or "", phone=identity.get("phone") or "",
-            source_tag=tag, extra_tags=["tracking-harvest"])
+            source_tag=tag, extra_tags=["tracking-harvest"],
+            hold_back_welcome=owned)
         onboarded = False
-        if identity.get("source") == "neworder":
-            # The app's own welcome (GHL December cut, item 3). When it owns the
-            # welcome, GHL's workflow is not started.
-            from dashboard import sequence_triggers as _st
-            app_welcome = _st.start_welcome_for_buyer_now(identity["email"], created, err)
-            if app_welcome.get("owned"):
-                return {"contact_id": cid,
-                        "onboarded": app_welcome.get("welcome") == "enrolled"}
+        if owned:
+            # The pipeline card is kept, as ghl_onboard_contact keeps it (review round 1).
+            if not err and cid and created:
+                _opp, e_pipe = ghl_add_to_pipeline(cid, ship_to_name, identity["email"])
+                if e_pipe:
+                    print(f"[tracking-harvest] pipeline add failed: {e_pipe}", flush=True)
+            return {"contact_id": cid,
+                    "onboarded": app_welcome.get("welcome") == "enrolled"}
         if not err and cid and identity.get("source") == "neworder" and created:
             _opp, e_pipe = ghl_add_to_pipeline(cid, ship_to_name, identity["email"])
             _wf, e_wf = ghl_enroll_workflow(cid)
