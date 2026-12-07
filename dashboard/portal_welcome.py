@@ -8,7 +8,6 @@ join-flow hooks live in app.py (which has the GHL/SMTP + suppression context).
 """
 
 import html
-import re
 from datetime import datetime
 
 
@@ -63,11 +62,10 @@ NOTE_MAX_CHARS = 1000
 
 
 def clean_note(note):
-    """A staff welcome note as it will be sent: stripped, at most NOTE_MAX_CHARS, with
-    Windows line endings and runs of blank lines folded. Empty means no note."""
-    n = (note or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-    n = re.sub(r"\n{3,}", "\n\n", n)
-    return n[:NOTE_MAX_CHARS].strip()
+    """A staff welcome note as it will be sent: Windows line endings made plain and the
+    ends trimmed. Nothing else changes. Empty means no note. The route refuses a note
+    over NOTE_MAX_CHARS rather than cutting it."""
+    return (note or "").replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 def welcome_email_content(name, login_url, note=None):

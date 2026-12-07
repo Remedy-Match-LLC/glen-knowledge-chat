@@ -177,10 +177,20 @@ def test_an_added_client_can_then_sign_in_by_email(add, client, monkeypatch):
 
 # ── The email builder ───────────────────────────────────────────────────────
 
-def test_no_note_leaves_the_welcome_exactly_as_it_was():
-    assert pw.welcome_email_content("Kai Lee", "https://h/portal/login") == \
-        pw.welcome_email_content("Kai Lee", "https://h/portal/login", None) == \
-        pw.welcome_email_content("Kai Lee", "https://h/portal/login", "  \n ")
+# sha256 of subject|text|html from origin/main's builder before this change (c93d5f88).
+_BASELINE = {
+    "Kai Lee": "7bb4819af93fdf482ea4ca7c1cabdeb2c34270208c52480fe1585a7a2ec37117",
+    "": "dcc32981c4589299c9795d1b4aacc1101c6bd1024a932478b315b0b523e1098f",
+}
+
+
+@pytest.mark.parametrize("name", ["Kai Lee", ""])
+@pytest.mark.parametrize("note", ["__omit__", None, "", "  \n "])
+def test_no_note_leaves_the_welcome_byte_identical_to_before(name, note):
+    import hashlib
+    args = (name, "https://h/portal/login") + (() if note == "__omit__" else (note,))
+    s, t, h = pw.welcome_email_content(*args)
+    assert hashlib.sha256((s + "|" + t + "|" + h).encode()).hexdigest() == _BASELINE[name]
 
 
 def test_the_note_goes_in_after_the_greeting_and_is_escaped_in_html():
@@ -191,6 +201,63 @@ def test_the_note_goes_in_after_the_greeting_and_is_escaped_in_html():
     assert "<b>&" not in html.split("</p>")[1]
 
 
-def test_a_long_note_is_cut_and_blank_runs_folded():
-    assert pw.clean_note("a\r\n\r\n\r\n\r\nb") == "a\n\nb"
-    assert len(pw.clean_note("x" * 5000)) == pw.NOTE_MAX_CHARS
+def test_the_note_keeps_its_wording_and_lines():
+    assert pw.clean_note("  a\r\n\r\n\r\nb  ") == "a\n\n\nb"
+    assert pw.clean_note("x" * 5000) == "x" * 5000
+
+
+def test_a_note_over_the_limit_is_refused_not_cut(add):
+    post, appmod, sent, _ = add
+    r = post({"name": "Kai Lee", "email": "kai@example.com", "note": "x" * (pw.NOTE_MAX_CHARS + 1)})
+    assert r.status_code == 400 and "over" in r.get_json()["error"]
+    assert sent == []
+    assert _rows(appmod, "SELECT 1 FROM people WHERE email='kai@example.com'") == []
+
+
+def test_preview_creates_no_tables(add):
+    post, appmod, _, _ = add
+    cx = _db(appmod)
+    before = sorted(r[0] for r in cx.execute("SELECT name FROM sqlite_master"))
+    cx.close()
+    r = post({"name": "Kai Lee", "email": "kai@example.com", "preview": True})
+    assert r.status_code == 200 and r.get_json()["preview"] is True
+    cx = _db(appmod)
+    after = sorted(r[0] for r in cx.execute("SELECT name FROM sqlite_master"))
+    cx.close()
+    assert after == before
+
+
+def test_a_sender_that_raises_releases_the_guard(add, monkeypatch):
+    post, appmod, _, _ = add
+    def boom(*a, **k):
+        raise RuntimeError("smtp down")
+    monkeypatch.setattr(appmod, "send_portal_welcome_email", boom)
+    r = post({"name": "Kai Lee", "email": "kai@example.com"})
+    j = r.get_json()
+    assert j["welcome"] == "not-sent" and j["ok"] is False and "RuntimeError" in j["error"]
+    assert not _rows(appmod, "SELECT 1 FROM portal_welcome_sent WHERE email='kai@example.com'")
+
+
+def test_a_block_recorded_after_the_first_check_still_stops_the_send(add, monkeypatch):
+    post, appmod, sent, _ = add
+    from dashboard import email_suppression as es
+    real_mark = pw.mark_welcome_sent
+
+    def mark_then_block(cx, email):
+        ok = real_mark(cx, email)
+        es.add(cx, email, "hard", "test", "test", commit=False)
+        return ok
+    monkeypatch.setattr(pw, "mark_welcome_sent", mark_then_block)
+    r = post({"name": "Kai Lee", "email": "kai@example.com"})
+    assert r.get_json()["welcome"] == "not-sent"
+    assert sent == []
+
+
+def test_a_failed_guard_release_is_reported_not_hidden(add, monkeypatch):
+    post, appmod, _, fake = add
+    fake.via = "console-log"
+    def fail(cx, email):
+        raise RuntimeError("db gone")
+    monkeypatch.setattr(pw, "release_welcome_sent", fail)
+    r = post({"name": "Kai Lee", "email": "kai@example.com"})
+    assert r.get_json()["welcome"] == "not-sent-guard-held" and r.get_json()["ok"] is False

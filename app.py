@@ -43923,44 +43923,88 @@ def api_console_clients_add():
         return jsonify({"ok": False, "error": "name required"}), 400
     if not _ADD_CLIENT_EMAIL_RE.match(email) or len(email) > 254:
         return jsonify({"ok": False, "error": "a valid email is required"}), 400
+    if len(note) > _pw.NOTE_MAX_CHARS:
+        return jsonify({"ok": False, "error": f"the note is over {_pw.NOTE_MAX_CHARS} characters"}), 400
     from dashboard import client_portal as _cp
     from dashboard import email_suppression as _es
     from dashboard import portal_identity as _pi
     from dashboard.name_case import normalize_name
     login_url = portal_base() + "/portal/login"
+
+    def _has(cx, table):
+        return db.column_exists(cx, table, "email")
+
+    def _state(cx, canon):
+        prow = (cx.execute("SELECT id, name FROM people WHERE email=?", (canon,)).fetchone()
+                if _has(cx, "people") else None)
+        has_portal = _has(cx, "client_portals") and cx.execute(
+            "SELECT 1 FROM client_portals WHERE email=?", (canon,)).fetchone() is not None
+        suppressed = (_has(cx, "email_suppression") and _has(cx, "people")
+                      and bool(_es.is_suppressed(cx, canon)))
+        return prow, has_portal, suppressed
+
     with _db_lock, db.connect(LOG_DB) as cx:
+        canon = _pi._canonical(cx, email)
+        if preview:
+            # Reads only: no table is created, nothing is written, nothing is sent.
+            prow, has_portal, suppressed = _state(cx, canon)
+            already = _has(cx, "portal_welcome_sent") and cx.execute(
+                "SELECT 1 FROM portal_welcome_sent WHERE email=?", (canon,)).fetchone() is not None
+            greet_name = (prow[1] if prow and prow[1] else "") or name
+            subject, text_body, _html = _pw.welcome_email_content(greet_name, login_url, note)
+            return jsonify({"ok": True, "preview": True, "email": canon,
+                            "merged_from": email if canon != email else None,
+                            "person_existed": prow is not None, "portal_existed": has_portal,
+                            "suppressed": suppressed, "already_welcomed": already,
+                            "subject": subject, "text": text_body})
         _es.init_table(cx)
         _cp.init_client_portal_table(cx)
         _pi._ensure_people_table(cx)
-        canon = _pi._canonical(cx, email)
-        prow = cx.execute("SELECT id, name FROM people WHERE email=?", (canon,)).fetchone()
-        has_portal = cx.execute("SELECT 1 FROM client_portals WHERE email=?",
-                                (canon,)).fetchone() is not None
-        suppressed = bool(_es.is_suppressed(cx, canon))
+        cx.commit()
+        if db.backend_of(cx) == "postgres":
+            # Two app workers: _db_lock is per process. This lock, held to commit, makes
+            # the check-then-create below one step per address across workers.
+            cx.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("add-client:" + canon,))
+        prow, has_portal, suppressed = _state(cx, canon)
         greet_name = (prow[1] if prow and prow[1] else "") or name
-        subject, text_body, _html = _pw.welcome_email_content(greet_name, login_url, note)
         out = {"email": canon, "merged_from": email if canon != email else None,
                "person_existed": prow is not None, "portal_existed": has_portal,
                "suppressed": suppressed}
-        if preview:
-            already = (db.column_exists(cx, "portal_welcome_sent", "email") and
-                       cx.execute("SELECT 1 FROM portal_welcome_sent WHERE email=?",
-                                  (canon,)).fetchone() is not None)
-            return jsonify(dict(out, ok=True, preview=True, already_welcomed=already,
-                                subject=subject, text=text_body))
-        _pi._get_or_create_person(cx, canon, name)
+        if prow is None:
+            # Not _pi._get_or_create_person: it commits, which would end the lock early.
+            cx.execute(
+                "INSERT INTO people (email, name, roles, created_at, updated_at) "
+                "SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM people WHERE email=?)",
+                (canon, normalize_name(name), json.dumps(["client"]), "", "", canon))
         if not has_portal:
-            _cp.upsert_portal(cx, canon, normalize_name(name), {"biofield_status": "pending"})
+            # An insert, never upsert_portal: its update path would replace a portal's
+            # content if one appeared since the check. The token is never sent; a later
+            # publish or link request issues the real one (client_portal.ensure_token).
+            now = datetime.now(timezone.utc).isoformat()
+            cx.execute(
+                "INSERT INTO client_portals (token_hash, email, name, content_json, created_at, "
+                "updated_at) SELECT ?,?,?,?,?,? WHERE NOT EXISTS "
+                "(SELECT 1 FROM client_portals WHERE email=?)",
+                (_cp._hash(secrets.token_urlsafe(32)), canon, normalize_name(name),
+                 json.dumps({"biofield_status": "pending"}), now, now, canon))
         if suppressed:
-            welcome = "skipped-suppressed"
-            claimed = False
+            welcome, claimed = "skipped-suppressed", False
         else:
             claimed = _pw.mark_welcome_sent(cx, canon)
             welcome = "sending" if claimed else "already-sent"
         cx.commit()
     via = err = None
     if claimed:
-        via, err = send_portal_welcome_email(canon, greet_name, login_url, note)
+        try:
+            # A block recorded since the first check still stops the send.
+            with _db_lock, db.connect(LOG_DB) as cx:
+                blocked_now = bool(_es.is_suppressed(cx, canon))
+            if blocked_now:
+                via, err = None, "the address was blocked before sending"
+            else:
+                via, err = send_portal_welcome_email(canon, greet_name, login_url, note)
+        except Exception as e:
+            via, err = None, f"send failed: {type(e).__name__}"
         if _welcome_was_sent(via):
             welcome = "sent"
         else:
@@ -43970,10 +44014,12 @@ def api_console_clients_add():
                     _pw.release_welcome_sent(cx, canon)
                     cx.commit()
             except Exception as e:
+                # The guard stays claimed, so a retry would say already-sent. Say so.
+                welcome = "not-sent-guard-held"
                 print(f"[add-client] guard release failed: {e!r}", flush=True)
     print(f"[add-client] person_existed={out['person_existed']} "
           f"portal_existed={out['portal_existed']} welcome={welcome} via={via}", flush=True)
-    return jsonify(dict(out, ok=welcome != "not-sent", welcome=welcome,
+    return jsonify(dict(out, ok=not welcome.startswith("not-sent"), welcome=welcome,
                         sent_via=via, error=err))
 
 

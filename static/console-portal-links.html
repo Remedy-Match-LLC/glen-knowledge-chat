@@ -58,7 +58,7 @@
     <input id="ac-name" type="text" placeholder="Full name">
     <input id="ac-email" type="text" placeholder="Email">
   </div>
-  <textarea id="ac-note" maxlength="1000" placeholder="Optional welcome note. It goes in the email exactly as typed, under the greeting."></textarea>
+  <textarea id="ac-note" maxlength="1000" placeholder="Optional welcome note, up to 1000 characters. It goes in the email under the greeting."></textarea>
   <div class="bar" style="margin:6px 0 0">
     <button onclick="addClient(true)">Preview email</button>
     <button class="gold" id="ac-send" onclick="addClient(false)" disabled>Add client and send welcome</button>
@@ -227,7 +227,8 @@
     var msg = { 'sent':'<span class="ok">Added. Welcome sent ('+esc(j.sent_via||'email')+').</span>',
                 'already-sent':'<span class="ok">Added.</span> <span class="warn">A welcome went earlier, so none was sent now.</span>',
                 'skipped-suppressed':'<span class="ok">Added.</span> <span class="warn">The address is blocked, so no welcome was sent.</span>',
-                'not-sent':'<span class="ok">Added.</span> <span class="err">The welcome did not send: '+esc(j.error||j.sent_via||'unknown')+'. Try again later.</span>' };
+                'not-sent':'<span class="ok">Added.</span> <span class="err">The welcome did not send: '+esc(j.error||j.sent_via||'unknown')+'. Try again later.</span>',
+                'not-sent-guard-held':'<span class="ok">Added.</span> <span class="err">The welcome did not send, and a retry will wrongly say it went. Tell Platform.</span>' };
     out.innerHTML = esc(facts)+'<br>'+(msg[j.welcome] || esc(j.welcome||''));
     load();
   }
