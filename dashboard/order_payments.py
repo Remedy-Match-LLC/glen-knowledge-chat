@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from dashboard import orders, qbo_billing, stripe_pay
 from dashboard import dbwrite
+from dashboard import db
 
 log = logging.getLogger(__name__)
 
@@ -15,7 +16,29 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _pg_ready(cx):
+    """True when, on Postgres, the table, its order_id index and payer_email all exist.
+
+    Every payments read calls ensure_table first. On Postgres the ALTER below takes an
+    ACCESS EXCLUSIVE lock on order_payments even with IF NOT EXISTS, bounded by the
+    checkout's lock_timeout. When another connection held the table, the ALTER timed
+    out, the bare except swallowed it, and the transaction was left aborted. Every
+    later statement on that connection then raised InFailedSqlTransaction: the
+    payments read returned 500 and the invoice balance read None, which Rae's pay-link
+    page showed as nothing owed (2026-12-07, Render log 18:43 and 19:55 UTC).
+    These catalog reads take no table lock, so a ready schema never runs DDL."""
+    if db.backend_of(cx) != "postgres":
+        return False
+    if not db.column_exists(cx, "order_payments", "payer_email"):
+        return False
+    r = cx.execute("SELECT 1 FROM pg_indexes WHERE schemaname=current_schema() "
+                   "AND indexname=? LIMIT 1", ("idx_order_payments_order",)).fetchone()
+    return r is not None
+
+
 def ensure_table(cx):
+    if _pg_ready(cx):
+        return
     cx.execute("""
         CREATE TABLE IF NOT EXISTS order_payments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -40,10 +63,27 @@ def ensure_table(cx):
     """)
     cx.execute("CREATE INDEX IF NOT EXISTS idx_order_payments_order "
                "ON order_payments(order_id)")
+    if not db.column_exists(cx, "order_payments", "payer_email"):
+        _add_payer_email(cx)
+
+
+def _add_payer_email(cx):
+    """Best-effort legacy upgrade, as before, but never leaving the caller's transaction
+    aborted. On Postgres the ALTER runs inside a savepoint: a failure rolls back to it,
+    so the caller's earlier uncommitted writes survive and later statements still run.
+    A whole-transaction rollback here would silently undo them (review round 2)."""
+    pg = db.backend_of(cx) == "postgres"
+    if pg:
+        cx.execute("SAVEPOINT op_ensure_payer_email")
     try:
         cx.execute("ALTER TABLE order_payments ADD COLUMN payer_email TEXT")
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        if pg:
+            cx.execute("ROLLBACK TO SAVEPOINT op_ensure_payer_email")
+        logging.getLogger(__name__).warning("order_payments: payer_email not added: %r", e)
+    else:
+        if pg:
+            cx.execute("RELEASE SAVEPOINT op_ensure_payer_email")
 
 
 def _row(cx, pid):
