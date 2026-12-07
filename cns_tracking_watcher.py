@@ -5,16 +5,20 @@ Flow (mirrors the E4L Gmail watcher):
   1. Search Glen's mailbox for unprocessed "USPS - Click-N-Ship(R) Payment
      Confirmation" emails from noreply-ecns@usps.com.
   2. Parse each into shipments (tracking #, recipient, address).
-  3. Match each recipient name -> GHL contact email (with a confidence score).
-  4. Send high-confidence tracking notices through the client's GHL contact.
-     Fuzzy/unresolved matches stay Gmail drafts for human review.
+  3. Find each recipient: the ship-to address (board orders, then FileMaker), and by
+     name the People hub, then E4L (dashboard/tracking_name_lookup.py). GHL is no
+     longer read.
+  4. Send high-confidence tracking notices through GHL or Amazon SES, chosen by
+     TRACKING_EMAIL_TRANSPORT (unset = GHL, as before). Fuzzy/unresolved matches stay
+     Gmail drafts for human review.
   5. Record tracking, scheduled delivery, notification audit, and the safe order
      link in shipments so re-runs never double-send.
 
 DEFAULT IS DRY-RUN: prints what it would do and mutates nothing (no drafts, no
 DB writes). Pass --live to actually create drafts.
 
-Run with GHL creds for real matching:
+Run against the app database for real matching (in production it runs inside the web
+container, through POST /api/cron/cns-tracking):
     doppler run -- python3 cns_tracking_watcher.py            # dry-run
     doppler run -- python3 cns_tracking_watcher.py --live     # create drafts
 
@@ -62,7 +66,34 @@ from dashboard.tracking import (
 #   "harvested" — a single email precision-parsed from the order confirmation
 # "medium" (single but fuzzy GHL match) and "low"/none stay drafts for review, so
 # --auto-send never mails a guessed recipient.
-AUTO_SEND_CONFIDENCES = ("high", "harvested", "address-board", "address-fmp")
+AUTO_SEND_CONFIDENCES = ("high", "harvested", "address-board", "address-fmp", "hub", "e4l")
+
+# Name-lookup answers that name a recipient. "hub" and "e4l" are one exact-name record
+# in the People hub or E4L (dashboard/tracking_name_lookup.py), and take the place GHL's
+# exact match ("high") had. "medium" survives for callers that still pass GHL-shaped
+# matches; it drafts.
+NAME_CONFIDENCES = ("high", "medium", "hub", "e4l")
+# Name-lookup answers that must not be guessed past: several people with the name and
+# different emails, or a source that could not be read.
+NAME_UNRESOLVED = ("conflict", "lookup-failed")
+
+# Which service sends an auto-send tracking email. Unset or "ghl" is GoHighLevel, as
+# before. "ses" is Amazon SES. Anything else sends nothing and drafts every email.
+TRANSPORT_ENV = "TRACKING_EMAIL_TRANSPORT"
+TRANSPORTS = ("ghl", "ses")
+# The display name the GHL path has always passed. GHL ignores it and uses the
+# location's sender; SES uses it with SES_FROM or ses_mail.DEFAULT_FROM.
+FROM_NAME = "Dr. Glen Swartwout"
+
+
+def transport():
+    """'ghl' or 'ses' from TRACKING_EMAIL_TRANSPORT. Raises on any other value."""
+    raw = (os.environ.get(TRANSPORT_ENV) or "").strip().lower()
+    if not raw:
+        return "ghl"
+    if raw not in TRANSPORTS:
+        raise ValueError(f"{TRANSPORT_ENV} must be 'ghl' or 'ses'")
+    return raw
 
 GMAIL_QUERY = 'from:noreply-ecns@usps.com subject:"Payment Confirmation"'
 TOKEN_PATH = Path(os.environ.get(
@@ -134,7 +165,40 @@ def make_ghl_send_fn():
         res = ghl_email.send_via_ghl(
             to, subject, html=html, text=text, from_name="Dr. Glen Swartwout")
         return res.get("id")
+    send_fn.channel = "ghl"
     return send_fn
+
+
+class _Lent:
+    """Lends the watcher's open connection to ses_mail.deliver for its suppression
+    check without closing it."""
+    def __init__(self, cx):
+        self.cx = cx
+
+    def __enter__(self):
+        return self.cx
+
+    def __exit__(self, *exc):
+        return False
+
+
+def make_ses_send_fn():
+    """Send through Amazon SES. Returns ses_mail.deliver's (outcome, message_id):
+    "ses" sent, "unknown" may have been sent, "suppressed", or None when SES surely
+    sent nothing. Transactional: no unsubscribe footer, so the wording is unchanged.
+    The caller has already run the full suppression check and claimed the shipments
+    rows. There is no fallback to another channel."""
+    from dashboard import ses_mail
+
+    def send_fn(cx, to, subject, html, text):
+        return ses_mail.deliver(lambda: _Lent(cx), to, subject, text, html,
+                                marketing=False, from_name=FROM_NAME)
+    send_fn.channel = "ses"
+    return send_fn
+
+
+def make_send_fn(name):
+    return make_ses_send_fn() if name == "ses" else make_ghl_send_fn()
 
 
 def make_gmail_search_fn(service):
@@ -279,16 +343,22 @@ def _resolve(s, find_contact, address_resolve, harvest_fn):
     `path` says how far the drop-ship hold may trust the answer: 'dropship' (a
     drop-ship order at the address), 'own' (a board order whose own name agrees with
     the label), or 'other' (anything else, including every name-only fallback)."""
-    match = find_contact(s["recipient_name"])
+    try:
+        match = find_contact(s["recipient_name"])
+    except Exception as exc:
+        match = {"email": None, "confidence": "lookup-failed",
+                 "reason": f"name lookup failed: {type(exc).__name__}"}
     conf = match["confidence"] if match else "none"
-    to = match["email"] if (match and conf in ("high", "medium")) else None
+    to = match["email"] if (match and conf in NAME_CONFIDENCES) else None
     ghl_contact_id = (match or {}).get("contact_id")
+    name_source = (match or {}).get("source") or "the name match"
 
     # The SHIP-TO ADDRESS comes first (Glen, 2026-09-22): a board order at the
     # address, else a FileMaker client there whose name agrees. See
-    # dashboard/tracking_recipient.py. A name-only GHL match then counts only when
-    # it names the same email; FileMaker against GHL with different emails is a
-    # conflict of equal standing and goes to review. The board outranks GHL.
+    # dashboard/tracking_recipient.py. A name-only match (People hub, then E4L) then
+    # counts only when it names the same email; FileMaker against the name match with
+    # different emails is a conflict of equal standing and goes to review. The board
+    # outranks the name match.
     review_reason = ""
     addr = None
     addr_failed = False
@@ -307,7 +377,14 @@ def _resolve(s, find_contact, address_resolve, harvest_fn):
         a_email = addr["email"]
         if addr.get("source") == "fmp" and ghl_email and ghl_email != a_email:
             to, conf = None, "conflict"
-            review_reason = f"FileMaker has {a_email}, GHL has {ghl_email}"
+            review_reason = f"FileMaker has {a_email}, {name_source} has {ghl_email}"
+        elif addr.get("source") == "fmp" and conf in NAME_UNRESOLVED:
+            # FileMaker has the standing of a name match, not of a board order, and its
+            # name test is loose. It does not settle a name that several people carry,
+            # or one a source could not read (review round 2).
+            to, conf = None, "conflict"
+            review_reason = (f"FileMaker has {a_email}; "
+                             f"{(match or {}).get('reason') or 'name not settled'}")
         else:
             to, conf = a_email, f"address-{addr.get('source')}"
             if addr.get("dropship"):
@@ -321,6 +398,12 @@ def _resolve(s, find_contact, address_resolve, harvest_fn):
     elif addr and addr.get("conflict"):
         to, conf = None, "conflict"
         review_reason = addr.get("reason") or "several people at the address"
+    elif conf in NAME_UNRESOLVED:
+        # Several people carry this name with different emails, or a name source could
+        # not be read, and the address settled nothing. Never guessed: no harvest, which
+        # is name-only and would pick one of them.
+        to, conf = None, "conflict"
+        review_reason = review_reason or (match or {}).get("reason") or "name not settled"
 
     # No confident match of any kind: try a precision-safe harvest from order
     # emails. Never after a conflict: harvest is name-only and would pick a side.
@@ -417,15 +500,34 @@ def _notify_group(r, shipments, parsed, msg_id, cx, draft_fn, persist_contact, s
     draft_id = None
     onboarded = False
     notification_error = None
+    channel = getattr(send_fn, "channel", "ghl") if send_fn is not None else None
+    # Boxes whose shipments row was written before an SES send: tracking -> row id.
+    claimed = {}
+    claim_errors = {}
+
+    def _draft(addr):
+        return draft_fn(to=addr, subject=email["subject"], html=email["html"],
+                        text=email["text"])
+
     if dry_run:
         verb = "would send" if send_eligible else "would draft"
         action = f"{verb} (harvested)" if conf == "harvested" else verb
     else:
         if harvested and conf == "harvested" and persist_contact is not None:
-            pc = persist_contact(harvested, first["recipient_name"]) or {}
+            # This writes the harvested buyer to GHL. After GHL is cancelled it fails,
+            # and that must not stop the tracking email (review round 3).
+            try:
+                pc = persist_contact(harvested, first["recipient_name"]) or {}
+            except Exception as exc:
+                print(f"[cns-tracking] contact save failed: {type(exc).__name__}", flush=True)
+                pc = {}
             ghl_contact_id = pc.get("contact_id") or ghl_contact_id
             onboarded = bool(pc.get("onboarded"))
-        if send_eligible and send_fn is not None:
+        if send_eligible and send_fn is not None and channel == "ses":
+            status, action, draft_id, notification_error = _send_via_ses(
+                cx, send_fn, to, email, shipments, parsed, msg_id, conf, ghl_contact_id,
+                _draft, claimed, claim_errors)
+        elif send_eligible and send_fn is not None:
             try:
                 draft_id = send_fn(to=to, subject=email["subject"],
                                    html=email["html"], text=email["text"])
@@ -434,44 +536,55 @@ def _notify_group(r, shipments, parsed, msg_id, cx, draft_fn, persist_contact, s
                 # Never substitute a different outbound channel. Keep a Gmail
                 # draft for review and audit the GHL failure for operations.
                 notification_error = f"{type(exc).__name__}: {exc}"
-                draft_id = draft_fn(to=to, subject=email["subject"],
-                                    html=email["html"], text=email["text"])
+                draft_id = _draft(to)
                 status = "send_failed"
                 action = "drafted (GHL send failed)"
         else:
             status = "drafted" if to else "needs_review"  # never sent
-            draft_id = draft_fn(to=to, subject=email["subject"],
-                                html=email["html"], text=email["text"])
+            draft_id = _draft(to)
             action = "drafted"
     if len(numbers) > 1:
         action += f" (one email for {len(numbers)} boxes)"
+    sent_channel = (channel or "ghl") if status == "sent" else None
 
     results = []
     for s in shipments:
         order_link = None
         record_error = None
         if not dry_run:
-            # One box's failed write must not leave the boxes after it unrecorded: the
-            # next run would mail those again (review round 1). Each box is written alone.
-            try:
-                shipment_id = record_shipment(
-                    cx, tracking_number=s["tracking"], order_uuid=parsed["order_uuid"],
-                    recipient_name=s["recipient_name"], address_block=s["address_block"],
-                    resolved_email=to, match_confidence=conf,
-                    ghl_contact_id=ghl_contact_id,
-                    draft_id=draft_id, status=status, source_msg_id=msg_id,
-                    scheduled_delivery_date=normalize_delivery_date(s.get("delivery_date")),
-                    notification_channel=("ghl" if status == "sent" else None),
-                    notification_sent_at=(_iso_now() if status == "sent" else None),
-                    notification_error=notification_error,
-                    hold_reason=(hold_reason if guarded else None))
-            except Exception as exc:
+            if status == "skipped":
                 shipment_id = None
-                record_error = f"{type(exc).__name__}: {exc}"
+            elif s["tracking"] in claimed:
+                # Written before the SES send and updated after it.
+                shipment_id = claimed[s["tracking"]]
+                record_error = claim_errors.get(s["tracking"])
+            else:
+                # One box's failed write must not leave the boxes after it unrecorded:
+                # the next run would mail those again (review round 1). Each box is
+                # written alone.
                 try:
-                    cx.rollback()      # on Postgres a failed INSERT blocks the next one
-                except Exception:
-                    pass
+                    shipment_id = record_shipment(
+                        cx, tracking_number=s["tracking"], order_uuid=parsed["order_uuid"],
+                        recipient_name=s["recipient_name"],
+                        address_block=s["address_block"],
+                        resolved_email=to, match_confidence=conf,
+                        ghl_contact_id=ghl_contact_id,
+                        draft_id=draft_id, status=status, source_msg_id=msg_id,
+                        scheduled_delivery_date=normalize_delivery_date(
+                            s.get("delivery_date")),
+                        notification_channel=sent_channel,
+                        notification_sent_at=(_iso_now() if status == "sent" else None),
+                        notification_error=notification_error,
+                        hold_reason=(hold_reason if guarded else None))
+                except Exception as exc:
+                    shipment_id = None
+                    record_error = f"{type(exc).__name__}: {exc}"
+                    try:
+                        cx.rollback()      # on Postgres a failed INSERT blocks the next one
+                    except Exception:
+                        pass
+                if s["tracking"] in claim_errors:
+                    record_error = claim_errors[s["tracking"]]
 
             if link_orders and shipment_id is not None:
                 try:
@@ -489,12 +602,155 @@ def _notify_group(r, shipments, parsed, msg_id, cx, draft_fn, persist_contact, s
                         "onboarded": onboarded, "boxes_in_email": len(numbers),
                         "scheduled_delivery_date": normalize_delivery_date(
                             s.get("delivery_date")),
-                        "notification_channel": "ghl" if status == "sent" else None,
+                        "notification_channel": sent_channel,
                         "notification_error": notification_error,
                         "review_reason": review_reason,
                         "record_error": record_error,
                         "order_link": order_link if not dry_run else None})
     return results
+
+
+def _suppression_reason(cx, to):
+    """The app's full suppression answer for one address: bounces, complaints,
+    opt-outs (GHL DND imports included) and the hub's consent:unsubscribed tag.
+    suppression_reasons raises on a database error, where suppression_reason would
+    read it as "not blocked", so an unreadable list stops the send."""
+    from dashboard import email_suppression as _es
+    key = _es.normalize(to)
+    return _es.suppression_reasons(cx, [key]).get(key)
+
+
+def _send_via_ses(cx, send_fn, to, email, shipments, parsed, msg_id, conf,
+                  ghl_contact_id, draft, claimed, claim_errors):
+    """One tracking email through SES. Returns (status, action, draft_id, error).
+
+    1. The full suppression check. A blocked or unreadable address is not sent; the
+       email is drafted with no recipient, so one click in Gmail cannot send it.
+    2. Record first. Every box's shipments row is written as 'sending' and committed
+       before SES is called. A re-run skips a recorded tracking number, so a crash
+       after the send can never mail the person twice. If any box cannot be recorded,
+       nothing is sent.
+    3. The send. 'unknown' (SES may have taken it) counts as sent and is never
+       drafted or retried. None (SES surely sent nothing) drafts with the recipient,
+       as a GHL failure does. There is no fallback to another channel.
+    4. The rows are updated to the outcome. If that write fails they stay 'sending',
+       which a re-run also skips."""
+    try:
+        reason = _suppression_reason(cx, to)
+    except Exception as exc:
+        try:
+            cx.rollback()
+        except Exception:
+            pass
+        return ("send_failed", "drafted (suppression check failed)", draft(None),
+                f"suppression check failed: {type(exc).__name__}")
+    if reason:
+        return ("suppressed", "drafted without recipient (suppressed)", draft(None),
+                f"suppressed: {reason}")
+
+    claim_failed = None
+    already = False
+    for s in shipments:
+        try:
+            sid = record_shipment(
+                cx, tracking_number=s["tracking"], order_uuid=parsed["order_uuid"],
+                recipient_name=s["recipient_name"], address_block=s["address_block"],
+                resolved_email=to, match_confidence=conf, ghl_contact_id=ghl_contact_id,
+                draft_id=None, status="sending", source_msg_id=msg_id,
+                scheduled_delivery_date=normalize_delivery_date(s.get("delivery_date")),
+                notification_channel="ses", notification_sent_at=None,
+                notification_error=None, hold_reason=None)
+        except Exception as exc:
+            sid = None
+            claim_failed = f"{type(exc).__name__}: {exc}"
+            try:
+                cx.rollback()
+            except Exception:
+                pass
+        if sid is None:
+            # Another run recorded this box first (or the write failed, which on
+            # Postgres can be that same race). That run may have sent the email.
+            already = claim_failed is None
+            claim_failed = claim_failed or "tracking number already recorded by another run"
+            break
+        claimed[s["tracking"]] = sid
+
+    want_draft = None        # None: no draft. Otherwise the To: for the draft ("" = blank).
+    mid = None
+    if claim_failed:
+        # Never an addressed draft: the other run may have mailed the person, and one
+        # click on an addressed draft would mail them again (review round 2).
+        status, error = "send_failed", f"not sent: {claim_failed}"
+        if already and not claimed:
+            # The other run owns this checkout: write nothing, draft nothing.
+            status, action, want_draft = "skipped", "skipped (another run recorded it)", None
+        else:
+            action, want_draft = "drafted without recipient (not recorded, so not sent)", ""
+    else:
+        try:
+            outcome, mid = send_fn(cx, to=to, subject=email["subject"],
+                                   html=email["html"], text=email["text"])
+        except Exception as exc:
+            # deliver never raises by contract. If it does, the message may be out.
+            outcome, mid = "unknown", None
+            print(f"[cns-tracking] SES send raised: {type(exc).__name__}", flush=True)
+        if outcome == "ses":
+            status, action, error = "sent", "sent via SES", None
+        elif outcome == "unknown":
+            status, action, mid = "sent", "sent via SES (outcome unknown)", None
+            error = "SES outcome unknown: it may have been delivered; never resend"
+        elif outcome == "suppressed":
+            status, action, mid = "suppressed", "drafted without recipient (suppressed)", None
+            error, want_draft = "suppressed: SES transactional block", ""
+        else:
+            status, action, mid = "send_failed", "drafted (SES sent nothing)", None
+            error, want_draft = "SES sent nothing (switched off, refused or unreachable)", to
+
+    try:
+        cx.rollback()   # deliver's reads may leave a Postgres transaction aborted
+    except Exception:
+        pass
+
+    def _settle(draft_id, err):
+        for tn in list(claimed):
+            try:
+                cx.execute(
+                    "UPDATE shipments SET status = ?, draft_id = ?, notification_channel = ?, "
+                    "notification_sent_at = ?, notification_error = ? "
+                    "WHERE tracking_number = ? AND status = 'sending'",
+                    (status, draft_id, "ses" if status == "sent" else None,
+                     _iso_now() if status == "sent" else None, err, tn))
+                cx.commit()
+            except Exception as exc:
+                claim_errors[tn] = (f"outcome not recorded, row left 'sending': "
+                                    f"{type(exc).__name__}")
+                try:
+                    cx.rollback()
+                except Exception:
+                    pass
+
+    # The outcome is written before any draft, so a draft that fails cannot leave a row
+    # 'sending' with neither an email nor a draft behind it (review round 2).
+    _settle(mid, error)
+    draft_id = mid
+    if want_draft is not None:
+        try:
+            draft_id = draft(want_draft or None)
+        except Exception as exc:
+            error = f"{error}; draft failed: {type(exc).__name__}"
+            draft_id = None
+        if draft_id is not None or error:
+            for tn in list(claimed):
+                try:
+                    cx.execute("UPDATE shipments SET draft_id = ?, notification_error = ? "
+                               "WHERE tracking_number = ?", (draft_id, error, tn))
+                    cx.commit()
+                except Exception:
+                    try:
+                        cx.rollback()
+                    except Exception:
+                        pass
+    return status, action, draft_id, error
 
 
 # ── Runner (shared by the CLI and the Render cron endpoint) ──────────────────
@@ -513,14 +769,21 @@ def run_watch(*, live=False, auto_send=False, days=14, max_messages=25,
         def log(_msg):
             return None
 
+    # GHL is no longer read for the recipient (cancelled 12 Dec 2026). The name step
+    # reads the People hub, then E4L, on the run's own connection (built below).
+    from dashboard import tracking_name_lookup as _tnl
+
+    # The transport for auto-sends. A bad value sends nothing: every email drafts.
     try:
-        from dashboard.ghl import find_contact_by_name
-    except Exception:
-        find_contact_by_name = lambda name: None  # noqa: E731
+        transport_name = transport()
+    except ValueError as exc:
+        transport_name = None
+        log(f"{exc}; nothing will be sent, every email drafts")
 
     svc = service or gmail_service()
     draft_fn = make_draft_fn(svc) if not dry_run else (lambda **k: None)
-    send_fn = make_ghl_send_fn() if (not dry_run and auto_send) else None
+    send_fn = (make_send_fn(transport_name)
+               if (not dry_run and auto_send and transport_name) else None)
     harvest_fn = make_harvest_fn(make_gmail_search_fn(svc))
     persist_contact = None if dry_run else make_persist_contact()
 
@@ -544,6 +807,7 @@ def run_watch(*, live=False, auto_send=False, days=14, max_messages=25,
 
     totals = {}
     shipments = 0
+    lookup_stats = {}
     with db.connect(db_file) as cx:
         init_tracking_schema(cx)
         for mid in msg_ids:
@@ -551,7 +815,9 @@ def run_watch(*, live=False, auto_send=False, days=14, max_messages=25,
                 userId="me", id=mid, format="full").execute()
             html = _extract_html(msg.get("payload", {}))
             from dashboard import tracking_recipient as _trc
-            for r in handle_confirmation(html, mid, cx, find_contact_by_name,
+            for r in handle_confirmation(html, mid, cx,
+                                         lambda name, _cx=cx: _tnl.find_by_name(
+                                             _cx, name, stats=lookup_stats),
                                          draft_fn, harvest_fn=harvest_fn,
                                          persist_contact=persist_contact,
                                          send_fn=send_fn, auto_send=auto_send,
@@ -567,9 +833,16 @@ def run_watch(*, live=False, auto_send=False, days=14, max_messages=25,
                     log(f"           order-link: {link['status']} "
                         f"{link.get('order_ids') or ''} — {link.get('reason','')}")
 
+    e4l_absent = lookup_stats.get("e4l_absent", 0)
+    if e4l_absent:
+        # Once per run, a count only. Printed so the cron's container log has it.
+        print(f"[cns-tracking] e4l.db absent on this host: E4L skipped for "
+              f"{e4l_absent} name lookup(s)", flush=True)
     return {"mode": mode, "dry_run": dry_run, "auto_send": bool(auto_send),
+            "e4l_absent_lookups": e4l_absent,
             "days": days, "mailbox": mailbox, "emails": len(msg_ids),
-            "shipments": shipments, "actions": totals, "db": db_file}
+            "shipments": shipments, "actions": totals, "db": db_file,
+            "transport": transport_name or "invalid"}
 
 
 # ── Entry point ──────────────────────────────────────────────────────────────
@@ -579,8 +852,9 @@ def main():
     ap.add_argument("--live", action="store_true",
                     help="actually create Gmail drafts + record (default: dry-run)")
     ap.add_argument("--auto-send", action="store_true",
-                    help="email high-confidence + harvested recipients through GHL; "
-                         "fuzzy/unresolved and GHL failures stay drafts")
+                    help="email high-confidence + harvested recipients through GHL, or "
+                         "SES when TRACKING_EMAIL_TRANSPORT=ses; fuzzy/unresolved and "
+                         "failed sends stay drafts")
     ap.add_argument("--days", type=int, default=14,
                     help="how many days back to scan (default 14)")
     ap.add_argument("--max", type=int, default=25, help="max emails to scan")

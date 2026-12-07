@@ -304,9 +304,14 @@ def _build_multi(numbers, recipient_name, resolved_email, hold_note=None, for_cl
 #
 # One row per tracking number. status:
 #   'drafted'      — Gmail draft created, awaiting Glen/Rae review + send
-#   'sent'         — delivered to GHL's outbound conversation-message API
-#   'needs_review' — parsed, but no confident GHL email match (To: left blank)
-#   'send_failed'  — GHL failed; a Gmail review draft was created, not sent
+#   'sent'         — handed to GHL or SES (notification_channel says which). An SES
+#                    send whose outcome is unknown is 'sent' with notification_error set
+#   'needs_review' — parsed, but no confident email match (To: left blank)
+#   'send_failed'  — the send failed; a Gmail review draft was created, not sent
+#   'sending'      — SES only: written before the send. A row left here means the
+#                    outcome could not be recorded; it is never sent again
+#   'suppressed'   — SES only: the address is on the suppression list; a draft with
+#                    no recipient was created
 # A drop-ship hold is match_confidence 'dropship-held' with its reason in hold_reason.
 # GET /api/console/shipments/held lists them.
 #
