@@ -63,6 +63,10 @@ def _search_key(label):
             plain += 1
         if plain >= 2:
             break
+    if plain == 0:
+        # "Ono", "Coe", "III": every letter accentable, so the pattern would be all
+        # wildcards. Search the word as printed instead (review round 3).
+        return runs[-1]
     return "".join(reversed(out))
 
 
@@ -118,7 +122,9 @@ def _e4l_matches(label, label_words):
     if ecx is None:
         raise FileNotFoundError("e4l.db is missing")
     try:
-        ecx.execute("SELECT name, email FROM e4l_clients LIMIT 1").fetchall()
+        # The same tables search_clients reads, which answers [] on any error.
+        ecx.execute("SELECT c.name, c.email, (SELECT MAX(s.scan_date) FROM e4l_scans s "
+                    "WHERE s.client_id = c.client_id) FROM e4l_clients c LIMIT 1").fetchall()
     finally:
         ecx.close()
     groups = _e4l.search_clients(_search_key(label), db_path=path, limit=_E4L_LIMIT)
@@ -150,7 +156,7 @@ def find_by_name(cx, label):
     """The recipient for a ship-to name, from the People hub, then E4L. Never raises."""
     label = (label or "").strip()
     label_words = _words(label)
-    if len(label_words) < 2 or len(_search_key(label).replace("_", "")) < 1:
+    if len(label_words) < 2 or not _search_key(label):
         return None
     try:
         emails, truncated = _hub_matches(cx, label, label_words)

@@ -316,3 +316,52 @@ def test_an_unreadable_e4l_is_never_guessed_past(tmp_path, monkeypatch, kind):
     r, sends, _ = run(conn, "Tobias Quill",
                       harvest=lambda n: harvested.append(n) or {"email": "x@example.com"})
     assert sends == [] and harvested == [] and r["status"] == "needs_review"
+
+
+# ── Review round 3 ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("name", ["Mary Ono", "John Smith III", "Ann Coe"])
+def test_a_surname_of_only_accentable_letters_is_still_looked_up(cx, name):
+    add_person(cx, "a.x@example.com", name=name)
+    add_person(cx, "b.x@example.com", name=f"{name} ")
+    found = tnl.find_by_name(cx, name.upper())
+    assert found is not None and found["confidence"] == "conflict"
+
+
+def test_e4l_at_its_limit_is_not_read_as_unique(cx, e4l, monkeypatch):
+    monkeypatch.setattr(tnl, "_E4L_LIMIT", 2)
+    e4l("Tobias Quill", "t@example.com")
+    e4l("Anna Quill", "a@example.com")
+    assert tnl.find_by_name(cx, "Tobias Quill")["confidence"] == "lookup-failed"
+
+
+def test_e4l_without_its_scans_table_is_unreadable(tmp_path, monkeypatch):
+    path = str(tmp_path / "e4l.db")
+    with sqlite3.connect(path) as c:
+        c.execute("CREATE TABLE e4l_clients (client_id INTEGER PRIMARY KEY, name TEXT, email TEXT)")
+    monkeypatch.setenv("E4L_DB", path)
+    conn = sqlite3.connect(str(tmp_path / "chat_log.db"))
+    _people_table(conn)
+    assert tnl.find_by_name(conn, "Tobias Quill")["confidence"] == "lookup-failed"
+
+
+def test_a_raising_name_lookup_is_never_guessed_past(cx):
+    def boom(name):
+        raise RuntimeError("lookup down")
+    harvested = []
+    sends, drafts = _capture(), _capture()
+    res = handle_confirmation(confirmation("Tobias Quill"), "m1", cx, boom, drafts,
+                              harvest_fn=lambda n: harvested.append(n) or {"email": "x@example.com"},
+                              send_fn=sends, auto_send=True, dry_run=False)
+    assert sends.calls == [] and harvested == [] and res[0]["status"] == "needs_review"
+
+
+def test_a_failing_ghl_contact_save_does_not_stop_the_tracking_email(cx):
+    def persist(identity, name):
+        raise RuntimeError("GHL cancelled")
+    sends, drafts = _capture(), _capture()
+    res = handle_confirmation(confirmation("Tobias Quill"), "m1", cx, lambda n: None, drafts,
+                              harvest_fn=lambda n: {"email": "tq@example.com"},
+                              persist_contact=persist, send_fn=sends, auto_send=True,
+                              dry_run=False)
+    assert [s["to"] for s in sends.calls] == ["tq@example.com"] and res[0]["status"] == "sent"

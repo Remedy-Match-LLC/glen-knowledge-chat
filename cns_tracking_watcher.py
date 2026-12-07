@@ -514,7 +514,13 @@ def _notify_group(r, shipments, parsed, msg_id, cx, draft_fn, persist_contact, s
         action = f"{verb} (harvested)" if conf == "harvested" else verb
     else:
         if harvested and conf == "harvested" and persist_contact is not None:
-            pc = persist_contact(harvested, first["recipient_name"]) or {}
+            # This writes the harvested buyer to GHL. After GHL is cancelled it fails,
+            # and that must not stop the tracking email (review round 3).
+            try:
+                pc = persist_contact(harvested, first["recipient_name"]) or {}
+            except Exception as exc:
+                print(f"[cns-tracking] contact save failed: {type(exc).__name__}", flush=True)
+                pc = {}
             ghl_contact_id = pc.get("contact_id") or ghl_contact_id
             onboarded = bool(pc.get("onboarded"))
         if send_eligible and send_fn is not None and channel == "ses":
