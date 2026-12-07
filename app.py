@@ -16007,9 +16007,21 @@ def api_submit_review():
     from dashboard import points as _points
     with db.connect(LOG_DB) as cx:
         _points.init_points_table(cx)
-        if not _review_verified_buyer(cx, email, slug):
+        # A review link we sent counts as proof of purchase for its product, whoever
+        # submits it (Glen, 2026-12-06: "yes, link counts"). A buyer often forwards the
+        # link to the family member who used the product.
+        _link = ("" if _review_verified_buyer(cx, email, slug)
+                 else _review_link_proves(data.get("rt"), slug, email))
+        if _link is None:
             return jsonify({"ok": False, "error": "no verified purchase"}), 403
-        rid = _pr.upsert_review(cx, slug, email, name, rating, body, video_kind, video_ref)
+        try:
+            rid = _pr.upsert_review(cx, slug, email, name, rating, body, video_kind, video_ref)
+        except Exception:
+            # The review was not saved, so a link THIS submit claimed is freed again
+            # (review round 1). An earlier claim stays (round 3).
+            if _link == "claimed":
+                _review_link_release(data.get("rt"), email)
+            raise
         score = _rs.score_review(_cl, p, body, strip=_strip_dash) if body else {
             "compliance_ok": True, "reasons": "", "quality_points": 0, "recommend_publish": False}
         _pr.set_ai_result(cx, rid, score["quality_points"], score["reasons"], score["recommend_publish"])
@@ -16077,6 +16089,17 @@ def _init_review_link_tokens():
             "(token TEXT PRIMARY KEY, email TEXT, product_slug TEXT, created_at TEXT)"
         )
         cx.commit()
+        # The one email a forwarded link verifies (2026-12-06, review round 2).
+        try:
+            # Postgres skips an existing column quietly; SQLite has no IF NOT EXISTS here.
+            _ine = "IF NOT EXISTS " if db.backend_of(cx) == "postgres" else ""
+            cx.execute(f"ALTER TABLE review_link_tokens ADD COLUMN {_ine}redeemed_email TEXT")
+            cx.commit()
+        except Exception:  # noqa: BLE001 - already present
+            try:
+                cx.rollback()   # Postgres: a failed ALTER aborts the transaction
+            except Exception:  # noqa: BLE001
+                pass
 
 _init_review_link_tokens()
 
@@ -16105,6 +16128,59 @@ def _review_token_verify(tok: str):
     if not row:
         return (None, None)
     return (row[0], row[1])
+
+
+def _review_link_proves(tok, slug, email):
+    """How `tok` proves a purchase of this product for this email, or None.
+
+    "buyer": the link was sent to this email. "held": this email claimed it earlier.
+    "claimed": this submit just claimed it.
+
+    The buyer it was sent to may always use it. Anyone else may too, since buyers
+    forward it to whoever used the product, but only one other email per link: the
+    first to submit with it claims it. So one link cannot verify reviews, or earn
+    points, for many addresses (review round 2). Never raises."""
+    tok = tok.strip() if isinstance(tok, str) else ""
+    email = (email or "").strip().lower()
+    if not tok or not slug or not email:
+        return None
+    try:
+        with _db_lock, db.connect(LOG_DB) as cx:
+            row = cx.execute("SELECT email, product_slug, redeemed_email FROM "
+                             "review_link_tokens WHERE token=?", (tok,)).fetchone()
+            # A renamed product's link still counts: both sides follow superseded_by to
+            # the live record, as the product page does (review round 1).
+            if (not row or not row[0]
+                    or (_superseded(row[1]) or row[1]) != (_superseded(slug) or slug)):
+                return None
+            if (row[0] or "").strip().lower() == email:
+                return "buyer"
+            if row[2]:
+                return "held" if (row[2] or "").strip().lower() == email else None
+            cx.execute("UPDATE review_link_tokens SET redeemed_email=? "
+                       "WHERE token=? AND redeemed_email IS NULL", (email, tok))
+            cx.commit()
+            got = cx.execute("SELECT redeemed_email FROM review_link_tokens WHERE token=?",
+                             (tok,)).fetchone()
+            return "claimed" if got and (got[0] or "").strip().lower() == email else None
+    except Exception as e:  # noqa: BLE001 - an unreadable token proves nothing
+        print(f"[reviews] review link check skipped: {e!r}", flush=True)
+        return None
+
+
+def _review_link_release(tok, email):
+    """Free a link's claim held by `email`. Never raises."""
+    tok = tok.strip() if isinstance(tok, str) else ""
+    email = (email or "").strip().lower()
+    if not tok or not email:
+        return
+    try:
+        with _db_lock, db.connect(LOG_DB) as cx:
+            cx.execute("UPDATE review_link_tokens SET redeemed_email=NULL "
+                       "WHERE token=? AND redeemed_email=?", (tok, email))
+            cx.commit()
+    except Exception as e:  # noqa: BLE001
+        print(f"[reviews] review link release skipped: {e!r}", flush=True)
 
 
 @app.route("/review/<token>")
