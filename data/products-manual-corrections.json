@@ -5836,7 +5836,73 @@
     "ingredients_source": "glen-panel-2026-09-24, carnosine 1% 2026-09-25"
   },
   "ocuheal-plus-eye-drops": {
+    "ingredients": [
+      {
+        "name": "Quintessential Bioterrain Restore",
+        "dose": "66%"
+      },
+      {
+        "name": "DMSO (Dimethylsulfoxide)",
+        "dose": "10%"
+      },
+      {
+        "name": "MSM (Methylsulfonylmethane)",
+        "dose": "1%"
+      },
+      {
+        "name": "N-Acetyl L-Carnosine",
+        "dose": "1%"
+      },
+      {
+        "name": "Forskolin (Coleus forskohlii)",
+        "dose": "0.1%"
+      },
+      {
+        "name": "Puerarin (Pueraria lobata)",
+        "dose": "0.1%"
+      },
+      {
+        "name": "Vitamin A (Retinyl Acetate)",
+        "dose": "0.1%"
+      },
+      {
+        "name": "Vitamin B2 (Riboflavin 5-Phosphate)",
+        "dose": "0.1%"
+      },
+      {
+        "name": "Vitamin B6 (Pyridoxal 5-Phosphate)",
+        "dose": "0.1%"
+      },
+      {
+        "name": "Vitamin C & Zinc (Zinc Ascorbate)",
+        "dose": "0.1%"
+      },
+      {
+        "name": "Vitamin E Complex",
+        "dose": "0.01%"
+      },
+      {
+        "name": "Lanosterol",
+        "dose": "0.01%"
+      },
+      {
+        "name": "Safranal 3% (Crocus sativus)",
+        "dose": "0.01%"
+      },
+      {
+        "name": "Silver (Nano)",
+        "dose": "0.0036%"
+      },
+      {
+        "name": "Cineraria (Cineraria maritima)",
+        "dose": "5C"
+      },
+      {
+        "name": "Serrapeptase (Serratia marcescens)",
+        "dose": "5C"
+      }
+    ],
     "directions": "1 drop in each eye 2 times a day, or as guided.",
-    "ingredients_source": "production-listing-spec-2026-09-24, carnosine 1% 2026-09-25"
+    "ingredients_source": "store-update-2026-10-16-ocuheal-plus-panel, batch 2026-10-16, reviewed 2026-12-07"
   }
 }

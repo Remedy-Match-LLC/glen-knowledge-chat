@@ -118,7 +118,10 @@ def test_no_other_product_or_key_changes(name):
                  "ocuheal-plus-eye-drops"}
         assert added <= seven, added
         for s in seven:
-            assert set(new[s]) == {"directions", "ingredients_source"}, s
+            # OcuHeal+ also pins its 16 Oct 2026 panel (spec 2026-10-16-ocuheal-plus-panel,
+            # reviewed 7 Dec 2026), so its entry carries `ingredients` too.
+            extra = {"ingredients"} if s == "ocuheal-plus-eye-drops" else set()
+            assert set(new[s]) == {"directions", "ingredients_source"} | extra, s
             assert new[s]["directions"] == _AS_GUIDED[s], s
     else:
         # The membership month (Glen "yes, sell the membership month as a store page",
@@ -145,6 +148,10 @@ def test_no_other_product_or_key_changes(name):
                               "directions", "directions_label", "warning", "chat_caution",
                               "copy_pinned", "hide_sections", "related_exclude", "copy_source",
                               "how_it_works", "benefits", "learn_markdown"}
+    # OcuHeal+'s 16 Oct 2026 panel and intro (spec 2026-10-16-ocuheal-plus-panel, Glen
+    # approved it for review 7 Dec 2026, review rounds 7 Dec).
+    later["ocuheal-plus-eye-drops"] = {"directions", "ingredients", "ingredients_source",
+                                       "intro", "description"}
     later["nes-scanner"] = {"inactive", "superseded_by", "retired_note"}
     later["bioenergetic-wellness-scanner"] = {"inactive", "superseded_by", "retired_note"}
     for slug in old:
@@ -152,7 +159,9 @@ def test_no_other_product_or_key_changes(name):
             moved = {k for k in set(old[slug]) | set(new[slug])
                      if old[slug].get(k) != new[slug].get(k)}
             assert moved <= later[slug] | _PROSE_COPIES.get(slug, set()), (slug, moved)
-            for k in moved & _PROSE_COPIES.get(slug, set()):
+            # A field a later spec replaced whole (OcuHeal+ intro and description) is held
+            # by that spec's own equality test, not by the one-sentence rule.
+            for k in (moved & _PROSE_COPIES.get(slug, set())) - later[slug]:
                 # Only the approved sentence may differ (review round 2).
                 from tests.test_or_as_guided_prose_copies_2026_11_26 import PAIRS as _PP
                 o, n = _PP[slug]
