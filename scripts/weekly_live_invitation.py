@@ -1362,8 +1362,15 @@ def main():
                         default=None, help=f"SES wait before each later step ({STEP_WAIT_ENV})")
     parser.add_argument("--complaint-max", dest="complaint_max", type=float, default=None,
                         help=f"SES halt above this complaint fraction ({COMPLAINT_MAX_ENV})")
+    parser.add_argument("--expect-transport", dest="expect_transport", choices=TRANSPORTS,
+                        default=None, help="refuse unless the transport flag resolves to this")
     args = parser.parse_args()
     try:
+        # The launcher passes this with --transport. A sender from before the SES path
+        # rejects the unknown argument, so a job sent ahead of the deploy cannot quietly
+        # run the GHL path instead.
+        if args.expect_transport and _transport() != args.expect_transport:
+            raise RuntimeError(f"transport is {_transport()}, expected {args.expect_transport}")
         if args.test_to:
             if args.correction:
                 raise RuntimeError("--test-to cannot be combined with --correction")

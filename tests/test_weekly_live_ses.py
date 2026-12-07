@@ -633,3 +633,141 @@ def test_the_record_route_fails_closed_on_a_database_error(monkeypatch, rig):
     except sqlite3.OperationalError:
         return                      # propagated in testing mode: not an empty answer
     assert r.status_code == 500
+
+
+def test_expect_transport_refuses_a_mismatch(monkeypatch, rig, capsys):
+    """The launcher's --transport ses also passes --expect-transport ses."""
+    ran = []
+    monkeypatch.setattr(rig.weekly, "run", lambda args: ran.append(1) or 0)
+    monkeypatch.delenv("LIVE_INVITE_TRANSPORT")
+    monkeypatch.setattr(rig.weekly.sys, "argv", ["x", "--dry-run", "--date", "2026-12-16",
+                                                 "--expect-transport", "ses"])
+    with pytest.raises(RuntimeError, match="expected ses"):
+        rig.weekly.main()
+    assert ran == []
+    monkeypatch.setenv("LIVE_INVITE_TRANSPORT", "ses")
+    with pytest.raises(SystemExit) as done:
+        rig.weekly.main()
+    assert done.value.code == 0 and ran == [1]
+
+
+# ── review round 3: mutation survivors ──────────────────────────────────────
+
+def _client_error(status=None):
+    from botocore.exceptions import ClientError
+    resp = {"Error": {"Code": "X", "Message": "m"}}
+    if status is not None:
+        resp["ResponseMetadata"] = {"HTTPStatusCode": status}
+    return ClientError(resp, "SendEmail")
+
+
+@pytest.mark.parametrize("status,outcome", [(400, None), (500, "unknown"),
+                                            (None, "unknown")])
+def test_failure_outcome_only_a_4xx_is_surely_not_sent(status, outcome):
+    """Round 3, mutations 27 and 28: a 5xx or a missing status may follow acceptance."""
+    from dashboard import ses_mail
+    assert ses_mail.failure_outcome(_client_error(status)) == outcome
+
+
+def test_a_5xx_is_recorded_unknown_and_never_resent(monkeypatch, rig):
+    from dashboard import ses_mail
+    calls = []
+
+    def raising(*a, **k):
+        calls.append(1)
+        raise _client_error(503)
+    monkeypatch.setattr(ses_mail, "send", raising)
+    monkeypatch.setattr(rig.weekly, "_ses_send_one", _weekly()._ses_send_one)
+    assert rig.weekly.run(_args(only_list=_listed([TAGGED]))) == 3
+    assert _rows(rig.path)[TAGGED] == "unknown"
+    cx = sqlite3.connect(rig.path)
+    cx.execute("UPDATE weekly_live_invitation_runs SET status='stopped_unknown'")
+    cx.commit()
+    cx.close()
+    rig.weekly.run(_args(only_list=_listed([TAGGED])))
+    assert len(calls) == 1
+
+
+def test_a_resumed_run_over_the_threshold_mails_nobody(rig):
+    """Round 3, mutation 22: the check runs before step 1 too."""
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status) "
+               "VALUES ('weekly-live-community-2026-12-16','x@example.com','sent')")
+    cx.execute("INSERT INTO email_suppression (email,bounce_type,reason,source) "
+               "VALUES ('x@example.com','complaint','x','ses-complaint')")
+    cx.commit()
+    cx.close()
+    assert rig.weekly.run(_args(only_list=_listed(), step_wait_minutes=0)) == 4
+    assert rig.sent == []
+
+
+def test_spending_does_not_waive_an_unsubscribe(monkeypatch, rig):
+    """Round 3, mutation 13: the spend set opens Group Coaching, never the waiver."""
+    monkeypatch.setattr(rig.weekly, "_spend_set", lambda: {FREE_HUB_OPTOUT})
+    rig.weekly.run(_args(only_list=_listed()))
+    assert FREE_HUB_OPTOUT not in [m["email"] for m in rig.sent]
+
+
+def test_a_second_ses_job_refuses_while_one_is_sending(rig):
+    """Round 3, mutation 32."""
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_runs (campaign_id,status,updated_at) "
+               "VALUES ('weekly-live-community-2026-12-16','sending',?)",
+               (rig.weekly._now(),))
+    cx.commit()
+    cx.close()
+    with pytest.raises(RuntimeError, match="already sending"):
+        rig.weekly.run(_args(only_list=_listed()))
+    assert rig.sent == []
+
+
+def test_a_rate_exactly_at_the_threshold_does_not_halt(monkeypatch, rig):
+    """Round 3, mutation 17: halt only ABOVE the threshold. 1 complaint in 4 is 0.25."""
+    _complain_after_first(rig, monkeypatch)
+    assert rig.weekly.run(_args(only_list=_listed(), steps="4",
+                                complaint_max=0.25)) == 0
+    rep_halt = {"sent": 4, "complaints": 1, "hard_bounces": 0}
+    assert rig.weekly._over_threshold(rep_halt, 0.25) is False
+    assert rig.weekly._over_threshold(rep_halt, 0.24) is True
+
+
+def test_the_default_failure_limit_is_five(monkeypatch, rig):
+    """Round 3, mutation 24: five failures in a row stop the run."""
+    monkeypatch.setattr(rig.weekly, "_build_audience_local", lambda: (
+        {f"p{i}@example.com": {"firstName": "", "name": ""} for i in range(8)},
+        {"pb:member": {"p0@example.com"}, "e4l account": {"p0@example.com"}}, set(), set()))
+    calls = []
+    monkeypatch.setattr(rig.weekly, "_ses_send_one",
+                        lambda *a: calls.append(1) or ("failed", "", "Throttling"))
+    assert rig.weekly.run(_args(send=True, only_list=_listed(
+        [f"p{i}@example.com" for i in range(8)]))) == 5
+    assert len(calls) == 5
+
+
+def test_a_suppressed_person_held_by_another_run_reports_held(rig):
+    """Round 3, mutation 3."""
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status) "
+               "VALUES ('c',?,'sending')", (BOUNCED,))
+    cx.commit()
+    cx.close()
+    status = rig.weekly._send_and_record(
+        lambda: sqlite3.connect(rig.path), "c", BOUNCED, {}, set(), set(),
+        __import__("datetime").date(2026, 12, 16), "s", lambda *a: ("sent", "m", ""))
+    assert status == "held"
+
+
+def test_the_record_counts_a_sending_row_as_uncertain(rig):
+    """Round 3, mutation 39."""
+    from dashboard import live_invitation_record as lir
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status) "
+               "VALUES ('weekly-live-community-2026-12-16',?,'sending')", (TAGGED,))
+    cx.commit()
+    s = lir.summary(cx, "2026-12-16")
+    cx.close()
+    assert (s["uncertain"], s["reached"]) == (1, 0)
