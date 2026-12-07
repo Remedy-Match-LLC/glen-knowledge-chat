@@ -37,8 +37,9 @@
   table.lines { width:100%; min-width:1000px; border-collapse:collapse; }
   table.lines th { text-align:left; font-size:10px; text-transform:uppercase; color:var(--muted); padding:6px 6px; border-bottom:1px solid var(--border); }
   table.lines td { padding:6px 6px; border-bottom:1px solid var(--border); vertical-align:middle; }
-  table.lines th:nth-child(8), table.lines td:nth-child(8) { min-width:310px; }
-  table.lines th:nth-child(9), table.lines td:nth-child(9) { min-width:74px; text-align:right; }
+  /* Column 8 is Box (2026-12-06), so Note is 9 and the buttons are 10. */
+  table.lines th:nth-child(9), table.lines td:nth-child(9) { min-width:310px; }
+  table.lines th:nth-child(10), table.lines td:nth-child(10) { min-width:74px; text-align:right; }
   table.lines input { width:100%; }
   .drag-cell { white-space:nowrap; }
   .product-cell { display:flex; align-items:center; gap:6px; min-width:170px; }

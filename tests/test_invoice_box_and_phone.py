@@ -9,6 +9,7 @@ The Box column shows only when the lines name two or more boxes. The phone comes
 the person record, then the people table by email, then the order's own phone.
 """
 import importlib
+import re
 import sqlite3
 import subprocess
 import sys
@@ -313,3 +314,108 @@ def test_client_membership_toggle_keeps_boxes(env, monkeypatch):
         cx.row_factory = sqlite3.Row
         saved = O.get_order(cx, oid)["items"]
     assert {l["slug"]: l.get("box") for l in saved} == {"fiber-cleanse": 1, "lymph-flow": 2}
+
+
+# Round 3: run the page code itself, not substrings of it.
+def _node(js):
+    try:
+        r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    except FileNotFoundError:
+        pytest.skip("node not installed")
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout
+
+
+def _print_js():
+    names = ("esc", "boxNum", "boxesShown", "svcFirst", "allUnpriced", "totalSavings",
+             "shipToText", "zellePrintLine", "buildInvoicePrintHtml")
+    head = INVOICE_HTML[INVOICE_HTML.index("const PRINT_HEADER"):
+                        INVOICE_HTML.index("function buildInvoicePrintHtml")]
+    money = "const money = c => '$' + (Number(c || 0) / 100).toFixed(2);\n"
+    return money + "\n".join(_js_fn(INVOICE_HTML, n) for n in names) + "\n" + head
+
+
+def test_printed_invoice_box_column_lines_up():
+    out = _node(_print_js() + """
+const lines = [{slug:'a', name:'A', qty:1, unit_cents:100, box:2, note:'take daily'},
+               {slug:'b', name:'B', qty:1, unit_cents:100, box:'<b>1</b>'},
+               {slug:'c', name:'C', qty:1, unit_cents:100, box:3}];
+const multi = buildInvoicePrintHtml({lines, name:'N', phone:'<i>808</i>', total_cents:300});
+const one = buildInvoicePrintHtml({lines:[{slug:'a', name:'A', qty:1, unit_cents:100, box:1}],
+                                   name:'N', total_cents:100});
+console.log(JSON.stringify({multi, one}));""")
+    import json
+    d = json.loads(out)
+    multi, one = d["multi"], d["one"]
+    assert "<th>Box</th>" in multi and "<th>Box</th>" not in one
+    assert "<td>2</td><td>A</td>" in multi and "<td>3</td><td>C</td>" in multi
+    assert "<b>1</b>" not in multi and "<td></td><td>B</td>" in multi   # a bad box is blank
+    assert 'colspan="7"' in multi and 'colspan="7"' not in one
+    assert "<i>808</i>" not in multi and "&lt;i&gt;808&lt;/i&gt;" in multi
+
+
+def test_on_screen_lines_show_box_only_for_several():
+    js = ("const esc = " + _js_fn(INVOICE_HTML, "esc").replace("function esc", "function")
+          + ";\n" + _js_fn(INVOICE_HTML, "boxNum") + "\n" + _js_fn(INVOICE_HTML, "boxesShown")
+          + "\n" + _js_fn(INVOICE_HTML, "svcFirst") + "\n" + _js_fn(INVOICE_HTML, "svcAnchor")
+          + "\nconst money = c => '$' + (c/100).toFixed(2);\n"
+          + "const els = {}; const $ = id => (els[id] = els[id] || {style:{}, innerHTML:''});\n"
+          + "let ORDER = {editable:false}, LINES;\n"
+          + _js_fn(INVOICE_HTML, "renderLines")
+          + "\nLINES=[{name:'A',qty:1,unit_cents:1,box:1},{name:'B',qty:1,unit_cents:1,box:2}];"
+          + "renderLines(); const a = $('lines').innerHTML;"
+          + "LINES=[{name:'A',qty:1,unit_cents:1,box:1},{name:'B',qty:1,unit_cents:1,box:1}];"
+          + "renderLines(); const b = $('lines').innerHTML;"
+          + "console.log(JSON.stringify([a, b]));")
+    import json
+    a, b = json.loads(_node(js))
+    assert a.count('class="bx"') == 2 and "Box 1" in a and "Box 2" in a
+    assert 'class="bx"' not in b
+
+
+def test_order_builder_sends_and_edits_the_box():
+    js = (_js_fn(ORDER_HTML, "boxNum") + "\n" + _js_fn(ORDER_HTML, "linesPayload") + "\n"
+          + "let checkDirty = () => {};\n" + _js_fn(ORDER_HTML, "setBox") + "\n"
+          + "let LINES = [{slug:'a', qty:1, box:''}, {slug:'b', qty:1, box:''}];\n"
+          + "setBox(0, '4'); setBox(1, '120');\n"
+          + "console.log(JSON.stringify([LINES.map(l => l.box), linesPayload()]));")
+    import json
+    boxes, payload = json.loads(_node(js))
+    assert boxes == [4, ""]
+    assert payload[0]["box"] == 4 and "box" not in payload[1]
+
+
+def test_order_builder_column_widths_follow_the_box_column():
+    # Box is column 8, so the wide Note rule must point at column 9.
+    heads = re.findall(r"<th[^>]*>([^<]*)</th>",
+                       ORDER_HTML[ORDER_HTML.index('<table class="lines">'):
+                                  ORDER_HTML.index("</tr></thead>")])
+    assert heads.index("Box") == 7 and heads[8].startswith("Note")
+    assert "td:nth-child(9) { min-width:310px; }" in ORDER_HTML
+
+
+def test_biofield_merges_keep_the_box():
+    from dashboard import biofield_invoice as BI
+    existing = [{"slug": "kept-one", "qty": 1, "box": 2}]
+    merged = BI.merge_manual_invoice_lines([{"slug": "new-one", "qty": 1}], existing)
+    assert {l["slug"]: l.get("box") for l in merged}["kept-one"] == 2
+    merged = BI.merge_household_lines([{"slug": "new-one", "qty": 1}], existing, "Tag")
+    assert {l["slug"]: l.get("box") for l in merged}["kept-one"] == 2
+
+
+def test_pdf_names_print_right_of_the_box_column(monkeypatch):
+    seen = []
+    real_mc = FPDF.multi_cell
+
+    def spy(self, w=None, h=None, text="", *a, **k):
+        # The real draw moves right after it; the dry run that measures wrapping does not.
+        if text in ("Nerve Pulse", "Lymph Flow") and k.get("new_x") == "RIGHT":
+            seen.append((self.get_x(), w))
+        return real_mc(self, w, h, text, *a, **k)
+
+    monkeypatch.setattr(FPDF, "multi_cell", spy)
+    P.render_invoice_pdf(_summary(lines=_two_lines(1, 2)))
+    assert len(seen) == 2
+    for x, w in seen:
+        assert abs(x - (15 + P._BOX_W)) < 0.01      # left margin 15, then the Box cell
+        assert abs(w - (P._COLS[0] - P._BOX_W)) < 0.01
