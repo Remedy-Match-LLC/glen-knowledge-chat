@@ -66446,6 +66446,10 @@ def _price_inhouse_invoice(lines_in, *, email, pickup, ship,
         _bf = (ln.get("billed_for") or "").strip().lower()
         if _bf:
             rec["billed_for"] = _bf
+        # Which box the line ships in, when one shipment takes several (2026-12-06).
+        _box = _invoice_boxes.clean_box(ln.get("box"))
+        if _box:
+            rec["box"] = _box
         if _fmt and _fmt != "bottle":
             rec["format"] = _fmt
         # Mark ONLY owner-typed per-line overrides, so Edit Invoice can tell them
@@ -67049,7 +67053,7 @@ def _lines_from_items(items):
         ln = {"slug": i["slug"], "qty": int(i.get("qty") or 1)}
         if i.get("override"):
             ln["unit_cents"] = i.get("unit_cents")
-        for k in ("note", "source", "format", "billed_for"):
+        for k in ("note", "source", "format", "billed_for", "box"):
             if i.get(k):
                 ln[k] = i[k]
         out.append(ln)
@@ -68971,6 +68975,11 @@ def _invoice_line_view(l, store=False):
     _lsrc = (l.get("source") or "").strip()
     if _lsrc:
         out["source"] = _lsrc
+    # Which box this line ships in (2026-12-06). The page shows a Box column only
+    # when the lines name two or more boxes.
+    _lbox = _invoice_boxes.clean_box(l.get("box"))
+    if _lbox:
+        out["box"] = _lbox
     # Packaging is customer-editable on an unpaid invoice.  Keep the stored value in
     # the public view so a capsule refill does not silently render/re-save as a bottle.
     _fmt = (l.get("format") or "bottle").strip().lower()
@@ -69063,7 +69072,41 @@ def _invoice_display_name(order):
     return _titlecase_name(_resolve())
 
 
+def _invoice_phone(order):
+    """The billed-to client's main phone for the invoice (Glen, 2026-11-25: "Add the
+    client's main phone number to their invoices as well."). The order belongs to
+    whoever pays, so a caregiver-paid order shows the caregiver's number. Resolve in
+    order: linked person record, then the people table by email, then the phone the
+    order itself was placed with. Blank when none is on file. Never raises."""
+    def _resolve():
+        try:
+            from dashboard import customers as _cust
+            cx = db.connect(LOG_DB)
+            cx.row_factory = _sqlite3.Row
+            try:
+                pid = order.get("person_id")
+                if pid:
+                    p = _cust.get_person(cx, pid)
+                    if p and str(p.get("phone") or "").strip():
+                        return str(p["phone"]).strip()
+                em = (order.get("email") or "").strip().lower()
+                if em:
+                    row = cx.execute(
+                        "SELECT phone FROM people WHERE lower(email)=? "
+                        "AND TRIM(COALESCE(phone,''))<>'' ORDER BY id LIMIT 1",
+                        (em,)).fetchone()
+                    if row and str(row["phone"] or "").strip():
+                        return str(row["phone"]).strip()
+            finally:
+                cx.close()
+        except Exception as e:  # noqa: BLE001 — the phone is a courtesy; never break the invoice
+            print(f"[invoice] phone lookup skipped: {e!r}", flush=True)
+        return str(order.get("phone") or "").strip()
+    return _resolve()[:40]
+
+
 from dashboard import invoice_payability as _invoice_payability
+from dashboard import invoice_boxes as _invoice_boxes
 
 
 def _invoice_payment_refusal(order):
@@ -69171,8 +69214,9 @@ def _invoice_ship_to(order):
 
 
 def _invoice_summary(order):
-    """Customer-safe view: no person_id, notes or phone. The ship-to address shows only as
-    ship_to {kind, lines}, so the client can confirm where it goes (Glen, 2026-11-23)."""
+    """Customer-safe view: no person_id or notes. The ship-to address shows only as
+    ship_to {kind, lines}, so the client can confirm where it goes (Glen, 2026-11-23).
+    The billed-to client's own phone shows under their name (Glen, 2026-11-25)."""
     lines = order.get("items") or []
     subtotal = sum(int(l.get("line_cents") or 0) for l in lines)
     member_credit_cents = 0
@@ -69202,6 +69246,7 @@ def _invoice_summary(order):
         "external_ref": order.get("external_ref"),
         "created_at": order.get("created_at"),
         "name": _invoice_display_name(order),
+        "phone": _invoice_phone(order),       # Glen 2026-11-25: the client's main phone
         "ship_to": _invoice_ship_to(order),   # Glen 2026-11-23: confirm where it goes
         "invoice_note": order.get("invoice_note") or "",
         "lines": [_invoice_line_view(l, store=_store) for l in lines],

@@ -100,7 +100,9 @@ def rebuild(posted, existing, *, known, refill_ok=None, refusal=None):
             rec["unit_cents"] = old.get("unit_cents")
         # billed_for keeps a household member's line marked as theirs, so billing that
         # member again replaces their lines instead of adding a second set.
-        for key in ("note", "source", "billed_for"):
+        # box: which box the line ships in (2026-12-06). Owner-set, so the client's own
+        # edit keeps it and can never set it.
+        for key in ("note", "source", "billed_for", "box"):
             if old.get(key):
                 rec[key] = old[key]
         out.append(rec)

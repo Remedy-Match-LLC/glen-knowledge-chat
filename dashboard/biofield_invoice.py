@@ -504,7 +504,7 @@ def merge_household_lines(new_lines, existing_items, tag, own_tags=(), known_tag
                  (item.get("source") or "").strip().lower() == "biofield")
         item_tag = household_tag_of(item.get("note"), known)
         line = {"slug": slug, "qty": max(1, int(item.get("qty") or 1))}
-        for key in ("source", "note", "format", "billed_for"):
+        for key in ("source", "note", "format", "billed_for", "box"):
             if item.get(key):
                 line[key] = item[key]
         if item.get("override") and item.get("unit_cents") is not None:
@@ -620,7 +620,7 @@ def merge_manual_invoice_lines(new_lines, existing_items):
                 slug in present):
             continue
         line = {"slug": slug, "qty": max(1, int(item.get("qty") or 1))}
-        for key in ("source", "note", "format"):
+        for key in ("source", "note", "format", "box"):
             if item.get(key):
                 line[key] = item[key]
         if item.get("override") and item.get("unit_cents") is not None:
