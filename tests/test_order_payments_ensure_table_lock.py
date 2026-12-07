@@ -3,8 +3,6 @@ transaction aborted behind a swallowed error (2026-12-07: payments reads 500'd w
 InFailedSqlTransaction after the ADD COLUMN timed out on a table lock)."""
 import sqlite3
 
-import pytest
-
 from dashboard import order_payments as op
 
 
@@ -56,11 +54,20 @@ def test_missing_index_still_creates_but_skips_present_column():
     assert not any(q.lower().startswith("alter") for q in ddl)
 
 
-def test_failed_alter_rolls_back_and_raises():
+def test_failed_alter_rolls_back_only_to_its_savepoint():
     cx = _FakePg(column=False, alter_fails=True)
-    with pytest.raises(RuntimeError):
-        op.ensure_table(cx)
-    assert cx.rolled_back
+    op.ensure_table(cx)                       # best effort, as before: no raise
+    assert not cx.rolled_back                 # the caller's transaction is untouched
+    q = [x.lower() for x in cx.sql]
+    i = q.index("savepoint op_ensure_payer_email")
+    assert q[i + 1].startswith("alter")
+    assert q[i + 2] == "rollback to savepoint op_ensure_payer_email"
+
+
+def test_successful_alter_releases_its_savepoint():
+    cx = _FakePg(column=False)
+    op.ensure_table(cx)
+    assert "release savepoint op_ensure_payer_email" in [x.lower() for x in cx.sql]
 
 
 def test_sqlite_still_creates_table_and_column():

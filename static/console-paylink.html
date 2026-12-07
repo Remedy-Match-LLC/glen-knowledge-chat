@@ -44,7 +44,7 @@ function card(r){
   return `<div class="card" data-k="${r.id}">
     <div class="who">${esc(r.name)}${r.household ? " (household)" : ""}
       <span class="state ${esc(r.state)}">${esc(st)}</span></div>
-    <div class="meta">${esc(r.date)} · ${money(r.owed_cents)} owed${r.owed_cents !== r.total_cents ? " of " + money(r.total_cents) : ""} · ${esc(r.email || "no email on file")}</div>
+    <div class="meta">${esc(r.date)} · ${r.owed_unknown ? "balance unavailable, refresh in a minute" : money(r.owed_cents) + " owed" + (r.owed_cents !== r.total_cents ? " of " + money(r.total_cents) : "")} · ${esc(r.email || "no email on file")}</div>
     <div class="ship">${esc(ship)}</div>
     <button data-act="open">Open email</button>
     <button data-act="copy">Copy email text</button>

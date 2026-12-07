@@ -64,16 +64,26 @@ def ensure_table(cx):
     cx.execute("CREATE INDEX IF NOT EXISTS idx_order_payments_order "
                "ON order_payments(order_id)")
     if not db.column_exists(cx, "order_payments", "payer_email"):
-        try:
-            cx.execute("ALTER TABLE order_payments ADD COLUMN payer_email TEXT")
-        except Exception:
-            # Never leave the transaction aborted behind a swallowed error: on
-            # Postgres every later statement on this connection would fail.
-            try:
-                cx.rollback()
-            except Exception:
-                pass
-            raise
+        _add_payer_email(cx)
+
+
+def _add_payer_email(cx):
+    """Best-effort legacy upgrade, as before, but never leaving the caller's transaction
+    aborted. On Postgres the ALTER runs inside a savepoint: a failure rolls back to it,
+    so the caller's earlier uncommitted writes survive and later statements still run.
+    A whole-transaction rollback here would silently undo them (review round 2)."""
+    pg = db.backend_of(cx) == "postgres"
+    if pg:
+        cx.execute("SAVEPOINT op_ensure_payer_email")
+    try:
+        cx.execute("ALTER TABLE order_payments ADD COLUMN payer_email TEXT")
+    except Exception as e:  # noqa: BLE001
+        if pg:
+            cx.execute("ROLLBACK TO SAVEPOINT op_ensure_payer_email")
+        logging.getLogger(__name__).warning("order_payments: payer_email not added: %r", e)
+    else:
+        if pg:
+            cx.execute("RELEASE SAVEPOINT op_ensure_payer_email")
 
 
 def _row(cx, pid):

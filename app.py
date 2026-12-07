@@ -55292,7 +55292,9 @@ def console_paylink_search():
         rows = [_paylink_row(cx, o) for o in _pl.find(cx, q, _bos_orders.search_client_orders)]
     finally:
         cx.close()
-    return jsonify({"ok": True, "rows": [r for r in rows if r["owed_cents"] > 0]})
+    # A row whose balance could not be read stays listed, marked, never dropped as paid.
+    return jsonify({"ok": True, "rows": [r for r in rows
+                                         if r["owed_cents"] > 0 or r.get("owed_unknown")]})
 
 
 @app.route("/api/console/paylink/<int:oid>/draft", methods=["POST"])
