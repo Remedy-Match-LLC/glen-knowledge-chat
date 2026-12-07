@@ -1458,6 +1458,10 @@
         fd.append('name', name);
         fd.append('rating', String(rating));
         fd.append('body', bodyText);
+        // The review link's token (?rt=) proves the purchase, so a buyer can forward
+        // it to whoever used the product (Glen, 2026-12-06).
+        var _rt = new URLSearchParams(location.search).get('rt');
+        if (_rt) fd.append('rt', _rt);
 
         if (activeTab === 'record' && _recBlob){
           fd.append('video', _recBlob, 'review.webm');
