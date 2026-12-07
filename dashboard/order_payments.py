@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from dashboard import orders, qbo_billing, stripe_pay
 from dashboard import dbwrite
+from dashboard import db
 
 log = logging.getLogger(__name__)
 
@@ -15,7 +16,29 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+def _pg_ready(cx):
+    """True when, on Postgres, the table, its order_id index and payer_email all exist.
+
+    Every payments read calls ensure_table first. On Postgres the ALTER below takes an
+    ACCESS EXCLUSIVE lock on order_payments even with IF NOT EXISTS, bounded by the
+    checkout's lock_timeout. When another connection held the table, the ALTER timed
+    out, the bare except swallowed it, and the transaction was left aborted. Every
+    later statement on that connection then raised InFailedSqlTransaction: the
+    payments read returned 500 and the invoice balance read None, which Rae's pay-link
+    page showed as nothing owed (2026-12-07, Render log 18:43 and 19:55 UTC).
+    These catalog reads take no table lock, so a ready schema never runs DDL."""
+    if db.backend_of(cx) != "postgres":
+        return False
+    if not db.column_exists(cx, "order_payments", "payer_email"):
+        return False
+    r = cx.execute("SELECT 1 FROM pg_indexes WHERE schemaname=current_schema() "
+                   "AND indexname=? LIMIT 1", ("idx_order_payments_order",)).fetchone()
+    return r is not None
+
+
 def ensure_table(cx):
+    if _pg_ready(cx):
+        return
     cx.execute("""
         CREATE TABLE IF NOT EXISTS order_payments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -40,10 +63,17 @@ def ensure_table(cx):
     """)
     cx.execute("CREATE INDEX IF NOT EXISTS idx_order_payments_order "
                "ON order_payments(order_id)")
-    try:
-        cx.execute("ALTER TABLE order_payments ADD COLUMN payer_email TEXT")
-    except Exception:
-        pass
+    if not db.column_exists(cx, "order_payments", "payer_email"):
+        try:
+            cx.execute("ALTER TABLE order_payments ADD COLUMN payer_email TEXT")
+        except Exception:
+            # Never leave the transaction aborted behind a swallowed error: on
+            # Postgres every later statement on this connection would fail.
+            try:
+                cx.rollback()
+            except Exception:
+                pass
+            raise
 
 
 def _row(cx, pid):

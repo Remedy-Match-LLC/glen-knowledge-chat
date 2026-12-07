@@ -55265,14 +55265,17 @@ def _paylink_row(cx, o):
     """What Rae's pay-link page shows for one unpaid order. No token, no order link."""
     from dashboard import paylink as _pl
     # The invoice's own owed rule, so the email asks for what the Pay button charges
-    # (a refund is never asked for again). None when the ledger can't be read: show 0.
-    owed = int(_invoice_balance_cents(o) or 0)
+    # (a refund is never asked for again). None when the ledger can't be read: the list
+    # shows 0, and owed_unknown stops a draft from calling that "nothing owed".
+    _owed = _invoice_balance_cents(o)
+    owed = int(_owed or 0)
     ship = _pl.ship_to(o, _order_physical_units(o))
     return {"id": int(o["id"]), "name": o.get("name") or o.get("email") or "",
             "email": o.get("email") or "", "date": str(o.get("created_at") or "")[:10],
             "owed_cents": owed, "total_cents": int(o.get("total_cents") or 0),
             "state": _pl.state(o), "sent_on": str(o.get("invoice_sent_at") or "")[:10],
-            "household": bool(o.get("household")), "ship": ship}
+            "household": bool(o.get("household")), "ship": ship,
+            "owed_unknown": _owed is None}
 
 
 @app.route("/api/console/paylink/search", methods=["GET"])
@@ -55309,6 +55312,9 @@ def console_paylink_draft(oid):
         row = _paylink_row(cx, order)
     finally:
         cx.close()
+    if row.get("owed_unknown"):
+        return jsonify({"ok": False, "error": "The balance could not be read just now. "
+                                              "Try again in a minute."}), 503
     if row["owed_cents"] <= 0:
         return jsonify({"ok": False, "error": "Nothing is owed on this invoice."}), 409
     if not INVOICE_PAYLINK_ENABLED:      # the email promises a page that takes payment
