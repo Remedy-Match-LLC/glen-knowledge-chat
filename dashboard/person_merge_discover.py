@@ -42,6 +42,8 @@ HISTORY_TABLES = frozenset({
     "scan_invites",                   # who invited whom to a scan (2026-11-06); a record of
     #                                   what happened, like referral_events
     "scan_arrivals",                  # one E4L scan notice as it arrived (2026-11-06)
+    "supplement_review_notices",      # one review notice per parcel as sent (2026-12-07);
+    #                                   a send record, kept as made so it is never resent
 })
 MERGE_OWN_TABLES = frozenset({
     "person_merges", "email_aliases", "portal_token_aliases", "person_merge_changes",
