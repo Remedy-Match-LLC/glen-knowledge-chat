@@ -213,7 +213,7 @@
     if(r.status >= 400 && !j.welcome){ out.innerHTML = '<span class="err">'+esc(j.error||'error')+'</span>'; return; }
     var facts = (j.person_existed ? 'Record already existed.' : 'New record.') + ' '
               + (j.portal_existed ? 'Portal already existed.' : 'New portal.')
-              + (j.merged_from ? ' That address was merged into '+esc(j.email)+'.' : '');
+              + (j.merged_from ? ' That address was merged into '+j.email+'.' : '');
     if(preview){
       var will = j.suppressed ? '<span class="warn">This address is blocked, so no welcome will be sent.</span>'
                : j.already_welcomed ? '<span class="warn">A welcome already went to this address, so none will be sent.</span>'

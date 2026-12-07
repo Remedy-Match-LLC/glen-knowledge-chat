@@ -993,8 +993,9 @@ def send_portal_welcome_email(to_email, name, login_url, note=None):
         except Exception as e:
             print(f"[welcome] bulk-router send failed, trying legacy cascade: {e}", flush=True)
 
-    # Path 1: GHL workflow trigger (reuse the magic-link workflow channel)
-    if GHL_MAGIC_WORKFLOW:
+    # Path 1: GHL workflow trigger (reuse the magic-link workflow channel). Its template
+    # cannot carry a staff note, so a welcome with a note skips it.
+    if GHL_MAGIC_WORKFLOW and not (note or "").strip():
         try:
             contact_id, _, err = ghl_upsert_contact(to_email, name or "", "",
                                                      source_tag="portal-welcome")
@@ -43890,6 +43891,20 @@ def api_console_portal_link_resend():
 _ADD_CLIENT_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$")
 
 
+def _welcome_went_to_a_merged_address(cx, canon):
+    """True when a welcome already went to another address of the same person. The
+    membership-join welcome keys its guard on the address as given, not the survivor."""
+    if not (db.column_exists(cx, "portal_welcome_sent", "email")
+            and db.column_exists(cx, "email_aliases", "alias_email")):
+        return False
+    from dashboard import person_aliases as _pal
+    for a in _pal.same_person_emails(cx, canon):
+        if a != canon and cx.execute("SELECT 1 FROM portal_welcome_sent WHERE email=?",
+                                     (a,)).fetchone():
+            return True
+    return False
+
+
 def _welcome_was_sent(via):
     """True when send_portal_welcome_email reports a real send. The console-log
     fallback and a bulk-router skip both mean nothing reached the client."""
@@ -43948,8 +43963,9 @@ def api_console_clients_add():
         if preview:
             # Reads only: no table is created, nothing is written, nothing is sent.
             prow, has_portal, suppressed = _state(cx, canon)
-            already = _has(cx, "portal_welcome_sent") and cx.execute(
-                "SELECT 1 FROM portal_welcome_sent WHERE email=?", (canon,)).fetchone() is not None
+            already = (_has(cx, "portal_welcome_sent") and cx.execute(
+                "SELECT 1 FROM portal_welcome_sent WHERE email=?", (canon,)).fetchone()
+                is not None) or _welcome_went_to_a_merged_address(cx, canon)
             greet_name = (prow[1] if prow and prow[1] else "") or name
             subject, text_body, _html = _pw.welcome_email_content(greet_name, login_url, note)
             return jsonify({"ok": True, "preview": True, "email": canon,
@@ -43989,6 +44005,8 @@ def api_console_clients_add():
                  json.dumps({"biofield_status": "pending"}), now, now, canon))
         if suppressed:
             welcome, claimed = "skipped-suppressed", False
+        elif _welcome_went_to_a_merged_address(cx, canon):
+            welcome, claimed = "already-sent", False
         else:
             claimed = _pw.mark_welcome_sent(cx, canon)
             welcome = "sending" if claimed else "already-sent"

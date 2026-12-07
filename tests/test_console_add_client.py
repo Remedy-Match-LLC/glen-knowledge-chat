@@ -261,3 +261,35 @@ def test_a_failed_guard_release_is_reported_not_hidden(add, monkeypatch):
     monkeypatch.setattr(pw, "release_welcome_sent", fail)
     r = post({"name": "Kai Lee", "email": "kai@example.com"})
     assert r.get_json()["welcome"] == "not-sent-guard-held" and r.get_json()["ok"] is False
+
+
+def test_a_welcome_to_a_merged_address_counts_as_sent(add):
+    post, appmod, sent, _ = add
+    from dashboard import person_aliases as pal
+    cx = _db(appmod)
+    pal.init_tables(cx)
+    cx.execute("INSERT INTO email_aliases (alias_email, canonical_email) "
+               "VALUES ('old@example.com','new@example.com')")
+    pw.mark_welcome_sent(cx, "old@example.com")
+    cx.commit()
+    cx.close()
+    r = post({"name": "Kai Lee", "email": "new@example.com", "preview": True})
+    assert r.get_json()["already_welcomed"] is True
+    r = post({"name": "Kai Lee", "email": "old@example.com"})
+    j = r.get_json()
+    assert j["email"] == "new@example.com" and j["merged_from"] == "old@example.com"
+    assert j["welcome"] == "already-sent"
+    assert sent == []
+
+
+def test_a_welcome_with_a_note_never_takes_the_ghl_workflow(client, monkeypatch):
+    _, appmod = client
+    called = []
+    monkeypatch.setattr(appmod, "GHL_MAGIC_WORKFLOW", "wf-test")
+    monkeypatch.delenv("BULK_VIA_GHL", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.setattr(appmod, "ghl_upsert_contact", lambda *a, **k: called.append(1) or (None, None, "x"))
+    via, _ = appmod.send_portal_welcome_email("kai@example.com", "Kai", "https://h/portal/login", "Hi")
+    assert called == [] and via == "console-log"
+    appmod.send_portal_welcome_email("kai@example.com", "Kai", "https://h/portal/login")
+    assert called == [1]
