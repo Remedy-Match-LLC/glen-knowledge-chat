@@ -85,11 +85,13 @@ def test_no_block_means_invited():
 
 
 def test_both_send_paths_use_the_paid_member_check():
-    """The weekly run and the correction run must both apply the same rule."""
+    """The weekly run, the correction run and the SES path must all apply the same rule.
+    The SES path checks twice: once to plan the steps, again right before each send."""
     src = (Path(__file__).resolve().parent.parent / "scripts" / "weekly_live_invitation.py").read_text()
     body = src.split("def _suppressed_for_invitation", 1)[1].split("\ndef ", 1)[1]
     assert "email_suppression.is_suppressed(" not in body
-    assert body.count("_suppressed_for_invitation(cx, ") == 3
+    assert "ses_mail.deliver(" not in body
+    assert body.count("_suppressed_for_invitation(cx, ") == 5
 
 
 # ── run(), the weekly send path ─────────────────────────────────────────────

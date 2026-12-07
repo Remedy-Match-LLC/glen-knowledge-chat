@@ -75,8 +75,11 @@ def add_message_once(cx, email, role, content, author=None):
     return add_message(cx, e, role, c, author=author), True
 
 
-def import_email_once(cx, email, content, source_message_id, author=None):
-    """Import one Gmail message as client-authored context exactly once.
+def import_email_once(cx, email, content, source_message_id, author=None, role=CLIENT):
+    """Import one Gmail message into a client's thread exactly once.
+
+    ``role`` is CLIENT for a client's own email and PRACTITIONER for a reply we
+    sent by email (Glen, 6 Dec 2026: "show replies in their chat").
 
     ``source_message_id`` is Gmail's immutable message id. Exact-content
     deduplication remains as a compatibility fallback for imports made before
@@ -94,7 +97,7 @@ def import_email_once(cx, email, content, source_message_id, author=None):
         return int(existing_id), False
 
     message_id, created = add_message_once(
-        cx, email, CLIENT, content, author=author)
+        cx, email, role, content, author=author)
     if message_id is None:
         return None, False
     cx.execute(
@@ -103,6 +106,90 @@ def import_email_once(cx, email, content, source_message_id, author=None):
         (source_id, int(message_id), (email or "").strip().lower(), _now()))
     cx.commit()
     return int(message_id), bool(created)
+
+
+def init_sent_seen_table(cx):
+    """Sent Gmail messages the sent-reply import has looked at, so each run reads only
+    new ones. outcome "retry:N" means N failed tries so far; the row with message_id
+    "__start__" holds when the import first ran (epoch ms in outcome)."""
+    cx.execute("""CREATE TABLE IF NOT EXISTS portal_sent_seen(
+        message_id TEXT PRIMARY KEY, outcome TEXT, seen_at TEXT)""")
+    cx.commit()
+
+
+def _table_exists(cx):
+    try:
+        cx.execute("SELECT 1 FROM portal_sent_seen LIMIT 1").fetchall()
+        return True
+    except Exception:
+        try:
+            cx.rollback()
+        except Exception:
+            pass
+        return False
+
+
+def sent_start_ms(cx, create=True, now_ms=None):
+    """When the sent-reply import first ran, in epoch ms. The first real run records
+    now. A dry run creates nothing and gets None until then."""
+    if not create and not _table_exists(cx):
+        return None
+    if create:
+        init_sent_seen_table(cx)
+    row = cx.execute("SELECT outcome FROM portal_sent_seen WHERE message_id='__start__'"
+                     ).fetchone()
+    if row:
+        return int((row["outcome"] if hasattr(row, "keys") else row[0]) or 0)
+    if not create:
+        return None
+    import time
+    ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    cx.execute("INSERT INTO portal_sent_seen(message_id,outcome,seen_at) VALUES(?,?,?)",
+               ("__start__", str(ms), _now()))
+    cx.commit()
+    return ms
+
+
+def unseen_sent(cx, message_ids):
+    """The ids not yet settled, in the order given. One query, not one per id."""
+    ids = [i for i in dict.fromkeys((m or "").strip() for m in message_ids) if i]
+    if not ids or not _table_exists(cx):
+        return ids
+    marks = ",".join("?" for _ in ids)
+    done = {(r["message_id"] if hasattr(r, "keys") else r[0]) for r in cx.execute(
+        f"SELECT message_id FROM portal_sent_seen WHERE message_id IN ({marks}) "
+        f"AND outcome NOT LIKE 'retry:%'", ids).fetchall()}
+    return [i for i in ids if i not in done]
+
+
+def sent_seen(cx, message_id):
+    return not unseen_sent(cx, [message_id])
+
+
+def mark_sent_seen(cx, message_id, outcome):
+    init_sent_seen_table(cx)
+    mid = (message_id or "").strip()
+    if not mid:
+        return
+    cx.execute("DELETE FROM portal_sent_seen WHERE message_id=?", (mid,))
+    cx.execute("INSERT INTO portal_sent_seen(message_id,outcome,seen_at) VALUES(?,?,?)",
+               (mid, (outcome or "")[:40], _now()))
+    cx.commit()
+
+
+def mark_sent_failed(cx, message_id, max_tries):
+    """Count one failed try. At max_tries the message is given up, so a message that
+    always fails cannot take every run's slots (review round 2)."""
+    init_sent_seen_table(cx)
+    mid = (message_id or "").strip()
+    if not mid:
+        return
+    row = cx.execute("SELECT outcome FROM portal_sent_seen WHERE message_id=?",
+                     (mid,)).fetchone()
+    prev = (row["outcome"] if row is not None and hasattr(row, "keys") else
+            (row[0] if row else "")) or ""
+    tries = int(prev.split(":", 1)[1]) + 1 if prev.startswith("retry:") else 1
+    mark_sent_seen(cx, mid, "gave up" if tries >= int(max_tries) else f"retry:{tries}")
 
 
 def list_messages(cx, email, limit=100):

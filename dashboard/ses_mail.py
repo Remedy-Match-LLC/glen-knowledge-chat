@@ -138,6 +138,28 @@ def send(cx, to, subject, text, html=None, *, marketing: bool, from_addr=None,
 REPLY_TO = "drglenswartwout@gmail.com"
 
 
+def failure_outcome(e):
+    """What a raised send means: None when SES surely sent nothing, "unknown" when it may
+    have taken the message. Shared by deliver and any caller that runs its own
+    suppression check and calls send(prechecked=True)."""
+    try:
+        from botocore.exceptions import (ClientError, ConnectTimeoutError, EndpointConnectionError,
+                                         NoCredentialsError, ParamValidationError,
+                                         PartialCredentialsError)
+        # Each of these is raised before AWS accepts anything (round 1). Never ValueError:
+        # it can follow acceptance (round 2).
+        sure_not_sent = (ClientError, ConnectTimeoutError, EndpointConnectionError,
+                         NoCredentialsError, ParamValidationError, PartialCredentialsError)
+    except Exception:
+        sure_not_sent = (ImportError,)   # no SDK: nothing can have gone out
+    # A 5xx, or no status at all, may follow acceptance: only a 4xx counts (rounds 1, 2).
+    resp = getattr(e, "response", None)
+    status = (resp.get("ResponseMetadata") or {}).get("HTTPStatusCode") \
+        if isinstance(resp, dict) else None
+    refused = not isinstance(resp, dict) or (status is not None and 400 <= status < 500)
+    return None if (isinstance(e, sure_not_sent) and refused) else "unknown"
+
+
 def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: str = un.GLOBAL,
             from_name=None, reply_to=REPLY_TO):
     """Try one message through SES, for a caller that has another transport to fall back
@@ -159,16 +181,6 @@ def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: st
         return None, None
     if reason:
         return "suppressed", None
-    try:
-        from botocore.exceptions import (ClientError, ConnectTimeoutError, EndpointConnectionError,
-                                         NoCredentialsError, ParamValidationError,
-                                         PartialCredentialsError)
-        # Each of these is raised before AWS accepts anything (round 1). Never ValueError:
-        # it can follow acceptance (round 2).
-        sure_not_sent = (ClientError, ConnectTimeoutError, EndpointConnectionError,
-                         NoCredentialsError, ParamValidationError, PartialCredentialsError)
-    except Exception:
-        sure_not_sent = (ImportError,)   # no SDK: nothing can have gone out
     from_addr = None
     if from_name:
         from email.utils import formataddr, parseaddr
@@ -181,13 +193,7 @@ def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: st
     except Exception as e:
         print(f"[ses] send failed: {type(e).__name__}", flush=True)
         if r is None:
-            # A 5xx, or no status at all, may follow acceptance: only a 4xx counts (rounds 1, 2).
-            resp = getattr(e, "response", None)
-            status = (resp.get("ResponseMetadata") or {}).get("HTTPStatusCode") \
-                if isinstance(resp, dict) else None
-            refused = not isinstance(resp, dict) or (status is not None and 400 <= status < 500)
-            sure = isinstance(e, sure_not_sent) and refused
-            return (None if sure else "unknown"), None
+            return failure_outcome(e), None
     if r.get("sent"):
         try:
             print(f"[ses] sent {r.get('message_id')}", flush=True)
