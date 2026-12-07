@@ -110,3 +110,13 @@ def test_the_review_notice_record_on_postgres(pg):
     assert tuple(cx.execute("SELECT channel, status, message_id FROM "
                             "supplement_review_notices WHERE review_id=8").fetchone()) \
         == ("ghl", "sent", "ghl-1")
+
+
+def test_an_accented_namesake_is_found_on_postgres(pg):
+    from dashboard import tracking_name_lookup as tnl
+    cx = pg
+    _people(cx)
+    cx.execute("INSERT INTO people (email, name) VALUES (?, ?)", ("a@example.com", "José Muñoz"))
+    cx.execute("INSERT INTO people (email, name) VALUES (?, ?)", ("b@example.com", "Jose Munoz"))
+    cx.commit()
+    assert tnl.find_by_name(cx, "JOSE MUNOZ")["confidence"] == "conflict"

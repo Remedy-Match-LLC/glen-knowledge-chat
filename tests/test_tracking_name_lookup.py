@@ -267,3 +267,52 @@ def test_too_many_surname_rows_is_not_read_as_unique(cx, monkeypatch):
     add_person(cx, "lena@example.com", name="Lena Marsh")
     found = tnl.find_by_name(cx, "Lena Marsh")
     assert found["confidence"] == "lookup-failed"
+
+
+@pytest.mark.parametrize("label", ["Cyndi OBrien", "CYNDI O BRIEN", "Cyndi O'Brien"])
+def test_every_spelling_of_a_label_finds_every_namesake(cx, label):
+    """Round 2: a key of 'obrien' found only one of three spellings of one name."""
+    add_person(cx, "a.cyn@example.com", name="Cyndi OBrien")
+    add_person(cx, "b.cyn@example.com", name="Cyndi O Brien")
+    add_person(cx, "c.cyn@example.com", name="Cyndi O'Brien")
+    found = tnl.find_by_name(cx, label)
+    assert found["confidence"] == "conflict" and "3 people" in found["reason"]
+
+
+# ── Review round 1 ─────────────────────────────────────────────────────────
+
+def test_an_accented_namesake_is_found_so_one_match_is_not_unique(cx):
+    add_person(cx, "a.jm@example.com", name="José Muñoz")
+    add_person(cx, "b.jm@example.com", name="Jose Munoz")
+    found = tnl.find_by_name(cx, "JOSE MUNOZ")
+    assert found["confidence"] == "conflict" and "2 people" in found["reason"]
+
+
+def test_an_accented_hub_name_matches_a_plain_label(cx):
+    add_person(cx, "a.jm@example.com", name="José Muñoz")
+    assert tnl.find_by_name(cx, "JOSE MUNOZ")["email"] == "a.jm@example.com"
+
+
+@pytest.mark.parametrize("label,key", [("CYNDI O'BRIEN", "br___"), ("JOSE MUNOZ", "m___z"),
+                                       ("TOBIAS QUILL", "ll")])
+def test_the_search_key(label, key):
+    assert tnl._search_key(label) == key
+
+
+@pytest.mark.parametrize("kind", ["missing", "corrupt", "no-table"])
+def test_an_unreadable_e4l_is_never_guessed_past(tmp_path, monkeypatch, kind):
+    path = tmp_path / "e4l.db"
+    if kind == "corrupt":
+        path.write_bytes(b"this is not a database" * 50)
+    elif kind == "no-table":
+        sqlite3.connect(str(path)).close()
+    monkeypatch.setenv("E4L_DB", str(path))
+    conn = sqlite3.connect(str(tmp_path / "chat_log.db"))
+    init_tracking_schema(conn)
+    _people_table(conn)
+    found = tnl.find_by_name(conn, "Tobias Quill")
+    assert found["confidence"] == "lookup-failed" and found["source"] == "E4L"
+    harvested = []
+    r, sends, _ = run(conn, "Tobias Quill",
+                      harvest=lambda n: harvested.append(n) or {"email": "x@example.com"})
+    assert sends == [] and harvested == [] and r["status"] == "needs_review"

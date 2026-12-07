@@ -378,6 +378,13 @@ def _resolve(s, find_contact, address_resolve, harvest_fn):
         if addr.get("source") == "fmp" and ghl_email and ghl_email != a_email:
             to, conf = None, "conflict"
             review_reason = f"FileMaker has {a_email}, {name_source} has {ghl_email}"
+        elif addr.get("source") == "fmp" and conf in NAME_UNRESOLVED:
+            # FileMaker has the standing of a name match, not of a board order, and its
+            # name test is loose. It does not settle a name that several people carry,
+            # or one a source could not read (review round 2).
+            to, conf = None, "conflict"
+            review_reason = (f"FileMaker has {a_email}; "
+                             f"{(match or {}).get('reason') or 'name not settled'}")
         else:
             to, conf = a_email, f"address-{addr.get('source')}"
             if addr.get("dropship"):
@@ -539,7 +546,9 @@ def _notify_group(r, shipments, parsed, msg_id, cx, draft_fn, persist_contact, s
         order_link = None
         record_error = None
         if not dry_run:
-            if s["tracking"] in claimed:
+            if status == "skipped":
+                shipment_id = None
+            elif s["tracking"] in claimed:
                 # Written before the SES send and updated after it.
                 shipment_id = claimed[s["tracking"]]
                 record_error = claim_errors.get(s["tracking"])
@@ -634,6 +643,7 @@ def _send_via_ses(cx, send_fn, to, email, shipments, parsed, msg_id, conf,
                 f"suppressed: {reason}")
 
     claim_failed = None
+    already = False
     for s in shipments:
         try:
             sid = record_shipment(
@@ -652,15 +662,24 @@ def _send_via_ses(cx, send_fn, to, email, shipments, parsed, msg_id, conf,
             except Exception:
                 pass
         if sid is None:
-            # Already recorded by another run, or the write failed: never send on it.
-            claim_failed = claim_failed or "tracking number already recorded"
+            # Another run recorded this box first (or the write failed, which on
+            # Postgres can be that same race). That run may have sent the email.
+            already = claim_failed is None
+            claim_failed = claim_failed or "tracking number already recorded by another run"
             break
         claimed[s["tracking"]] = sid
 
+    want_draft = None        # None: no draft. Otherwise the To: for the draft ("" = blank).
+    mid = None
     if claim_failed:
-        status, action, error = ("send_failed", "drafted (not recorded, so not sent)",
-                                 f"not sent: {claim_failed}")
-        draft_id = draft(to)
+        # Never an addressed draft: the other run may have mailed the person, and one
+        # click on an addressed draft would mail them again (review round 2).
+        status, error = "send_failed", f"not sent: {claim_failed}"
+        if already and not claimed:
+            # The other run owns this checkout: write nothing, draft nothing.
+            status, action, want_draft = "skipped", "skipped (another run recorded it)", None
+        else:
+            action, want_draft = "drafted without recipient (not recorded, so not sent)", ""
     else:
         try:
             outcome, mid = send_fn(cx, to=to, subject=email["subject"],
@@ -670,37 +689,61 @@ def _send_via_ses(cx, send_fn, to, email, shipments, parsed, msg_id, conf,
             outcome, mid = "unknown", None
             print(f"[cns-tracking] SES send raised: {type(exc).__name__}", flush=True)
         if outcome == "ses":
-            status, action, error, draft_id = "sent", "sent via SES", None, mid
+            status, action, error = "sent", "sent via SES", None
         elif outcome == "unknown":
-            status, action, draft_id = "sent", "sent via SES (outcome unknown)", None
+            status, action, mid = "sent", "sent via SES (outcome unknown)", None
             error = "SES outcome unknown: it may have been delivered; never resend"
         elif outcome == "suppressed":
-            status, action, draft_id = ("suppressed", "drafted without recipient (suppressed)",
-                                        draft(None))
-            error = "suppressed: SES transactional block"
+            status, action, mid = "suppressed", "drafted without recipient (suppressed)", None
+            error, want_draft = "suppressed: SES transactional block", ""
         else:
-            status, action, draft_id = "send_failed", "drafted (SES sent nothing)", draft(to)
-            error = "SES sent nothing (switched off, refused or unreachable)"
+            status, action, mid = "send_failed", "drafted (SES sent nothing)", None
+            error, want_draft = "SES sent nothing (switched off, refused or unreachable)", to
 
     try:
         cx.rollback()   # deliver's reads may leave a Postgres transaction aborted
     except Exception:
         pass
-    for tn in list(claimed):
-        try:
-            cx.execute(
-                "UPDATE shipments SET status = ?, draft_id = ?, notification_channel = ?, "
-                "notification_sent_at = ?, notification_error = ? "
-                "WHERE tracking_number = ? AND status = 'sending'",
-                (status, draft_id, "ses" if status == "sent" else None,
-                 _iso_now() if status == "sent" else None, error, tn))
-            cx.commit()
-        except Exception as exc:
-            claim_errors[tn] = f"outcome not recorded, row left 'sending': {type(exc).__name__}"
+
+    def _settle(draft_id, err):
+        for tn in list(claimed):
             try:
-                cx.rollback()
-            except Exception:
-                pass
+                cx.execute(
+                    "UPDATE shipments SET status = ?, draft_id = ?, notification_channel = ?, "
+                    "notification_sent_at = ?, notification_error = ? "
+                    "WHERE tracking_number = ? AND status = 'sending'",
+                    (status, draft_id, "ses" if status == "sent" else None,
+                     _iso_now() if status == "sent" else None, err, tn))
+                cx.commit()
+            except Exception as exc:
+                claim_errors[tn] = (f"outcome not recorded, row left 'sending': "
+                                    f"{type(exc).__name__}")
+                try:
+                    cx.rollback()
+                except Exception:
+                    pass
+
+    # The outcome is written before any draft, so a draft that fails cannot leave a row
+    # 'sending' with neither an email nor a draft behind it (review round 2).
+    _settle(mid, error)
+    draft_id = mid
+    if want_draft is not None:
+        try:
+            draft_id = draft(want_draft or None)
+        except Exception as exc:
+            error = f"{error}; draft failed: {type(exc).__name__}"
+            draft_id = None
+        if draft_id is not None or error:
+            for tn in list(claimed):
+                try:
+                    cx.execute("UPDATE shipments SET draft_id = ?, notification_error = ? "
+                               "WHERE tracking_number = ?", (draft_id, error, tn))
+                    cx.commit()
+                except Exception:
+                    try:
+                        cx.rollback()
+                    except Exception:
+                        pass
     return status, action, draft_id, error
 
 

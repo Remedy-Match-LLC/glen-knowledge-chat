@@ -236,7 +236,7 @@ def test_a_box_that_cannot_be_recorded_is_not_sent(cx, monkeypatch):
     send = ses(cx=cx)
     res, drafted = run(cx, send)
     assert send.calls == [] and res[0]["status"] == "send_failed"
-    assert [d["to"] for d in drafted] == [TO]
+    assert [d["to"] for d in drafted] == [None], "an addressed draft invites a duplicate"
 
 
 def test_an_outcome_that_cannot_be_written_leaves_the_row_sending_and_unsent_again(cx):
@@ -312,3 +312,56 @@ def test_the_ses_sender_is_transactional_with_the_ghl_display_name(monkeypatch):
     assert got["cx"] is sentinel
     assert (got["subject"], got["text"], got["html"]) == ("S", "T", "<p>H</p>")
 
+
+
+# ── Review round 2 ─────────────────────────────────────────────────────────
+
+def test_a_box_another_run_recorded_is_neither_sent_nor_drafted(cx, monkeypatch):
+    """Two cron runs both pass the 'already processed' check. The loser must not leave
+    an addressed draft: the winner may have mailed the person already."""
+    real = cns.record_shipment
+
+    def raced(cx_, **f):
+        if f.get("status") == "sending":
+            real(cx_, **{**f, "status": "sent"})      # the other run got there first
+            return None
+        return real(cx_, **f)
+    monkeypatch.setattr(cns, "record_shipment", raced)
+    send = ses(cx=cx)
+    res, drafted = run(cx, send)
+    assert send.calls == [] and drafted == []
+    assert res[0]["status"] == "skipped"
+    assert row(cx)[0] == "sent", "the winner's row must be left as it is"
+
+
+def test_a_failed_claim_drafts_with_no_recipient(cx, monkeypatch):
+    def failing(cx_, **f):
+        raise sqlite3.IntegrityError("UNIQUE constraint failed")
+    monkeypatch.setattr(cns, "record_shipment", failing)
+    send = ses(cx=cx)
+    res, drafted = run(cx, send)
+    assert send.calls == [] and [d["to"] for d in drafted] == [None]
+
+
+def test_a_draft_that_fails_after_ses_sent_nothing_leaves_no_row_sending(cx):
+    def broken_draft(to, subject, html, text):
+        raise RuntimeError("gmail down")
+    broken_draft.calls = []
+    send = ses(outcome=None, mid=None, cx=cx)
+    res, _ = run(cx, send, draft_fn=broken_draft)
+    assert row(cx)[0] == "send_failed"
+    assert "draft failed" in row(cx)[2]
+
+
+def test_filemaker_does_not_settle_a_hub_name_conflict(cx):
+    from dashboard import tracking_name_lookup as tnl
+    add_person(cx, "first.t@example.com", name="Tobias Quill")
+    add_person(cx, "second.t@example.com", first="Tobias", last="Quill")
+    send = ses(cx=cx)
+    res = handle_confirmation(confirmation("Tobias Quill"), "m1", cx,
+                              lambda n: tnl.find_by_name(cx, n), drafts(), send_fn=send,
+                              auto_send=True, dry_run=False,
+                              address_resolve=lambda s: {"email": "second.t@example.com",
+                                                         "source": "fmp",
+                                                         "conflict": False})
+    assert send.calls == [] and res[0]["confidence"] == "conflict"

@@ -25,6 +25,9 @@ EMAIL = "reviewee@example.com"
 def cx():
     c = sqlite3.connect(":memory:")
     sr.init_table(c)
+    es.init_table(c)
+    c.execute("CREATE TABLE people (email TEXT, tags TEXT DEFAULT '[]')")
+    c.commit()
     yield c
     c.close()
 
@@ -190,3 +193,50 @@ def test_an_outcome_that_cannot_be_written_stays_sending_and_is_not_resent(cx, e
     assert notice(cx, rid)[1] == "sending"
     assert srn.notify_confirmed(cx, rid)["reason"] == "already-notified"
     assert len(deliver.calls) == 1
+
+
+# ── Review round 2 ─────────────────────────────────────────────────────────
+
+def test_ghl_never_resends_a_notice_ses_may_have_sent(cx, env, deliver, monkeypatch):
+    monkeypatch.setenv(srn.TRANSPORT_ENV, "ses")
+    deliver.outcome = ("unknown", None)
+    rid = ready(cx)
+    confirm(cx, rid)
+    monkeypatch.delenv(srn.TRANSPORT_ENV)
+    out = srn.notify_confirmed(cx, rid)
+    assert out["reason"] == "already-notified" and env == []
+
+
+@pytest.mark.parametrize("bounce_type", ["hard", "complaint", "optout", "ghl-dnd"])
+def test_real_suppression_rows_stop_the_ses_notice(cx, env, deliver, monkeypatch, bounce_type):
+    monkeypatch.undo()       # the real suppression check, not the env fixture's stub
+    monkeypatch.setenv("PORTAL_BASE_URL", "https://myhealingoasis.com")
+    monkeypatch.setattr(ses_mail, "enabled", lambda: True)
+    monkeypatch.setattr(ses_mail, "deliver", deliver)
+    monkeypatch.setenv(srn.TRANSPORT_ENV, "ses")
+    es.add(cx, EMAIL, bounce_type, "t", "t")
+    out = confirm(cx, ready(cx))
+    assert out == {"sent": False, "reason": "suppressed"} and deliver.calls == []
+
+
+def test_the_hub_unsubscribed_tag_stops_the_ses_notice(cx, deliver, monkeypatch):
+    monkeypatch.setenv("PORTAL_BASE_URL", "https://myhealingoasis.com")
+    monkeypatch.setattr(ses_mail, "enabled", lambda: True)
+    monkeypatch.setenv(srn.TRANSPORT_ENV, "ses")
+    cx.execute("INSERT INTO people VALUES (?, ?)", (EMAIL, '["consent:unsubscribed"]'))
+    cx.commit()
+    out = confirm(cx, ready(cx))
+    assert out == {"sent": False, "reason": "suppressed"} and deliver.calls == []
+
+
+def test_an_unreadable_suppression_list_stops_the_ses_notice(cx, deliver, monkeypatch):
+    """No email_suppression table: is_suppressed reads that as 'not blocked'; the SES
+    path must not."""
+    monkeypatch.setenv("PORTAL_BASE_URL", "https://myhealingoasis.com")
+    monkeypatch.setattr(ses_mail, "enabled", lambda: True)
+    monkeypatch.setenv(srn.TRANSPORT_ENV, "ses")
+    monkeypatch.setattr(es, "is_suppressed", lambda cx, email: False)
+    cx.execute("DROP TABLE email_suppression")
+    cx.commit()
+    out = confirm(cx, ready(cx))
+    assert out["reason"] == "suppression-unreadable" and deliver.calls == []

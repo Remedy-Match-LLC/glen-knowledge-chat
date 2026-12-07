@@ -203,6 +203,20 @@ def notify_confirmed(cx, review_id):
         from dashboard import ghl_email as _ghl
         if not _ghl.is_configured():
             return {"sent": False, "reason": "ghl-not-configured"}
+        # A notice SES sent, may have sent, or is sending is never sent again by GHL,
+        # for a flag switched back from ses to ghl (review round 2). Without a row the
+        # GHL path is exactly as before, so an unreadable record does not stop it.
+        try:
+            init_notice_table(cx)
+            prior, _ = _notice(cx, review_id)
+        except Exception:
+            prior = None
+            try:
+                cx.rollback()
+            except Exception:
+                pass
+        if prior in ("sending", "sent", "unknown"):
+            return {"sent": False, "reason": "already-notified", "email": email}
         res = _ghl.send_via_ghl(email, SUBJECT, html=html, text=text) or {}
         # send_via_ghl no-ops under pytest and says so. Report that rather than
         # claiming a send, so a test run cannot read as proof that mail goes out.
@@ -227,6 +241,20 @@ def notify_confirmed(cx, review_id):
 def _send_ses(cx, review_id, email, text, html):
     """Record first, then one SES send. Never raises (the caller catches too)."""
     from dashboard import ses_mail as _ses
+    from dashboard import email_suppression as _es
+    # The raising form of the suppression check: a database error stops the send,
+    # where is_suppressed would read a missing table as "not blocked" (round 2).
+    try:
+        key = _es.normalize(email)
+        if _es.suppression_reasons(cx, [key]).get(key):
+            return {"sent": False, "reason": "suppressed"}
+    except Exception as e:
+        print(f"[review-ready] suppression check failed: {type(e).__name__}", flush=True)
+        try:
+            cx.rollback()
+        except Exception:
+            pass
+        return {"sent": False, "reason": "suppression-unreadable"}
     init_notice_table(cx)
     owned, claim = _claim(cx, review_id, email)
     if not owned:
@@ -247,8 +275,13 @@ def _send_ses(cx, review_id, email, text, html):
     try:
         _settle(cx, review_id, claim, status, mid)
     except Exception as e:
-        # The row stays 'sending', which is never sent again.
+        # The row stays 'sending', which is never sent again. On Postgres the failed
+        # UPDATE aborts the transaction the console action still holds (round 2).
         print(f"[review-ready] SES outcome not recorded: {type(e).__name__}", flush=True)
+        try:
+            cx.rollback()
+        except Exception:
+            pass
     if status == "sent":
         return {"sent": True, "email": email, "via": "ses"}
     if status == "unknown":

@@ -28,23 +28,42 @@ from dashboard import tracking_recipient as _trc
 
 # find_people orders by order count and stops at its limit. When it returns this many
 # rows, a same-name person may lie beyond the cut, so the answer cannot be trusted.
-_HUB_LIMIT = 500
-_E4L_LIMIT = 500
+_HUB_LIMIT = 2000
+_E4L_LIMIT = 2000
 
 
 def _words(name):
     return _trc._name_words(name or "")
 
 
+# Letters a stored name may carry with an accent the label never has: USPS prints
+# "MUNOZ" for "Muñoz". SQL LIKE does not fold accents, so these become "_".
+_ACCENTABLE = set("aeioucn")
+
+
 def _search_key(label):
-    """What the readers' LIKE search is given: the longest run of letters in the
-    label's last word. A broad key on purpose: the exact-name filter runs after, and a
-    narrow key would miss a second person spelled "Lena  Marsh" or "O Brien", and then
-    one match would look unique. "O'BRIEN" -> "brien"."""
+    """The LIKE pattern given to the readers, read from the end of the label's last run
+    of letters: accentable letters become "_", and letters are taken until two plain
+    ones are in. "O'BRIEN" -> "br___", "MUNOZ" -> "m___z", "QUILL" -> "ll".
+
+    Broad on purpose. _same_name treats "O'Brien", "OBrien" and "O Brien" as one name,
+    and "Muñoz" as "Munoz", so the search must find every such spelling; a narrow key
+    would find one and call it unique (review rounds 1 and 2). The exact-name filter
+    runs after, and a result at the limit is read as "cannot tell", never as unique."""
     import re
-    last = _trc._ascii(label).split()[-1] if label.split() else ""
-    runs = re.findall(r"[a-z]+", last)
-    return max(runs, key=len) if runs else ""
+    runs = re.findall(r"[a-z]+", _trc._ascii(label))
+    if not runs:
+        return ""
+    out, plain = [], 0
+    for ch in reversed(runs[-1]):
+        if ch in _ACCENTABLE:
+            out.append("_")
+        else:
+            out.append(ch)
+            plain += 1
+        if plain >= 2:
+            break
+    return "".join(reversed(out))
 
 
 def _same_name(label_words, *names):
@@ -91,7 +110,18 @@ def _hub_matches(cx, label, label_words):
 
 def _e4l_matches(label, label_words):
     from dashboard import biofield_e4l as _e4l
-    groups = _e4l.search_clients(_search_key(label), limit=_E4L_LIMIT)
+    # search_clients answers [] for a missing or broken e4l.db, which would read as
+    # "nobody has this name" and let the name-only harvest guess (review round 1).
+    # Prove the database is there and readable first; this raises when it is not.
+    path = _e4l._db_path()
+    ecx = _e4l._connect_ro(path)
+    if ecx is None:
+        raise FileNotFoundError("e4l.db is missing")
+    try:
+        ecx.execute("SELECT name, email FROM e4l_clients LIMIT 1").fetchall()
+    finally:
+        ecx.close()
+    groups = _e4l.search_clients(_search_key(label), db_path=path, limit=_E4L_LIMIT)
     emails = set()
     for g in groups:
         if _same_name(label_words, g.get("name")):
@@ -120,7 +150,7 @@ def find_by_name(cx, label):
     """The recipient for a ship-to name, from the People hub, then E4L. Never raises."""
     label = (label or "").strip()
     label_words = _words(label)
-    if len(label_words) < 2 or len(_search_key(label)) < 2:
+    if len(label_words) < 2 or len(_search_key(label).replace("_", "")) < 1:
         return None
     try:
         emails, truncated = _hub_matches(cx, label, label_words)
