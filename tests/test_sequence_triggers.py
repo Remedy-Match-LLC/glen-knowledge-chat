@@ -554,3 +554,42 @@ def test_a_scan_reminder_error_after_the_welcome_still_reports_owned(cx, monkeyp
     out = st.start_welcome(cx, "new@x.com")
     assert out["owned"] is True and out["welcome"] == "enrolled"
     assert out["scan_reminder"] == "error"
+
+
+# ── review round 3: guards a mutation survived ──────────────────────────────
+
+def test_an_active_sequence_with_no_steps_is_not_owned(cx, monkeypatch):
+    """Owned with nothing to send would hold GHL back and welcome nobody."""
+    _all_on(monkeypatch)
+    cx.execute("DELETE FROM sequence_steps WHERE slug=?", (st.WELCOME_SLUG,))
+    cx.commit()
+    assert st.owns(cx, st.WELCOME_SLUG) is False
+
+
+def test_an_ownership_lookup_error_leaves_it_with_ghl(cx, monkeypatch):
+    _all_on(monkeypatch)
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("db gone")
+    monkeypatch.setattr(st, "_sequence_live", boom)
+    assert st.owns(cx, st.WELCOME_SLUG) is False
+
+
+def test_a_welcome_error_before_enrolling_leaves_it_with_ghl(monkeypatch):
+    _all_on(monkeypatch)
+
+    def boom(*a, **k):
+        raise sqlite3.OperationalError("db gone")
+    monkeypatch.setattr(st, "start_welcome", boom)
+    assert st.start_welcome_now("new@x.com")["owned"] is False
+
+
+def test_mirror_keeps_type_client_while_the_reorder_sequence_is_off(app_db, monkeypatch):
+    """The flag alone must not hold the tag back: nobody would get the emails."""
+    app, path = app_db
+    monkeypatch.setenv(st.FLAG_REORDER, "1")
+    with db.connect(path) as c:
+        sequences.set_active(c, st.REORDER_SLUG, False)
+    _seed(app, [{"email": "c@x.com", "tags": ["type:client", "consent:opted-in"]}])
+    s = app.sync_people_to_ghl()
+    assert s["type_client_held_back"] is False and _queue(path) == [["type:client"]]
