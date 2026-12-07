@@ -6,6 +6,9 @@ FileMaker 1200's exact name, because the invoice matches FileMaker by exact name
 The only formula change is DMSO from 0.5% to 10%, taken from the Quintessential
 Bioterrain Restore base. Spec:
 production/05 Formulations/ocuheal-plus/2026-09-24/listing-spec.md
+
+The 16 Oct 2026 batch changed five more rows, the base, and the intro. Spec:
+production/05 Formulations/_store-updates/2026-10-16-ocuheal-plus-panel.md
 """
 import importlib
 import json
@@ -17,22 +20,25 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PRODUCTS = os.path.join(ROOT, "data", "products.json")
 SLUG = "ocuheal-plus-eye-drops"
 
+# The 16 Oct 2026 batch, in the order of its approved label. Spec:
+# production/05 Formulations/_store-updates/2026-10-16-ocuheal-plus-panel.md
+# (Glen's rulings 2026-10-16, "old stock gone" 7 Dec 2026, review rounds 7 Dec).
 PANEL = [
-    ("Quintessential Bioterrain Restore", "86.5%"),
+    ("Quintessential Bioterrain Restore", "66%"),   # the stocks bring their own water and DMSO
     ("DMSO (Dimethylsulfoxide)", "10%"),
     ("MSM (Methylsulfonylmethane)", "1%"),
     ("N-Acetyl L-Carnosine", "1%"),   # Glen, 2026-09-25: back to 1%
     ("Forskolin (Coleus forskohlii)", "0.1%"),
     ("Puerarin (Pueraria lobata)", "0.1%"),
-    ("Vitamin A (Retinol)", "0.1%"),
+    ("Vitamin A (Retinyl Acetate)", "0.1%"),   # Glen, 2026-10-16: "acetate"
     ("Vitamin B2 (Riboflavin 5-Phosphate)", "0.1%"),
     ("Vitamin B6 (Pyridoxal 5-Phosphate)", "0.1%"),
     ("Vitamin C & Zinc (Zinc Ascorbate)", "0.1%"),
     ("Vitamin E Complex", "0.01%"),
     ("Lanosterol", "0.01%"),
-    ("Safranal 3% (Crocus sativus)", "0.1%"),
-    ("Cineraria (Cineraria maritima) (succus)", "0.1%"),
-    ("Silver (Nano)", "0.0001%"),
+    ("Safranal 3% (Crocus sativus)", "0.01%"),   # Glen: "correct panel to 0.01% saffron"
+    ("Silver (Nano)", "0.0036%"),   # 1 drop of 50,000 ppm in 70 mL
+    ("Cineraria (Cineraria maritima)", "5C"),   # homeopathic stock, so no "(succus)"
     ("Serrapeptase (Serratia marcescens)", "5C"),
 ]
 DIRECTIONS = "1 drop in each eye 2 times a day, or as guided."
@@ -55,16 +61,6 @@ def test_the_entry_matches_filemaker_1200(products):
 
 def test_the_panel_is_the_spec_in_order(products):
     assert [(i["name"], i["dose"]) for i in products[SLUG]["ingredients"]] == PANEL
-
-
-def test_the_base_gives_up_exactly_the_added_dmso(products):
-    """Read from the catalog: the 9.5% DMSO came out of the base, so the two lines
-    still sum to OcuHeal's 96% + 0.5%."""
-    doses = {i["name"]: i["dose"] for i in products[SLUG]["ingredients"]}
-    base = float(doses["Quintessential Bioterrain Restore"].rstrip("%"))
-    dmso = float(doses["DMSO (Dimethylsulfoxide)"].rstrip("%"))
-    assert (base, dmso) == (86.5, 10.0)
-    assert base + dmso == 96.5
 
 
 def test_the_directions_are_filemakers_dosage(products):
@@ -106,6 +102,9 @@ def test_page_data_serves_the_panel_and_directions(monkeypatch, tmp_path):
     data = c.get(f"/begin/product-page-data/{SLUG}").get_json()
     sec = next(s for s in data["sections"] if s["id"] == "ingredients")
     assert [(i["name"], i["dose"]) for i in sec["body"]["ingredients"]] == PANEL
+    assert all(i["dose"] for i in sec["body"]["ingredients"]), "an empty dose is a failure"
+    from dashboard.ingredients import slugify
+    assert [i["slug"] for i in sec["body"]["ingredients"]] == [slugify(n) for n, _d in PANEL]
     assert sec["body"]["directions"] == DIRECTIONS
     assert c.get(f"/begin/product/{SLUG}").status_code == 200
 
@@ -117,14 +116,46 @@ def test_filemaker_1200_maps_to_the_new_slug():
 
 
 APPROVED_INTRO = (
-    "OcuHeal+ is OcuHeal Eye Drops with more DMSO. It carries the same botanical and "
-    "nutritional ingredients for the whole eye, including the retina, lens, cornea, "
-    "conjunctiva, lacrimal glands and tear film. DMSO rises from 0.5% to 10%, and the "
-    "Quinton sea water base (Quintessential Bioterrain Restore) makes room for it, from "
-    "96% to 86.5%. Use 1 drop in each eye 2 times a day, or as guided."
-)   # "or as guided" added 2026-11-26 (Glen, platform tab, the prose copies)
+    "OcuHeal+ carries botanical and nutritional ingredients for the whole eye, including the "
+    "retina, lens, cornea, conjunctiva, lacrimal glands and tear film. It holds 10% DMSO in a "
+    "base of Quinton sea water (Quintessential Bioterrain Restore). Use 1 drop in each eye 2 "
+    "times a day, or as guided. Use it at least 5 minutes away from other eye drops. Keep it "
+    "refrigerated."
+)   # spec 2026-10-16-ocuheal-plus-panel, reviewed 7 Dec 2026: the same text in both fields
 
 
 def test_the_description_is_glens_approved_intro(products):
-    """Glen, 2026-09-24, in production's tab: "approve"."""
-    assert products[SLUG]["description"] == APPROVED_INTRO
+    """The intro and the description carry the same approved text, and both stay pinned."""
+    p = products[SLUG]
+    assert p["description"] == APPROVED_INTRO
+    assert p["intro"] == APPROVED_INTRO
+    assert {"ingredients", "intro", "description"} <= set(p["copy_pinned"])
+
+
+def test_the_corrections_file_pins_the_same_panel():
+    """Spec: without the corrections entry, generate_panels_from_db.py --write can
+    overwrite the panel. The real replay (apply_corrections) restores it over a stale
+    copy, and leaves OcuHeal's panel as it was."""
+    import copy
+    from scripts.apply_enrichment import apply_corrections
+    corr = json.load(open(os.path.join(ROOT, "data", "products-manual-corrections.json")))
+    assert [(i["name"], i["dose"]) for i in corr[SLUG]["ingredients"]] == PANEL
+    stale = copy.deepcopy(json.load(open(PRODUCTS))["products"])
+    stale[SLUG]["ingredients"] = [{"name": "Vitamin A (Retinol)", "dose": "0.1%"}]
+    ocu_before = copy.deepcopy(stale["ocuheal-eye-drops"]["ingredients"])
+    apply_corrections(stale, corr)
+    assert [(i["name"], i["dose"]) for i in stale[SLUG]["ingredients"]] == PANEL
+    assert stale["ocuheal-eye-drops"]["ingredients"] == ocu_before
+
+
+def test_every_row_links_to_a_page_named_from_its_new_name():
+    """Spec: each row's slug is built from its new name, and no old slug survives. The
+    Cineraria page returned 404 before this change; the renamed row now opens it."""
+    from dashboard import ingredients as I
+    I._name_index.cache_clear()
+    slugs = [I.slugify(n) for n, _d in PANEL]
+    assert "cineraria-cineraria-maritima" in slugs
+    assert "vitamin-a-retinyl-acetate" in slugs
+    assert not {"vitamin-a-retinol", "cineraria-cineraria-maritima-succus"} & set(slugs)
+    for s in slugs:
+        assert I.resolve(s), s

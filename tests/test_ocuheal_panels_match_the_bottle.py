@@ -1,4 +1,6 @@
-"""OcuHeal and OcuHeal+ show the same panel except DMSO and the base.
+"""OcuHeal and OcuHeal+ each show the panel on their bottle.
+
+Until the 16 Oct 2026 OcuHeal+ batch the two differed only in DMSO and the base.
 
 Glen told a client "the one change from the OcuHeal you had in April is 10% DMSO", but the
 pages disagreed on five other rows: OcuHeal's came from a stale cached AI card built on old
@@ -19,14 +21,23 @@ TAIL = [("Forskolin (Coleus forskohlii)", "0.1%"), ("Puerarin (Pueraria lobata)"
         ("Safranal 3% (Crocus sativus)", "0.1%"),
         ("Cineraria (Cineraria maritima) (succus)", "0.1%"), ("Silver (Nano)", "0.0001%"),
         ("Serrapeptase (Serratia marcescens)", "5C")]
+# OcuHeal+ follows the 16 Oct 2026 batch and no longer shares OcuHeal's tail. Spec:
+# production/05 Formulations/_store-updates/2026-10-16-ocuheal-plus-panel.md. OcuHeal's
+# expectation is unchanged: whether it changes too is Glen's call, in its own spec.
 EXPECTED = {
     "ocuheal-eye-drops": [("Quintessential Bioterrain Restore", "96%"),
                           ("MSM (Methylsulfonylmethane)", "1%"), ("N-Acetyl L-Carnosine", "1%"),
                           ("DMSO (Dimethylsulfoxide)", "0.5%")] + TAIL,
-    "ocuheal-plus-eye-drops": [("Quintessential Bioterrain Restore", "86.5%"),
-                               ("DMSO (Dimethylsulfoxide)", "10%"),
-                               ("MSM (Methylsulfonylmethane)", "1%"),
-                               ("N-Acetyl L-Carnosine", "1%")] + TAIL,
+    "ocuheal-plus-eye-drops": [
+        ("Quintessential Bioterrain Restore", "66%"), ("DMSO (Dimethylsulfoxide)", "10%"),
+        ("MSM (Methylsulfonylmethane)", "1%"), ("N-Acetyl L-Carnosine", "1%"),
+        ("Forskolin (Coleus forskohlii)", "0.1%"), ("Puerarin (Pueraria lobata)", "0.1%"),
+        ("Vitamin A (Retinyl Acetate)", "0.1%"), ("Vitamin B2 (Riboflavin 5-Phosphate)", "0.1%"),
+        ("Vitamin B6 (Pyridoxal 5-Phosphate)", "0.1%"),
+        ("Vitamin C & Zinc (Zinc Ascorbate)", "0.1%"),
+        ("Vitamin E Complex", "0.01%"), ("Lanosterol", "0.01%"),
+        ("Safranal 3% (Crocus sativus)", "0.01%"), ("Silver (Nano)", "0.0036%"),
+        ("Cineraria (Cineraria maritima)", "5C"), ("Serrapeptase (Serratia marcescens)", "5C")],
 }
 OCU_TEXT = ("OcuHeal Eye Drops carry botanical and nutritional ingredients for the whole eye, "
             "including the retina, lens, cornea, conjunctiva, lacrimal glands and tear film. The "
@@ -78,11 +89,16 @@ def test_the_page_serves_exactly_the_bottle_panel(appmod, slug):
     assert got == EXPECTED[slug]
 
 
-def test_only_dmso_and_the_base_differ_on_the_served_pages(appmod):
+def test_only_the_spec_rows_differ_on_the_served_pages(appmod):
+    """Since the 16 Oct 2026 batch the pages differ in the base, DMSO, and the five rows
+    the spec's "Live today" column names. Every other row is shared."""
     a = dict(_pairs(_get(appmod, "ocuheal-eye-drops")))
     b = dict(_pairs(_get(appmod, "ocuheal-plus-eye-drops")))
-    assert {n for n in a if a[n] != b.get(n)} == {"Quintessential Bioterrain Restore",
-                                                   "DMSO (Dimethylsulfoxide)"}
+    assert {n for n in a if a[n] != b.get(n)} == {
+        "Quintessential Bioterrain Restore", "DMSO (Dimethylsulfoxide)",
+        "Vitamin A (Retinol)", "Safranal 3% (Crocus sativus)",
+        "Cineraria (Cineraria maritima) (succus)", "Silver (Nano)"}
+    assert set(b) - set(a) == {"Vitamin A (Retinyl Acetate)", "Cineraria (Cineraria maritima)"}
 
 
 def test_the_equality_check_catches_one_wrong_percentage(appmod, monkeypatch):
