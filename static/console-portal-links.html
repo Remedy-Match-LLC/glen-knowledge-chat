@@ -31,6 +31,12 @@
   .muted{ color:var(--muted); font-size:12px; }
   .note{ margin:6px 0 0; font-size:12px; }
   .ok{ color:#8fd39a; } .warn{ color:var(--gold); } .err{ color:#e88; }
+  .addc{ margin:0 24px 18px; padding:12px 14px; border:1px solid var(--border); border-radius:10px; background:var(--surface); }
+  .addc h2{ margin:0 0 4px; font-size:16px; }
+  .addc textarea{ width:100%; min-height:70px; padding:9px 12px; border-radius:8px; border:1px solid var(--border);
+        background:var(--bg); color:var(--cream); font:inherit; }
+  .addc pre{ white-space:pre-wrap; background:var(--bg); padding:10px; border-radius:8px; font-size:13px; }
+  button:disabled{ opacity:.5; cursor:not-allowed; }
   #gate{ position:fixed; inset:0; background:var(--bg); display:flex; align-items:center; justify-content:center; }
   #gate input{ padding:10px; border-radius:8px; border:1px solid var(--border); background:var(--surface); color:var(--cream); }
 </style>
@@ -44,6 +50,21 @@
 
 <h1>Portal Links</h1>
 <div class="sub">Look up or re-send any client's personal <code>/portal/&lt;token&gt;</code> link. Clients who lost theirs can also self-recover at <code>/portal/login</code>.</div>
+
+<div class="addc" id="add-client">
+  <h2>Add client</h2>
+  <div class="muted">Makes their record and portal, then emails the portal welcome with the sign-in page. The welcome goes once per address and never to a blocked address.</div>
+  <div class="bar" style="margin:8px 0 6px">
+    <input id="ac-name" type="text" placeholder="Full name">
+    <input id="ac-email" type="text" placeholder="Email">
+  </div>
+  <textarea id="ac-note" maxlength="1000" placeholder="Optional welcome note. It goes in the email exactly as typed, under the greeting."></textarea>
+  <div class="bar" style="margin:6px 0 0">
+    <button onclick="addClient(true)">Preview email</button>
+    <button class="gold" id="ac-send" onclick="addClient(false)" disabled>Add client and send welcome</button>
+  </div>
+  <div id="ac-out" class="note"></div>
+</div>
 
 <div class="bar">
   <input id="q" type="text" placeholder="Filter by name or email…" oninput="render()">
@@ -167,6 +188,48 @@
         + '<button class="gold" onclick="copyVal(this)">Copy</button></div>'
         + (j.reissued?'<div class="note warn">Re-issued a fresh link.</div>':'')+'</td></tr>'
       : '<tr><td colspan="5" class="err">No portal exists for '+esc(email)+'. (They need a portal first.)</td></tr>';
+  }
+
+  var AC_PREVIEWED = '';
+  function acFields(){
+    return { name: document.getElementById('ac-name').value.trim(),
+             email: document.getElementById('ac-email').value.trim().toLowerCase(),
+             note: document.getElementById('ac-note').value };
+  }
+  ['ac-name','ac-email','ac-note'].forEach(function(id){
+    document.getElementById(id).addEventListener('input', function(){
+      document.getElementById('ac-send').disabled = true; AC_PREVIEWED = ''; });
+  });
+  async function addClient(preview){
+    var f = acFields(), out = document.getElementById('ac-out');
+    if(!preview && JSON.stringify(f) !== AC_PREVIEWED){ out.innerHTML = '<span class="warn">Preview the email first.</span>'; return; }
+    out.innerHTML = '<span class="muted">'+(preview?'Building preview':'Adding')+'</span>';
+    var r, j;
+    try {
+      r = await fetch('/api/console/clients/add', { method:'POST', headers: hdr(),
+            body: JSON.stringify({ name:f.name, email:f.email, note:f.note, preview:preview }) });
+      j = await r.json();
+    } catch(e){ out.innerHTML = '<span class="err">The request failed. Check the client list before trying again.</span>'; return; }
+    if(r.status >= 400 && !j.welcome){ out.innerHTML = '<span class="err">'+esc(j.error||'error')+'</span>'; return; }
+    var facts = (j.person_existed ? 'Record already existed.' : 'New record.') + ' '
+              + (j.portal_existed ? 'Portal already existed.' : 'New portal.')
+              + (j.merged_from ? ' That address was merged into '+esc(j.email)+'.' : '');
+    if(preview){
+      var will = j.suppressed ? '<span class="warn">This address is blocked, so no welcome will be sent.</span>'
+               : j.already_welcomed ? '<span class="warn">A welcome already went to this address, so none will be sent.</span>'
+               : '<span class="ok">The welcome below will be sent.</span>';
+      out.innerHTML = esc(facts)+'<br>'+will+'<pre><b>'+esc(j.subject)+'</b>\n\n'+esc(j.text)+'</pre>';
+      AC_PREVIEWED = JSON.stringify(f);
+      document.getElementById('ac-send').disabled = false;
+      return;
+    }
+    document.getElementById('ac-send').disabled = true; AC_PREVIEWED = '';
+    var msg = { 'sent':'<span class="ok">Added. Welcome sent ('+esc(j.sent_via||'email')+').</span>',
+                'already-sent':'<span class="ok">Added.</span> <span class="warn">A welcome went earlier, so none was sent now.</span>',
+                'skipped-suppressed':'<span class="ok">Added.</span> <span class="warn">The address is blocked, so no welcome was sent.</span>',
+                'not-sent':'<span class="ok">Added.</span> <span class="err">The welcome did not send: '+esc(j.error||j.sent_via||'unknown')+'. Try again later.</span>' };
+    out.innerHTML = esc(facts)+'<br>'+(msg[j.welcome] || esc(j.welcome||''));
+    load();
   }
 
   boot();

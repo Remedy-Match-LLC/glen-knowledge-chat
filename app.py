@@ -970,14 +970,14 @@ def send_mentorship_setup_link(to_email: str, name: str, setup_url: str) -> tupl
     return "console", None
 
 
-def send_portal_welcome_email(to_email, name, login_url):
+def send_portal_welcome_email(to_email, name, login_url, note=None):
     """Send the one-time 'your portal is ready' welcome. Mirrors
     send_magic_link_email's cascade (GHL workflow -> SMTP -> console-log).
     Pure network/IO; the caller (_member_join_welcome) has already checked
     suppression + the once-per-email guard. Returns (sent_via, error_or_none).
     """
     from dashboard import portal_welcome as _pw
-    subject, body, html_body = _pw.welcome_email_content(name, login_url)
+    subject, body, html_body = _pw.welcome_email_content(name, login_url, note)
 
     # Path 0: bulk router — GHL v2 (Mailgun-backed sending domain) when configured, else
     # Gmail — so onboarding email stops consuming the consumer-Gmail daily quota that
@@ -43885,6 +43885,96 @@ def api_console_portal_link_resend():
         f"anytime at {login} with this email.\n\n— Dr. Glen Swartwout")
     return jsonify({"ok": bool(sent_via), "sent_via": sent_via, "error": err,
                     "link": link, "reissued": reissued})
+
+
+_ADD_CLIENT_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$")
+
+
+def _welcome_was_sent(via):
+    """True when send_portal_welcome_email reports a real send. The console-log
+    fallback and a bulk-router skip both mean nothing reached the client."""
+    v = (via or "").strip()
+    return bool(v) and v != "console-log" and not v.startswith("skipped")
+
+
+@app.route("/api/console/clients/add", methods=["POST"])
+def api_console_clients_add():
+    """Console "Add client" (Glen, 7 Dec 2026, Bridge chat: "We're going to build an add
+    client button in our console"). Staff add someone so they need not sign up.
+
+    Body: {name, email, note?, preview?}. Makes the people row (so /portal/login works)
+    and a pending portal when none exists, then sends the existing portal welcome, which
+    points at /portal/login. An existing person or portal is left exactly as it is.
+
+    The welcome respects suppression and goes once per address: it shares the
+    portal_welcome_sent guard with the membership-join welcome. It sends in the request
+    so staff see the result, and a send that did not go out releases the guard.
+    preview=true writes nothing and sends nothing; it returns the email as it would go.
+    """
+    if not _portal_console_ok():
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    name = " ".join(str(body.get("name") or "").split())[:200]
+    email = str(body.get("email") or "").strip().lower()
+    preview = bool(body.get("preview"))
+    from dashboard import portal_welcome as _pw
+    note = _pw.clean_note(str(body.get("note") or ""))
+    if not name:
+        return jsonify({"ok": False, "error": "name required"}), 400
+    if not _ADD_CLIENT_EMAIL_RE.match(email) or len(email) > 254:
+        return jsonify({"ok": False, "error": "a valid email is required"}), 400
+    from dashboard import client_portal as _cp
+    from dashboard import email_suppression as _es
+    from dashboard import portal_identity as _pi
+    from dashboard.name_case import normalize_name
+    login_url = portal_base() + "/portal/login"
+    with _db_lock, db.connect(LOG_DB) as cx:
+        _es.init_table(cx)
+        _cp.init_client_portal_table(cx)
+        _pi._ensure_people_table(cx)
+        canon = _pi._canonical(cx, email)
+        prow = cx.execute("SELECT id, name FROM people WHERE email=?", (canon,)).fetchone()
+        has_portal = cx.execute("SELECT 1 FROM client_portals WHERE email=?",
+                                (canon,)).fetchone() is not None
+        suppressed = bool(_es.is_suppressed(cx, canon))
+        greet_name = (prow[1] if prow and prow[1] else "") or name
+        subject, text_body, _html = _pw.welcome_email_content(greet_name, login_url, note)
+        out = {"email": canon, "merged_from": email if canon != email else None,
+               "person_existed": prow is not None, "portal_existed": has_portal,
+               "suppressed": suppressed}
+        if preview:
+            already = (db.column_exists(cx, "portal_welcome_sent", "email") and
+                       cx.execute("SELECT 1 FROM portal_welcome_sent WHERE email=?",
+                                  (canon,)).fetchone() is not None)
+            return jsonify(dict(out, ok=True, preview=True, already_welcomed=already,
+                                subject=subject, text=text_body))
+        _pi._get_or_create_person(cx, canon, name)
+        if not has_portal:
+            _cp.upsert_portal(cx, canon, normalize_name(name), {"biofield_status": "pending"})
+        if suppressed:
+            welcome = "skipped-suppressed"
+            claimed = False
+        else:
+            claimed = _pw.mark_welcome_sent(cx, canon)
+            welcome = "sending" if claimed else "already-sent"
+        cx.commit()
+    via = err = None
+    if claimed:
+        via, err = send_portal_welcome_email(canon, greet_name, login_url, note)
+        if _welcome_was_sent(via):
+            welcome = "sent"
+        else:
+            welcome = "not-sent"
+            try:
+                with _db_lock, db.connect(LOG_DB) as cx:
+                    _pw.release_welcome_sent(cx, canon)
+                    cx.commit()
+            except Exception as e:
+                print(f"[add-client] guard release failed: {e!r}", flush=True)
+    print(f"[add-client] person_existed={out['person_existed']} "
+          f"portal_existed={out['portal_existed']} welcome={welcome} via={via}", flush=True)
+    return jsonify(dict(out, ok=welcome != "not-sent", welcome=welcome,
+                        sent_via=via, error=err))
 
 
 @app.route("/api/console/library-ready/resend", methods=["POST"])
