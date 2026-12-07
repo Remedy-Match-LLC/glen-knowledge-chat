@@ -24,6 +24,10 @@ def add(client, monkeypatch):
     fake_send.via = "ses"
     monkeypatch.setattr(appmod, "send_portal_welcome_email", fake_send)
     monkeypatch.setattr(appmod, "CONSOLE_SECRET", "k-test")
+    # No send route configured, so a console-log result proves nothing went out.
+    monkeypatch.setattr(appmod, "GHL_MAGIC_WORKFLOW", "")
+    for k in ("BULK_VIA_GHL", "SMTP_HOST", "SMTP_USER", "SMTP_PASS"):
+        monkeypatch.delenv(k, raising=False)
 
     def post(body, key="k-test"):
         h = {"X-Console-Key": key} if key else {}
@@ -130,8 +134,9 @@ def test_a_blocked_address_is_added_but_never_welcomed(add):
     assert not _rows(appmod, "SELECT 1 FROM portal_welcome_sent WHERE email='blocked@example.com'")
 
 
-@pytest.mark.parametrize("via", ["console-log", "skipped:opted-out", ""])
+@pytest.mark.parametrize("via", ["console-log", "skipped:opted-out"])
 def test_a_welcome_that_did_not_go_out_can_be_tried_again(add, via):
+    # An empty result after an attempt is not proof; see the "unknown" tests below.
     post, appmod, sent, fake = add
     fake.via = via
     r = post({"name": "Kai Lee", "email": "kai@example.com"})
@@ -227,15 +232,64 @@ def test_preview_creates_no_tables(add):
     assert after == before
 
 
-def test_a_sender_that_raises_releases_the_guard(add, monkeypatch):
+def test_a_sender_that_raises_keeps_the_guard_because_it_may_have_sent(add, monkeypatch):
     post, appmod, _, _ = add
     def boom(*a, **k):
         raise RuntimeError("smtp down")
     monkeypatch.setattr(appmod, "send_portal_welcome_email", boom)
-    r = post({"name": "Kai Lee", "email": "kai@example.com"})
-    j = r.get_json()
-    assert j["welcome"] == "not-sent" and j["ok"] is False and "RuntimeError" in j["error"]
-    assert not _rows(appmod, "SELECT 1 FROM portal_welcome_sent WHERE email='kai@example.com'")
+    j = post({"name": "Kai Lee", "email": "kai@example.com"}).get_json()
+    assert j["welcome"] == "unknown" and j["ok"] is False and "RuntimeError" in j["error"]
+    assert _rows(appmod, "SELECT 1 FROM portal_welcome_sent WHERE email='kai@example.com'")
+
+
+def test_a_console_log_after_a_configured_route_keeps_the_guard(add, monkeypatch):
+    post, appmod, sent, fake = add
+    monkeypatch.setenv("SMTP_HOST", "smtp.test")
+    monkeypatch.setenv("SMTP_USER", "u")
+    monkeypatch.setenv("SMTP_PASS", "p")
+    fake.via = "console-log"
+    j = post({"name": "Kai Lee", "email": "kai@example.com"}).get_json()
+    assert j["welcome"] == "unknown"
+    fake.via = "ses"
+    j = post({"name": "Kai Lee", "email": "kai@example.com"}).get_json()
+    assert j["welcome"] == "already-sent" and len(sent) == 1
+
+
+def test_an_opt_out_under_a_merged_address_blocks_the_welcome(add):
+    post, appmod, sent, _ = add
+    from dashboard import email_suppression as es
+    from dashboard import person_aliases as pal
+    cx = _db(appmod)
+    from dashboard import portal_identity as pi
+    pi._ensure_people_table(cx)
+    pal.init_tables(cx)
+    es.init_table(cx)
+    cx.execute("INSERT INTO email_aliases (alias_email, canonical_email) "
+               "VALUES ('old@example.com','new@example.com')")
+    es.add(cx, "old@example.com", "optout", "test", "test")
+    cx.commit()
+    cx.close()
+    assert post({"name": "Kai Lee", "email": "new@example.com", "preview": True}).get_json()["suppressed"] is True
+    assert post({"name": "Kai Lee", "email": "new@example.com"}).get_json()["welcome"] == "skipped-suppressed"
+    assert sent == []
+
+
+def test_the_greeting_uses_the_tidied_name(add):
+    post, _, sent, _ = add
+    post({"name": "kai lee", "email": "kai@example.com"})
+    assert sent[0]["name"] == "Kai Lee"
+
+
+def test_the_greeting_is_escaped_in_html():
+    _, _, html = pw.welcome_email_content("<i>Kai</i> Lee", "https://h/portal/login")
+    assert "<i>" not in html.split("</p>")[0]
+
+
+def test_a_note_at_the_limit_with_padding_is_accepted_and_cleaned(add):
+    post, _, sent, _ = add
+    note = "\r\n  " + "x" * pw.NOTE_MAX_CHARS + "  \r\n"
+    r = post({"name": "Kai Lee", "email": "kai@example.com", "note": note})
+    assert r.status_code == 200 and sent[0]["note"] == "x" * pw.NOTE_MAX_CHARS
 
 
 def test_a_block_recorded_after_the_first_check_still_stops_the_send(add, monkeypatch):

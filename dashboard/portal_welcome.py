@@ -99,7 +99,7 @@ def welcome_email_content(name, login_url, note=None):
     )
 
     html_body = (
-        f"<p>{greeting}</p>"
+        f"<p>{html.escape(greeting)}</p>"
         f"{note_html}"
         "<p>Your personal Healing Oasis portal is ready. It's your private home for "
         "everything we do together — your Biofield Analysis reports, your remedy "

@@ -228,6 +228,7 @@
                 'already-sent':'<span class="ok">Added.</span> <span class="warn">A welcome went earlier, so none was sent now.</span>',
                 'skipped-suppressed':'<span class="ok">Added.</span> <span class="warn">The address is blocked, so no welcome was sent.</span>',
                 'not-sent':'<span class="ok">Added.</span> <span class="err">The welcome did not send: '+esc(j.error||j.sent_via||'unknown')+'. Try again later.</span>',
+                'unknown':'<span class="ok">Added.</span> <span class="warn">The send reported a problem after it started, so the welcome may have gone out. Check with the client before sending anything else.</span>',
                 'not-sent-guard-held':'<span class="ok">Added.</span> <span class="err">The welcome did not send, and a retry will wrongly say it went. Tell Platform.</span>' };
     out.innerHTML = esc(facts)+'<br>'+(msg[j.welcome] || esc(j.welcome||''));
     load();

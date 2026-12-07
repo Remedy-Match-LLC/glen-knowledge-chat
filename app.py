@@ -43891,6 +43891,17 @@ def api_console_portal_link_resend():
 _ADD_CLIENT_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$")
 
 
+def _any_address_blocked(cx, canon):
+    """True when the survivor or any address merged into it is on the suppression list.
+    An opt-out given under an old address still holds after a merge."""
+    from dashboard import email_suppression as _es
+    addrs = [canon]
+    if db.column_exists(cx, "email_aliases", "alias_email"):
+        from dashboard import person_aliases as _pal
+        addrs = _pal.same_person_emails(cx, canon) or [canon]
+    return any(_es.is_suppressed(cx, a) for a in addrs)
+
+
 def _welcome_went_to_a_merged_address(cx, canon):
     """True when a welcome already went to another address of the same person. The
     membership-join welcome keys its guard on the address as given, not the survivor."""
@@ -43903,6 +43914,19 @@ def _welcome_went_to_a_merged_address(cx, canon):
                                      (a,)).fetchone():
             return True
     return False
+
+
+def _welcome_surely_not_delivered(via):
+    """True only when the cascade cannot have delivered anything: the bulk router skipped
+    it, or no send route is configured at all. A console-log result after a configured
+    route raised may follow a delivery (sendmail succeeded, then quit raised), so it is
+    not proof. The guard is released only on proof, so a retry never double-sends."""
+    v = (via or "").strip()
+    if v.startswith("skipped"):
+        return True
+    configured = bool(os.environ.get("BULK_VIA_GHL") or GHL_MAGIC_WORKFLOW or (
+        os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASS")))
+    return v == "console-log" and not configured
 
 
 def _welcome_was_sent(via):
@@ -43955,7 +43979,7 @@ def api_console_clients_add():
         has_portal = _has(cx, "client_portals") and cx.execute(
             "SELECT 1 FROM client_portals WHERE email=?", (canon,)).fetchone() is not None
         suppressed = (_has(cx, "email_suppression") and _has(cx, "people")
-                      and bool(_es.is_suppressed(cx, canon)))
+                      and _any_address_blocked(cx, canon))
         return prow, has_portal, suppressed
 
     with _db_lock, db.connect(LOG_DB) as cx:
@@ -43966,7 +43990,7 @@ def api_console_clients_add():
             already = (_has(cx, "portal_welcome_sent") and cx.execute(
                 "SELECT 1 FROM portal_welcome_sent WHERE email=?", (canon,)).fetchone()
                 is not None) or _welcome_went_to_a_merged_address(cx, canon)
-            greet_name = (prow[1] if prow and prow[1] else "") or name
+            greet_name = (prow[1] if prow and prow[1] else "") or normalize_name(name)
             subject, text_body, _html = _pw.welcome_email_content(greet_name, login_url, note)
             return jsonify({"ok": True, "preview": True, "email": canon,
                             "merged_from": email if canon != email else None,
@@ -43982,7 +44006,7 @@ def api_console_clients_add():
             # the check-then-create below one step per address across workers.
             cx.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("add-client:" + canon,))
         prow, has_portal, suppressed = _state(cx, canon)
-        greet_name = (prow[1] if prow and prow[1] else "") or name
+        greet_name = (prow[1] if prow and prow[1] else "") or normalize_name(name)
         out = {"email": canon, "merged_from": email if canon != email else None,
                "person_existed": prow is not None, "portal_existed": has_portal,
                "suppressed": suppressed}
@@ -44012,19 +44036,27 @@ def api_console_clients_add():
             welcome = "sending" if claimed else "already-sent"
         cx.commit()
     via = err = None
+    attempted = False
     if claimed:
         try:
             # A block recorded since the first check still stops the send.
             with _db_lock, db.connect(LOG_DB) as cx:
-                blocked_now = bool(_es.is_suppressed(cx, canon))
+                blocked_now = _any_address_blocked(cx, canon)
             if blocked_now:
                 via, err = None, "the address was blocked before sending"
             else:
+                attempted = True
                 via, err = send_portal_welcome_email(canon, greet_name, login_url, note)
         except Exception as e:
             via, err = None, f"send failed: {type(e).__name__}"
+
+    if claimed:
         if _welcome_was_sent(via):
             welcome = "sent"
+        elif attempted and not _welcome_surely_not_delivered(via):
+            # A send was attempted and may have gone out. Keep the guard, so a retry
+            # never double-sends.
+            welcome = "unknown"
         else:
             welcome = "not-sent"
             try:
@@ -44037,7 +44069,8 @@ def api_console_clients_add():
                 print(f"[add-client] guard release failed: {e!r}", flush=True)
     print(f"[add-client] person_existed={out['person_existed']} "
           f"portal_existed={out['portal_existed']} welcome={welcome} via={via}", flush=True)
-    return jsonify(dict(out, ok=not welcome.startswith("not-sent"), welcome=welcome,
+    return jsonify(dict(out, ok=welcome in ("sent", "already-sent", "skipped-suppressed"),
+                        welcome=welcome,
                         sent_via=via, error=err))
 
 
