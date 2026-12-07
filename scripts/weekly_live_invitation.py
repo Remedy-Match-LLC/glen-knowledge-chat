@@ -561,6 +561,8 @@ def run(args):
         raise RuntimeError(f"{len(missing_ghl)} authoritative members have no GHL contact")
     with appmod.db.connect(appmod.LOG_DB) as cx:
         _init_run_tables(cx)
+        # An SES run of this campaign may be waiting between steps (review round 1).
+        _refuse_if_running(cx, campaign_id)
         cx.execute(
             "INSERT INTO weekly_live_invitation_runs "
             "(campaign_id,target_date,campaign_name,subject,status,counts_json,started_at,updated_at) "
@@ -718,6 +720,8 @@ def _ramp_config(args):
             steps.pop()
         if not steps or any(step <= 0 for step in steps):
             raise RuntimeError("steps must be positive whole numbers, like 25,100,250")
+        if steps != sorted(steps):
+            raise RuntimeError("steps must go smallest first, like 25,100,250")
     else:
         steps = list(DEFAULT_STEPS)
     try:
@@ -785,6 +789,22 @@ def _build_audience_local():
     return audience, tag_sets, paid, certification
 
 
+def _record_suppressed(cx, campaign_id, email):
+    """Write 'suppressed' only over no row or a retryable one, in one statement. A plain
+    upsert could overwrite another run's 'sending' or 'sent' claim, and 'suppressed' is
+    retryable, so a later run would mail that person again (review round 2)."""
+    marks = ",".join("?" * len(RETRYABLE_STATES))
+    now = _now()
+    cx.execute(
+        "INSERT INTO weekly_live_invitation_recipients "
+        "(campaign_id,email,contact_id,message_id,status,error,queued_at,updated_at) "
+        "VALUES (?,?,'','','suppressed','',NULL,?) ON CONFLICT(campaign_id,email) DO UPDATE SET "
+        "status='suppressed',error='',updated_at=excluded.updated_at "
+        f"WHERE weekly_live_invitation_recipients.status IN ({marks})",
+        (campaign_id, email, now, *RETRYABLE_STATES))
+    cx.commit()
+
+
 def _claim(cx, campaign_id, email):
     """Mark this person 'sending' before any SES call, committed. True only for the one
     run that wins the row: an existing row in a hold state is never claimed again."""
@@ -822,22 +842,38 @@ def _ses_send_one(email, subject, text, body_html):
     return "failed", "", f"not sent: {result.get('skipped') or 'no reason'}"
 
 
+# Rows SES may have delivered. 'sending' and 'unknown' count: SES can accept a message
+# whose reply was lost, and that person can complain (review round 2).
+MAYBE_SENT = ("sent", "sending", "unknown")
+
+
 def _campaign_reputation(cx, campaign_id):
-    """{sent, complaints, hard_bounces} for this campaign's SES recipients."""
+    """{sent, complaints, hard_bounces} over this campaign's rows SES may have delivered."""
     email_suppression.init_table(cx)
+    marks = ",".join("?" * len(MAYBE_SENT))
     sent = cx.execute("SELECT COUNT(*) FROM weekly_live_invitation_recipients "
-                      "WHERE campaign_id=? AND status='sent'", (campaign_id,)).fetchone()[0]
+                      f"WHERE campaign_id=? AND status IN ({marks})",
+                      (campaign_id, *MAYBE_SENT)).fetchone()[0]
     by_type = {row[0]: row[1] for row in cx.execute(
         "SELECT s.bounce_type, COUNT(*) FROM weekly_live_invitation_recipients r "
         "JOIN email_suppression s ON s.email=lower(r.email) "
-        "WHERE r.campaign_id=? AND r.status='sent' AND s.bounce_type IN ('complaint','hard') "
-        "GROUP BY s.bounce_type", (campaign_id,)).fetchall()}
+        f"WHERE r.campaign_id=? AND r.status IN ({marks}) "
+        "AND s.bounce_type IN ('complaint','hard') "
+        "GROUP BY s.bounce_type", (campaign_id, *MAYBE_SENT)).fetchall()}
     return {"sent": int(sent or 0), "complaints": int(by_type.get("complaint") or 0),
             "hard_bounces": int(by_type.get("hard") or 0)}
 
 
 def _over_threshold(rep, complaint_max):
     return rep["sent"] > 0 and rep["complaints"] / rep["sent"] > complaint_max
+
+
+def _touch_run(connect, campaign_id):
+    """Refresh the run row's updated_at, so _refuse_if_running still sees a long run."""
+    with connect() as cx:
+        cx.execute("UPDATE weekly_live_invitation_runs SET updated_at=? WHERE campaign_id=?",
+                   (_now(), campaign_id))
+        cx.commit()
 
 
 def _require_ses_on():
@@ -853,10 +889,9 @@ def _send_and_record(connect, campaign_id, email, contact, waived, eligible, tar
     or 'held' when another run holds the row."""
     with connect() as cx:
         if _suppressed_for_invitation(cx, email, waived):
-            if _existing_status(cx, campaign_id, email) not in HOLD_STATES:
-                _record_recipient(cx, campaign_id, email, "", "", "suppressed")
-                return "suppressed"
-            return "held"
+            _record_suppressed(cx, campaign_id, email)
+            return ("held" if _existing_status(cx, campaign_id, email) in HOLD_STATES
+                    else "suppressed")
         if not _claim(cx, campaign_id, email):
             return "held"
     try:
@@ -900,7 +935,9 @@ def _run_ses(args, target_date, campaign_id, campaign_name, subject, fingerprint
               "group_eligible": len(set(audience) & eligible),
               "suppressed": 0, "already_sent": 0, "skipped_unknown": 0, "would_send": 0,
               "sent": 0, "failed": 0, "unknown": 0, "held_by_other_run": 0,
-              "complaints": 0, "hard_bounces": 0, "steps_done": 0}
+              "complaints": 0, "hard_bounces": 0, "steps_done": 0,
+              "no_first_name": sum(1 for c in audience.values()
+                                   if not (c.get("firstName") or "").strip())}
     if fingerprints is not None:
         counts.update({"allowlist_size": len(fingerprints),
                        "allowlist_matched": len(audience),
@@ -950,42 +987,59 @@ def _run_ses(args, target_date, campaign_id, campaign_name, subject, fingerprint
              json.dumps({**counts, "transport": "ses"}, sort_keys=True), _now(), _now()))
         cx.commit()
         for email in suppressed_now:
-            _record_recipient(cx, campaign_id, email, "", "", "suppressed")
+            _record_suppressed(cx, campaign_id, email)
 
+    with connect() as cx:
+        resumed = _campaign_reputation(cx, campaign_id)["sent"] > 0
     final, failures_in_a_row = None, 0
-    for step_no, (start, end) in enumerate(_step_slices(len(sendable), steps), start=1):
-        if step_no > 1 and wait_minutes:
-            sleep(wait_minutes * 60)
+    try:
+        for step_no, (start, end) in enumerate(_step_slices(len(sendable), steps), start=1):
+            # A resumed run waits before its first step too: complaints from the earlier
+            # run's last step get their full window before anyone new is mailed (round 2).
+            if (step_no > 1 or resumed) and wait_minutes:
+                _touch_run(connect, campaign_id)
+                sleep(wait_minutes * 60)
+                _touch_run(connect, campaign_id)
+            with connect() as cx:
+                rep = _campaign_reputation(cx, campaign_id)
+            counts["complaints"], counts["hard_bounces"] = rep["complaints"], rep["hard_bounces"]
+            if _over_threshold(rep, complaint_max):
+                final = "halted_complaints"
+                break
+            for email in sendable[start:end]:
+                status = _send_and_record(connect, campaign_id, email, audience[email], waived,
+                                          eligible, target_date, subject, send_one)
+                if status == "held":
+                    counts["held_by_other_run"] += 1
+                    continue
+                counts[status] = counts.get(status, 0) + 1
+                if status == "unknown":
+                    final = "stopped_unknown"
+                    break
+                failures_in_a_row = failures_in_a_row + 1 if status == "failed" else 0
+                if failures_in_a_row >= MAX_CONSECUTIVE_FAILURES:
+                    final = "stopped_failures"
+                    break
+                sleep(SES_PAUSE_SECONDS)
+            counts["steps_done"] = step_no
+            print(json.dumps({"campaign_id": campaign_id, "transport": "ses", "step": step_no,
+                              "step_size": end - start, "sent_total": counts["sent"],
+                              "failed_total": counts["failed"],
+                              "complaints_before_step": rep["complaints"],
+                              "time_hst": datetime.now(HST).isoformat()},
+                             sort_keys=True), flush=True)
+            if final:
+                break
+    except BaseException:
+        # Any error mid-run: the row must not stay 'sending', or every re-run is refused
+        # for three hours. The per-person claims still stop a second copy (round 1).
         with connect() as cx:
-            rep = _campaign_reputation(cx, campaign_id)
-        counts["complaints"], counts["hard_bounces"] = rep["complaints"], rep["hard_bounces"]
-        if _over_threshold(rep, complaint_max):
-            final = "halted_complaints"
-            break
-        for email in sendable[start:end]:
-            status = _send_and_record(connect, campaign_id, email, audience[email], waived,
-                                      eligible, target_date, subject, send_one)
-            if status == "held":
-                counts["held_by_other_run"] += 1
-                continue
-            counts[status] = counts.get(status, 0) + 1
-            if status == "unknown":
-                final = "stopped_unknown"
-                break
-            failures_in_a_row = failures_in_a_row + 1 if status == "failed" else 0
-            if failures_in_a_row >= MAX_CONSECUTIVE_FAILURES:
-                final = "stopped_failures"
-                break
-            sleep(SES_PAUSE_SECONDS)
-        counts["steps_done"] = step_no
-        print(json.dumps({"campaign_id": campaign_id, "transport": "ses", "step": step_no,
-                          "step_size": end - start, "sent_total": counts["sent"],
-                          "failed_total": counts["failed"],
-                          "complaints_before_step": rep["complaints"],
-                          "time_hst": datetime.now(HST).isoformat()},
-                         sort_keys=True), flush=True)
-        if final:
-            break
+            cx.execute("UPDATE weekly_live_invitation_runs SET status=?,counts_json=?,"
+                       "updated_at=? WHERE campaign_id=?",
+                       ("stopped_error", json.dumps({**counts, "transport": "ses"},
+                                                    sort_keys=True), _now(), campaign_id))
+            cx.commit()
+        raise
 
     with connect() as cx:
         rep = _campaign_reputation(cx, campaign_id)
@@ -1317,9 +1371,19 @@ def main():
         if args.correction and _transport() == "ses":
             raise RuntimeError("the correction sends through GHL only; it has no SES path")
         raise SystemExit(run_correction(args) if args.correction else run(args))
-    except Exception as exc:
+    except RuntimeError as exc:
+        # Our own refusals: their wording holds no address or credential.
         print(json.dumps({"status": "FAILED", "error": str(exc)}), flush=True)
         raise
+    except Exception as exc:
+        # A database error's text can quote a row, and with it an address (round 2).
+        # Print the type and where it was raised, never the message.
+        import traceback
+        where = [f"{f.filename.rsplit('/', 1)[-1]}:{f.lineno} {f.name}"
+                 for f in traceback.extract_tb(exc.__traceback__)]
+        print(json.dumps({"status": "FAILED", "error": type(exc).__name__,
+                          "where": where[-6:]}), flush=True)
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

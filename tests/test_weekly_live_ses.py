@@ -345,7 +345,8 @@ def test_step_settings_come_from_args_then_env(monkeypatch, rig):
     monkeypatch.setenv("LIVE_INVITE_COMPLAINT_MAX", "0.002")
     assert cfg(_args()) == ([10, 20], 30.0, 0.002)
     assert cfg(_args(steps="5", step_wait_minutes=0, complaint_max=0.0)) == ([5], 0.0, 0.0)
-    for bad in (dict(steps="0,5"), dict(steps="a"), dict(complaint_max=1.5),
+    for bad in (dict(steps="0,5"), dict(steps="a"), dict(steps="100,25"),
+                dict(complaint_max=1.5),
                 dict(step_wait_minutes=-1)):
         with pytest.raises(RuntimeError):
             cfg(_args(**bad))
@@ -379,7 +380,7 @@ def test_the_threshold_is_configurable(monkeypatch, rig, ceiling, rc, mailed):
     """One complaint from a first step of 2 is 50%: under a 0.6 ceiling the run goes on,
     under 0.4 it halts. Both sides, so the comparison itself is pinned."""
     _complain_after_first(rig, monkeypatch)
-    assert rig.weekly.run(_args(only_list=_listed(), steps="2,1",
+    assert rig.weekly.run(_args(only_list=_listed(), steps="2,2",
                                 complaint_max=ceiling)) == rc
     assert len(rig.sent) == mailed
 
@@ -467,3 +468,168 @@ def test_the_record_route(monkeypatch, rig):
     assert len(r.get_json()["rows"]) == 7
     assert client.get("/api/console/live-invitation?date=next",
                       headers=head).status_code == 400
+
+
+# ── review round 2 ──────────────────────────────────────────────────────────
+
+def test_a_suppressed_write_never_overwrites_a_held_row(rig):
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    for email, status in ((TAGGED, "sending"), (E4L, "sent"), (BOARD_ONLY, "failed")):
+        cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status) "
+                   "VALUES ('c',?,?)", (email, status))
+    cx.commit()
+    for email in (TAGGED, E4L, BOARD_ONLY, BOUNCED):
+        rig.weekly._record_suppressed(cx, "c", email)
+    rows = dict(cx.execute("SELECT email, status FROM weekly_live_invitation_recipients"))
+    cx.close()
+    assert rows == {TAGGED: "sending", E4L: "sent", BOARD_ONLY: "suppressed",
+                    BOUNCED: "suppressed"}
+
+
+def test_a_complaint_from_an_uncertain_send_counts(rig):
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status) "
+               "VALUES ('c',?,'unknown')", (TAGGED,))
+    cx.execute("INSERT INTO email_suppression (email,bounce_type,reason,source) "
+               "VALUES (?,'complaint','x','ses-complaint')", (TAGGED,))
+    cx.commit()
+    rep = rig.weekly._campaign_reputation(cx, "c")
+    cx.close()
+    assert (rep["sent"], rep["complaints"]) == (1, 1)
+
+
+def test_a_resumed_run_waits_before_its_first_step(rig):
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status) "
+               "VALUES ('weekly-live-community-2026-12-16',?,'sent')", (TAGGED,))
+    cx.commit()
+    cx.close()
+    rig.weekly.run(_args(only_list=_listed(), steps="100", step_wait_minutes=7))
+    assert rig.slept and rig.slept[0] == 7 * 60
+    assert TAGGED not in [m["email"] for m in rig.sent]
+
+
+def test_a_fresh_run_does_not_wait_before_its_first_step(rig):
+    """The control for the test above."""
+    rig.weekly.run(_args(only_list=_listed(), steps="100", step_wait_minutes=7))
+    assert 7 * 60 not in rig.slept
+
+
+def test_a_database_error_prints_no_address(monkeypatch, rig, capsys):
+    def boom(args):
+        raise sqlite3.IntegrityError(f"UNIQUE failed: Key (email)=({TAGGED})")
+    monkeypatch.setattr(rig.weekly, "run", boom)
+    monkeypatch.setattr(rig.weekly.sys, "argv",
+                        ["x", "--dry-run", "--date", "2026-12-16"])
+    with pytest.raises(SystemExit) as exc:
+        rig.weekly.main()
+    assert exc.value.code == 1
+    out = capsys.readouterr()
+    assert "@" not in out.out + out.err and "IntegrityError" in out.out
+
+
+def test_the_real_wrapper_builds_one_footer_from_the_right_sender(monkeypatch, rig):
+    """Only the SES network client is stood in for: ses_mail.send runs for real."""
+    from email import message_from_bytes, policy
+    from email.utils import parseaddr
+    from dashboard import ses_mail
+    captured = []
+
+    class Client:
+        def send_email(self, **kw):
+            captured.append(kw)
+            return {"MessageId": "real-1"}
+    monkeypatch.setattr(ses_mail, "_client", lambda: Client())
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    weekly = _weekly()
+    monkeypatch.setattr(weekly, "_event_gate", lambda d: {"ok": True, "issues": []})
+    monkeypatch.setattr(weekly.appmod, "LOG_DB", rig.path)
+    monkeypatch.setattr(weekly, "_authoritative_access_sets", lambda: (set(), set()))
+    monkeypatch.setattr(weekly, "_board_emails", lambda: {BOARD_ONLY})
+    monkeypatch.setattr(weekly, "_spend_set", lambda: set())
+    monkeypatch.setattr(weekly.client_portal, "ensure_token", lambda cx, email, name: "tok")
+    monkeypatch.setattr(weekly.time, "sleep", lambda s: None)
+    assert weekly.run(_args(only_list=_listed([TAGGED]))) == 0
+    [call] = captured
+    msg = message_from_bytes(call["Content"]["Raw"]["Data"], policy=policy.default)
+    assert parseaddr(msg["From"]) == ("Dr. Glen Swartwout", "drglen@mail.remedymatch.com")
+    assert call["ConfigurationSetName"] == "test-set"
+    assert msg.get_body(("plain",)).get_content().count("Unsubscribe:") == 1
+    assert "scope=weekly-live" in msg["List-Unsubscribe"]
+    assert _rows(rig.path)[TAGGED] == "sent"
+
+
+# ── review round 1 ──────────────────────────────────────────────────────────
+
+def _run_status(path):
+    cx = sqlite3.connect(path)
+    try:
+        return cx.execute("SELECT status FROM weekly_live_invitation_runs").fetchone()[0]
+    finally:
+        cx.close()
+
+
+def test_the_ghl_path_refuses_while_an_ses_run_is_sending(monkeypatch, rig):
+    weekly = rig.weekly
+    cx = sqlite3.connect(rig.path)
+    weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_runs (campaign_id,status,updated_at) "
+               "VALUES ('weekly-live-community-2026-12-16','sending',?)", (weekly._now(),))
+    cx.commit()
+    cx.close()
+    monkeypatch.delenv("LIVE_INVITE_TRANSPORT")
+    contact = {"id": "c1", "email": TAGGED, "firstName": "Pat"}
+    monkeypatch.setattr(weekly, "_build_audience", lambda **k: (
+        {TAGGED: contact}, {"pb:member": {TAGGED}, "e4l account": set()}, set(), set(), []))
+    ghl_sent = []
+    monkeypatch.setattr(weekly, "_send", lambda *a, **k: ghl_sent.append(1) or (201, "m", {}))
+    with pytest.raises(RuntimeError, match="already sending"):
+        weekly.run(_args(only_list=_listed([TAGGED])))
+    assert ghl_sent == []
+
+
+def test_an_error_mid_run_does_not_leave_the_run_sending(monkeypatch, rig):
+    def broken(cx, email, name):
+        raise RuntimeError("portal table locked")
+    monkeypatch.setattr(rig.weekly.client_portal, "ensure_token", broken)
+    with pytest.raises(RuntimeError):
+        rig.weekly.run(_args(only_list=_listed([TAGGED])))
+    assert _run_status(rig.path) == "stopped_error"
+
+
+def test_the_run_row_is_refreshed_around_each_wait(monkeypatch, rig):
+    touched = []
+    monkeypatch.setattr(rig.weekly, "_touch_run", lambda connect, cid: touched.append(cid))
+    rig.weekly.run(_args(only_list=_listed(), steps="1,1", step_wait_minutes=5))
+    assert len(touched) == 4      # before and after each of the two waits
+
+
+def test_the_dry_run_counts_people_greeted_without_a_name(rig, capsys):
+    cx = sqlite3.connect(rig.path)
+    cx.execute("UPDATE people SET first_name='' WHERE email=?", (TAGGED,))
+    cx.commit()
+    cx.close()
+    rig.weekly.run(_args(send=False, dry_run=True, only_list=_listed()))
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert report["counts"]["no_first_name"] == 1
+
+
+def test_the_record_route_fails_closed_on_a_database_error(monkeypatch, rig):
+    import app as appmod
+    from dashboard import live_invitation_record as lir
+    monkeypatch.setattr(appmod, "LOG_DB", rig.path)
+    monkeypatch.setattr(appmod, "CONSOLE_SECRET", "route-key")
+
+    def broken(cx, target, rows=False):
+        raise sqlite3.OperationalError("no such table: weekly_live_invitation_runs")
+    monkeypatch.setattr(lir, "summary", broken)
+    client = appmod.app.test_client()
+    try:
+        r = client.get("/api/console/live-invitation?date=2026-12-16",
+                       headers={"X-Console-Key": "route-key"})
+    except sqlite3.OperationalError:
+        return                      # propagated in testing mode: not an empty answer
+    assert r.status_code == 500
