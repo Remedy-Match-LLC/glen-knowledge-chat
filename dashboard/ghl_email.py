@@ -20,13 +20,25 @@ import os
 
 import requests
 
+from dashboard.ghl import GHL_OFF_REASON, ghl_off
+
 _V2 = "https://services.leadconnectorhq.com"
 _VERSION = "2021-07-28"
 _UA = "RemedyMatch/1.0 (+https://illtowell.com)"
 
 
 def is_configured() -> bool:
+    """False under GHL_OFF, so every cascade that asks this falls through to its next path."""
+    if ghl_off():
+        return False
     return bool(os.environ.get("GHL_PIT") and os.environ.get("GHL_LOCATION_ID"))
+
+
+def _post(url, **kwargs):
+    """requests.post to GHL, refused under GHL_OFF before any connection is made."""
+    if ghl_off():
+        raise RuntimeError(f"{GHL_OFF_REASON}: GoHighLevel is switched off")
+    return requests.post(url, **kwargs)
 
 
 def _headers() -> dict:
@@ -48,7 +60,7 @@ def _upsert_contact(email: str, name: str = "", phone: str = "") -> str:
         body["name"] = name
     if phone:
         body["phone"] = phone
-    r = requests.post(f"{_V2}/contacts/upsert", headers=_headers(), json=body, timeout=20)
+    r = _post(f"{_V2}/contacts/upsert", headers=_headers(), json=body, timeout=20)
     r.raise_for_status()
     d = r.json() or {}
     cid = ((d.get("contact") or {}).get("id")) or d.get("id")
@@ -60,6 +72,10 @@ def _upsert_contact(email: str, name: str = "", phone: str = "") -> str:
 def send_via_ghl(to_email: str, subject: str, *, html: str | None = None,
                  text: str | None = None, from_name: str | None = None) -> dict:
     """Send one Email via GHL v2. Returns {'id', 'via': 'ghl'}. Raises on failure."""
+    if ghl_off():
+        # Raised like the not-configured case below, so each caller's existing fallback
+        # (Gmail, SMTP, a draft, a console log) runs, and the message says why.
+        raise RuntimeError(f"{GHL_OFF_REASON}: GoHighLevel is switched off")
     if not is_configured():
         raise RuntimeError("GHL v2 not configured (GHL_PIT / GHL_LOCATION_ID)")
     # Never touch the live CRM or send real email under pytest. This path has TWO live
@@ -83,7 +99,7 @@ def send_via_ghl(to_email: str, subject: str, *, html: str | None = None,
     frm = os.environ.get("GHL_EMAIL_FROM", "").strip()
     if frm:
         body["emailFrom"] = frm  # else GHL uses the location's default sending identity
-    r = requests.post(f"{_V2}/conversations/messages", headers=_headers(), json=body, timeout=20)
+    r = _post(f"{_V2}/conversations/messages", headers=_headers(), json=body, timeout=20)
     r.raise_for_status()
     d = r.json() or {}
     return {"id": d.get("messageId") or d.get("conversationId"), "via": "ghl"}
@@ -110,6 +126,8 @@ def send_sms_via_ghl(to_email: str, message: str, *, phone: str = "") -> dict:
     that has already committed, and a text that cannot be sent is not a reason
     to tell someone their booking failed.
     """
+    if ghl_off():
+        return {"skipped": GHL_OFF_REASON}
     if not is_configured():
         return {"skipped": "ghl not configured"}
     if os.environ.get("PYTEST_CURRENT_TEST"):
@@ -120,8 +138,8 @@ def send_sms_via_ghl(to_email: str, message: str, *, phone: str = "") -> dict:
         return {"skipped": f"contact lookup failed: {e!r}"}
     body = _sms_payload(contact_id, message)
     try:
-        r = requests.post(f"{_V2}/conversations/messages",
-                          headers=_headers(), json=body, timeout=20)
+        r = _post(f"{_V2}/conversations/messages",
+                  headers=_headers(), json=body, timeout=20)
         if r.status_code >= 300:
             return {"skipped": f"ghl returned {r.status_code}: {r.text[:200]}"}
         return {"id": (r.json() or {}).get("messageId"), "via": "ghl-sms"}

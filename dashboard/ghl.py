@@ -14,6 +14,66 @@ GHL_API_KEY = os.environ.get("GHL_API_KEY", "")  # Legacy location-level JWT
 BASE = "https://rest.gohighlevel.com/v1"
 
 
+# GoHighLevel is cancelled on 12 Dec 2026. GHL_OFF=1 (or true / yes) stops every network
+# call the app makes to GHL. Each low-level request function checks ghl_off() itself, so
+# a new caller of those functions is covered without knowing the switch exists. Callers
+# then take the path they already take when GHL is unconfigured or failing.
+from ghl_off_switch import GHL_OFF_ENV, is_off_value  # the one shared rule
+
+GHL_OFF_REASON = "ghl-off"
+
+
+def ghl_off() -> bool:
+    """True when GHL_OFF is set to 1, true or yes (any case, spaces trimmed). The rule
+    lives in ghl_off_switch.py, shared with the jobs that run without this package.
+    Read on every call."""
+    return is_off_value(os.environ.get(GHL_OFF_ENV))
+
+
+# Senders whose only path is GHL unless an env key routes them elsewhere (review round 1).
+# Each entry is (name, env key).
+_SEQUENCE_FLAGS = (
+    ("Welcome email (app copy)", "SEQ_WELCOME_ENABLED"),
+    ("Scan reminder (app copy)", "SEQ_SCAN_REMINDER_ENABLED"),
+    ("Reorder reminder (app copy)", "SEQ_REORDER_REMINDER_ENABLED"),
+)
+_SES_TRANSPORTS = (
+    ("Tracking emails", "TRACKING_EMAIL_TRANSPORT"),
+    ("Supplement review notice", "SUPPLEMENT_REVIEW_EMAIL_TRANSPORT"),
+    ("Weekly live invitation", "LIVE_INVITE_TRANSPORT"),
+)
+_GHL_ONLY = (
+    # A GHL workflow with no app copy and no switch. It stops under GHL_OFF.
+    ("C2 nurture (GHL workflow, no app copy)", None),
+)
+
+
+def ghl_off_readiness():
+    """Every sender that would go silent under GHL_OFF with the current environment.
+
+    Returns a list of {"name", "env", "needs"}: names and env keys only, never a value.
+    `needs` is what the key must be set to for a non-GHL path, or None when there is
+    none. A sequence flag counts as on only when it is exactly "1", the rule
+    dashboard.sequence_triggers uses. Reads the environment and nothing else."""
+    out = []
+    for name, key in _SEQUENCE_FLAGS:
+        if os.environ.get(key, "") != "1":
+            out.append({"name": name, "env": key, "needs": "1"})
+    for name, key in _SES_TRANSPORTS:
+        if (os.environ.get(key) or "").strip().lower() != "ses":
+            out.append({"name": name, "env": key, "needs": "ses"})
+    for name, key in _GHL_ONLY:
+        out.append({"name": name, "env": key, "needs": None})
+    return out
+
+
+def _get(url, **kwargs):
+    """requests.get to GHL, refused under GHL_OFF before any connection is made."""
+    if ghl_off():
+        raise RuntimeError(f"{GHL_OFF_REASON}: GoHighLevel is switched off")
+    return requests.get(url, **kwargs)
+
+
 def _headers():
     return {"Authorization": f"Bearer {GHL_API_KEY}",
             "Accept": "application/json"}
@@ -44,7 +104,7 @@ def find_contact_by_name(name, timeout=15):
     if not name:
         return None
     try:
-        r = requests.get(f"{BASE}/contacts/", headers=_headers(),
+        r = _get(f"{BASE}/contacts/", headers=_headers(),
                          params={"query": name, "limit": 20}, timeout=timeout)
         r.raise_for_status()
         contacts = r.json().get("contacts", []) or []
@@ -79,7 +139,7 @@ def find_contact_by_name(name, timeout=15):
 
 @cached("ghl.pipelines")
 def pipelines():
-    r = requests.get(f"{BASE}/pipelines/", headers=_headers(), timeout=15)
+    r = _get(f"{BASE}/pipelines/", headers=_headers(), timeout=15)
     r.raise_for_status()
     pls = r.json().get("pipelines", [])
     return {"pipelines": [{"id": p["id"], "name": p["name"],
@@ -111,6 +171,8 @@ def opportunities_by_stage():
     every active pipeline at a glance. Retired pipelines (_HIDDEN_PIPELINES) are
     excluded.
     """
+    if ghl_off():
+        return {"empty": True, "message": "GoHighLevel is switched off (ghl-off)"}
     pls = [p for p in pipelines()["pipelines"] if not _is_hidden(p["name"])]
     if not pls:
         return {"empty": True, "message": "No pipelines configured in GHL"}
@@ -118,7 +180,7 @@ def opportunities_by_stage():
     pipeline_counts = []
     for pipe in pls:
         try:
-            r = requests.get(f"{BASE}/pipelines/{pipe['id']}/opportunities",
+            r = _get(f"{BASE}/pipelines/{pipe['id']}/opportunities",
                              headers=_headers(),
                              params={"limit": 100},
                              timeout=15)

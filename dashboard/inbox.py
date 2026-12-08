@@ -733,7 +733,11 @@ def send_bulk(to_email: str, subject: str, body: str, from_name: Optional[str] =
     if os.environ.get("BULK_VIA_GHL"):
         try:
             from dashboard import ghl_email as _ghl
-            if _ghl.is_configured():
+            from dashboard.ghl import ghl_off as _ghl_off
+            if _ghl_off():
+                # GHL_OFF: skip only this fallback. Gmail below still sends.
+                print("[send_bulk] ghl-off: GHL fallback skipped, using Gmail", flush=True)
+            elif _ghl.is_configured():
                 return _ghl.send_via_ghl(to_email, subject, html=html, text=body,
                                          from_name=from_name)
         except Exception as e:  # noqa: BLE001 — fall back to Gmail, never drop the send

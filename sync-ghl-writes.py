@@ -109,7 +109,22 @@ def _render(method, path, payload=None):
                  {"X-Webhook-Secret": WEBHOOK_SECRET}, payload)
 
 
+def _ghl_off():
+    """GHL_OFF is 1, true or yes, by the one rule in ghl_off_switch.py that the app also
+    uses. That module needs only `os`, so this Mac script can import it without Flask."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from ghl_off_switch import ghl_off
+    return ghl_off()
+
+
 def main():
+    if _ghl_off():
+        # Nothing is drained and nothing is marked: queued writes stay pending, visible
+        # in the queue, rather than being marked failed or done.
+        print("ghl-off: GoHighLevel is switched off; the write queue was not drained")
+        return
     if not (GHL_API_KEY and WEBHOOK_SECRET):
         print("Set GHL_API_KEY + WEBHOOK_SECRET (use doppler run ...)")
         sys.exit(1)

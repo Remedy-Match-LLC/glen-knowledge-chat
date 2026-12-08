@@ -91,7 +91,50 @@ def _record_ghl(cx, review_id, email, message_id):
                "message_id, claim, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?) "
                "ON CONFLICT(review_id) DO NOTHING",
                (int(review_id), email, "ghl", "sent", message_id, None, now, now))
+    # A notice first skipped under GHL_OFF and now sent closes its skip row.
+    cx.execute("UPDATE supplement_review_notices SET channel='ghl', status='sent', "
+               "message_id=?, updated_at=? WHERE review_id=? AND channel=?",
+               (message_id, now, int(review_id), GHL_OFF_CHANNEL))
     cx.commit()
+
+
+# A notice skipped because GHL_OFF was on. Recorded as 'failed' (surely sent nothing),
+# which the SES claim already re-takes, under its own channel so it is told apart from
+# an SES failure. Only these rows are resent by a later Confirm press (review round 1):
+# with GHL_OFF unset none is ever written, so today's behaviour is unchanged.
+GHL_OFF_CHANNEL = "ghl-off"
+
+
+def _record_ghl_off_skip(cx, review_id, email):
+    try:
+        init_notice_table(cx)
+        now = _now()
+        cx.execute("INSERT INTO supplement_review_notices (review_id, email, channel, status, "
+                   "message_id, claim, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?) "
+                   "ON CONFLICT(review_id) DO NOTHING",
+                   (int(review_id), email, GHL_OFF_CHANNEL, "failed", None, None, now, now))
+        cx.commit()
+    except Exception as e:  # noqa: BLE001 - the skip is still returned to the caller
+        print(f"[review-ready] ghl-off skip not recorded: {type(e).__name__}", flush=True)
+        try:
+            cx.rollback()
+        except Exception:
+            pass
+
+
+def resend_pending(cx, review_id):
+    """True when this review's notice was skipped under GHL_OFF and has not gone since."""
+    try:
+        init_notice_table(cx)
+        r = cx.execute("SELECT status, channel FROM supplement_review_notices "
+                       "WHERE review_id=?", (int(review_id),)).fetchone()
+    except Exception:  # noqa: BLE001
+        try:
+            cx.rollback()
+        except Exception:
+            pass
+        return False
+    return bool(r) and r[0] == "failed" and r[1] == GHL_OFF_CHANNEL
 
 
 class _Lent:
@@ -201,6 +244,13 @@ def notify_confirmed(cx, review_id):
             return _send_ses(cx, review_id, email, text, html)
 
         from dashboard import ghl_email as _ghl
+        from dashboard.ghl import ghl_off as _ghl_off
+        if _ghl_off():
+            # GHL was this transport's only path. Nothing is sent and the caller sees why;
+            # SUPPLEMENT_REVIEW_EMAIL_TRANSPORT=ses is the route that still sends.
+            print(f"[review-ready] ghl-off: review {review_id} not notified", flush=True)
+            _record_ghl_off_skip(cx, review_id, email)
+            return {"sent": False, "reason": "ghl-off"}
         if not _ghl.is_configured():
             return {"sent": False, "reason": "ghl-not-configured"}
         # A notice SES sent, may have sent, or is sending is never sent again by GHL,

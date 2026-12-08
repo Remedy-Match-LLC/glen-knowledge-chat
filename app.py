@@ -20481,30 +20481,7 @@ def feedback_url():
     return jsonify({"submit": FEEDBACK_SUBMIT_URL, "view": FEEDBACK_VIEW_URL})
 
 
-@app.route("/debug-ghl")
-def debug_ghl():
-    key = GHL_API_KEY
-    result = {
-        "key_length": len(key),
-        "key_first10": key[:10],
-        "key_last10": key[-10:],
-        "has_key": bool(key),
-        "curl_available": bool(_CURL),
-    }
-    # Live test via curl (bypasses Cloudflare JA3 blocking)
-    try:
-        r = _subprocess.run(
-            [_CURL, "-s", "--max-time", "10",
-             "https://rest.gohighlevel.com/v1/contacts/?limit=1",
-             "-H", f"Authorization: Bearer {key}"],
-            capture_output=True, text=True, timeout=15
-        )
-        body = json.loads(r.stdout)
-        result["ghl_test"] = "ok"
-        result["ghl_contacts_total"] = body.get("meta", {}).get("total", "unknown")
-    except Exception as e:
-        result["ghl_test"] = f"Error: {str(e)[:100]}"
-    return jsonify(result)
+# /debug-ghl was removed on 2026-12-08: it returned fragments of GHL_API_KEY with no login.
 
 
 # ── GHL Integration ──────────────────────────────────────────────────────────
@@ -20538,7 +20515,44 @@ def _curl_args(method="GET", data=None):
         args += ["-d", json.dumps(data)]
     return args
 
+def _ghl_is_off():
+    """GHL_OFF is set (dashboard.ghl.ghl_off). Read on every call."""
+    from dashboard.ghl import ghl_off
+    return ghl_off()
+
+
+def _ghl_off_skip(method, path):
+    """Log and return the (data, error) pair every GHL helper returns when it is off.
+    The path only, with any query string or fragment cut: a lookup's query carries an
+    email address (review round 2)."""
+    bare = str(path or "").split("#", 1)[0].split("?", 1)[0]
+    print(f"[ghl] ghl-off: skipped {method} {bare}", flush=True)
+    return None, "ghl-off"
+
+
+def _ghl_off_readiness_at_startup():
+    """One loud line at boot when GHL_OFF is on and some sender has no other path.
+    Names and env keys only, never values. Changes no sending behaviour."""
+    try:
+        from dashboard.ghl import ghl_off, ghl_off_readiness
+        if not ghl_off():
+            return
+        silent = ghl_off_readiness()
+        if silent:
+            keys = ", ".join(s["env"] or s["name"] for s in silent)
+            print(f"[ghl-off-readiness] !!! warning: GHL_OFF is on and {len(silent)} "
+                  f"sender(s) will go silent: {keys}. "
+                  f"See GET /api/console/ghl-off-readiness.", flush=True)
+    except Exception as e:  # noqa: BLE001 - a readiness check must never stop the boot
+        print(f"[ghl] ghl-off readiness check failed: {type(e).__name__}", flush=True)
+
+
+_ghl_off_readiness_at_startup()
+
+
 def _ghl_post(path, payload):
+    if _ghl_is_off():
+        return _ghl_off_skip("POST", path)
     if not _CURL:
         return None, "curl not available"
     try:
@@ -20549,6 +20563,8 @@ def _ghl_post(path, payload):
         return None, str(e)
 
 def _ghl_put(path, payload):
+    if _ghl_is_off():
+        return _ghl_off_skip("PUT", path)
     if not _CURL:
         return None, "curl not available"
     try:
@@ -20559,6 +20575,8 @@ def _ghl_put(path, payload):
         return None, str(e)
 
 def _ghl_get(path, params=None):
+    if _ghl_is_off():
+        return _ghl_off_skip("GET", path)
     if not _CURL:
         return None, "curl not available"
     url = f"{GHL_BASE}{path}"
@@ -20604,6 +20622,11 @@ def ghl_upsert_contact(email, first_name="", last_name="", phone="", source_tag=
     or via a separate PUT after creation for new contacts."""
     if not GHL_API_KEY:
         return None, False, "GHL_API_KEY not set"
+    # GHL_OFF: the same shape as the not-configured return, so every caller's existing
+    # error path runs. Ahead of the pytest guard so a test can see the real reason.
+    if _ghl_is_off():
+        print("[ghl] ghl-off: contact upsert skipped", flush=True)
+        return None, False, "ghl-off"
     # Never write to the live CRM under pytest. Five callers reach this, and it creates or
     # mutates a real contact. Same shape as the not-configured return above, so callers that
     # already handle that error path need no change. Placed after the key check so behaviour
@@ -23083,7 +23106,10 @@ def _send_new_scan_email(email, scan_date, scan_id, token, *,
                 continue
             _ghl.send_via_ghl(to, subj, html=html, text=body)
         except Exception as _e:
-            print(f"[new-scan-email] GHL send failed: {type(_e).__name__}", flush=True)
+            # Only the type, since a message may quote the body; ghl-off is named so a
+            # skipped notice reads as the switch and not as a fault (review round 1).
+            _why = " (ghl-off)" if str(_e).startswith("ghl-off") else ""
+            print(f"[new-scan-email] GHL send failed: {type(_e).__name__}{_why}", flush=True)
 
 
 def membership_category(email):
@@ -44001,7 +44027,9 @@ def _welcome_surely_not_delivered(via):
     v = (via or "").strip()
     if v.startswith("skipped"):
         return True
-    configured = bool(os.environ.get("BULK_VIA_GHL") or GHL_MAGIC_WORKFLOW or (
+    # Under GHL_OFF the GHL workflow cannot have delivered, so it does not count as a route.
+    configured = bool(os.environ.get("BULK_VIA_GHL") or
+                      (GHL_MAGIC_WORKFLOW and not _ghl_is_off()) or (
         os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASS")))
     return v == "console-log" and not configured
 
@@ -56265,6 +56293,17 @@ def api_person_merge_undo(merge_id):
         cx.commit()
     return jsonify({"ok": True, **report, "ghl_error": ghl_err,
                     "note": "Do-not-contact in GoHighLevel was left as it is."})
+
+
+@app.route("/api/console/ghl-off-readiness", methods=["GET"])
+def api_console_ghl_off_readiness():
+    """Read only, owners only. Which senders go silent under GHL_OFF with the current
+    environment. Names and env keys only, never a value."""
+    if not _portal_open_is_owner():
+        return jsonify({"error": "owners only"}), 403
+    from dashboard.ghl import ghl_off, ghl_off_readiness
+    silent = ghl_off_readiness()
+    return jsonify({"ghl_off": ghl_off(), "silent": silent, "ready": not silent})
 
 
 @app.route("/api/console/people/merges/<int:merge_id>", methods=["GET"])

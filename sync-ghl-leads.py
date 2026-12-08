@@ -90,7 +90,21 @@ def render_post(path, payload):
     return curl_post(f"{RENDER_URL}{path}", payload, headers)
 
 
+def _ghl_off():
+    """GHL_OFF is 1, true or yes, by the one rule in ghl_off_switch.py that the app also
+    uses. That module needs only `os`, so this Mac script can import it without Flask."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from ghl_off_switch import ghl_off
+    return ghl_off()
+
+
 def main():
+    if _ghl_off():
+        # Pending leads stay pending in the app, unmarked, rather than marked synced.
+        print("ghl-off: GoHighLevel is switched off; no leads were synced")
+        return
     if not GHL_API_KEY:
         print("Set GHL_API_KEY (use: doppler run --project remedy-match --config prd -- python3 sync-ghl-leads.py)")
         sys.exit(1)

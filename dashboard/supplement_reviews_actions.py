@@ -26,6 +26,12 @@ def _exec_confirm(params, ctx):
     if res["status"] == "confirmed" and before != "confirmed":
         from dashboard import supplement_review_notify as _srn
         notified = _srn.notify_confirmed(cx, rid)
+    elif res["status"] == "confirmed":
+        # A notice skipped under GHL_OFF stays owed: pressing Confirm again sends it
+        # once a path is open. Only those skips; any other repeat press sends nothing.
+        from dashboard import supplement_review_notify as _srn
+        if _srn.resend_pending(cx, rid):
+            notified = _srn.notify_confirmed(cx, rid)
     return {"id": rid, "status": res["status"], "notified": notified}
 
 
