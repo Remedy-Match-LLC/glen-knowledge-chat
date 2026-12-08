@@ -27504,6 +27504,47 @@ def _biofield_status_brief(cx, email):
     return out
 
 
+def _name_is_an_email(name):
+    """True when the whole name is an email address. "Kai @ North Clinic" is a name."""
+    return bool(_ADD_CLIENT_EMAIL_RE.match(str(name or "").strip()))
+
+
+def _name_from_people_first_last(email):
+    """A client's real name: people.name, else first_name/last_name, read under the
+    surviving merged address. "" when there is none or each is an address. Used where `name` turned out to be an email.
+    Opens its own connection, so a failed read cannot abort a caller's Postgres
+    transaction."""
+    em = (email or "").strip().lower()
+    if not em:
+        return ""
+    cx = None
+    try:
+        cx = db.connect(LOG_DB)
+        try:
+            from dashboard.customers import _canonical as _cust_canon
+            em = (_cust_canon(cx, em) or em).strip().lower()
+        except Exception:
+            pass
+        row = cx.execute(
+            "SELECT name, first_name, last_name FROM people WHERE lower(email)=? LIMIT 1",
+            (em,)).fetchone()
+    except Exception:
+        return ""
+    finally:
+        if cx is not None:
+            try:
+                cx.close()
+            except Exception:
+                pass
+    if not row:
+        return ""
+    own = str(row[0] or "").strip()
+    if own and not _name_is_an_email(own):
+        return own
+    nm = (str(row[1] or "") + " " + str(row[2] or "")).strip()
+    return "" if _name_is_an_email(nm) else nm
+
+
 def _people_brief(cx, email):
     """Best-effort name + tags for a reveal's owner email. Empty on miss/error.
     Tags are filtered to health conditions only — the `people.tags` field is a broad
@@ -27517,6 +27558,10 @@ def _people_brief(cx, email):
                          ((email or "").strip(),)).fetchone()
         if row:
             out["client_name"] = (row[0] or "").strip()
+            if _name_is_an_email(out["client_name"]):
+                # Imported records can hold the email in `name`; the reveals page
+                # posts this name onto the order it raises (order 346, 7 Dec 2026).
+                out["client_name"] = _name_from_people_first_last(email)
             try:
                 t = json.loads(row[1] or "[]")
                 out["tags"] = [clean_health_tag(str(x)) for x in t
@@ -68073,6 +68118,20 @@ def api_orders_manual():
     from dashboard import customers as _cust
     body = request.get_json(silent=True) or {}
     customer = body.get("customer") or {}
+    if isinstance(customer, dict) and _name_is_an_email(customer.get("name")):
+        # Order 346 (7 Dec 2026) saved the client's email as the order name and the
+        # ship-to name. A people row can hold its email in `name`, and the reveals
+        # page and the order page both pass that through. Never store an address as
+        # a name: use first/last from the record, else leave the name blank.
+        customer = dict(customer)
+        if not str(customer.get("email") or "").strip():
+            # The address was typed into the name box and the email box left blank:
+            # keep it as the order's email rather than losing it.
+            customer["email"] = str(customer.get("name") or "").strip().lower()
+        _typed = customer.get("address") if isinstance(customer.get("address"), dict) else {}
+        _typed = str((_typed or {}).get("name") or "").strip()
+        customer["name"] = (_name_from_people_first_last(customer.get("email"))
+                            or ("" if _name_is_an_email(_typed) else _typed))
     lines_in = _without_stored_marker(body.get("lines") or [])
     if not lines_in:
         return jsonify({"ok": False, "error": "no line items"}), 400
