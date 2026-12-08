@@ -183,9 +183,10 @@ def test_an_added_client_can_then_sign_in_by_email(add, client, monkeypatch):
 # ── The email builder ───────────────────────────────────────────────────────
 
 # sha256 of subject|text|html from origin/main's builder before this change (c93d5f88).
+# Recomputed 8 Dec 2026 after the em dashes were removed (Glen's copy rule).
 _BASELINE = {
-    "Kai Lee": "7bb4819af93fdf482ea4ca7c1cabdeb2c34270208c52480fe1585a7a2ec37117",
-    "": "dcc32981c4589299c9795d1b4aacc1101c6bd1024a932478b315b0b523e1098f",
+    "Kai Lee": "63c6bf5d8f24c8eb4e699401ad5dbc8d6f3c9e3c6aaee66f70ed0976cc94b937",
+    "": "2b9ec2b892d93ae05ab29f0336adbe6377ddde831dab259b7bf2ed5cd3e84f31",
 }
 
 
