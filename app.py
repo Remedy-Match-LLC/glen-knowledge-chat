@@ -51351,6 +51351,26 @@ def api_console_email_suppression_check():
         return jsonify({"ok": False, "error": "check failed"}), 500
 
 
+@app.route("/api/console/ses-feedback", methods=["GET"])
+def api_console_ses_feedback():
+    """Owner only, read only: SES bounces and complaints over ?days= (default 28, at
+    most 365), counted by kind, sub_type and sender tag, plus subjects with counts.
+    Counts only: no address is stored. See dashboard/ses_trace.py."""
+    if not _portal_open_is_owner():   # fails closed when no secret is configured
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    try:
+        days = max(1, min(365, int(request.args.get("days", 28))))
+    except (TypeError, ValueError):
+        days = 28
+    try:
+        from dashboard import ses_trace as _st
+        with db.connect(LOG_DB) as cx:
+            return jsonify({"ok": True, **_st.summary(cx, days)})
+    except Exception as e:
+        app.logger.error("ses-feedback read failed: %s", type(e).__name__)
+        return jsonify({"ok": False, "error": "read failed"}), 500
+
+
 # GHL email signals read by _upsert_person_additive. Substrings, matched lowercased
 # against each incoming tag. "email bounced" is deliberately NOT a refusal.
 _EMAIL_REFUSAL_TAG_SUBSTRINGS = ("email unsubscrib", "do not email", "spam complain")

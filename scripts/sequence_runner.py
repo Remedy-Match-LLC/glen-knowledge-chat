@@ -111,7 +111,7 @@ def send_one(cx, *, to_email, subject, body_md, slug):
     from dashboard import ses_mail
     return ses_mail.deliver(lambda: _Lent(cx), to_email, subject, body_md,
                             _html(body_md), marketing=True, scope=slug,
-                            from_name="Dr. Glen Swartwout")
+                            from_name="Dr. Glen Swartwout", sender_tag=f"sequence:{slug}")
 
 
 def _release(cx, slug, step_no, email):

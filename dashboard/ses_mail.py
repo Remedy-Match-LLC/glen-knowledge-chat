@@ -25,6 +25,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 from dashboard import email_suppression as es
+from dashboard import ses_trace
 from dashboard import unsubscribe as un
 
 ENABLED_ENV = "SES_SEND_ENABLED"
@@ -100,14 +101,51 @@ def _client():
                                       read_timeout=15))
 
 
+def _default_record_connect():
+    """A connection to the app database, for recording a send made with no connection
+    (prechecked). None under pytest, so a test never writes the repo's database; tests
+    that want the record monkeypatch this."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+    from pathlib import Path
+    from dashboard import db
+    base = os.environ.get("DATA_DIR", str(Path(__file__).resolve().parent.parent))
+    return db.connect(str(Path(base) / "chat_log.db"))
+
+
+def _record_sent(connect, message_id, tag):
+    """ses_sends row for one accepted message. Never raises. connect() may lend the
+    caller's open connection: the row then commits with the caller's transaction."""
+    try:
+        cm = connect()
+        if cm is None:
+            return
+        with cm as cx:
+            ses_trace.record_send(cx, message_id, tag)
+    except Exception as e:
+        print(f"[ses-trace] send not recorded: {type(e).__name__}", flush=True)
+
+
+def _tag_for(sender_tag, scope):
+    if sender_tag:
+        return ses_trace.clean_tag(sender_tag)
+    return ses_trace.caller_tag(skip_files=(__file__,),
+                                default=scope if scope and scope != un.GLOBAL else None)
+
+
 def send(cx, to, subject, text, html=None, *, marketing: bool, from_addr=None,
          reply_to=None, scope: str = un.GLOBAL, client=None,
-         prechecked: bool = False) -> dict:
+         prechecked: bool = False, sender_tag=None, record_connect=None) -> dict:
     """Send one message through SES. Returns what happened, never raises on a skip.
 
     prechecked=True, with cx None, says the caller already ran block_reason and closed
     its connection, so no database connection is held across the network call.
-    `client` is for tests. Without one, a pytest run never reaches AWS."""
+    `client` is for tests. Without one, a pytest run never reaches AWS.
+
+    sender_tag names the calling feature in ses_sends and the log, so a later bounce
+    or complaint can be traced to it. Without one, the calling function's name is used.
+    The send is recorded on cx when given, else on record_connect(), else on a new
+    connection to the app database. Recording never stops or changes a send."""
     to = es.normalize(to)
     if prechecked and cx is not None:
         raise ValueError("prechecked sends take no connection")
@@ -131,7 +169,17 @@ def send(cx, to, subject, text, html=None, *, marketing: bool, from_addr=None,
     if config_set:
         kwargs["ConfigurationSetName"] = config_set
     resp = (client or _client()).send_email(**kwargs)
-    return {"sent": True, "message_id": resp.get("MessageId")}
+    mid = resp.get("MessageId")
+    try:
+        tag = _tag_for(sender_tag, scope)
+        print(f"[ses] sent tag={tag} id={mid}", flush=True)
+        if cx is not None:
+            ses_trace.record_send(cx, mid, tag)
+        else:
+            _record_sent(record_connect or _default_record_connect, mid, tag)
+    except Exception:
+        pass
+    return {"sent": True, "message_id": mid}
 
 
 # Reply-To for app mail sent through SES: Glen's inbox, where replies went on Gmail.
@@ -161,7 +209,7 @@ def failure_outcome(e):
 
 
 def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: str = un.GLOBAL,
-            from_name=None, reply_to=REPLY_TO):
+            from_name=None, reply_to=REPLY_TO, sender_tag=None):
     """Try one message through SES, for a caller that has another transport to fall back
     to. Returns (outcome, message_id). outcome is:
       "ses"         sent
@@ -170,7 +218,8 @@ def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: st
                     fall back, or the person can get two copies
       None          SES surely sent nothing (switched off, refused, unreachable): fall back
     connect() opens a database connection. It is held only for the suppression check,
-    never across the network call. Never logs the body or the address."""
+    never across the network call. Never logs the body or the address.
+    sender_tag: see send(). The send is recorded through connect(), after the call."""
     if not enabled():
         return None, None
     try:
@@ -186,18 +235,19 @@ def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: st
         from email.utils import formataddr, parseaddr
         from_addr = formataddr((from_name, parseaddr(os.environ.get("SES_FROM")
                                                      or DEFAULT_FROM)[1]))
+    try:
+        tag = _tag_for(sender_tag, scope)
+    except Exception:
+        tag = ses_trace.UNKNOWN
     r = None
     try:
         r = send(None, to, subject, text, html, marketing=marketing, scope=scope,
-                 from_addr=from_addr, reply_to=reply_to, prechecked=True)
+                 from_addr=from_addr, reply_to=reply_to, prechecked=True,
+                 sender_tag=tag, record_connect=connect)
     except Exception as e:
         print(f"[ses] send failed: {type(e).__name__}", flush=True)
         if r is None:
             return failure_outcome(e), None
     if r.get("sent"):
-        try:
-            print(f"[ses] sent {r.get('message_id')}", flush=True)
-        except Exception:
-            pass
         return "ses", r.get("message_id")
     return None, None
