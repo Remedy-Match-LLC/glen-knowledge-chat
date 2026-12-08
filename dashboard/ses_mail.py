@@ -101,29 +101,61 @@ def _client():
                                       read_timeout=15))
 
 
+# SQLite only: how long a trace write may wait for another writer before it is skipped.
+TRACE_SQLITE_TIMEOUT = 0.25
+
+
 def _default_record_connect():
-    """A connection to the app database, for recording a send made with no connection
-    (prechecked). None under pytest, so a test never writes the repo's database; tests
-    that want the record monkeypatch this."""
+    """A new connection to the app database (DATA_DIR/chat_log.db, the same file as
+    app.LOG_DB), used only for the ses_sends row. None under pytest, so a test never
+    writes the repo's database; tests that want the record monkeypatch this or clear
+    PYTEST_CURRENT_TEST with a temporary DATA_DIR. On SQLite the busy wait is
+    TRACE_SQLITE_TIMEOUT, so a send never waits the usual 5 s for a lock."""
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return None
     from pathlib import Path
     from dashboard import db
     base = os.environ.get("DATA_DIR", str(Path(__file__).resolve().parent.parent))
-    return db.connect(str(Path(base) / "chat_log.db"))
+    path = str(Path(base) / "chat_log.db")
+    if db.backend() == "sqlite":
+        return db.connect(path, timeout=TRACE_SQLITE_TIMEOUT)
+    return db.connect(path)
 
 
-def _record_sent(connect, message_id, tag):
-    """ses_sends row for one accepted message. Never raises. connect() may lend the
-    caller's open connection: the row then commits with the caller's transaction."""
+def _app_db_lock():
+    """app._db_lock when the app is loaded and this is SQLite, else None."""
+    import sys
+    from dashboard import db
+    if db.backend() != "sqlite":
+        return None
+    return getattr(sys.modules.get("app"), "_db_lock", None)
+
+
+def _record_sent(message_id, tag, subject_template=None):
+    """ses_sends row for one accepted message, on a connection of its own that is
+    committed and closed here. Never on a caller's connection: a caller that rolls back
+    after the send would take the row with it. Never raises. On SQLite it is skipped
+    when app._db_lock is held, rather than making the send wait."""
+    lock = None
     try:
-        cm = connect()
-        if cm is None:
+        lock = _app_db_lock()
+        if lock is not None and not lock.acquire(blocking=False):
+            print("[ses-trace] send not recorded: database busy", flush=True)
+            lock = None
             return
-        with cm as cx:
-            ses_trace.record_send(cx, message_id, tag)
+        cx = _default_record_connect()
+        if cx is None:
+            return
+        try:
+            if ses_trace.record_send(cx, message_id, tag, subject_template):
+                cx.commit()
+        finally:
+            cx.close()
     except Exception as e:
         print(f"[ses-trace] send not recorded: {type(e).__name__}", flush=True)
+    finally:
+        if lock is not None:
+            lock.release()
 
 
 def _tag_for(sender_tag, scope):
@@ -135,7 +167,7 @@ def _tag_for(sender_tag, scope):
 
 def send(cx, to, subject, text, html=None, *, marketing: bool, from_addr=None,
          reply_to=None, scope: str = un.GLOBAL, client=None,
-         prechecked: bool = False, sender_tag=None, record_connect=None) -> dict:
+         prechecked: bool = False, sender_tag=None, subject_template=None) -> dict:
     """Send one message through SES. Returns what happened, never raises on a skip.
 
     prechecked=True, with cx None, says the caller already ran block_reason and closed
@@ -144,8 +176,10 @@ def send(cx, to, subject, text, html=None, *, marketing: bool, from_addr=None,
 
     sender_tag names the calling feature in ses_sends and the log, so a later bounce
     or complaint can be traced to it. Without one, the calling function's name is used.
-    The send is recorded on cx when given, else on record_connect(), else on a new
-    connection to the app database. Recording never stops or changes a send."""
+    subject_template is the subject before personalisation, when the caller has one;
+    without it no subject is kept for this message. The send is recorded on a new
+    connection to the app database, never on cx. Recording never stops or changes a
+    send."""
     to = es.normalize(to)
     if prechecked and cx is not None:
         raise ValueError("prechecked sends take no connection")
@@ -173,10 +207,7 @@ def send(cx, to, subject, text, html=None, *, marketing: bool, from_addr=None,
     try:
         tag = _tag_for(sender_tag, scope)
         print(f"[ses] sent tag={tag} id={mid}", flush=True)
-        if cx is not None:
-            ses_trace.record_send(cx, mid, tag)
-        else:
-            _record_sent(record_connect or _default_record_connect, mid, tag)
+        _record_sent(mid, tag, subject_template)
     except Exception:
         pass
     return {"sent": True, "message_id": mid}
@@ -209,7 +240,7 @@ def failure_outcome(e):
 
 
 def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: str = un.GLOBAL,
-            from_name=None, reply_to=REPLY_TO, sender_tag=None):
+            from_name=None, reply_to=REPLY_TO, sender_tag=None, subject_template=None):
     """Try one message through SES, for a caller that has another transport to fall back
     to. Returns (outcome, message_id). outcome is:
       "ses"         sent
@@ -219,7 +250,7 @@ def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: st
       None          SES surely sent nothing (switched off, refused, unreachable): fall back
     connect() opens a database connection. It is held only for the suppression check,
     never across the network call. Never logs the body or the address.
-    sender_tag: see send(). The send is recorded through connect(), after the call."""
+    sender_tag, subject_template: see send(). The trace row never uses connect()."""
     if not enabled():
         return None, None
     try:
@@ -243,7 +274,7 @@ def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: st
     try:
         r = send(None, to, subject, text, html, marketing=marketing, scope=scope,
                  from_addr=from_addr, reply_to=reply_to, prechecked=True,
-                 sender_tag=tag, record_connect=connect)
+                 sender_tag=tag, subject_template=subject_template)
     except Exception as e:
         print(f"[ses] send failed: {type(e).__name__}", flush=True)
         if r is None:

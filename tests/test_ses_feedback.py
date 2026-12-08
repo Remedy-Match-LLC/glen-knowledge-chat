@@ -1,15 +1,20 @@
 """Every SES bounce and complaint traces to the app sender that produced it.
 
-ses_mail records (message id, sender tag) at send time; ses_events writes one
-ses_feedback row per bounce and complaint, joined to that tag by message id. No
-recipient address is stored in either table, and a failed feedback write never stops
-the address being blocked. The owner console reads counts only.
+ses_mail records (message id, sender tag, subject template) at send time, on a
+connection of its own. ses_events writes one ses_feedback row per bounce and
+complaint. The owner console joins the two by message id at read time and returns
+counts only. No recipient address is stored or returned, a personalised subject is
+never stored, and a failed trace write never stops the address being blocked.
 """
+import datetime
 import importlib
 import json
 import os
 import sqlite3
 import sys
+import threading
+import time
+import types
 from pathlib import Path
 
 import pytest
@@ -56,18 +61,36 @@ def _no_address_in(cx):
                 assert "dead.person" not in str(v or "").lower(), (table, row)
 
 
+@pytest.fixture(autouse=True)
+def fresh_trace_state(monkeypatch):
+    monkeypatch.setattr(ses_trace, "_PG_READY", False)
+    monkeypatch.setattr(ses_trace, "_LAST_PRUNE", 0.0)
+
+
 # ── feedback rows ───────────────────────────────────────────────────────────────
 
-def test_complaint_row_has_subject_and_joined_tag():
+def test_complaint_row_has_template_subject_and_joined_tag():
     cx = _db()
-    ses_trace.record_send(cx, "mid-2", "weekly_live_invitation._ses_send_one")
+    ses_trace.record_send(cx, "mid-2", "weekly_live_invitation._ses_send_one",
+                          "Weekly live: {{day}}")
     out = se.apply_event(cx, _complaint())
     assert out["blocked"] == 1 and out["feedback"] == 1
     row = cx.execute("SELECT kind, sub_type, ses_message_id, subject, sender_tag "
                      "FROM ses_feedback").fetchall()
-    assert row == [("complaint", "abuse", "mid-2", "Weekly live: Thursday",
+    assert row == [("complaint", "abuse", "mid-2", "Weekly live: {{day}}",
                     "weekly_live_invitation._ses_send_one")]
     _no_address_in(cx)
+
+
+def test_a_personalised_subject_is_never_stored_without_a_template():
+    """SES reports the subject as sent, first name and all. With no template the
+    subject is left empty and only the tag is kept."""
+    cx = _db()
+    ses_trace.record_send(cx, "mid-2", "app._send_new_scan_email")
+    se.apply_event(cx, _complaint(subject="For Jane Doe"))
+    assert cx.execute("SELECT subject, sender_tag FROM ses_feedback").fetchall() == \
+        [(None, "app._send_new_scan_email")]
+    assert "Jane" not in json.dumps(ses_trace.summary(cx))
 
 
 def test_permanent_and_transient_bounces_both_write_a_row():
@@ -77,20 +100,83 @@ def test_permanent_and_transient_bounces_both_write_a_row():
     out = se.apply_event(cx, _bounce(mid="mid-9", btype="Transient", fid="fb-9"))
     assert out["blocked"] == 0 and out["feedback"] == 1
     rows = cx.execute("SELECT kind, sub_type, sender_tag FROM ses_feedback ORDER BY id").fetchall()
-    assert rows == [("bounce", "Permanent/General", "app._send_new_scan_email"),
-                    ("bounce", "Transient/General", "unknown")]
+    assert rows == [("bounce", "permanent-general", "app._send_new_scan_email"),
+                    ("bounce", "transient-general", "unknown")]
     # The transient bounce still blocks nothing.
     assert es.suppression_reason(cx, ADDR.lower()) == "hard"
     _no_address_in(cx)
 
 
-def test_subject_is_truncated_and_replay_writes_nothing():
+def test_template_is_truncated_and_replay_writes_nothing():
     cx = _db()
-    ev = _bounce(subject="x" * 500)
+    ses_trace.record_send(cx, "mid-1", "t", "x" * 500)
+    ev = _bounce()
     se.apply_event(cx, ev)
     assert se.apply_event(cx, ev)["feedback"] == 0
     (subj,), = cx.execute("SELECT subject FROM ses_feedback").fetchall()
     assert len(subj) == ses_trace.SUBJECT_MAX
+
+
+# ── addresses scrubbed from subjects and tags ───────────────────────────────────
+
+def test_an_address_in_the_subject_template_is_scrubbed():
+    cx = _db()
+    ses_trace.record_send(cx, "mid-2", "t", f"Your order, {ADDR} (copy to a.b+c@x.co)")
+    se.apply_event(cx, _complaint())
+    assert cx.execute("SELECT subject_template FROM ses_sends").fetchone()[0] == \
+        "Your order, <addr> (copy to <addr>)"
+    assert cx.execute("SELECT subject FROM ses_feedback").fetchone()[0] == \
+        "Your order, <addr> (copy to <addr>)"
+    _no_address_in(cx)
+
+
+def test_an_address_in_the_tag_is_scrubbed_and_the_tag_is_restricted(ses_on, rec, capsys):
+    ses_mail.send(None, ADDR, "Hi", "Body", marketing=False, client=FakeSES(),
+                  prechecked=True, sender_tag=f"Promo for {ADDR}!")
+    cx = sqlite3.connect(rec)
+    (tag,), = cx.execute("SELECT sender_tag FROM ses_sends").fetchall()
+    assert tag == "promo-for-addr"
+    assert set(tag) <= set("abcdefghijklmnopqrstuvwxyz0123456789:._-")
+    assert "@" not in capsys.readouterr().out
+    _no_address_in(cx)
+
+
+def test_summary_scrubs_on_the_way_out_too():
+    """A row written by older code, or by hand, still never reaches the API raw."""
+    cx = _db()
+    ses_trace.init_tables(cx)
+    cx.execute("INSERT INTO ses_feedback (received_at, kind, sub_type, subject, sender_tag) "
+               "VALUES (?, 'complaint', 'abuse', ?, ?)",
+               (ses_trace._now(), f"Hi {ADDR}", f"tag {ADDR}"))
+    out = json.dumps(ses_trace.summary(cx))
+    assert "@" not in out and "<addr>" in out
+
+
+# ── a malformed event never undoes the block ────────────────────────────────────
+
+@pytest.mark.parametrize("mutate", [
+    lambda e: e.update(mail="not a dict"),
+    lambda e: e["mail"].update(commonHeaders=["not", "a", "dict"]),
+    lambda e: e["bounce"].update(bounceSubType={"not": "a string"}),
+    lambda e: e["bounce"].update(feedbackId=12345),
+], ids=["mail", "commonHeaders", "bounceSubType", "feedbackId"])
+def test_malformed_fields_never_stop_the_block(tmp_path, mutate):
+    path = str(tmp_path / "log.db")
+    cx = _db(path)
+    ev = _bounce()
+    mutate(ev)
+    out = se.apply_event(cx, ev)
+    assert out["blocked"] == 1
+    assert es.suppression_reason(sqlite3.connect(path), ADDR.lower()) == "hard"
+
+
+def test_a_feedback_parse_failure_is_swallowed(monkeypatch, tmp_path):
+    path = str(tmp_path / "log.db")
+    cx = _db(path)
+    monkeypatch.setattr(ses_trace, "_feedback_fields", lambda e: 1 / 0)
+    out = se.apply_event(cx, _complaint())
+    assert out["blocked"] == 1 and out["feedback"] == 0
+    assert es.suppression_reason(sqlite3.connect(path), ADDR.lower()) == "complaint"
 
 
 def test_feedback_write_failure_still_blocks_the_address(monkeypatch):
@@ -106,7 +192,7 @@ def test_feedback_write_failure_still_blocks_the_address(monkeypatch):
     assert es.suppression_reason(cx, ADDR.lower()) == "complaint"
 
 
-def test_feedback_failure_rolls_back_only_to_its_savepoint(tmp_path, monkeypatch):
+def test_feedback_failure_rolls_back_only_to_its_savepoint(tmp_path):
     """The block is committed and the half-written feedback row is not: a second
     connection sees exactly that."""
     path = str(tmp_path / "log.db")
@@ -136,7 +222,80 @@ def test_feedback_failure_rolls_back_only_to_its_savepoint(tmp_path, monkeypatch
     assert other.execute("SELECT COUNT(*) FROM ses_feedback").fetchone()[0] == 0
 
 
-# ── send records the tag ────────────────────────────────────────────────────────
+# ── replay across processes ─────────────────────────────────────────────────────
+
+def test_replay_from_a_second_connection_writes_nothing(tmp_path):
+    """The unique index decides, not a SELECT: two connections stand in for two
+    worker processes."""
+    path = str(tmp_path / "log.db")
+    a, b = _db(path), sqlite3.connect(path)
+    assert ses_trace.record_feedback(a, _complaint()) is True
+    a.commit()
+    assert ses_trace.record_feedback(b, _complaint()) is False
+    b.commit()
+    assert sqlite3.connect(path).execute("SELECT COUNT(*) FROM ses_feedback").fetchone()[0] == 1
+
+
+def test_an_event_without_feedback_id_gets_a_derived_key():
+    cx = _db()
+    ev = _complaint(fid=None)
+    del ev["complaint"]["feedbackId"]
+    ev["complaint"]["timestamp"] = "2026-12-08T10:00:00.000Z"
+    assert ses_trace.record_feedback(cx, ev) is True
+    assert ses_trace.record_feedback(cx, ev) is False
+    ev2 = json.loads(json.dumps(ev))
+    ev2["complaint"]["timestamp"] = "2026-12-08T11:00:00.000Z"
+    assert ses_trace.record_feedback(cx, ev2) is True
+    keys = [r[0] for r in cx.execute("SELECT feedback_id FROM ses_feedback ORDER BY id")]
+    assert keys == ["mid-2:complaint:2026-12-08T10:00:00.000Z",
+                    "mid-2:complaint:2026-12-08T11:00:00.000Z"]
+
+
+# ── late attribution, indexes, prune ────────────────────────────────────────────
+
+def test_a_bounce_before_its_send_row_is_attributed_at_read_time():
+    cx = _db()
+    se.apply_event(cx, _bounce())
+    assert cx.execute("SELECT sender_tag FROM ses_feedback").fetchone()[0] == "unknown"
+    ses_trace.record_send(cx, "mid-1", "late-sender", "Your scan is ready")
+    s = ses_trace.summary(cx)
+    assert s["groups"] == [{"kind": "bounce", "sub_type": "permanent-general",
+                            "sender_tag": "late-sender", "count": 1}]
+    assert s["subjects"][0]["subject"] == "Your scan is ready"
+
+
+def test_the_filtered_columns_are_indexed():
+    cx = _db()
+    ses_trace.init_tables(cx)
+    idx = {}
+    for table in ("ses_feedback", "ses_sends"):
+        for _, name, unique, *_ in cx.execute(f"PRAGMA index_list({table})").fetchall():
+            cols = [r[2] for r in cx.execute(f"PRAGMA index_info({name})").fetchall()]
+            idx[(table, tuple(cols))] = unique
+    assert idx[("ses_feedback", ("feedback_id",))] == 1
+    assert ("ses_feedback", ("received_at",)) in idx
+    assert ("ses_feedback", ("ses_message_id",)) in idx
+    assert ("ses_sends", ("sent_at",)) in idx
+    assert ("ses_sends", ("ses_message_id",)) in idx       # the primary key
+
+
+def test_prune_runs_from_the_read_at_most_once_a_day():
+    cx = _db()
+    ses_trace.init_tables(cx)
+    old = ses_trace._now(ses_trace.RETAIN_DAYS + 1)
+    keep = ses_trace._now(ses_trace.RETAIN_DAYS - 1)
+    cx.execute("INSERT INTO ses_sends VALUES ('old', ?, 't', NULL)", (old,))
+    cx.execute("INSERT INTO ses_sends VALUES ('keep', ?, 't', NULL)", (keep,))
+    cx.execute("INSERT INTO ses_feedback (received_at, kind) VALUES (?, 'bounce')", (old,))
+    ses_trace.summary(cx)
+    assert [r[0] for r in cx.execute("SELECT ses_message_id FROM ses_sends")] == ["keep"]
+    assert cx.execute("SELECT COUNT(*) FROM ses_feedback").fetchone()[0] == 0
+    cx.execute("INSERT INTO ses_sends VALUES ('old2', ?, 't', NULL)", (old,))
+    ses_trace.summary(cx)
+    assert cx.execute("SELECT COUNT(*) FROM ses_sends WHERE ses_message_id='old2'").fetchone()[0] == 1
+
+
+# ── send records the tag, on its own connection ─────────────────────────────────
 
 class FakeSES:
     def __init__(self, ids=("mid-77",)):
@@ -154,30 +313,36 @@ def ses_on(monkeypatch):
     monkeypatch.setattr(unsubscribe, "_SECRET", "test-secret-abc", raising=False)
 
 
-def test_send_with_a_connection_records_the_explicit_tag(ses_on, capsys):
+@pytest.fixture
+def rec(tmp_path, monkeypatch):
+    """The trace database, opened fresh for each record as in production."""
+    path = str(tmp_path / "trace.db")
+    _db(path).close()
+    monkeypatch.setattr(ses_mail, "_default_record_connect", lambda: sqlite3.connect(path))
+    monkeypatch.setattr(ses_mail, "_app_db_lock", lambda: None)
+    return path
+
+
+def test_send_records_the_explicit_tag_and_logs_no_address(ses_on, rec, capsys):
     cx = _db()
     r = ses_mail.send(cx, ADDR, "Hi", "Body", marketing=False, client=FakeSES(),
                       sender_tag="order-confirm")
     assert r["sent"]
-    assert _rows(cx, "ses_sends")[0][0::2] == ("mid-77", "order-confirm")
+    assert sqlite3.connect(rec).execute("SELECT ses_message_id, sender_tag FROM ses_sends"
+                                        ).fetchall() == [("mid-77", "order-confirm")]
     out = capsys.readouterr().out
     assert "[ses] sent tag=order-confirm id=mid-77" in out
     assert "@" not in out
-    _no_address_in(cx)
 
 
-def test_prechecked_send_records_by_default(ses_on, tmp_path,
-                                                                   monkeypatch):
-    path = str(tmp_path / "log.db")
-    _db(path).close()
-    monkeypatch.setattr(ses_mail, "_default_record_connect", lambda: sqlite3.connect(path))
+def test_prechecked_send_records_the_callers_name(ses_on, rec):
     ses_mail.send(None, ADDR, "Hi", "Body", marketing=True, client=FakeSES(),
                   prechecked=True)
-    tag = sqlite3.connect(path).execute("SELECT sender_tag FROM ses_sends").fetchone()[0]
-    assert tag == "test_ses_feedback.test_prechecked_send_records_by_default"
+    tag = sqlite3.connect(rec).execute("SELECT sender_tag FROM ses_sends").fetchone()[0]
+    assert tag == "test_ses_feedback.test_prechecked_send_records_the_callers_name"
 
 
-def test_send_bulk_records_its_callers_name_and_an_explicit_tag(ses_on, tmp_path,
+def test_send_bulk_records_its_callers_name_and_an_explicit_tag(ses_on, rec, tmp_path,
                                                                monkeypatch, capsys):
     path = str(tmp_path / "inbox.db")
     _db(path).close()
@@ -192,36 +357,63 @@ def test_send_bulk_records_its_callers_name_and_an_explicit_tag(ses_on, tmp_path
     assert portal_welcome()["via"] == "ses"
     inbox.send_bulk(ADDR, "News", "Hello", unsubscribe_scope="global",
                     sender_tag="newsletter")
-    rows = dict(sqlite3.connect(path).execute(
+    rows = dict(sqlite3.connect(rec).execute(
         "SELECT ses_message_id, sender_tag FROM ses_sends").fetchall())
     assert rows == {"mid-a": "test_ses_feedback.portal_welcome", "mid-b": "newsletter"}
     assert "@" not in capsys.readouterr().out
 
 
-def test_deliver_with_explicit_tag(ses_on, tmp_path, monkeypatch):
-    path = str(tmp_path / "log.db")
-    _db(path).close()
+class _LentSpy:
+    """A caller's open connection, lent to deliver. Records every statement."""
+
+    def __init__(self, cx):
+        self.cx, self.sql = cx, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=()):
+        self.sql.append(sql)
+        return self.cx.execute(sql, params)
+
+    def commit(self):
+        self.cx.commit()
+
+    def rollback(self):
+        self.cx.rollback()
+
+
+def test_deliver_never_writes_the_trace_on_a_lent_connection(ses_on, rec, tmp_path,
+                                                             monkeypatch):
+    """The caller rolls back after the send, as the sequence runner, the CNS watcher
+    and supplement review do. The trace row is on its own connection and survives."""
+    caller = _db(str(tmp_path / "caller.db"))
+    spy = _LentSpy(caller)
     real = ses_mail.send
     monkeypatch.setattr(ses_mail, "send", lambda *a, **k: real(*a, client=FakeSES(), **k))
-    out = ses_mail.deliver(lambda: sqlite3.connect(path), ADDR, "s", "b",
-                           marketing=False, sender_tag="supplement-review")
+    out = ses_mail.deliver(lambda: spy, ADDR, "s", "b", marketing=False,
+                           sender_tag="supplement-review")
+    spy.rollback()
     assert out == ("ses", "mid-77")
-    cx = sqlite3.connect(path)
+    assert not any("ses_sends" in s or "SAVEPOINT" in s for s in spy.sql), spy.sql
+    cx = sqlite3.connect(rec)
     assert cx.execute("SELECT sender_tag FROM ses_sends").fetchall() == [("supplement-review",)]
     _no_address_in(cx)
 
 
-def test_a_failed_record_never_stops_a_send(ses_on, monkeypatch):
+def test_a_failed_record_never_stops_a_send(ses_on, rec, monkeypatch):
     monkeypatch.setattr(ses_trace, "init_tables", lambda c: 1 / 0)
-    cx = _db()
-    r = ses_mail.send(cx, ADDR, "Hi", "Body", marketing=False, client=FakeSES())
+    r = ses_mail.send(_db(), ADDR, "Hi", "Body", marketing=False, client=FakeSES())
     assert r == {"sent": True, "message_id": "mid-77"}
 
 
-def test_end_to_end_send_then_complaint_names_the_sender(ses_on):
-    cx = _db()
-    ses_mail.send(cx, ADDR, "Kloud Mat steps", "Body", marketing=False, client=FakeSES(),
-                  sender_tag="kloud-mat")
+def test_end_to_end_send_then_complaint_names_the_sender(ses_on, rec):
+    ses_mail.send(_db(), ADDR, "Kloud Mat steps", "Body", marketing=False, client=FakeSES(),
+                  sender_tag="kloud-mat", subject_template="Kloud Mat steps")
+    cx = _db(rec)
     se.apply_event(cx, _complaint(mid="mid-77", subject="Kloud Mat steps"))
     s = ses_trace.summary(cx, 28)
     assert s["by_kind"] == {"complaint": 1}
@@ -230,6 +422,92 @@ def test_end_to_end_send_then_complaint_names_the_sender(ses_on):
     assert s["subjects"][0]["subject"] == "Kloud Mat steps"
     assert s["sends_by_tag"] == {"kloud-mat": 1}
     assert "@" not in json.dumps(s)
+
+
+def test_the_sequence_runner_records_its_unpersonalised_subject(ses_on, rec, tmp_path,
+                                                                monkeypatch):
+    from dashboard import db, sequences
+    from scripts import sequence_runner as sr
+    importlib.reload(sr)
+    monkeypatch.setattr(sr, "_UNDER_TEST", False, raising=False)
+    real = ses_mail.send
+    monkeypatch.setattr(ses_mail, "send", lambda *a, **k: real(*a, **{**k, "client": FakeSES()}))
+    c = db.connect(str(tmp_path / "seq.db"))
+    sequences.init_tables(c)
+    es.init_table(c)
+    sequences.upsert(c, slug="nurture", name="Nurture", trigger_kind="manual",
+                     steps=[{"step_no": 1, "subject": "For {{first_name}}",
+                             "body_md": "Aloha {{first_name}}", "delay_days": 0}])
+    sequences.set_active(c, "nurture", True)
+    now = datetime.datetime(2026, 9, 1, 12, 0, 0)
+    sequences.enroll(c, "nurture", "a@b.com", enrolled_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    assert sr.run_once(c, now=now)["sent"] == 1
+    assert sqlite3.connect(rec).execute(
+        "SELECT sender_tag, subject_template FROM ses_sends").fetchall() == \
+        [("sequence:nurture", "For {{first_name}}")]
+
+
+# ── the default connection, and never waiting on a lock ─────────────────────────
+
+@pytest.fixture
+def real_default(tmp_path, monkeypatch):
+    """_default_record_connect itself. Each test calls _outside_pytest() in its body:
+    pytest sets PYTEST_CURRENT_TEST again for the call phase."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("DB_BACKEND", "sqlite")
+    path = tmp_path / "chat_log.db"
+    cx = _db(str(path))
+    ses_trace.init_tables(cx)
+    cx.commit()
+    cx.close()
+    return path
+
+
+def _outside_pytest(monkeypatch):
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+
+
+def test_default_record_connect_writes_data_dir_chat_log(ses_on, real_default, monkeypatch):
+    _outside_pytest(monkeypatch)
+    monkeypatch.setattr(ses_mail, "_app_db_lock", lambda: None)
+    ses_mail.send(None, ADDR, "Hi", "Body", marketing=False, client=FakeSES(),
+                  prechecked=True, sender_tag="weekly-live")
+    assert sqlite3.connect(str(real_default)).execute(
+        "SELECT ses_message_id, sender_tag FROM ses_sends").fetchall() == [("mid-77", "weekly-live")]
+
+
+def test_a_held_app_lock_skips_the_trace_without_waiting(ses_on, real_default, monkeypatch):
+    _outside_pytest(monkeypatch)
+    lock = threading.Lock()
+    lock.acquire()
+    monkeypatch.setitem(sys.modules, "app", types.SimpleNamespace(_db_lock=lock))
+    t = time.monotonic()
+    r = ses_mail.send(None, ADDR, "Hi", "Body", marketing=False, client=FakeSES(),
+                      prechecked=True, sender_tag="x")
+    assert r["sent"] and time.monotonic() - t < 1.0
+    assert sqlite3.connect(str(real_default)).execute(
+        "SELECT COUNT(*) FROM ses_sends").fetchone()[0] == 0
+    lock.release()
+    ses_mail.send(None, ADDR, "Hi", "Body", marketing=False, client=FakeSES(),
+                  prechecked=True, sender_tag="x")
+    assert sqlite3.connect(str(real_default)).execute(
+        "SELECT COUNT(*) FROM ses_sends").fetchone()[0] == 1
+
+
+def test_a_locked_sqlite_file_skips_the_trace_in_well_under_5s(ses_on, real_default,
+                                                               monkeypatch):
+    _outside_pytest(monkeypatch)
+    monkeypatch.setattr(ses_mail, "_app_db_lock", lambda: None)
+    blocker = sqlite3.connect(str(real_default), isolation_level=None)
+    blocker.execute("BEGIN EXCLUSIVE")   # even a read waits on the busy timeout
+    t = time.monotonic()
+    r = ses_mail.send(None, ADDR, "Hi", "Body", marketing=False, client=FakeSES(),
+                      prechecked=True, sender_tag="x")
+    took = time.monotonic() - t
+    blocker.execute("ROLLBACK")
+    assert r["sent"] and took < 1.5, took
+    assert sqlite3.connect(str(real_default)).execute(
+        "SELECT COUNT(*) FROM ses_sends").fetchone()[0] == 0
 
 
 # ── console API ─────────────────────────────────────────────────────────────────
@@ -245,9 +523,10 @@ def _app(tmp_path, monkeypatch):
         pytest.skip(f"app not importable: {e}")
     path = str(tmp_path / "log.db")
     cx = _db(path)
-    ses_trace.record_send(cx, "mid-2", "weekly-live")
+    ses_trace.record_send(cx, "mid-2", "weekly-live", "Weekly live: {{day}}")
     se.apply_event(cx, _complaint())
     se.apply_event(cx, _complaint(mid="mid-3", fid="fb-3"))
+    cx.commit()
     cx.close()
     monkeypatch.setattr(appmod, "LOG_DB", path, raising=False)
     monkeypatch.setattr(appmod, "CONSOLE_SECRET", "test-secret")
@@ -264,8 +543,8 @@ def test_api_returns_counts_and_no_address(tmp_path, monkeypatch):
     assert body["by_kind"] == {"complaint": 2}
     assert {(g["sender_tag"], g["count"]) for g in body["groups"]} == {("weekly-live", 1),
                                                                        ("unknown", 1)}
-    assert sorted((x["subject"], x["sender_tag"], x["count"]) for x in body["subjects"]) \
-        == [("Weekly live: Thursday", "unknown", 1), ("Weekly live: Thursday", "weekly-live", 1)]
+    assert sorted((str(x["subject"]), x["sender_tag"], x["count"]) for x in body["subjects"]) \
+        == [("None", "unknown", 1), ("Weekly live: {{day}}", "weekly-live", 1)]
     assert "@" not in r.get_data(as_text=True)
 
 
@@ -288,11 +567,13 @@ pg_only = pytest.mark.skipif(not PG_DSN, reason="BIOFIELD_PG_TEST_DSN not set")
 
 
 @pytest.fixture
-def pg(monkeypatch):
+def pg(monkeypatch, tmp_path):
     monkeypatch.setenv("DB_BACKEND", "postgres")
     monkeypatch.setenv("PG_DSN", PG_DSN)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
     from dashboard import db
-    with db.connect("unused") as cx:
+    path = str(tmp_path / "chat_log.db")       # the schema the default connection uses
+    with db.connect(path) as cx:
         assert db.backend_of(cx) == "postgres"
         for t in ("ses_feedback", "ses_sends", "email_suppression", "people"):
             cx.execute(f"DROP TABLE IF EXISTS {t}")
@@ -325,6 +606,8 @@ def test_pg_feedback_failure_does_not_poison_the_block(pg):
     pg.commit()
 
     class Failing:
+        backend = "postgres"
+
         def __init__(self, c):
             self.c = c
 
@@ -339,6 +622,42 @@ def test_pg_feedback_failure_does_not_poison_the_block(pg):
     out = se.apply_event(Failing(pg), _complaint())
     assert out["blocked"] == 1 and out["feedback"] == 0
     from dashboard import db
-    with db.connect("unused") as other:
+    with db.connect(os.environ["DATA_DIR"] + "/chat_log.db") as other:
         assert es.suppression_reason(other, ADDR.lower()) == "complaint"
         assert other.execute("SELECT COUNT(*) FROM ses_feedback").fetchone()[0] == 0
+
+
+@pg_only
+def test_pg_a_lent_connection_then_rollback_keeps_the_send_row(pg, ses_on, monkeypatch):
+    """Review round 1 #1: the row used to ride the caller's transaction and vanish."""
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+
+    class Lent:
+        def __enter__(self):
+            return pg
+
+        def __exit__(self, *exc):
+            return False
+
+    real = ses_mail.send
+    monkeypatch.setattr(ses_mail, "send", lambda *a, **k: real(*a, client=FakeSES(), **k))
+    pg.execute("INSERT INTO people (email) VALUES ('claim-row')")   # the caller's open work
+    out = ses_mail.deliver(lambda: Lent(), ADDR, "s", "b", marketing=False,
+                           sender_tag="sequence:nurture")
+    pg.rollback()
+    assert out == ("ses", "mid-77")
+    from dashboard import db
+    with db.connect(os.environ["DATA_DIR"] + "/chat_log.db") as other:
+        assert [tuple(r) for r in other.execute("SELECT sender_tag FROM ses_sends")] == \
+            [("sequence:nurture",)]
+        assert other.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 0
+
+
+@pg_only
+def test_pg_replay_is_refused_by_the_index(pg):
+    assert ses_trace.record_feedback(pg, _complaint()) is True
+    pg.commit()
+    from dashboard import db
+    with db.connect(os.environ["DATA_DIR"] + "/chat_log.db") as other:
+        assert ses_trace.record_feedback(other, _complaint()) is False
+        assert other.execute("SELECT COUNT(*) FROM ses_feedback").fetchone()[0] == 1

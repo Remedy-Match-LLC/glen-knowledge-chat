@@ -101,7 +101,7 @@ class _Lent:
         return False
 
 
-def send_one(cx, *, to_email, subject, body_md, slug):
+def send_one(cx, *, to_email, subject, body_md, slug, subject_template=None):
     """Send one sequence email through SES, as marketing mail with an unsubscribe
     scoped to the sequence. Returns ses_mail.deliver's (outcome, message_id):
     "ses", "suppressed", "unknown", or None when SES surely sent nothing. There is
@@ -111,7 +111,8 @@ def send_one(cx, *, to_email, subject, body_md, slug):
     from dashboard import ses_mail
     return ses_mail.deliver(lambda: _Lent(cx), to_email, subject, body_md,
                             _html(body_md), marketing=True, scope=slug,
-                            from_name="Dr. Glen Swartwout", sender_tag=f"sequence:{slug}")
+                            from_name="Dr. Glen Swartwout", sender_tag=f"sequence:{slug}",
+                            subject_template=subject_template)
 
 
 def _release(cx, slug, step_no, email):
@@ -199,7 +200,7 @@ def run_once(cx, *, now=None, dry_run=False, max_catchup_days=MAX_CATCHUP_DAYS):
             outcome, mid = send_one(cx, to_email=d["email"],
                                     subject=personalise(d["subject"], first),
                                     body_md=personalise(d["body_md"], first),
-                                    slug=d["slug"])
+                                    slug=d["slug"], subject_template=d["subject"])
         except Exception as e:  # noqa: BLE001 — one bad address must not stop the tick
             _seq.mark_failed(cx, d["slug"], d["step_no"], d["email"], type(e).__name__)
             counts["failed"] += 1
