@@ -201,6 +201,12 @@ def notify_confirmed(cx, review_id):
             return _send_ses(cx, review_id, email, text, html)
 
         from dashboard import ghl_email as _ghl
+        from dashboard.ghl import ghl_off as _ghl_off
+        if _ghl_off():
+            # GHL was this transport's only path. Nothing is sent and the caller sees why;
+            # SUPPLEMENT_REVIEW_EMAIL_TRANSPORT=ses is the route that still sends.
+            print(f"[review-ready] ghl-off: review {review_id} not notified", flush=True)
+            return {"sent": False, "reason": "ghl-off"}
         if not _ghl.is_configured():
             return {"sent": False, "reason": "ghl-not-configured"}
         # A notice SES sent, may have sent, or is sending is never sent again by GHL,

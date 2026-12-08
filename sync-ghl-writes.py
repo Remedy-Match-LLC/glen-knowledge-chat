@@ -109,7 +109,18 @@ def _render(method, path, payload=None):
                  {"X-Webhook-Secret": WEBHOOK_SECRET}, payload)
 
 
+def _ghl_off():
+    """GHL_OFF is 1, true or yes. Same rule as dashboard/ghl.py ghl_off(); this script
+    runs on its own from the Mac."""
+    return (os.environ.get("GHL_OFF") or "").strip().lower() in ("1", "true", "yes")
+
+
 def main():
+    if _ghl_off():
+        # Nothing is drained and nothing is marked: queued writes stay pending, visible
+        # in the queue, rather than being marked failed or done.
+        print("ghl-off: GoHighLevel is switched off; the write queue was not drained")
+        return
     if not (GHL_API_KEY and WEBHOOK_SECRET):
         print("Set GHL_API_KEY + WEBHOOK_SECRET (use doppler run ...)")
         sys.exit(1)

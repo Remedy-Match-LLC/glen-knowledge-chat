@@ -796,6 +796,13 @@ def run_watch(*, live=False, auto_send=False, days=14, max_messages=25,
     except ValueError as exc:
         transport_name = None
         log(f"{exc}; nothing will be sent, every email drafts")
+    # GHL_OFF with the GHL transport: GHL was the only auto-send path, so every email is
+    # drafted for review instead. TRACKING_EMAIL_TRANSPORT=ses is the route that sends.
+    from dashboard.ghl import ghl_off as _ghl_off
+    ghl_off_skip = transport_name == "ghl" and _ghl_off()
+    if ghl_off_skip:
+        transport_name = None
+        log("ghl-off: GoHighLevel is switched off; nothing will be sent, every email drafts")
 
     svc = service or gmail_service()
     draft_fn = make_draft_fn(svc) if not dry_run else (lambda **k: None)
@@ -859,7 +866,7 @@ def run_watch(*, live=False, auto_send=False, days=14, max_messages=25,
             "e4l_absent_lookups": e4l_absent,
             "days": days, "mailbox": mailbox, "emails": len(msg_ids),
             "shipments": shipments, "actions": totals, "db": db_file,
-            "transport": transport_name or "invalid"}
+            "transport": transport_name or ("ghl-off" if ghl_off_skip else "invalid")}
 
 
 # ── Entry point ──────────────────────────────────────────────────────────────

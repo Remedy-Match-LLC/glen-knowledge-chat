@@ -90,7 +90,17 @@ def render_post(path, payload):
     return curl_post(f"{RENDER_URL}{path}", payload, headers)
 
 
+def _ghl_off():
+    """GHL_OFF is 1, true or yes. Same rule as dashboard/ghl.py ghl_off(); this script
+    runs on its own from the Mac."""
+    return (os.environ.get("GHL_OFF") or "").strip().lower() in ("1", "true", "yes")
+
+
 def main():
+    if _ghl_off():
+        # Pending leads stay pending in the app, unmarked, rather than marked synced.
+        print("ghl-off: GoHighLevel is switched off; no leads were synced")
+        return
     if not GHL_API_KEY:
         print("Set GHL_API_KEY (use: doppler run --project remedy-match --config prd -- python3 sync-ghl-leads.py)")
         sys.exit(1)

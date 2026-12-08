@@ -27,6 +27,19 @@ def _get_secret(name):
 
 CONSOLE_SECRET  = _get_secret('CONSOLE_SECRET') or _get_secret('WEBHOOK_SECRET')
 GHL_API_KEY     = _get_secret('GHL_API_KEY')
+# GoHighLevel is cancelled on 12 Dec 2026. GHL_OFF=1 (or true / yes) stops every GHL call
+# this job makes. The Mac backstop reads secrets through doppler rather than its
+# environment, so the secret is read too. Same rule as dashboard/ghl.py ghl_off(); this
+# job runs on its own and does not import the dashboard package.
+GHL_OFF_SECRET  = _get_secret('GHL_OFF')
+
+
+def _ghl_off():
+    """True when GHL_OFF is 1, true or yes in the environment or in doppler."""
+    for raw in (os.environ.get('GHL_OFF'), GHL_OFF_SECRET):
+        if (raw or '').strip().lower() in ('1', 'true', 'yes'):
+            return True
+    return False
 ANTHROPIC_KEY   = _get_secret('ANTHROPIC_API_KEY')
 LOCATION_ID    = 'AODZ6MycyxiIGjqnxjQ2'
 
@@ -329,6 +342,9 @@ def triage_gmail(owner, token_file, categories, scopes=None):
 # ── GHL open tasks → Shaira ───────────────────────────────────────────────────
 def fetch_ghl_tasks():
     """Pull open GHL tasks via contact search, route PB ones to Shaira, rest to Glen."""
+    if _ghl_off():
+        print('  ghl-off: GoHighLevel is switched off — skipping GHL tasks')
+        return []
     if not GHL_API_KEY:
         print('  GHL_API_KEY not set — skipping GHL tasks')
         return []
@@ -651,6 +667,9 @@ def fetch_email_dnd_v2():
     page cap. A partial read is discarded too, so a failed run sends exactly the
     payload the sync sent before this existed. It never unblocks anyone: the hub
     only ever adds blocks from these fields."""
+    if _ghl_off():
+        print('  ghl-off: GoHighLevel is switched off — email DND not carried this run')
+        return None
     token = _get_secret('GHL_PIT')
     if not token:
         print('  GHL_PIT not set — email DND not carried this run')
@@ -729,7 +748,14 @@ def sync_people_from_ghl(batch_size=100):
 
     Returns the number of errors: a missing key, a failed GHL page, or a people upsert
     that did not return 200 with a JSON body. --people-only exits non-zero on any, so a
-    run whose every upsert got a 502 is recorded as a failure, never as a success."""
+    run whose every upsert got a 502 is recorded as a failure, never as a success.
+
+    Under GHL_OFF it reads nothing and returns 0: a deliberate skip, logged, so the
+    hourly job does not fail for a service that was cancelled on purpose. The hub keeps
+    the people it already has."""
+    if _ghl_off():
+        print('  ghl-off: GoHighLevel is switched off — skipping people sync')
+        return 0
     if not GHL_API_KEY:
         print('  GHL_API_KEY not set — skipping people sync')
         return 1

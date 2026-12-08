@@ -65,6 +65,13 @@ def _email(value):
 
 
 def _api(method, path, version, body=None, *, write=False):
+    # GHL_OFF: refuse before any connection, read or write. The GHL transport has no
+    # other path, so the run stops here, before it reads an audience or sends anything.
+    # LIVE_INVITE_TRANSPORT=ses is the route that still sends.
+    from dashboard.ghl import ghl_off
+    if ghl_off():
+        raise RuntimeError("ghl-off: GoHighLevel is switched off; "
+                           "set LIVE_INVITE_TRANSPORT=ses to send through SES")
     token = os.environ.get("GHL_PIT" if write else "GHL_CONTENT_PIT")
     if not token:
         raise RuntimeError("required GHL private integration token is missing")

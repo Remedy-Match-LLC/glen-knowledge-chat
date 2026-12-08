@@ -20491,6 +20491,9 @@ def debug_ghl():
         "has_key": bool(key),
         "curl_available": bool(_CURL),
     }
+    if _ghl_is_off():
+        result["ghl_test"] = "ghl-off"
+        return jsonify(result)
     # Live test via curl (bypasses Cloudflare JA3 blocking)
     try:
         r = _subprocess.run(
@@ -20538,7 +20541,22 @@ def _curl_args(method="GET", data=None):
         args += ["-d", json.dumps(data)]
     return args
 
+def _ghl_is_off():
+    """GHL_OFF is set (dashboard.ghl.ghl_off). Read on every call."""
+    from dashboard.ghl import ghl_off
+    return ghl_off()
+
+
+def _ghl_off_skip(method, path):
+    """Log and return the (data, error) pair every GHL helper returns when it is off.
+    The path only: a lookup's query string carries an email address."""
+    print(f"[ghl] ghl-off: skipped {method} {path}", flush=True)
+    return None, "ghl-off"
+
+
 def _ghl_post(path, payload):
+    if _ghl_is_off():
+        return _ghl_off_skip("POST", path)
     if not _CURL:
         return None, "curl not available"
     try:
@@ -20549,6 +20567,8 @@ def _ghl_post(path, payload):
         return None, str(e)
 
 def _ghl_put(path, payload):
+    if _ghl_is_off():
+        return _ghl_off_skip("PUT", path)
     if not _CURL:
         return None, "curl not available"
     try:
@@ -20559,6 +20579,8 @@ def _ghl_put(path, payload):
         return None, str(e)
 
 def _ghl_get(path, params=None):
+    if _ghl_is_off():
+        return _ghl_off_skip("GET", path)
     if not _CURL:
         return None, "curl not available"
     url = f"{GHL_BASE}{path}"
@@ -20604,6 +20626,11 @@ def ghl_upsert_contact(email, first_name="", last_name="", phone="", source_tag=
     or via a separate PUT after creation for new contacts."""
     if not GHL_API_KEY:
         return None, False, "GHL_API_KEY not set"
+    # GHL_OFF: the same shape as the not-configured return, so every caller's existing
+    # error path runs. Ahead of the pytest guard so a test can see the real reason.
+    if _ghl_is_off():
+        print("[ghl] ghl-off: contact upsert skipped", flush=True)
+        return None, False, "ghl-off"
     # Never write to the live CRM under pytest. Five callers reach this, and it creates or
     # mutates a real contact. Same shape as the not-configured return above, so callers that
     # already handle that error path need no change. Placed after the key check so behaviour
@@ -44001,7 +44028,9 @@ def _welcome_surely_not_delivered(via):
     v = (via or "").strip()
     if v.startswith("skipped"):
         return True
-    configured = bool(os.environ.get("BULK_VIA_GHL") or GHL_MAGIC_WORKFLOW or (
+    # Under GHL_OFF the GHL workflow cannot have delivered, so it does not count as a route.
+    configured = bool(os.environ.get("BULK_VIA_GHL") or
+                      (GHL_MAGIC_WORKFLOW and not _ghl_is_off()) or (
         os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASS")))
     return v == "console-log" and not configured
 
