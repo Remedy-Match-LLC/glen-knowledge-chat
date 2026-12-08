@@ -56,6 +56,24 @@ def ensure_tables(cx):
         cx.execute(f"CREATE TABLE IF NOT EXISTS {t} ("
                    + ", ".join(f"{c} TEXT" for c in cols) + ")")
     ensure_indexes(cx)
+    ensure_links_table(cx)
+
+
+def ensure_links_table(cx):
+    """FileMaker clients linked to an app person's email by exact unique name (Glen,
+    card #844, 2026-12-08). Kept apart from fmp_clients because an ingest merges that
+    table by id and would overwrite anything written into it.
+
+    One email links one client: a second link for the same email is refused by the
+    database, so one person can never be shown two FileMaker clients' invoices by a
+    link. dashboard/fmp_client_links.py makes the links."""
+    cx.execute("""CREATE TABLE IF NOT EXISTS fmp_client_links (
+        fmp_client_id TEXT PRIMARY KEY,
+        email         TEXT NOT NULL,
+        source        TEXT,
+        created_at    TEXT)""")
+    cx.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_fmp_client_links_email "
+               "ON fmp_client_links(lower(email))")
 
 
 def ensure_indexes(cx):
@@ -205,12 +223,78 @@ def _clients_where(client_id, email, name, fills=False):
     return "0", []
 
 
+_LINK_SP = 0
+
+
+def _guarded(cx, fn, default):
+    """Run one read inside a savepoint. On Postgres a failed statement aborts the whole
+    transaction, so a missing fmp_client_links table would otherwise break every later
+    read on the portal's shared connection. Same pattern as biofield_prereqs._guard."""
+    global _LINK_SP
+    _LINK_SP += 1
+    sp = f"fmplink_{_LINK_SP}"
+    try:
+        cx.execute(f"SAVEPOINT {sp}")
+    except Exception:
+        sp = None
+    try:
+        out = fn()
+        if sp:
+            cx.execute(f"RELEASE SAVEPOINT {sp}")
+        return out
+    except Exception:
+        if sp:
+            try:
+                cx.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                cx.execute(f"RELEASE SAVEPOINT {sp}")
+            except Exception:
+                pass
+        return default
+
+
+def linked_client_ids(cx, email):
+    """FileMaker client ids linked to exactly this email (fmp_client_links).
+
+    A link is honoured only while no FileMaker row carries that email, in any spelling
+    or inside a multi-address field, and no client_email_fills row gives it to another
+    client. Either means the email now reaches a FileMaker client by itself, so the name
+    match is no longer the only route and the link stands down (fail closed). Any error,
+    a missing table included, returns no links: the lookup then behaves as before."""
+    e = (email or "").strip().lower()
+    if not e:
+        return []
+
+    def read():
+        ids = [r[0] for r in cx.execute(
+            "SELECT l.fmp_client_id FROM fmp_client_links l "
+            "WHERE lower(trim(l.email))=? AND NOT EXISTS (SELECT 1 FROM fmp_clients o "
+            "WHERE lower(coalesce(o.email,'')) LIKE '%' || lower(trim(l.email)) || '%')",
+            (e,)).fetchall()]
+        if not ids:
+            return []
+        filled = {r[0] for r in cx.execute(
+            "SELECT fmp_client_id FROM client_email_fills WHERE lower(trim(email))=?",
+            (e,)).fetchall()}
+        return [] if filled - set(ids) else ids
+
+    return _guarded(cx, read, [])
+
+
 def client_order_history(cx, *, client_id=None, email=None, name=None, fills=False):
     """Resolve matching client(s) and return their order history newest-first,
     each order with its line items, plus the client's address(es) on file.
-    None-raising; empty list if nothing matches."""
+    None-raising; empty list if nothing matches.
+
+    An email lookup also returns the FileMaker clients linked to that exact email
+    (fmp_client_links, card #844). Only the linked email reaches them that way: a
+    lookup by the FileMaker row's own household email is unchanged."""
     cx.row_factory = None
     where, args = _clients_where(client_id, email, name, fills)
+    if email and not client_id:
+        linked = linked_client_ids(cx, email)
+        if linked:
+            where = f"({where}) OR id_pk IN ({','.join('?' * len(linked))})"
+            args = list(args) + linked
     clients = cx.execute(
         f"SELECT {','.join(_CLIENT_COLS)} FROM fmp_clients WHERE {where} "
         f"ORDER BY name_last, name_first LIMIT 50", args).fetchall()
