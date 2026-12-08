@@ -7,7 +7,7 @@ inert until the AWS side exists.
 
 What each event does:
   Permanent bounce   blocks the address (bounce_type 'hard').
-  Transient bounce   nothing. A full mailbox is not a dead address.
+  Transient bounce   no block. A full mailbox is not a dead address.
   Complaint          blocks the address (bounce_type 'complaint') and marks the hub
                      person `consent:unsubscribed`, because a spam report means the
                      person asked us to stop.
@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 import requests
 
 from dashboard import email_suppression as es
+from dashboard import ses_trace
 
 TOPIC_ENV = "SES_SNS_TOPIC_ARN"
 _SNS_HOST = re.compile(r"^sns\.[a-z0-9-]+\.amazonaws\.com$")
@@ -136,12 +137,18 @@ def _block(cx, email: str, bounce_type: str, why: str, source: str) -> bool:
 
 
 def apply_event(cx, event: dict) -> dict:
-    """Record one SES event. Returns counts, for the log and the tests."""
+    """Record one SES event. Returns counts, for the log and the tests.
+
+    Every bounce (transient too) and complaint also writes one ses_feedback row: the
+    kind, the subject and the sender tag, never the address. That write runs last, in
+    its own savepoint, so its failure cannot undo or prevent the block above it."""
     kind = event.get("eventType") or event.get("notificationType") or ""
-    done = {"kind": kind, "blocked": 0, "people_marked": 0}
+    done = {"kind": kind, "blocked": 0, "people_marked": 0, "feedback": 0}
     if kind == "Bounce":
         b = event.get("bounce") or {}
         if b.get("bounceType") != "Permanent":
+            done["feedback"] = int(ses_trace.record_feedback(cx, event))
+            cx.commit()
             return done
         why = f"ses bounce {b.get('bounceSubType') or ''}".strip()
         for r in b.get("bouncedRecipients") or []:
@@ -156,6 +163,8 @@ def apply_event(cx, event: dict) -> dict:
             if email:
                 done["blocked"] += int(_block(cx, email, "complaint", why, "ses-complaint"))
                 done["people_marked"] += int(_mark_person_unsubscribed(cx, email))
+    if kind in ("Bounce", "Complaint"):
+        done["feedback"] = int(ses_trace.record_feedback(cx, event))
     cx.commit()
     return done
 

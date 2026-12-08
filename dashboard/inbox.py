@@ -683,7 +683,8 @@ def send_email(to_email: str, subject: str, body: str, from_name: Optional[str] 
 
 def send_bulk(to_email: str, subject: str, body: str, from_name: Optional[str] = None,
               html: Optional[str] = None,
-              unsubscribe_scope: Optional[str] = None) -> dict:
+              unsubscribe_scope: Optional[str] = None,
+              sender_tag: Optional[str] = None) -> dict:
     """Bulk / onboarding email (portal welcome, campaigns). Amazon SES first when
     SES_SEND_ENABLED is on (see ses_mail.deliver), else routes via GHL v2
     (Mailgun-backed sending domain) when BULK_VIA_GHL is set and GHL is configured, to
@@ -715,7 +716,7 @@ def send_bulk(to_email: str, subject: str, body: str, from_name: Optional[str] =
         outcome, mid = _ses.deliver(lambda: db.connect(_db_path()), to_email, subject,
                                     body or "", html, marketing=bool(unsubscribe_scope),
                                     scope=unsubscribe_scope or _ses.un.GLOBAL,
-                                    from_name=from_name)
+                                    from_name=from_name, sender_tag=sender_tag)
     except Exception as e:  # noqa: BLE001 - never lose the send to a helper fault
         print(f"[send_bulk] SES skipped: {type(e).__name__}", flush=True)
         outcome, mid = None, None
