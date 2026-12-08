@@ -2450,3 +2450,9 @@ def channel_on_edit(pickup, existing_channel):
     if (existing_channel or "") == "pickup":
         return "retail"
     return existing_channel or "retail"
+
+
+# Registers orders.link_fmp_clients_by_name (card #844). Imported here, at the end, so
+# every process that loads the order actions loads this one too. fmp_client_links does
+# not import this module, so there is no cycle.
+import dashboard.fmp_client_links  # noqa: E402,F401
