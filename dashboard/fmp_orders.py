@@ -298,7 +298,7 @@ def linked_client_ids(cx, email):
         return []
 
     def read():
-        links = cx.execute("SELECT fmp_client_id, name_key FROM fmp_client_links "
+        links = cx.execute("SELECT fmp_client_id, name_key, email FROM fmp_client_links "
                            "WHERE lower(trim(email))=?", (e,)).fetchall()
         if not links:
             return []
@@ -319,8 +319,10 @@ def linked_client_ids(cx, email):
             for k in name_keys(first, last):
                 ids_by_key.setdefault(link_key(k), set()).add(cid)
         out = []
-        for cid, key in links:
+        for cid, key, link_email in links:
             cid = str(cid)
+            if (link_email or "").strip().lower() != e:
+                continue            # belt and braces: a link shows only to its own email
             if filled - {cid}:
                 continue
             if not link_still_valid(rows_by_id.get(cid), key):

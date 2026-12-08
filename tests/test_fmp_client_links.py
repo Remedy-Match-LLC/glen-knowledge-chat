@@ -398,6 +398,150 @@ def test_an_executor_failure_rolls_back_its_writes_and_keeps_caller_work(tmp_pat
     assert cx.execute("SELECT count(*) FROM people WHERE email='p@example.com'").fetchone()[0] == 1
 
 
+def test_a_link_never_shows_to_another_real_app_person(tmp_path):
+    """eve1 is on exactly one people row and no FileMaker row, so only the link's own
+    email check stands between her and Ann's invoices (round 3, M01)."""
+    cx = _linked(tmp_path)
+    assert _ids(cx, "eve1@example.com") == []
+    assert _ids(cx, "eve1@example.com", fills=True) == []
+    assert fo.linked_client_ids(cx, "eve1@example.com") == []
+
+
+def test_the_digest_refuses_a_changed_person_email(tmp_path):
+    """Same client, same count: only the email moved between dry run and commit."""
+    from dashboard.actions import get_action
+    cx = _db(tmp_path)
+    a = get_action("orders.link_fmp_clients_by_name")
+    dg = a.executor({}, {"cx": cx})["digest"]
+    cx.execute("UPDATE people SET email='ann.new@example.com' WHERE email=?", (ANN,))
+    cx.commit()
+    with pytest.raises(ValueError):
+        a.executor({"commit": True, "expect": 1, "digest": dg}, {"cx": cx})
+    assert cx.execute("SELECT count(*) FROM fmp_client_links").fetchone()[0] == 0
+
+
+class _FakeCx:
+    """Records SQL and fails any statement that is not savepoint control."""
+
+    def __init__(self):
+        self.sql = []
+
+    def execute(self, sql, args=()):
+        self.sql.append(sql)
+        if "SAVEPOINT" not in sql:
+            raise RuntimeError("no such table")
+        return self
+
+
+@pytest.mark.parametrize("run", [
+    lambda cx: fo._guarded(cx, lambda: cx.execute("SELECT 1 FROM missing"), "default"),
+    lambda cx: fo.linked_client_ids(cx, ANN),
+])
+def test_a_failed_read_rolls_back_to_its_savepoint_without_postgres(run):
+    """CI has no Postgres. This proves the read takes a savepoint and rolls back to it,
+    which is what keeps a Postgres transaction usable (round 3, M24 and M25)."""
+    cx = _FakeCx()
+    out = run(cx)
+    assert out in ("default", [])
+    sp = [q for q in cx.sql if q.startswith("SAVEPOINT ")]
+    assert len(sp) == 1
+    name = sp[0].split()[1]
+    assert cx.sql.index(sp[0]) == 0
+    assert f"ROLLBACK TO SAVEPOINT {name}" in cx.sql
+    assert cx.sql[-1] == f"RELEASE SAVEPOINT {name}"
+
+
+class _CannedCx:
+    """Answers each read with canned rows, so the Python checks can be tested apart from
+    the SQL filters in front of them."""
+
+    def __init__(self, link_email):
+        self.rows = {"fmp_client_links": [("100", "ann|plum", link_email)],
+                     "people": [(1,)], "client_email_fills": [],
+                     "fmp_clients": [("100", "Ann", "Plum", "", HOUSE)]}
+        self._last = []
+
+    def execute(self, sql, args=()):
+        self._last = next((v for k, v in self.rows.items() if f"FROM {k}" in sql), [])
+        return self
+
+    def fetchall(self):
+        return list(self._last)
+
+    def fetchone(self):
+        return self._last[0]
+
+    def __iter__(self):
+        return iter(self._last)
+
+
+def test_the_python_email_check_drops_a_link_stored_for_another_email():
+    """Even if the SQL filter were lost, a link shows only to the email it was stored for."""
+    assert fo.linked_client_ids(_CannedCx(ANN), ANN) == ["100"]
+    assert fo.linked_client_ids(_CannedCx("eve1@example.com"), ANN) == []
+
+
+def test_a_failed_write_rolls_back_to_its_savepoint_without_postgres():
+    cx = _FakeCx()
+    with pytest.raises(RuntimeError):
+        fl.apply_links(cx, [{"fmp_client_id": "1", "email": "a@example.com", "name_key": "a|b"}])
+    name = cx.sql[0].split()[1]
+    assert cx.sql[0].startswith("SAVEPOINT ")
+    assert f"ROLLBACK TO SAVEPOINT {name}" in cx.sql
+
+
+def test_every_row_of_a_duplicate_id_counts_towards_name_uniqueness(tmp_path):
+    """Id 800's second row is another Ann Plum. The read-time check would refuse a link
+    to client 100, so the plan must not make one (round 3, M22)."""
+    cx = _db(tmp_path)
+    for f, l in (("Zoe", "Quill"), ("Ann", "Plum")):
+        cx.execute("INSERT INTO fmp_clients(id_pk,name_first,name_last,email) "
+                   "VALUES('800',?,?,'')", (f, l))
+    cx.commit()
+    plan = fl.plan_links(cx)
+    assert "100" not in [p["fmp_client_id"] for p in plan["links"]]
+    assert plan["counts"]["name_not_unique_in_fmp"] == 3
+    # And the read-time check agrees: a link forced in would not show.
+    fl.apply_links(cx, [{"fmp_client_id": "100", "email": ANN, "name_key": "ann|plum"}])
+    assert _ids(cx, ANN) == []
+
+
+def test_a_client_id_lookup_never_adds_links(tmp_path):
+    cx = _linked(tmp_path)
+    got = fo.client_order_history(cx, client_id="101", email=ANN)
+    assert [r["client"]["id"] for r in got] == ["101"]
+
+
+def test_plan_treats_a_fill_for_an_id_without_a_row_as_taken(tmp_path):
+    cx = _db(tmp_path)
+    cef.apply(cx, [{"fmp_client_id": "999", "email": ANN, "source": "e4l"}])
+    assert ANN not in [p["email"] for p in fl.plan_links(cx)["links"]]
+
+
+def test_plan_treats_an_email_linked_to_another_id_as_taken(tmp_path):
+    cx = _db(tmp_path)
+    cx.execute("INSERT INTO fmp_client_links(fmp_client_id,email,name_key) "
+               "VALUES('555',?,'x|y')", (ANN,))
+    cx.commit()
+    plan = fl.plan_links(cx)
+    assert plan["links"] == []
+    assert plan["counts"]["person_email_on_other_client"] == 2
+
+
+def test_plan_links_restores_the_row_factory(tmp_path):
+    cx = _db(tmp_path)
+    cx.row_factory = sqlite3.Row
+    fl.plan_links(cx)
+    assert cx.row_factory is sqlite3.Row
+
+
+def test_a_mixed_case_filemaker_email_is_already_reached_by_email(tmp_path):
+    cx = _db(tmp_path)
+    cx.execute("UPDATE fmp_clients SET email='HAL@Example.com' WHERE id_pk='600'")
+    cx.commit()
+    assert fl.plan_links(cx)["counts"]["already_by_email"] == 1
+
+
 def test_the_dispensed_name_filter_still_applies_to_a_linked_client(tmp_path):
     cx = _db(tmp_path)
     fl.apply_links(cx, fl.plan_links(cx)["links"])
