@@ -1843,7 +1843,7 @@
    "ingredients": [
     {
      "name": "Quintessential Bioterrain Restore",
-     "dose": "86.5%"
+     "dose": "66%"
     },
     {
      "name": "DMSO (Dimethylsulfoxide)",
@@ -1866,7 +1866,7 @@
      "dose": "0.1%"
     },
     {
-     "name": "Vitamin A (Retinol)",
+     "name": "Vitamin A (Retinyl Acetate)",
      "dose": "0.1%"
     },
     {
@@ -1891,27 +1891,27 @@
     },
     {
      "name": "Safranal 3% (Crocus sativus)",
-     "dose": "0.1%"
-    },
-    {
-     "name": "Cineraria (Cineraria maritima) (succus)",
-     "dose": "0.1%"
+     "dose": "0.01%"
     },
     {
      "name": "Silver (Nano)",
-     "dose": "0.0001%"
+     "dose": "0.0036%"
+    },
+    {
+     "name": "Cineraria (Cineraria maritima)",
+     "dose": "5C"
     },
     {
      "name": "Serrapeptase (Serratia marcescens)",
      "dose": "5C"
     }
    ],
-   "ingredients_source": "production-listing-spec-2026-09-24, carnosine 1% 2026-09-25",
+   "ingredients_source": "store-update-2026-10-16-ocuheal-plus-panel, batch 2026-10-16, reviewed 2026-12-07",
    "directions": "1 drop in each eye 2 times a day, or as guided.",
-   "description": "OcuHeal+ is OcuHeal Eye Drops with more DMSO. It carries the same botanical and nutritional ingredients for the whole eye, including the retina, lens, cornea, conjunctiva, lacrimal glands and tear film. DMSO rises from 0.5% to 10%, and the Quinton sea water base (Quintessential Bioterrain Restore) makes room for it, from 96% to 86.5%. Use 1 drop in each eye 2 times a day, or as guided.",
+   "description": "OcuHeal+ carries botanical and nutritional ingredients for the whole eye, including the retina, lens, cornea, conjunctiva, lacrimal glands and tear film. It holds 10% DMSO in a base of Quinton sea water (Quintessential Bioterrain Restore). Use 1 drop in each eye 2 times a day, or as guided. Use it at least 5 minutes away from other eye drops. Keep it refrigerated.",
    "bottle_type": "Dropper 5 mL",
    "fmp_id": "1200",
-   "intro": "OcuHeal+ is OcuHeal Eye Drops with more DMSO. It carries the same botanical and nutritional ingredients for the whole eye, including the retina, lens, cornea, conjunctiva, lacrimal glands and tear film. DMSO rises from 0.5% to 10%, and the Quinton sea water base (Quintessential Bioterrain Restore) makes room for it, from 96% to 86.5%. Use 1 drop in each eye 2 times a day, or as guided.",
+   "intro": "OcuHeal+ carries botanical and nutritional ingredients for the whole eye, including the retina, lens, cornea, conjunctiva, lacrimal glands and tear film. It holds 10% DMSO in a base of Quinton sea water (Quintessential Bioterrain Restore). Use 1 drop in each eye 2 times a day, or as guided. Use it at least 5 minutes away from other eye drops. Keep it refrigerated.",
    "copy_pinned": [
     "ingredients",
     "intro",

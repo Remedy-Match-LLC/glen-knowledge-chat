@@ -970,14 +970,14 @@ def send_mentorship_setup_link(to_email: str, name: str, setup_url: str) -> tupl
     return "console", None
 
 
-def send_portal_welcome_email(to_email, name, login_url):
+def send_portal_welcome_email(to_email, name, login_url, note=None):
     """Send the one-time 'your portal is ready' welcome. Mirrors
     send_magic_link_email's cascade (GHL workflow -> SMTP -> console-log).
     Pure network/IO; the caller (_member_join_welcome) has already checked
     suppression + the once-per-email guard. Returns (sent_via, error_or_none).
     """
     from dashboard import portal_welcome as _pw
-    subject, body, html_body = _pw.welcome_email_content(name, login_url)
+    subject, body, html_body = _pw.welcome_email_content(name, login_url, note)
 
     # Path 0: bulk router — GHL v2 (Mailgun-backed sending domain) when configured, else
     # Gmail — so onboarding email stops consuming the consumer-Gmail daily quota that
@@ -993,8 +993,9 @@ def send_portal_welcome_email(to_email, name, login_url):
         except Exception as e:
             print(f"[welcome] bulk-router send failed, trying legacy cascade: {e}", flush=True)
 
-    # Path 1: GHL workflow trigger (reuse the magic-link workflow channel)
-    if GHL_MAGIC_WORKFLOW:
+    # Path 1: GHL workflow trigger (reuse the magic-link workflow channel). Its template
+    # cannot carry a staff note, so a welcome with a note skips it.
+    if GHL_MAGIC_WORKFLOW and not (note or "").strip():
         try:
             contact_id, _, err = ghl_upsert_contact(to_email, name or "", "",
                                                      source_tag="portal-welcome")
@@ -43919,6 +43920,192 @@ def api_console_portal_link_resend():
                     "link": link, "reissued": reissued})
 
 
+_ADD_CLIENT_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$")
+
+
+def _any_address_blocked(cx, canon):
+    """True when the survivor or any address merged into it is on the suppression list.
+    An opt-out given under an old address still holds after a merge."""
+    from dashboard import email_suppression as _es
+    addrs = [canon]
+    if db.column_exists(cx, "email_aliases", "alias_email"):
+        from dashboard import person_aliases as _pal
+        addrs = _pal.same_person_emails(cx, canon) or [canon]
+    return any(_es.is_suppressed(cx, a) for a in addrs)
+
+
+def _welcome_went_to_a_merged_address(cx, canon):
+    """True when a welcome already went to another address of the same person. The
+    membership-join welcome keys its guard on the address as given, not the survivor."""
+    if not (db.column_exists(cx, "portal_welcome_sent", "email")
+            and db.column_exists(cx, "email_aliases", "alias_email")):
+        return False
+    from dashboard import person_aliases as _pal
+    for a in _pal.same_person_emails(cx, canon):
+        if a != canon and cx.execute("SELECT 1 FROM portal_welcome_sent WHERE email=?",
+                                     (a,)).fetchone():
+            return True
+    return False
+
+
+def _welcome_surely_not_delivered(via):
+    """True only when the cascade cannot have delivered anything: the bulk router skipped
+    it, or no send route is configured at all. A console-log result after a configured
+    route raised may follow a delivery (sendmail succeeded, then quit raised), so it is
+    not proof. The guard is released only on proof, so a retry never double-sends."""
+    v = (via or "").strip()
+    if v.startswith("skipped"):
+        return True
+    configured = bool(os.environ.get("BULK_VIA_GHL") or GHL_MAGIC_WORKFLOW or (
+        os.environ.get("SMTP_HOST") and os.environ.get("SMTP_USER") and os.environ.get("SMTP_PASS")))
+    return v == "console-log" and not configured
+
+
+def _welcome_was_sent(via):
+    """True when send_portal_welcome_email reports a real send. The console-log
+    fallback and a bulk-router skip both mean nothing reached the client."""
+    v = (via or "").strip()
+    return bool(v) and v != "console-log" and not v.startswith("skipped")
+
+
+@app.route("/api/console/clients/add", methods=["POST"])
+def api_console_clients_add():
+    """Console "Add client" (Glen, 7 Dec 2026, Bridge chat: "We're going to build an add
+    client button in our console"). Staff add someone so they need not sign up.
+
+    Body: {name, email, note?, preview?}. Makes the people row (so /portal/login works)
+    and a pending portal when none exists, then sends the existing portal welcome, which
+    points at /portal/login. An existing person or portal is left exactly as it is.
+
+    The welcome respects suppression and goes once per address: it shares the
+    portal_welcome_sent guard with the membership-join welcome. It sends in the request
+    so staff see the result, and a send that did not go out releases the guard.
+    preview=true writes nothing and sends nothing; it returns the email as it would go.
+    """
+    if not _portal_console_ok():
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    name = " ".join(str(body.get("name") or "").split())[:200]
+    email = str(body.get("email") or "").strip().lower()
+    preview = bool(body.get("preview"))
+    from dashboard import portal_welcome as _pw
+    note = _pw.clean_note(str(body.get("note") or ""))
+    if not name:
+        return jsonify({"ok": False, "error": "name required"}), 400
+    if not _ADD_CLIENT_EMAIL_RE.match(email) or len(email) > 254:
+        return jsonify({"ok": False, "error": "a valid email is required"}), 400
+    if len(note) > _pw.NOTE_MAX_CHARS:
+        return jsonify({"ok": False, "error": f"the note is over {_pw.NOTE_MAX_CHARS} characters"}), 400
+    from dashboard import client_portal as _cp
+    from dashboard import email_suppression as _es
+    from dashboard import portal_identity as _pi
+    from dashboard.name_case import normalize_name
+    login_url = portal_base() + "/portal/login"
+
+    def _has(cx, table):
+        return db.column_exists(cx, table, "email")
+
+    def _state(cx, canon):
+        prow = (cx.execute("SELECT id, name FROM people WHERE email=?", (canon,)).fetchone()
+                if _has(cx, "people") else None)
+        has_portal = _has(cx, "client_portals") and cx.execute(
+            "SELECT 1 FROM client_portals WHERE email=?", (canon,)).fetchone() is not None
+        suppressed = (_has(cx, "email_suppression") and _has(cx, "people")
+                      and _any_address_blocked(cx, canon))
+        return prow, has_portal, suppressed
+
+    with _db_lock, db.connect(LOG_DB) as cx:
+        canon = _pi._canonical(cx, email)
+        if preview:
+            # Reads only: no table is created, nothing is written, nothing is sent.
+            prow, has_portal, suppressed = _state(cx, canon)
+            already = (_has(cx, "portal_welcome_sent") and cx.execute(
+                "SELECT 1 FROM portal_welcome_sent WHERE email=?", (canon,)).fetchone()
+                is not None) or _welcome_went_to_a_merged_address(cx, canon)
+            greet_name = (prow[1] if prow and prow[1] else "") or normalize_name(name)
+            subject, text_body, _html = _pw.welcome_email_content(greet_name, login_url, note)
+            return jsonify({"ok": True, "preview": True, "email": canon,
+                            "merged_from": email if canon != email else None,
+                            "person_existed": prow is not None, "portal_existed": has_portal,
+                            "suppressed": suppressed, "already_welcomed": already,
+                            "subject": subject, "text": text_body})
+        _es.init_table(cx)
+        _cp.init_client_portal_table(cx)
+        _pi._ensure_people_table(cx)
+        cx.commit()
+        if db.backend_of(cx) == "postgres":
+            # Two app workers: _db_lock is per process. This lock, held to commit, makes
+            # the check-then-create below one step per address across workers.
+            cx.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("add-client:" + canon,))
+        prow, has_portal, suppressed = _state(cx, canon)
+        greet_name = (prow[1] if prow and prow[1] else "") or normalize_name(name)
+        out = {"email": canon, "merged_from": email if canon != email else None,
+               "person_existed": prow is not None, "portal_existed": has_portal,
+               "suppressed": suppressed}
+        if prow is None:
+            # Not _pi._get_or_create_person: it commits, which would end the lock early.
+            cx.execute(
+                "INSERT INTO people (email, name, roles, created_at, updated_at) "
+                "SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM people WHERE email=?)",
+                (canon, normalize_name(name), json.dumps(["client"]), "", "", canon))
+        if not has_portal:
+            # An insert, never upsert_portal: its update path would replace a portal's
+            # content if one appeared since the check. The token is never sent; a later
+            # publish or link request issues the real one (client_portal.ensure_token).
+            now = datetime.now(timezone.utc).isoformat()
+            cx.execute(
+                "INSERT INTO client_portals (token_hash, email, name, content_json, created_at, "
+                "updated_at) SELECT ?,?,?,?,?,? WHERE NOT EXISTS "
+                "(SELECT 1 FROM client_portals WHERE email=?)",
+                (_cp._hash(secrets.token_urlsafe(32)), canon, normalize_name(name),
+                 json.dumps({"biofield_status": "pending"}), now, now, canon))
+        if suppressed:
+            welcome, claimed = "skipped-suppressed", False
+        elif _welcome_went_to_a_merged_address(cx, canon):
+            welcome, claimed = "already-sent", False
+        else:
+            claimed = _pw.mark_welcome_sent(cx, canon)
+            welcome = "sending" if claimed else "already-sent"
+        cx.commit()
+    via = err = None
+    attempted = False
+    if claimed:
+        try:
+            # A block recorded since the first check still stops the send.
+            with _db_lock, db.connect(LOG_DB) as cx:
+                blocked_now = _any_address_blocked(cx, canon)
+            if blocked_now:
+                via, err = None, "the address was blocked before sending"
+            else:
+                attempted = True
+                via, err = send_portal_welcome_email(canon, greet_name, login_url, note)
+        except Exception as e:
+            via, err = None, f"send failed: {type(e).__name__}"
+
+    if claimed:
+        if _welcome_was_sent(via):
+            welcome = "sent"
+        elif attempted and not _welcome_surely_not_delivered(via):
+            # A send was attempted and may have gone out. Keep the guard, so a retry
+            # never double-sends.
+            welcome = "unknown"
+        else:
+            welcome = "not-sent"
+            try:
+                with _db_lock, db.connect(LOG_DB) as cx:
+                    _pw.release_welcome_sent(cx, canon)
+                    cx.commit()
+            except Exception as e:
+                # The guard stays claimed, so a retry would say already-sent. Say so.
+                welcome = "not-sent-guard-held"
+                print(f"[add-client] guard release failed: {e!r}", flush=True)
+    print(f"[add-client] person_existed={out['person_existed']} "
+          f"portal_existed={out['portal_existed']} welcome={welcome} via={via}", flush=True)
+    return jsonify(dict(out, ok=welcome in ("sent", "already-sent", "skipped-suppressed"),
+                        welcome=welcome,
+                        sent_via=via, error=err))
+
+
 @app.route("/api/console/library-ready/resend", methods=["POST"])
 def api_console_library_ready_resend():
     """Send the free-ebook library email again to someone whose first one never arrived.
@@ -48252,6 +48439,24 @@ def api_console_practitioners_list():
     practitioners = _pa.list_practitioners(q=q)
     rows = _pa.build_rows(practitioners, _pa.aggregate_activity(LOG_DB))
     return jsonify({"ok": True, "rows": rows})
+
+
+@app.route("/api/console/live-invitation", methods=["GET"])
+def api_console_live_invitation():
+    """Console-gated, read-only: the weekly live invitation's send record for one
+    Wednesday (?date=YYYY-MM-DD). Counts by default; ?rows=1 adds one row per person,
+    with the address, for check_invitation_delivery.py. Replaces sampling GoHighLevel.
+    A database error is a 500, never an empty record, so the gate fails closed."""
+    if not _console_key_ok():
+        return jsonify({"error": "Unauthorized"}), 401
+    from dashboard import live_invitation_record as _lir
+    want_rows = (request.args.get("rows") or "").strip() == "1"
+    try:
+        _lir.campaign_id_for(request.args.get("date"))
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    with db.connect(LOG_DB) as cx:
+        return jsonify(_lir.summary(cx, request.args.get("date"), rows=want_rows))
 
 
 @app.route("/api/console/practitioners/duplicates", methods=["GET"])
@@ -55332,14 +55537,17 @@ def _paylink_row(cx, o):
     """What Rae's pay-link page shows for one unpaid order. No token, no order link."""
     from dashboard import paylink as _pl
     # The invoice's own owed rule, so the email asks for what the Pay button charges
-    # (a refund is never asked for again). None when the ledger can't be read: show 0.
-    owed = int(_invoice_balance_cents(o) or 0)
+    # (a refund is never asked for again). None when the ledger can't be read: the list
+    # shows 0, and owed_unknown stops a draft from calling that "nothing owed".
+    _owed = _invoice_balance_cents(o)
+    owed = int(_owed or 0)
     ship = _pl.ship_to(o, _order_physical_units(o))
     return {"id": int(o["id"]), "name": o.get("name") or o.get("email") or "",
             "email": o.get("email") or "", "date": str(o.get("created_at") or "")[:10],
             "owed_cents": owed, "total_cents": int(o.get("total_cents") or 0),
             "state": _pl.state(o), "sent_on": str(o.get("invoice_sent_at") or "")[:10],
-            "household": bool(o.get("household")), "ship": ship}
+            "household": bool(o.get("household")), "ship": ship,
+            "owed_unknown": _owed is None}
 
 
 @app.route("/api/console/paylink/search", methods=["GET"])
@@ -55356,7 +55564,9 @@ def console_paylink_search():
         rows = [_paylink_row(cx, o) for o in _pl.find(cx, q, _bos_orders.search_client_orders)]
     finally:
         cx.close()
-    return jsonify({"ok": True, "rows": [r for r in rows if r["owed_cents"] > 0]})
+    # A row whose balance could not be read stays listed, marked, never dropped as paid.
+    return jsonify({"ok": True, "rows": [r for r in rows
+                                         if r["owed_cents"] > 0 or r.get("owed_unknown")]})
 
 
 @app.route("/api/console/paylink/<int:oid>/draft", methods=["POST"])
@@ -55376,6 +55586,9 @@ def console_paylink_draft(oid):
         row = _paylink_row(cx, order)
     finally:
         cx.close()
+    if row.get("owed_unknown"):
+        return jsonify({"ok": False, "error": "The balance could not be read just now. "
+                                              "Try again in a minute."}), 503
     if row["owed_cents"] <= 0:
         return jsonify({"ok": False, "error": "Nothing is owed on this invoice."}), 409
     if not INVOICE_PAYLINK_ENABLED:      # the email promises a page that takes payment
@@ -55872,6 +56085,44 @@ def _merge_actor():
     owner gate; a key with no workspace user is the master key."""
     uid = _workspace_user_id_for_token(_present_console_key())
     return f"owner:user:{uid}" if uid is not None else "owner:master"
+
+
+@app.route("/api/console/people/by-tag", methods=["GET"])
+def api_console_people_by_tag():
+    """Addresses in the People hub holding one tag. ?tag=<tag>, matched as a whole tag,
+    case and surrounding spaces ignored.
+
+    Marketing's filter_audience.py reads this in place of GoHighLevel's contact search.
+    It reads through dashboard.people_by_tag, the same function the weekly live
+    invitation's SES sender uses, so the two cannot drift.
+
+    Answers {"ok": true, "tag", "count", "emails"}: lowercased, deduplicated, sorted,
+    usable addresses only, no names. It does NOT apply suppression (unsubscribes,
+    bounces, opt-outs): marketing and the sender each do that. A tag nobody holds is
+    ok with count 0. Any failure is a 500 with ok false, never an empty list. Unlike
+    other console gates this one refuses when CONSOLE_SECRET is unset."""
+    if not CONSOLE_SECRET or not _portal_console_ok():
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    tags = request.args.getlist("tag")
+    try:
+        from dashboard import people_by_tag as _pbt
+    except Exception as exc:  # noqa: BLE001 - must answer 500 JSON, never an empty list
+        app.logger.exception("people by-tag: import failed")
+        return jsonify({"ok": False, "error": f"people read failed: {type(exc).__name__}"}), 500
+    if len(tags) != 1 or not _pbt.valid_tag(tags[0]):
+        return jsonify({"ok": False, "error": "give exactly one non-blank tag of at most "
+                                              f"{_pbt.MAX_TAG_LENGTH} printable characters"}), 400
+    tag = tags[0]
+    try:
+        with db.connect(LOG_DB) as cx:
+            hub = _pbt.hub_people(cx)
+        emails = _pbt.emails_with_tag(hub, tag)
+    except Exception as exc:  # noqa: BLE001 - must answer 500 JSON, never an empty list
+        app.logger.exception("people by-tag: read failed")
+        return jsonify({"ok": False, "error": f"people read failed: {type(exc).__name__}"}), 500
+    resp = jsonify({"ok": True, "tag": tag, "count": len(emails), "emails": emails})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 @app.route("/api/console/people/merge/preview", methods=["GET"])

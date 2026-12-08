@@ -45,6 +45,9 @@
 <h1>Portal Links</h1>
 <div class="sub">Look up or re-send any client's personal <code>/portal/&lt;token&gt;</code> link. Clients who lost theirs can also self-recover at <code>/portal/login</code>.</div>
 
+<div id="add-client" data-add-client style="margin:0 24px 18px;background:var(--surface)"></div>
+<script src="/static/js/console-add-client.js"></script>
+
 <div class="bar">
   <input id="q" type="text" placeholder="Filter by name or email…" oninput="render()">
   <span class="muted" id="count"></span>
@@ -168,6 +171,8 @@
         + (j.reissued?'<div class="note warn">Re-issued a fresh link.</div>':'')+'</td></tr>'
       : '<tr><td colspan="5" class="err">No portal exists for '+esc(email)+'. (They need a portal first.)</td></tr>';
   }
+
+  document.addEventListener('client-added', function(){ load(); });
 
   boot();
 </script>

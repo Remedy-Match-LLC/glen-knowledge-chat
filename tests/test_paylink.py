@@ -302,3 +302,27 @@ def test_invoice_asks_for_an_address_only_while_open(client, monkeypatch):
         o = O.get_order(c, client.oid)
     assert appmod._invoice_ship_to(o)["kind"] == "missing"
     assert appmod._invoice_ship_to(dict(o, status="shipped"))["kind"] == "none"
+
+
+def test_unknown_balance_is_never_nothing_owed(client, monkeypatch):
+    """A ledger that cannot be read (2026-12-07, InFailedSqlTransaction) must not read
+    as paid: the row stays listed and marked, and the draft asks for a retry."""
+    import app as appmod
+    monkeypatch.setattr(appmod, "_invoice_balance_cents", lambda o: None)
+    r = client.get("/api/console/paylink/search?q=donna", headers=H).get_json()
+    assert [x["name"] for x in r["rows"]] == ["Donna Banks"]
+    assert r["rows"][0]["owed_unknown"] is True
+    resp = client.post(f"/api/console/paylink/{client.oid}/draft", headers=H)
+    assert resp.status_code == 503
+    assert "Nothing is owed" not in resp.get_json()["error"]
+    assert client.sent == []
+
+
+def test_a_zero_balance_is_paid_not_unknown(client, monkeypatch):
+    """Zero owed is a real answer: the row leaves the list and the draft says so (409)."""
+    import app as appmod
+    monkeypatch.setattr(appmod, "_invoice_balance_cents", lambda o: 0)
+    r = client.get("/api/console/paylink/search?q=donna", headers=H).get_json()
+    assert r["rows"] == []
+    resp = client.post(f"/api/console/paylink/{client.oid}/draft", headers=H)
+    assert resp.status_code == 409

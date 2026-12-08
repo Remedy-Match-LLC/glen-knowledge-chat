@@ -7,6 +7,8 @@
   <title>Studio Black Friday Claims</title>
   <style>
     :root { --ink:#1a2433; --muted:#5b6776; --line:#e3e8ef; --brand:#2f6f5e; }
+    /* The shared bar's dark theme darkens the page; text must turn light with it. */
+    :root[data-theme="dark"] { --ink:#fdf4d8; --muted:#9db29f; --line:#34513d; }
     * { box-sizing:border-box; }
     body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,
       Helvetica,Arial,sans-serif; color:var(--ink); background:#f6f8fa; line-height:1.45; }
@@ -27,6 +29,8 @@
   </style>
 </head>
 <body>
+<script src="/static/op-nav.js" data-active="finance"></script>
+
   <div class="wrap">
     <h1>Studio Black Friday claims</h1>
     <p class="note">Match each claim to a line in Studio's Transactions table by date and

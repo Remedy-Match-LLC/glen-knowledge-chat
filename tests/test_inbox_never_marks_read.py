@@ -134,6 +134,7 @@ _UNREAD_ALLOWED = {
     ("dashboard/inbox.py", "_summarize_thread"),   # reads labels
     ("dashboard/inbox.py", "mark_unread"),         # adds UNREAD
     ("scripts/inbox_triage.py", "label_stats"),    # counts a label
+    ("reply_watcher.py", "_already_read"),          # reads labels: read mail skips triage
 }
 
 
