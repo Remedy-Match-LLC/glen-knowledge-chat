@@ -110,9 +110,13 @@ def _render(method, path, payload=None):
 
 
 def _ghl_off():
-    """GHL_OFF is 1, true or yes. Same rule as dashboard/ghl.py ghl_off(); this script
-    runs on its own from the Mac."""
-    return (os.environ.get("GHL_OFF") or "").strip().lower() in ("1", "true", "yes")
+    """GHL_OFF is 1, true or yes, by the one rule in ghl_off_switch.py that the app also
+    uses. That module needs only `os`, so this Mac script can import it without Flask."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from ghl_off_switch import ghl_off
+    return ghl_off()
 
 
 def main():

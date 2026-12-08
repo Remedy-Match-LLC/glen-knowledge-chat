@@ -29,17 +29,20 @@ CONSOLE_SECRET  = _get_secret('CONSOLE_SECRET') or _get_secret('WEBHOOK_SECRET')
 GHL_API_KEY     = _get_secret('GHL_API_KEY')
 # GoHighLevel is cancelled on 12 Dec 2026. GHL_OFF=1 (or true / yes) stops every GHL call
 # this job makes. The Mac backstop reads secrets through doppler rather than its
-# environment, so the secret is read too. Same rule as dashboard/ghl.py ghl_off(); this
-# job runs on its own and does not import the dashboard package.
-GHL_OFF_SECRET  = _get_secret('GHL_OFF')
+# environment, so the secret is read too. The rule is ghl_off_switch.py, the one the
+# app uses; it needs only `os`, so this job still does not import the dashboard package.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ghl_off_switch import GHL_OFF_ENV, is_off_value  # noqa: E402
+
+GHL_OFF_SECRET  = _get_secret(GHL_OFF_ENV)
 
 
 def _ghl_off():
-    """True when GHL_OFF is 1, true or yes in the environment or in doppler."""
-    for raw in (os.environ.get('GHL_OFF'), GHL_OFF_SECRET):
-        if (raw or '').strip().lower() in ('1', 'true', 'yes'):
-            return True
-    return False
+    """True when GHL_OFF is 1, true or yes (any case, spaces trimmed) in the environment
+    or in doppler."""
+    return is_off_value(os.environ.get(GHL_OFF_ENV)) or is_off_value(GHL_OFF_SECRET)
+
+
 ANTHROPIC_KEY   = _get_secret('ANTHROPIC_API_KEY')
 LOCATION_ID    = 'AODZ6MycyxiIGjqnxjQ2'
 

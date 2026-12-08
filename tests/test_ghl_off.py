@@ -551,12 +551,38 @@ def review(monkeypatch, ghl_creds):
     cx.close()
 
 
-def test_review_notice_is_skipped_with_the_reason_when_off(off, review, net, live):
+def test_review_notice_is_skipped_with_the_reason_when_off(off, review, net, live, capsys):
     live()
     from dashboard import supplement_review_notify as srn
     cx, rid = review
     assert srn.notify_confirmed(cx, rid) == {"sent": False, "reason": "ghl-off"}
     assert ghl_hits(net) == []
+    out = capsys.readouterr().out
+    assert "ghl-off" in out                            # the skip is logged
+    assert "client@example.com" not in out and "client@" not in out   # never the address
+
+
+def test_a_ghl_off_skip_never_reopens_a_notice_already_sent(off, unconfirmed, net, live,
+                                                            monkeypatch):
+    # Round 3, S8: a sent row must survive a skip, or the next press sends it twice.
+    live()
+    from dashboard import supplement_review_notify as srn
+    cx, rid = unconfirmed
+    srn.init_notice_table(cx)
+    cx.execute("INSERT INTO supplement_review_notices (review_id, email, channel, status, "
+               "message_id, claim, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+               (rid, "second@example.com", "ses", "sent", "mid-0", "c0", "t0", "t0"))
+    cx.commit()
+    row = lambda: cx.execute("SELECT * FROM supplement_review_notices WHERE review_id=?",
+                             (rid,)).fetchall()
+    before = row()
+    assert _press(cx, rid) == {"sent": False, "reason": "ghl-off"}
+    assert row() == before
+    assert srn.resend_pending(cx, rid) is False
+    monkeypatch.delenv("GHL_OFF")
+    assert _press(cx, rid) == {"sent": False, "reason": "no-transition"}
+    assert row() == before
+    assert ghl_hits(net) == [] and real_sends(net) == []
 
 
 def test_review_notice_reaches_ghl_when_on(on, review, net, live):
@@ -779,3 +805,78 @@ def test_the_net_intercepts_smtp_boto3_and_http_client(net):
     kinds = [c[0] for c in real_sends(net)]
     assert kinds.count("smtp") == 4 and kinds.count("boto3") == 2
     assert kinds.count("http.client") == 1
+
+
+# ── Round 3 ──────────────────────────────────────────────────────────────────
+
+# A8: under GHL_OFF, BULK_VIA_GHL still routes the welcome (SES, then Gmail). A
+# console-log result after it may follow a delivery, so the once-only guard is kept
+# and a retry can never send the welcome twice.
+
+@pytest.fixture
+def no_other_route(appmod, monkeypatch):
+    monkeypatch.setattr(appmod, "GHL_MAGIC_WORKFLOW", "")
+    for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASS"):
+        monkeypatch.delenv(k, raising=False)
+    return appmod
+
+
+def test_bulk_via_ghl_keeps_the_welcome_guard_when_off(off, no_other_route, monkeypatch):
+    monkeypatch.setenv("BULK_VIA_GHL", "1")
+    assert no_other_route._welcome_surely_not_delivered("console-log") is False
+
+
+def test_bulk_via_ghl_keeps_the_welcome_guard_when_on(on, no_other_route, monkeypatch):
+    monkeypatch.setenv("BULK_VIA_GHL", "1")
+    assert no_other_route._welcome_surely_not_delivered("console-log") is False
+
+
+def test_with_no_route_at_all_the_guard_is_released(off, no_other_route, monkeypatch):
+    monkeypatch.delenv("BULK_VIA_GHL", raising=False)
+    assert no_other_route._welcome_surely_not_delivered("console-log") is True
+
+
+# P2, L1, L4: all four readers of GHL_OFF follow one rule.
+
+def _parsers(monkeypatch):
+    import console_push_cron as cron
+    from dashboard.ghl import ghl_off
+    monkeypatch.setattr(cron, "GHL_OFF_SECRET", "")
+    writes, leads = _load_script("sync-ghl-writes.py"), _load_script("sync-ghl-leads.py")
+    return {"dashboard.ghl": ghl_off, "console_push_cron": cron._ghl_off,
+            "sync-ghl-writes": writes._ghl_off, "sync-ghl-leads": leads._ghl_off}
+
+
+@pytest.mark.parametrize("raw,want", [("1", True), ("true", True), ("TRUE", True),
+                                      ("yes", True), (" Yes ", True),
+                                      ("0", False), ("false", False), ("", False)])
+def test_every_reader_uses_the_same_truthy_rule(monkeypatch, raw, want):
+    monkeypatch.setenv("GHL_OFF", raw)
+    got = {name: fn() for name, fn in _parsers(monkeypatch).items()}
+    assert got == {name: want for name in got}
+
+
+@pytest.mark.parametrize("raw,want", [(" Yes ", True), ("TRUE", True), ("0", False)])
+def test_the_doppler_secret_uses_the_same_rule(monkeypatch, raw, want):
+    import console_push_cron as cron
+    monkeypatch.delenv("GHL_OFF", raising=False)
+    monkeypatch.setattr(cron, "GHL_OFF_SECRET", raw)
+    assert cron._ghl_off() is want
+
+
+# A5: a fragment with no query string never reaches the log.
+
+def test_the_skip_log_drops_a_bare_fragment(off, appmod, net, capsys):
+    assert appmod._ghl_get("/contacts/x#ann@example.com") == (None, "ghl-off")
+    out = capsys.readouterr().out
+    assert "ghl-off: skipped GET /contacts/x\n" in out and "ann" not in out
+
+
+# G9: a transport of "SES" or " ses " sends through SES, so it is not listed as silent.
+
+@pytest.mark.parametrize("val", ["SES", " ses ", "Ses"])
+def test_readiness_reads_ses_in_any_case(ready, monkeypatch, val):
+    from dashboard.ghl import ghl_off_readiness
+    for k in READINESS_KEYS[3:]:
+        monkeypatch.setenv(k, val)
+    assert [s["env"] for s in ghl_off_readiness()] == [None]

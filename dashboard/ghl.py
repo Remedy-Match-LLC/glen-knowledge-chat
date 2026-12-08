@@ -18,15 +18,16 @@ BASE = "https://rest.gohighlevel.com/v1"
 # call the app makes to GHL. Each low-level request function checks ghl_off() itself, so
 # a new caller of those functions is covered without knowing the switch exists. Callers
 # then take the path they already take when GHL is unconfigured or failing.
-GHL_OFF_ENV = "GHL_OFF"
+from ghl_off_switch import GHL_OFF_ENV, is_off_value  # the one shared rule
+
 GHL_OFF_REASON = "ghl-off"
-_TRUTHY = ("1", "true", "yes")
 
 
 def ghl_off() -> bool:
-    """True when GHL_OFF is set to 1, true or yes (any case). Read on every call, so
-    flipping the variable needs no code change, only a restart of the process."""
-    return (os.environ.get(GHL_OFF_ENV) or "").strip().lower() in _TRUTHY
+    """True when GHL_OFF is set to 1, true or yes (any case, spaces trimmed). The rule
+    lives in ghl_off_switch.py, shared with the jobs that run without this package.
+    Read on every call."""
+    return is_off_value(os.environ.get(GHL_OFF_ENV))
 
 
 # Senders whose only path is GHL unless an env key routes them elsewhere (review round 1).
