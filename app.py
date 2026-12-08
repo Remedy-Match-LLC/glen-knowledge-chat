@@ -51354,12 +51354,12 @@ def api_console_email_suppression_check():
 @app.route("/api/console/ses-feedback", methods=["GET"])
 def api_console_ses_feedback():
     """Owner only, read only: SES bounces and complaints over ?days= (default 28, at
-    most 365), counted by kind, sub_type and sender tag, plus subjects with counts.
-    Counts only: no address is stored. See dashboard/ses_trace.py."""
+    most 180, the retention), counted by kind, sub_type and sender tag, plus subjects
+    with counts. Counts only: no address is stored. See dashboard/ses_trace.py."""
     if not _portal_open_is_owner():   # fails closed when no secret is configured
         return jsonify({"ok": False, "error": "unauthorized"}), 401
     try:
-        days = max(1, min(365, int(request.args.get("days", 28))))
+        days = max(1, min(180, int(request.args.get("days", 28))))
     except (TypeError, ValueError):
         days = 28
     try:

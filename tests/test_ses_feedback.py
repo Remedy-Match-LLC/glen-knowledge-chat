@@ -510,6 +510,185 @@ def test_a_locked_sqlite_file_skips_the_trace_in_well_under_5s(ses_on, real_defa
         "SELECT COUNT(*) FROM ses_sends").fetchone()[0] == 0
 
 
+# ── review round 3 ──────────────────────────────────────────────────────────────
+
+def test_send_never_stores_the_personalised_subject(ses_on, rec):
+    """M09: through send() itself, not record_send. No template, no subject."""
+    ses_mail.send(_db(), ADDR, "For Jane Doe", "Body", marketing=False, client=FakeSES(),
+                  sender_tag="t")
+    cx = sqlite3.connect(rec)
+    assert cx.execute("SELECT subject_template FROM ses_sends").fetchall() == [(None,)]
+    se.apply_event(_db(rec), _complaint(mid="mid-77", subject="For Jane Doe"))
+    assert "Jane" not in json.dumps(ses_trace.summary(sqlite3.connect(rec)))
+
+
+class _SpyConn:
+    """A trace connection that records the order of commit and close."""
+
+    def __init__(self, path, log):
+        self.c, self.log = sqlite3.connect(path), log
+
+    def execute(self, sql, params=()):
+        return self.c.execute(sql, params)
+
+    def commit(self):
+        self.log.append("commit")
+        self.c.commit()
+
+    def close(self):
+        self.log.append("close")
+        self.c.close()
+
+
+def test_record_sent_commits_its_own_connection_before_closing(ses_on, rec, monkeypatch):
+    """M19: without the commit, every send row is lost on Postgres. CI has no Postgres,
+    so the order is asserted on a spy."""
+    log = []
+    monkeypatch.setattr(ses_mail, "_default_record_connect", lambda: _SpyConn(rec, log))
+    ses_mail.send(None, ADDR, "Hi", "Body", marketing=False, client=FakeSES(),
+                  prechecked=True, sender_tag="t")
+    assert log == ["commit", "close"]
+    assert sqlite3.connect(rec).execute("SELECT COUNT(*) FROM ses_sends").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("where", ["connect", "record_sent"])
+def test_a_trace_failure_never_changes_the_send_outcome(ses_on, rec, tmp_path, monkeypatch,
+                                                        where):
+    """M20: SES has the message. A trace failure at either layer must leave send()
+    reporting it sent and deliver returning ("ses", mid)."""
+    def boom(*a, **k):
+        raise RuntimeError("trace down")
+    if where == "connect":
+        monkeypatch.setattr(ses_mail, "_default_record_connect", boom)   # inner catch
+    else:
+        monkeypatch.setattr(ses_mail, "_record_sent", boom)              # send()'s catch
+    assert ses_mail.send(None, ADDR, "Hi", "Body", marketing=False, client=FakeSES(),
+                         prechecked=True) == {"sent": True, "message_id": "mid-77"}
+    real = ses_mail.send
+    monkeypatch.setattr(ses_mail, "send", lambda *a, **k: real(*a, client=FakeSES(), **k))
+    path = str(tmp_path / "caller.db")
+    _db(path).close()
+    assert ses_mail.deliver(lambda: sqlite3.connect(path), ADDR, "s", "b",
+                            marketing=False) == ("ses", "mid-77")
+
+
+def test_rows_outside_the_window_are_not_counted():
+    """M39."""
+    cx = _db()
+    ses_trace.init_tables(cx)
+    cx.execute("INSERT INTO ses_feedback (received_at, kind, sub_type, sender_tag) "
+               "VALUES (?, 'complaint', 'abuse', 'old')", (ses_trace._now(40),))
+    cx.execute("INSERT INTO ses_feedback (received_at, kind, sub_type, sender_tag) "
+               "VALUES (?, 'complaint', 'abuse', 'new')", (ses_trace._now(),))
+    cx.execute("INSERT INTO ses_sends VALUES ('s-old', ?, 'old', NULL)", (ses_trace._now(40),))
+    cx.execute("INSERT INTO ses_sends VALUES ('s-new', ?, 'new', NULL)", (ses_trace._now(),))
+    s = ses_trace.summary(cx, 28)
+    assert s["by_kind"] == {"complaint": 1}
+    assert [g["sender_tag"] for g in s["groups"]] == ["new"]
+    assert s["sends_by_tag"] == {"new": 1}
+
+
+def test_retention_is_180_days():
+    """M37: literal dates, so a shorter retention cannot pass by moving with the
+    constant."""
+    assert ses_trace.RETAIN_DAYS == 180
+    cx = _db()
+    ses_trace.init_tables(cx)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    fmt = lambda d: (now - datetime.timedelta(days=d)).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
+    cx.execute("INSERT INTO ses_sends VALUES ('d100', ?, 't', NULL)", (fmt(100),))
+    cx.execute("INSERT INTO ses_sends VALUES ('d179', ?, 't', NULL)", (fmt(179),))
+    cx.execute("INSERT INTO ses_sends VALUES ('d181', ?, 't', NULL)", (fmt(181),))
+    ses_trace.prune(cx)
+    assert sorted(r[0] for r in cx.execute("SELECT ses_message_id FROM ses_sends")) == \
+        ["d100", "d179"]
+
+
+def _old_send(cx, mid):
+    cx.execute("INSERT INTO ses_sends VALUES (?, ?, 't', NULL)",
+               (mid, ses_trace._now(ses_trace.RETAIN_DAYS + 5)))
+
+
+def _has(cx, mid):
+    return cx.execute("SELECT COUNT(*) FROM ses_sends WHERE ses_message_id=?",
+                      (mid,)).fetchone()[0] == 1
+
+
+def test_the_prune_runs_again_after_a_day(monkeypatch):
+    """M40, first half: a successful prune, then a day on the clock, then another."""
+    clock = [1_000_000_000.0]
+    monkeypatch.setattr(ses_trace, "time", types.SimpleNamespace(time=lambda: clock[0]))
+    cx = _db()
+    ses_trace.init_tables(cx)
+    _old_send(cx, "old")
+    ses_trace.summary(cx)
+    assert not _has(cx, "old")
+    _old_send(cx, "old2")
+    clock[0] += 3600
+    ses_trace.summary(cx)
+    assert _has(cx, "old2")                     # not again within the day
+    clock[0] += 86400
+    ses_trace.summary(cx)
+    assert not _has(cx, "old2")                 # again once the day is up
+
+
+def test_record_sent_itself_never_raises(monkeypatch):
+    """M20, inner layer alone: send() has its own catch, so test this one directly."""
+    def boom():
+        raise RuntimeError("trace down")
+    monkeypatch.setattr(ses_mail, "_default_record_connect", boom)
+    monkeypatch.setattr(ses_mail, "_app_db_lock", lambda: None)
+    assert ses_mail._record_sent("mid-1", "t") is None
+
+
+def test_a_failed_prune_is_retried_on_the_next_read(monkeypatch):
+    """M40, second half."""
+    cx = _db()
+    ses_trace.init_tables(cx)
+    _old_send(cx, "old")
+    real, calls = ses_trace.prune, []
+
+    def flaky(c, days=ses_trace.RETAIN_DAYS):
+        calls.append(1)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(c, days)
+    monkeypatch.setattr(ses_trace, "prune", flaky)
+    ses_trace.summary(cx)
+    assert _has(cx, "old")
+    ses_trace.summary(cx)
+    assert not _has(cx, "old") and len(calls) == 2
+
+
+class _PgOnSqlite:
+    """SQLite standing in for Postgres, so the once-per-process DDL flag is used.
+    SQLite rolls back DDL to a savepoint just as Postgres does."""
+    backend = "postgres"
+
+    def __init__(self, c, fail_first_insert):
+        self.c, self.fail = c, fail_first_insert
+
+    def execute(self, sql, params=()):
+        if self.fail and sql.startswith("INSERT INTO ses_feedback"):
+            self.fail = False
+            raise sqlite3.OperationalError("first write fails")
+        return self.c.execute(sql, params)
+
+    def commit(self):
+        self.c.commit()
+
+
+def test_a_failed_first_write_runs_the_ddl_again(monkeypatch):
+    """M07: the failed write rolled the new tables back. The next write must create
+    them again, not trust the flag."""
+    cx = _PgOnSqlite(_db(), fail_first_insert=True)
+    assert ses_trace.record_feedback(cx, _complaint()) is False
+    assert cx.c.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='ses_feedback'"
+                        ).fetchone()[0] == 0
+    assert ses_trace.record_feedback(cx, _complaint()) is True
+    assert cx.c.execute("SELECT COUNT(*) FROM ses_feedback").fetchone()[0] == 1
+
+
 # ── console API ─────────────────────────────────────────────────────────────────
 
 def _app(tmp_path, monkeypatch):
@@ -546,6 +725,13 @@ def test_api_returns_counts_and_no_address(tmp_path, monkeypatch):
     assert sorted((str(x["subject"]), x["sender_tag"], x["count"]) for x in body["subjects"]) \
         == [("None", "unknown", 1), ("Weekly live: {{day}}", "weekly-live", 1)]
     assert "@" not in r.get_data(as_text=True)
+
+
+def test_api_caps_days_at_the_retention(tmp_path, monkeypatch):
+    _, c = _app(tmp_path, monkeypatch)
+    r = c.get("/api/console/ses-feedback?days=365", headers={"X-Console-Key": "test-secret"})
+    assert r.status_code == 200 and r.get_json()["days"] == 180
+    assert ses_trace.summary(_db(), 365)["days"] == 180
 
 
 def test_api_is_owner_only(tmp_path, monkeypatch):
@@ -661,3 +847,29 @@ def test_pg_replay_is_refused_by_the_index(pg):
     with db.connect(os.environ["DATA_DIR"] + "/chat_log.db") as other:
         assert ses_trace.record_feedback(other, _complaint()) is False
         assert other.execute("SELECT COUNT(*) FROM ses_feedback").fetchone()[0] == 1
+
+
+@pg_only
+def test_pg_a_failed_first_write_on_a_fresh_schema_recovers(pg):
+    """M07 on real Postgres: no trace tables yet, the first insert fails and rolls the
+    new tables back; the second write must create them again."""
+    class FailFirst:
+        backend = "postgres"
+
+        def __init__(self, c):
+            self.c, self.fail = c, True
+
+        def execute(self, sql, params=()):
+            if self.fail and sql.startswith("INSERT INTO ses_feedback"):
+                self.fail = False
+                return self.c.execute("INSERT INTO no_such_table VALUES (1)")
+            return self.c.execute(sql, params)
+
+        def commit(self):
+            self.c.commit()
+
+    cx = FailFirst(pg)
+    assert ses_trace.record_feedback(cx, _complaint()) is False
+    assert ses_trace.record_feedback(cx, _complaint()) is True
+    pg.commit()
+    assert pg.execute("SELECT COUNT(*) FROM ses_feedback").fetchone()[0] == 1

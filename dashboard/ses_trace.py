@@ -91,6 +91,13 @@ def _is_pg(cx) -> bool:
     return getattr(cx, "backend", "sqlite") == "postgres"
 
 
+def _forget_ddl() -> None:
+    """After any failed trace write: run the DDL again next time. A failed first write
+    on a fresh Postgres schema rolls the new tables back with it."""
+    global _PG_READY
+    _PG_READY = False
+
+
 def init_tables(cx) -> None:
     global _PG_READY
     if _is_pg(cx) and _PG_READY:
@@ -126,12 +133,11 @@ class _Savepoint:
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        global _PG_READY
         if exc_type is None:
             self.cx.execute(f"RELEASE SAVEPOINT {self.name}")
             self.ok = True
             return False
-        _PG_READY = False      # the DDL may have been rolled back with it
+        _forget_ddl()          # the DDL may have been rolled back with it
         try:
             self.cx.execute(f"ROLLBACK TO SAVEPOINT {self.name}")
             self.cx.execute(f"RELEASE SAVEPOINT {self.name}")
@@ -155,6 +161,7 @@ def record_send(cx, message_id, sender_tag, subject_template=None) -> bool:
                         clean_subject(subject_template)))
         return sp.ok
     except Exception as e:
+        _forget_ddl()
         print(f"[ses-trace] send not recorded: {type(e).__name__}", flush=True)
         return False
 
@@ -215,6 +222,7 @@ def record_feedback(cx, event) -> bool:
             wrote = (cur.rowcount or 0) > 0
         return sp.ok and wrote
     except Exception as e:
+        _forget_ddl()
         print(f"[ses-trace] feedback not recorded: {type(e).__name__}", flush=True)
         return False
 
@@ -243,6 +251,7 @@ def _maybe_prune(cx) -> None:
 def summary(cx, days: int = 28) -> dict:
     """Counts only. The tag is joined from ses_sends now, the stored tag is the
     fallback. Subjects and tags are scrubbed again on the way out."""
+    days = max(1, min(RETAIN_DAYS, int(days)))   # older rows are pruned anyway
     init_tables(cx)
     _maybe_prune(cx)
     since = _now(days)
