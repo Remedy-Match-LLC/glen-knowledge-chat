@@ -59,8 +59,7 @@ def _db(tmp_path):
         ("eve2@example.com", "Eve", "Many"),
         ("fay@example.com", "Fay", "Taken"),
         ("hal@example.com", "Hal", "Ready"),
-        ("pair@example.com", "Ivy", "Pair"),
-        ("pair@example.com", "Jon", "Pair"),
+        ("pair@example.com", "Ivy\nJon", "Pair"),     # one row, two first names
     ]
     for em, f, l in people:
         cx.execute("INSERT INTO people(email,first_name,last_name,name) VALUES(?,?,?,?)",
@@ -76,7 +75,8 @@ def _ids(cx, email, fills=False):
 def test_plan_links_only_the_one_unique_name_match(tmp_path):
     cx = _db(tmp_path)
     plan = fl.plan_links(cx)
-    assert plan["links"] == [{"fmp_client_id": "100", "email": ANN, "invoices": 3}]
+    assert plan["links"] == [{"fmp_client_id": "100", "email": ANN, "name_key": "ann|plum",
+                              "invoices": 3}]
     c = plan["counts"]
     assert c["links"] == 1 and c["link_invoices"] == 3
     assert c["has_company"] == 1
@@ -96,11 +96,16 @@ def test_plan_treats_an_address_inside_a_multi_address_field_as_taken(tmp_path):
     assert ANN not in [p["email"] for p in fl.plan_links(cx)["links"]]
 
 
-def test_plan_excludes_an_id_whose_duplicate_rows_disagree_on_email(tmp_path):
+@pytest.mark.parametrize("second", [
+    ("Kim", "Dup", "", "kimother@example.com"),     # disagree on email
+    ("Kay", "Stone", "", "kimhouse@example.com"),   # disagree on name
+    ("Kim", "Dup", "Acme", "kimhouse@example.com"),  # disagree on company
+])
+def test_plan_excludes_an_id_whose_duplicate_rows_disagree(tmp_path, second):
     cx = _db(tmp_path)
-    for em in ("kimhouse@example.com", "kimother@example.com"):
-        cx.execute("INSERT INTO fmp_clients(id_pk,name_first,name_last,email) "
-                   "VALUES('800','Kim','Dup',?)", (em,))
+    for f, l, co, em in (("Kim", "Dup", "", "kimhouse@example.com"), second):
+        cx.execute("INSERT INTO fmp_clients(id_pk,name_first,name_last,company,email) "
+                   "VALUES('800',?,?,?,?)", (f, l, co, em))
     cx.execute("INSERT INTO fmp_invoices(id_pk,id_fk_client) VALUES('i800','800')")
     cx.execute("INSERT INTO people(email,first_name,last_name) "
                "VALUES('kim@example.com','Kim','Dup')")
@@ -179,7 +184,8 @@ def test_apply_is_idempotent_and_one_email_links_one_client(tmp_path):
     links = fl.plan_links(cx)["links"]
     assert fl.apply_links(cx, links) == 1
     assert fl.apply_links(cx, links) == 0
-    assert fl.apply_links(cx, [{"fmp_client_id": "101", "email": ANN}]) == 0
+    assert fl.apply_links(cx, [{"fmp_client_id": "101", "email": ANN,
+                                "name_key": "bob|plum"}]) == 0
     assert cx.execute("SELECT count(*) FROM fmp_client_links").fetchone()[0] == 1
     assert fl.plan_links(cx)["counts"]["already_linked"] == 1
     assert fl.plan_links(cx)["links"] == []
@@ -190,7 +196,7 @@ def test_ensure_tables_creates_the_links_table_idempotently(tmp_path):
     fo.ensure_tables(cx)
     fo.ensure_tables(cx)
     cols = [r[1] for r in cx.execute("PRAGMA table_info(fmp_client_links)").fetchall()]
-    assert cols == ["fmp_client_id", "email", "source", "created_at"]
+    assert cols == ["fmp_client_id", "email", "name_key", "source", "created_at"]
 
 
 def test_the_action_dry_run_returns_counts_only_and_writes_nothing(tmp_path):
@@ -202,9 +208,10 @@ def test_the_action_dry_run_returns_counts_only_and_writes_nothing(tmp_path):
     out = a.executor({}, {"cx": cx})
     assert out["dry_run"] is True and out["written"] == 0
     assert out["counts"]["links"] == 1
-    assert set(out) == {"dry_run", "counts", "written", "message"}
+    assert set(out) == {"dry_run", "counts", "digest", "written", "message"}
     assert all(isinstance(v, int) for v in out["counts"].values())
-    dumped = json.dumps(out).lower()
+    assert len(out["digest"]) == 16
+    dumped = json.dumps({k: v for k, v in out.items() if k != "digest"}).lower()
     for secret in ("@", "plum", "ann", "100"):
         assert secret not in dumped
     assert cx.execute("SELECT count(*) FROM fmp_client_links").fetchone()[0] == 0
@@ -216,10 +223,14 @@ def test_the_action_commit_needs_the_reviewed_count(tmp_path):
     a = get_action("orders.link_fmp_clients_by_name")
     with pytest.raises(ValueError):
         a.executor({"commit": True}, {"cx": cx})
-    with pytest.raises(ValueError):
-        a.executor({"commit": True, "expect": 2}, {"cx": cx})
+    dg = a.executor({}, {"cx": cx})["digest"]
+    for bad in ({"commit": True, "expect": 2, "digest": dg},
+                {"commit": True, "expect": 1},
+                {"commit": True, "expect": 1, "digest": "0" * 16}):
+        with pytest.raises(ValueError):
+            a.executor(bad, {"cx": cx})
     assert cx.execute("SELECT count(*) FROM fmp_client_links").fetchone()[0] == 0
-    out = a.executor({"commit": True, "expect": 1}, {"cx": cx})
+    out = a.executor({"commit": True, "expect": 1, "digest": dg}, {"cx": cx})
     assert out["written"] == 1 and "@" not in json.dumps(out)
     assert _ids(cx, ANN) == ["100"]
 
@@ -244,6 +255,147 @@ def test_the_action_is_owner_only_through_dispatch(tmp_path):
     res = dispatch.dispatch_action(cx, "orders.link_fmp_clients_by_name", {},
                                    Actor(role="va", name="va"))
     assert res["status"] == "denied"
+
+
+def _linked(tmp_path):
+    cx = _db(tmp_path)
+    assert fl.apply_links(cx, fl.plan_links(cx)["links"]) == 1
+    cx.commit()
+    assert _ids(cx, ANN) == ["100"]
+    return cx
+
+
+def test_plan_excludes_an_email_held_by_two_people_rows(tmp_path):
+    cx = _db(tmp_path)
+    cx.execute("INSERT INTO people(email,first_name,last_name) VALUES(?,'Zoe','Stranger')",
+               (ANN,))
+    cx.commit()
+    plan = fl.plan_links(cx)
+    assert plan["links"] == [] and plan["counts"]["email_on_several_people"] == 1
+
+
+def test_plan_excludes_a_couple_record(tmp_path):
+    cx = _db(tmp_path)
+    cx.execute("INSERT INTO fmp_clients(id_pk,name_first,name_last,email) "
+               "VALUES('950','Lia/Max','Couple','couplehouse@example.com')")
+    cx.execute("INSERT INTO fmp_invoices(id_pk,id_fk_client) VALUES('i950','950')")
+    cx.execute("INSERT INTO people(email,first_name,last_name) "
+               "VALUES('lia@example.com','Lia','Couple')")
+    cx.commit()
+    plan = fl.plan_links(cx)
+    assert "950" not in [p["fmp_client_id"] for p in plan["links"]]
+    assert plan["counts"]["several_name_keys"] == 1
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE fmp_clients SET name_first='Anna' WHERE id_pk='100'",
+    "UPDATE fmp_clients SET company='Acme' WHERE id_pk='100'",
+    "UPDATE fmp_clients SET name_first='Ann/Bob' WHERE id_pk='100'",
+    "INSERT INTO fmp_clients(id_pk,name_first,name_last,email) "
+    "VALUES('100','Kay','Stone','plumhouse@example.com')",
+    "INSERT INTO fmp_clients(id_pk,name_first,name_last,email) "
+    "VALUES('990','Ann','Plum','')",
+    "DELETE FROM people WHERE first_name='Ann'",
+    "INSERT INTO people(email,first_name,last_name) "
+    "VALUES('ann.plum@example.com','Zoe','Stranger')",
+    "DELETE FROM fmp_clients WHERE id_pk='100'",
+])
+def test_a_link_is_rechecked_at_read_time(tmp_path, change):
+    cx = _linked(tmp_path)
+    cx.execute(change)
+    cx.commit()
+    assert "100" not in _ids(cx, ANN)
+
+
+def test_the_stand_down_matches_whole_addresses_not_substrings(tmp_path):
+    cx = _db(tmp_path)
+    under = "ann_plum@example.com"
+    cx.execute("UPDATE people SET email=? WHERE email=?", (under, ANN))
+    cx.execute("UPDATE fmp_clients SET email=? WHERE id_pk='501'",
+               ("joann_plum@example.com; annxplum@example.com",))
+    cx.commit()
+    links = [p for p in fl.plan_links(cx)["links"] if p["email"] == under]
+    assert [p["fmp_client_id"] for p in links] == ["100"]
+    fl.apply_links(cx, links)
+    assert _ids(cx, under) == ["100"]
+
+
+def test_apply_rolls_back_only_its_own_writes_on_error(tmp_path):
+    cx = _db(tmp_path)
+    cx.execute("INSERT INTO people(email,first_name,last_name) VALUES('p@example.com','P','Q')")
+    good = fl.plan_links(cx)["links"]
+    bad = [{"fmp_client_id": "101", "email": "bob@example.com", "name_key": None}]
+    with pytest.raises(sqlite3.IntegrityError):
+        fl.apply_links(cx, good + bad)
+    assert cx.execute("SELECT count(*) FROM fmp_client_links").fetchone()[0] == 0
+    assert cx.execute("SELECT count(*) FROM people WHERE email='p@example.com'").fetchone()[0] == 1
+
+
+def test_the_dry_run_creates_nothing_commits_nothing_and_keeps_the_row_factory(tmp_path):
+    from dashboard.actions import get_action
+    cx = _db(tmp_path)
+    cx.execute("DROP TABLE fmp_client_links")
+    cx.commit()
+    cx.row_factory = sqlite3.Row
+    cx.execute("INSERT INTO people(email,first_name,last_name) VALUES('p@example.com','P','Q')")
+    out = get_action("orders.link_fmp_clients_by_name").executor({}, {"cx": cx})
+    assert out["counts"]["links"] == 1
+    assert cx.row_factory is sqlite3.Row
+    # Checked before the rollback, which would also undo a table made in this transaction.
+    assert cx.execute("SELECT count(*) FROM sqlite_master "
+                      "WHERE name='fmp_client_links'").fetchone()[0] == 0
+    cx.rollback()
+    assert cx.execute("SELECT count(*) FROM people WHERE email='p@example.com'").fetchone()[0] == 0
+    # Missing core tables plan nothing.
+    cx2 = sqlite3.connect(str(tmp_path / "empty.db"))
+    assert fl.plan_links(cx2)["counts"]["links"] == 0
+    assert cx2.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
+
+
+def test_the_commit_path_creates_the_table_when_missing(tmp_path):
+    from dashboard.actions import get_action
+    cx = _db(tmp_path)
+    cx.execute("DROP TABLE fmp_client_links")
+    cx.commit()
+    a = get_action("orders.link_fmp_clients_by_name")
+    dg = a.executor({}, {"cx": cx})["digest"]
+    assert a.executor({"commit": True, "expect": 1, "digest": dg}, {"cx": cx})["written"] == 1
+    assert _ids(cx, ANN) == ["100"]
+
+
+def test_the_digest_refuses_a_different_set_of_the_same_size(tmp_path):
+    from dashboard.actions import get_action
+    cx = _db(tmp_path)
+    a = get_action("orders.link_fmp_clients_by_name")
+    dg = a.executor({}, {"cx": cx})["digest"]
+    cx.execute("DELETE FROM people WHERE first_name='Ann'")
+    cx.execute("INSERT INTO people(email,first_name,last_name) "
+               "VALUES('bob.plum@example.com','Bob','Plum')")
+    cx.commit()
+    again = a.executor({}, {"cx": cx})
+    assert again["counts"]["links"] == 1 and again["digest"] != dg
+    with pytest.raises(ValueError):
+        a.executor({"commit": True, "expect": 1, "digest": dg}, {"cx": cx})
+    assert cx.execute("SELECT count(*) FROM fmp_client_links").fetchone()[0] == 0
+
+
+def test_an_executor_failure_rolls_back_its_writes_and_keeps_caller_work(tmp_path, monkeypatch):
+    from dashboard.actions import get_action
+    cx = _db(tmp_path)
+    a = get_action("orders.link_fmp_clients_by_name")
+    dg = a.executor({}, {"cx": cx})["digest"]
+    real = fl.apply_links
+
+    def boom(cx_, links, source=fl.SOURCE):
+        real(cx_, links, source)
+        raise RuntimeError("late failure")
+
+    monkeypatch.setattr(fl, "apply_links", boom)
+    cx.execute("INSERT INTO people(email,first_name,last_name) VALUES('p@example.com','P','Q')")
+    with pytest.raises(RuntimeError):
+        a.executor({"commit": True, "expect": 1, "digest": dg}, {"cx": cx})
+    assert cx.execute("SELECT count(*) FROM fmp_client_links").fetchone()[0] == 0
+    assert cx.execute("SELECT count(*) FROM people WHERE email='p@example.com'").fetchone()[0] == 1
 
 
 def test_the_dispensed_name_filter_still_applies_to_a_linked_client(tmp_path):
@@ -304,6 +456,30 @@ def test_postgres_links_lookup_and_a_missing_table_keeps_the_connection_usable(m
         assert _ids(cx, ANN, fills=True) == ["100"]
         assert _ids(cx, "other@example.com") == []
         assert _ids(cx, HOUSE) == ["100", "101"]
+        # A failed write rolls back to its savepoint; the connection stays usable.
+        with pytest.raises(Exception):
+            fl.apply_links(cx, [{"fmp_client_id": "101", "email": "bob@example.com",
+                                 "name_key": None}])
+        assert _ids(cx, ANN) == ["100"]
+        cx.commit()
+        # A failed executor leaves the connection usable for dispatch's failure event.
+        from dashboard.actions import get_action
+        a = get_action("orders.link_fmp_clients_by_name")
+        cx.execute("DELETE FROM fmp_client_links")
+        dg = a.executor({}, {"cx": cx})["digest"]
+        real = fl.apply_links
+
+        def boom(cx_, links, source=fl.SOURCE):
+            real(cx_, links, source)
+            raise RuntimeError("late failure")
+
+        monkeypatch.setattr(fl, "apply_links", boom)
+        with pytest.raises(RuntimeError):
+            a.executor({"commit": True, "expect": 1, "digest": dg}, {"cx": cx})
+        assert cx.execute("SELECT count(*) FROM fmp_client_links").fetchone()[0] == 0
+        monkeypatch.setattr(fl, "apply_links", real)
+        assert a.executor({"commit": True, "expect": 1, "digest": dg}, {"cx": cx})["written"] == 1
+        assert _ids(cx, ANN) == ["100"]
         cx.execute("DROP TABLE fmp_client_links")
         cx.commit()
         assert _ids(cx, ANN) == []

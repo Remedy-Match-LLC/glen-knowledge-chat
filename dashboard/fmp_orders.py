@@ -70,6 +70,7 @@ def ensure_links_table(cx):
     cx.execute("""CREATE TABLE IF NOT EXISTS fmp_client_links (
         fmp_client_id TEXT PRIMARY KEY,
         email         TEXT NOT NULL,
+        name_key      TEXT NOT NULL,
         source        TEXT,
         created_at    TEXT)""")
     cx.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_fmp_client_links_email "
@@ -252,30 +253,82 @@ def _guarded(cx, fn, default):
         return default
 
 
-def linked_client_ids(cx, email):
-    """FileMaker client ids linked to exactly this email (fmp_client_links).
+def link_key(key):
+    """A client_email_fills name key (first, last) as stored on a link: "first|last".
+    Name parts hold only a-z and spaces, so the bar cannot occur inside one."""
+    return f"{key[0]}|{key[1]}"
 
-    A link is honoured only while no FileMaker row carries that email, in any spelling
-    or inside a multi-address field, and no client_email_fills row gives it to another
-    client. Either means the email now reaches a FileMaker client by itself, so the name
-    match is no longer the only route and the link stands down (fail closed). Any error,
-    a missing table included, returns no links: the lookup then behaves as before."""
+
+def _row_sig(first, last, company, email):
+    from dashboard.client_email_fills import name_keys
+    return (frozenset(link_key(k) for k in name_keys(first, last)),
+            (company or "").strip().lower(), (email or "").strip().lower())
+
+
+def id_rows_conflict(rows):
+    """True when one FileMaker id's rows disagree on name keys, company or email.
+    rows: [(first, last, company, email)]. Such an id may be two people (review round 1)."""
+    return len({_row_sig(*r) for r in rows}) > 1
+
+
+def link_still_valid(rows, key):
+    """The id's current rows agree, give exactly the stored name key, and carry no
+    company name."""
+    if not rows or not key or id_rows_conflict(rows):
+        return False
+    keys, company, _email = _row_sig(*rows[0])
+    return keys == frozenset([key]) and not company
+
+
+def linked_client_ids(cx, email):
+    """FileMaker client ids linked to exactly this email (fmp_client_links, card #844).
+
+    Each link is re-checked here, at read time, against today's data (review round 2).
+    It applies only while all of these hold:
+      - the client's rows still agree and give exactly the stored name key, no company;
+      - no other FileMaker client gives that name key;
+      - the email is on exactly one people row;
+      - no FileMaker email field holds the address, as a whole parsed token;
+      - no client_email_fills row gives the address to another client.
+    Any failure, a missing table or an error included, means no link: the lookup then
+    behaves exactly as it did before links existed."""
+    from dashboard.client_email_fills import _emails_in, name_keys
     e = (email or "").strip().lower()
     if not e:
         return []
 
     def read():
-        ids = [r[0] for r in cx.execute(
-            "SELECT l.fmp_client_id FROM fmp_client_links l "
-            "WHERE lower(trim(l.email))=? AND NOT EXISTS (SELECT 1 FROM fmp_clients o "
-            "WHERE lower(coalesce(o.email,'')) LIKE '%' || lower(trim(l.email)) || '%')",
-            (e,)).fetchall()]
-        if not ids:
+        links = cx.execute("SELECT fmp_client_id, name_key FROM fmp_client_links "
+                           "WHERE lower(trim(email))=?", (e,)).fetchall()
+        if not links:
             return []
-        filled = {r[0] for r in cx.execute(
+        n_people = cx.execute("SELECT count(*) FROM people WHERE lower(trim(email))=?",
+                              (e,)).fetchone()[0]
+        if n_people != 1:
+            return []
+        filled = {str(r[0]) for r in cx.execute(
             "SELECT fmp_client_id FROM client_email_fills WHERE lower(trim(email))=?",
             (e,)).fetchall()}
-        return [] if filled - set(ids) else ids
+        rows_by_id, ids_by_key = {}, {}
+        for cid, first, last, company, em in cx.execute(
+                "SELECT id_pk, name_first, name_last, company, email FROM fmp_clients"):
+            if e in _emails_in(em):
+                return []           # the address reaches a FileMaker client by itself
+            cid = str(cid)
+            rows_by_id.setdefault(cid, []).append((first, last, company, em))
+            for k in name_keys(first, last):
+                ids_by_key.setdefault(link_key(k), set()).add(cid)
+        out = []
+        for cid, key in links:
+            cid = str(cid)
+            if filled - {cid}:
+                continue
+            if not link_still_valid(rows_by_id.get(cid), key):
+                continue
+            if ids_by_key.get(key) != {cid}:
+                continue
+            out.append(cid)
+        return out
 
     return _guarded(cx, read, [])
 
