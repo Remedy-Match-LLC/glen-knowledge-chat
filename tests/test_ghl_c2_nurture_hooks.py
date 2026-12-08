@@ -43,7 +43,7 @@ def test_onboard_forwards_custom_fields_to_upsert(tmp_path, monkeypatch):
     seen = {}
 
     def _spy_upsert(email, first_name="", last_name="", phone="", source_tag="",
-                    extra_tags=None, custom_fields=None):
+                    extra_tags=None, custom_fields=None, **_later_kwargs):
         seen["custom_fields"] = custom_fields
         return "cid-1", True, None
 

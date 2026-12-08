@@ -20573,7 +20573,30 @@ def _ghl_get(path, params=None):
         return None, str(e)
 
 
-def ghl_upsert_contact(email, first_name="", last_name="", phone="", source_tag="", extra_tags=None, custom_fields=None):
+def _ghl_new_tags(source_tag="", extra_tags=None, hold_back_welcome=None):
+    """The tags an upsert adds. While the app's own welcome sequence owns the welcome
+    (dashboard.sequence_triggers), GHL's welcome trigger tags are held back: adding one
+    would start GHL's copy of the same email (GHL December cut, item 3).
+
+    hold_back_welcome: the caller's own ownership decision, so the app enrolment and both
+    GHL paths follow ONE decision (review round 2). None asks here, for callers that
+    start no app welcome themselves."""
+    tags = set()
+    if source_tag:
+        tags.add(source_tag)
+    if extra_tags:
+        tags.update(extra_tags)
+    if hold_back_welcome is None and tags:
+        from dashboard import sequence_triggers as _st
+        hold_back_welcome = _st.welcome_flag() and _st.owns_now(_st.WELCOME_SLUG)
+    if tags and hold_back_welcome:
+        from dashboard import sequence_triggers as _st
+        tags = set(_st.hold_back_welcome_triggers(tags))
+    return tags
+
+
+def ghl_upsert_contact(email, first_name="", last_name="", phone="", source_tag="", extra_tags=None, custom_fields=None,
+                       hold_back_welcome=None):
     """Find or create a GHL contact. Returns (contact_id, created_bool, error).
 
     custom_fields: optional dict of {field_key: value} pairs sent as GHL
@@ -20589,11 +20612,7 @@ def ghl_upsert_contact(email, first_name="", last_name="", phone="", source_tag=
     if os.environ.get("PYTEST_CURRENT_TEST"):
         return None, False, "skipped: pytest"
 
-    all_new_tags = set()
-    if source_tag:
-        all_new_tags.add(source_tag)
-    if extra_tags:
-        all_new_tags.update(extra_tags)
+    all_new_tags = _ghl_new_tags(source_tag, extra_tags, hold_back_welcome)
 
     custom_field_payload = None
     if custom_fields:
@@ -20758,9 +20777,17 @@ def ghl_onboard_contact(email, first_name="", last_name="", phone="", source_tag
     lead-magnet guide URL."""
     result = {"email": email, "source_tag": source_tag}
 
+    # The app's own welcome goes first, so it does not depend on GHL answering. When it
+    # owns the welcome, GHL's workflow is not started (GHL December cut, item 3).
+    from dashboard import sequence_triggers as _st
+    app_welcome = _st.start_welcome_now(email)
+    result["app_welcome"] = app_welcome.get("welcome")
+    result["app_scan_reminder"] = app_welcome.get("scan_reminder")
+
     contact_id, created, err = ghl_upsert_contact(email, first_name, last_name, phone,
                                                   source_tag, extra_tags,
-                                                  custom_fields=custom_fields)
+                                                  custom_fields=custom_fields,
+                                                  hold_back_welcome=bool(app_welcome.get("owned")))
     result["contact_id"] = contact_id
     result["contact_created"] = created
     if err:
@@ -20771,6 +20798,11 @@ def ghl_onboard_contact(email, first_name="", last_name="", phone="", source_tag
     result["opportunity_id"] = opp_id
     if err:
         result["pipeline_error"] = err
+
+    if app_welcome.get("owned"):
+        result["workflow_enrolled"] = False
+        result["workflow_skipped"] = "app welcome sequence owns it"
+        return result
 
     _, err = ghl_enroll_workflow(contact_id)
     if err:
@@ -51830,10 +51862,24 @@ def classify_people(dry_run=False, limit=None):
             q += f" LIMIT {int(limit)}"
         rows = cx.execute(q).fetchall()
         summary["scanned"] = len(rows)
+        from dashboard import sequence_triggers as _st
+        reorder_on = (not dry_run) and _st.reorder_flag()
+        reorder_counts = {}
         for r in rows:
             add = _classify_person(dict(r), tos_agreed=(r["email"] or "").lower() in tos)
             if not add:
                 continue
+            before = _person_tagset(r["tags"])
+            after = before | set(add)
+            if (reorder_on and _REORDER_TRIGGER <= after
+                    and not _REORDER_TRIGGER <= before):
+                # The enrolment is made BEFORE the tag is written. If it fails, the tag is
+                # not written either, so the next run sees a new client again and retries.
+                # The other order lost the reminder for good (review round 2).
+                outcome = _start_reorder_reminder(cx, r["email"])
+                reorder_counts[outcome] = reorder_counts.get(outcome, 0) + 1
+                if outcome == "error":
+                    continue
             summary["updated"] += 1
             for t in add:
                 summary["added_client"]   += (t == "type:client")
@@ -51844,8 +51890,40 @@ def classify_people(dry_run=False, limit=None):
                 _upsert_person_additive(cx, {"email": r["email"], "tags": sorted(add)}, ts)
         if not dry_run:
             cx.commit()
+            summary["reorder_reminder"] = reorder_counts
     summary["elapsed_sec"] = round(_pb_time.time() - started, 2)
     return summary
+
+
+# GHL's "Client Reorder/Retention" started when type:client reached GHL, and only opted-in
+# people are mirrored there. So the app's trigger is a row first holding both tags.
+_REORDER_TRIGGER = frozenset({"type:client", "consent:opted-in"})
+
+
+def _person_tagset(raw):
+    try:
+        tags = json.loads(raw or "[]") if isinstance(raw, str) else (raw or [])
+    except Exception:
+        tags = []
+    return {str(t) for t in tags}
+
+
+def _start_reorder_reminder(cx, email):
+    """The app's reorder reminder for someone who is just becoming type:client, the
+    moment GHL's "Client Reorder/Retention" tag trigger fired (GHL December cut, item 8).
+    Commits the classifier's earlier rows first, so a failure here rolls back nothing
+    but itself. Returns the outcome, or "error"."""
+    from dashboard import sequence_triggers as _st
+    try:
+        cx.commit()
+        return _st.start_reorder(cx, email)
+    except Exception as ex:  # noqa: BLE001
+        try:
+            cx.rollback()
+        except Exception:
+            pass
+        print(f"[seq-reorder] enrol failed: {type(ex).__name__}", flush=True)
+        return "error"
 
 
 def sync_people_to_ghl(dry_run=False, limit=None):
@@ -51862,6 +51940,11 @@ def sync_people_to_ghl(dry_run=False, limit=None):
             q += f" LIMIT {int(limit)}"
         rows = cx.execute(q, ['%"consent:opted-in"%']).fetchall()
         summary["opted_in"] = len(rows)
+        # While the app's reorder reminder owns it, GHL is not sent type:client: adding
+        # that tag in GHL starts GHL's copy of the same emails (GHL December cut, item 8).
+        from dashboard import sequence_triggers as _st
+        reorder_owned, reorder_started = _st.type_client_hold_back(cx)
+        summary["type_client_held_back"] = reorder_owned
         # Dedup against tags already queued (pending) per email.
         pending = {}
         for it in _bos_ghl_queue.list_pending(cx, limit=1000000):
@@ -51874,7 +51957,9 @@ def sync_people_to_ghl(dry_run=False, limit=None):
                 tags = set(json.loads(r["tags"] or "[]"))
             except Exception:
                 tags = set()
-            type_tags = sorted(t for t in tags if t.startswith("type:"))
+            hold_client = reorder_owned or email in reorder_started
+            type_tags = sorted(t for t in tags if t.startswith("type:")
+                               and not (t == "type:client" and hold_client))
             if not type_tags:
                 summary["skipped_no_type"] += 1
                 continue

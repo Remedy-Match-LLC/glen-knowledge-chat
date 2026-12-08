@@ -129,9 +129,11 @@ def _release(cx, slug, step_no, email):
 
 def run_once(cx, *, now=None, dry_run=False, max_catchup_days=MAX_CATCHUP_DAYS):
     from dashboard import email_suppression as _es, sequences as _seq
+    from dashboard import sequence_triggers as _st
 
     counts = {"abandoned": 0, "skipped_stale": 0, "would_send": 0,
-              "sent": 0, "failed": 0, "suppressed": 0, "unknown": 0, "not_sent": 0}
+              "sent": 0, "failed": 0, "suppressed": 0, "unknown": 0, "not_sent": 0,
+              "ended": 0, "held": 0}
 
     if not dry_run:
         counts["abandoned"] = _seq.abandon_stale_claims(
@@ -152,6 +154,28 @@ def run_once(cx, *, now=None, dry_run=False, max_catchup_days=MAX_CATCHUP_DAYS):
             continue
         if not _seq.claim(cx, d["slug"], d["step_no"], d["email"]):
             continue                      # another process owns this send
+        # A sequence with an end condition (the scan reminder ends once a scan is on
+        # record). Checked at send time, like suppression. If the check itself fails,
+        # nothing is sent and the claim is freed for the next tick.
+        try:
+            if _st.held(cx, d["slug"]):
+                # A GHL replacement whose flag is off: GHL has it back, so the step waits.
+                _release(cx, d["slug"], d["step_no"], d["email"])
+                counts["held"] += 1
+                continue
+            stop = _st.exit_reason(cx, d["slug"], d["email"])
+        except Exception as e:  # noqa: BLE001
+            _release(cx, d["slug"], d["step_no"], d["email"])
+            counts["failed"] += 1
+            counts["not_sent"] += 1
+            print(f"[seq] end check failed step {d['step_no']}: {type(e).__name__}",
+                  flush=True)
+            continue
+        if stop:
+            _seq.mark_skipped(cx, d["slug"], d["step_no"], d["email"], f"ended: {stop}")
+            _seq.set_enrollment_status(cx, d["slug"], d["email"], "completed")
+            counts["ended"] += 1
+            continue
         # Checked here, not at enrollment: a 25-day drip outlives its consent.
         if _es.is_suppressed(cx, d["email"]):
             counts["suppressed"] += 1
