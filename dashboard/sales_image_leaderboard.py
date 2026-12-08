@@ -17,10 +17,13 @@ def wilson_upper(pos, n, z=1.96):
     return (centre + margin) / denom
 
 def _labels(cx, table):
-    try:
-        return {r[0]: r[1] for r in cx.execute(f"SELECT id, label FROM {table}").fetchall()}
-    except Exception:
+    """id -> label, or {} when the table is absent. Checked first, never caught: on
+    Postgres a failed SELECT aborts the transaction, and the next query then 500s the page
+    (InFailedSqlTransaction on /console/image-leaderboard, 7 Dec 2026)."""
+    from dashboard import db
+    if not db.column_exists(cx, table, "label"):
         return {}
+    return {r[0]: r[1] for r in cx.execute(f"SELECT id, label FROM {table}").fetchall()}
 
 def _agg(cx, tag_col, label_map, min_volume):
     from dashboard import sales_image_exposures as _ex

@@ -40,6 +40,7 @@
   /* Dark mode: op-nav.js sets body text to pale cream and darkens only its own list of
      boxes, so these stayed white with cream text (contrast 1.02-1.10, Glen 2026-10-02). */
   :root[data-theme="dark"] .commerce-card{background:#111f16;border-color:#21472d}
+  :root[data-theme="dark"] #add-client{background:#111f16 !important}
   :root[data-theme="dark"] .health-item{background:#111f16;border-color:#21472d}
   :root[data-theme="dark"] .health-item.good{background:#12291c;border-color:#2f6b4f}
   :root[data-theme="dark"] .health-item.attn{background:#2a1714;border-color:#7a3b2e}
@@ -51,11 +52,13 @@
   <script src="/static/op-nav.js" data-active="people" data-sub="client"></script>
   <script src="/static/client-photo-thumb.js"></script>
   <script src="/static/js/console-documents.js"></script>
+  <script src="/static/js/console-add-client.js"></script>
   <div id="gate"></div>
   <div id="picker" style="display:none">
     <h1>Open a client</h1>
     <input id="q" placeholder="name or email…" autocomplete="off">
     <ul id="results"></ul>
+    <div id="add-client" data-add-client style="margin-top:18px;background:#fff"></div>
   </div>
   <div id="hub" style="display:none">
     <h1 id="c-name">—</h1>
