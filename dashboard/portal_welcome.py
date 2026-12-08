@@ -1,4 +1,4 @@
-"""Portal welcome email — once-per-member send guard + content builder.
+"""Portal welcome email: once-per-member send guard + content builder.
 
 Step 3 (#342) guaranteed every member a `people` row so self-login works.
 This module tells a new member, once, that their portal is ready.
@@ -88,9 +88,9 @@ def welcome_email_content(name, login_url, note=None):
         f"{greeting}\n\n"
         f"{note_text}"
         "Your personal Healing Oasis portal is ready. It's your private home for "
-        "everything we do together — your Biofield Analysis reports, your remedy "
+        "everything we do together: your Biofield Analysis reports, your remedy "
         "schedule, easy reordering, and your Ambassador links if you choose to share.\n\n"
-        "Sign in anytime with just your email — no password to remember:\n\n"
+        "Sign in anytime with just your email. There's no password to remember.\n\n"
         f"{login_url}\n\n"
         "Enter your email there and we'll send you a secure one-time link.\n\n"
         "With aloha,\n"
@@ -102,9 +102,9 @@ def welcome_email_content(name, login_url, note=None):
         f"<p>{html.escape(greeting)}</p>"
         f"{note_html}"
         "<p>Your personal Healing Oasis portal is ready. It's your private home for "
-        "everything we do together — your Biofield Analysis reports, your remedy "
+        "everything we do together: your Biofield Analysis reports, your remedy "
         "schedule, easy reordering, and your Ambassador links if you choose to share.</p>"
-        "<p>Sign in anytime with just your email — no password to remember:</p>"
+        "<p>Sign in anytime with just your email. There's no password to remember.</p>"
         f"<p><a href=\"{login_url}\">Open your portal</a></p>"
         f"<p style=\"color:#666;font-size:12px;\">Or paste this URL into your browser: {login_url}<br>"
         "Enter your email there and we'll send you a secure one-time link.</p>"
