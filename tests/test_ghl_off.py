@@ -15,9 +15,10 @@ The pytest guards in ghl_email and app.ghl_upsert_contact are removed in the "on
 tests (PYTEST_CURRENT_TEST deleted), so the GHL call really is attempted. That is safe
 only because `net` answers every request locally.
 """
+import http.client
 import importlib.util
-import io
 import json
+import smtplib
 import sqlite3
 import subprocess
 import urllib.request
@@ -91,7 +92,60 @@ def net(monkeypatch):
             return subprocess.CompletedProcess(args, 0, stdout=json.dumps(FAKE), stderr="")
         return real_run(args, *a, **k)
     monkeypatch.setattr(subprocess, "run", _run)
+
+    # Mail and HTTP transports the "on" tests could otherwise reach for real (round 1).
+    class _SMTP:
+        def __init__(self, host="", *a, **k):
+            calls.append(("smtp", f"connect {host}"))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def __getattr__(self, name):         # starttls, login, ehlo, quit ...
+            return lambda *a, **k: None
+
+        def sendmail(self, frm, to, msg, *a, **k):
+            calls.append(("smtp", f"sendmail {to}"))
+            return {}
+
+        def send_message(self, msg, *a, **k):
+            calls.append(("smtp", f"send_message {msg.get('To')}"))
+            return {}
+    monkeypatch.setattr(smtplib, "SMTP", _SMTP)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", _SMTP)
+
+    class _Boto:
+        def __init__(self, service):
+            self.service = service
+
+        def __getattr__(self, op):
+            def f(*a, **k):
+                calls.append(("boto3", f"{self.service}.{op}"))
+                return {"MessageId": "fake-boto"}
+            return f
+    try:
+        import boto3
+        import boto3.session
+        monkeypatch.setattr(boto3, "client", lambda service, *a, **k: _Boto(service))
+        monkeypatch.setattr(boto3.session.Session, "client",
+                            lambda self, service, *a, **k: _Boto(service))
+    except ImportError:
+        pass
+
+    def _connect(self):
+        calls.append(("http.client", f"{self.host}:{self.port}"))
+        raise OSError("test net: no real connection")
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", _connect)
+    monkeypatch.setattr(http.client.HTTPSConnection, "connect", _connect)
     return calls
+
+
+def real_sends(calls):
+    """Anything that would have left the machine as mail or raw HTTP."""
+    return [c for c in calls if c[0] in ("smtp", "boto3", "http.client")]
 
 
 def ghl_hits(calls):
@@ -124,10 +178,8 @@ def ghl_creds(monkeypatch):
 
 @pytest.fixture
 def appmod(monkeypatch):
-    try:
-        import app as _app
-    except Exception as e:  # noqa: BLE001 - repo convention: app needs real-ish env
-        pytest.skip(f"app not importable: {e}")
+    # No skip: a broken app import must fail these checks, not hide them (review round 2).
+    import app as _app
     monkeypatch.setattr(_app, "GHL_API_KEY", "v1-fake")
     return _app
 
@@ -312,37 +364,16 @@ def test_tag_update_and_merge_mark_degrade_to_an_error(off, appmod, net):
     assert ghl_hits(net) == []
 
 
-class _FakeSMTP:
-    sent = []
-
-    def __init__(self, *a, **k):
-        pass
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def starttls(self):
-        pass
-
-    def login(self, *a):
-        pass
-
-    def sendmail(self, frm, to, msg):
-        _FakeSMTP.sent.append(to)
+def smtp_sends(calls):
+    return [c[1] for c in calls if c[0] == "smtp" and c[1].startswith("sendmail")]
 
 
 @pytest.fixture
 def welcome(appmod, monkeypatch):
-    import smtplib
     monkeypatch.delenv("BULK_VIA_GHL", raising=False)
     monkeypatch.setattr(appmod, "GHL_MAGIC_WORKFLOW", "wf-fake")
     from dashboard import sequence_triggers as st
     monkeypatch.setattr(st, "welcome_flag", lambda: False)
-    _FakeSMTP.sent = []
-    monkeypatch.setattr(smtplib, "SMTP", _FakeSMTP)
     return appmod
 
 
@@ -353,7 +384,7 @@ def test_welcome_falls_to_smtp_when_off(off, welcome, net, monkeypatch, live):
     monkeypatch.setenv("SMTP_PASS", "p")
     via, err = welcome.send_portal_welcome_email("a@example.com", "Ann", "https://x/login")
     assert via == "smtp" and err is None
-    assert _FakeSMTP.sent == [["a@example.com"]]
+    assert smtp_sends(net) == ["sendmail ['a@example.com']"]
     assert ghl_hits(net) == []
 
 
@@ -363,7 +394,7 @@ def test_welcome_with_no_smtp_is_a_visible_console_log_when_off(off, welcome, ne
         monkeypatch.delenv(k, raising=False)
     via, err = welcome.send_portal_welcome_email("a@example.com", "Ann", "https://x/login")
     assert via == "console-log" and err
-    assert ghl_hits(net) == []
+    assert ghl_hits(net) == [] and real_sends(net) == []
     # The GHL workflow cannot have delivered, so the once-only guard is released for a retry.
     assert welcome._welcome_surely_not_delivered(via) is True
 
@@ -375,14 +406,130 @@ def test_welcome_uses_the_ghl_workflow_when_on(on, welcome, net, monkeypatch, li
     via, err = welcome.send_portal_welcome_email("a@example.com", "Ann", "https://x/login")
     assert via == "ghl-workflow"
     assert any("/workflows/wf-fake/run" in c[1] for c in ghl_hits(net))
+    assert real_sends(net) == []
     assert welcome._welcome_surely_not_delivered("console-log") is False
 
 
-def test_debug_route_makes_no_call_when_off(off, appmod, net):
-    with appmod.app.test_request_context("/debug-ghl"):
-        body = appmod.debug_ghl().get_json()
-    assert body["ghl_test"] == "ghl-off"
-    assert ghl_hits(net) == []
+# Production sets BULK_VIA_GHL=1, so the welcome goes through send_bulk (review round 1).
+
+def test_welcome_with_bulk_via_ghl_goes_to_gmail_when_off(off, welcome, bulk, net, live):
+    live()
+    via, err = welcome.send_portal_welcome_email("a@example.com", "Ann", "https://x/login")
+    assert via == "gmail" and err is None
+    assert bulk == ["a@example.com"]
+    assert ghl_hits(net) == [] and real_sends(net) == []
+
+
+def test_welcome_with_bulk_via_ghl_uses_ghl_when_on(on, welcome, bulk, net, live):
+    live()
+    via, err = welcome.send_portal_welcome_email("a@example.com", "Ann", "https://x/login")
+    assert via == "ghl" and bulk == []
+    assert len(ghl_hits(net)) == 2 and real_sends(net) == []
+
+
+def test_the_debug_route_is_gone(appmod):
+    assert not hasattr(appmod, "debug_ghl")
+    assert appmod.app.test_client().get("/debug-ghl").status_code == 404
+
+
+# ── The query string never reaches the log (review round 2) ─────────────────
+
+def test_the_skip_log_drops_a_query_string_and_fragment(off, appmod, net, capsys):
+    data, err = appmod._ghl_get("/contacts/lookup?email=ann%40example.com#frag")
+    assert (data, err) == (None, "ghl-off")
+    out = capsys.readouterr().out
+    assert "ghl-off: skipped GET /contacts/lookup\n" in out
+    assert "ann" not in out and "example" not in out and "frag" not in out
+
+
+# ── New-scan notice keeps the reason (review round 1) ────────────────────────
+
+def test_new_scan_failure_log_names_ghl_off(off, appmod, ghl_creds, net, live, monkeypatch,
+                                             tmp_path, capsys):
+    live()
+    from dashboard import ses_mail
+    monkeypatch.setattr(appmod, "LOG_DB", str(tmp_path / "log.db"))
+    monkeypatch.setattr(ses_mail, "deliver", lambda *a, **k: (None, None))
+    appmod._send_new_scan_email("a@example.com", "2026-12-12", 9, "tok")
+    out = capsys.readouterr().out
+    assert "[new-scan-email] GHL send failed: RuntimeError (ghl-off)" in out
+    assert "a@example.com" not in out
+    assert ghl_hits(net) == [] and real_sends(net) == []
+
+
+# ── Readiness: who goes silent under GHL_OFF (review round 1) ────────────────
+
+READINESS_KEYS = ("SEQ_WELCOME_ENABLED", "SEQ_SCAN_REMINDER_ENABLED",
+                  "SEQ_REORDER_REMINDER_ENABLED", "TRACKING_EMAIL_TRANSPORT",
+                  "SUPPLEMENT_REVIEW_EMAIL_TRANSPORT", "LIVE_INVITE_TRANSPORT")
+
+
+@pytest.fixture
+def unready(monkeypatch):
+    for k in READINESS_KEYS:
+        monkeypatch.delenv(k, raising=False)
+
+
+@pytest.fixture
+def ready(monkeypatch):
+    for k in READINESS_KEYS[:3]:
+        monkeypatch.setenv(k, "1")
+    for k in READINESS_KEYS[3:]:
+        monkeypatch.setenv(k, "ses")
+
+
+def test_readiness_lists_every_sender_with_no_other_path(unready):
+    from dashboard.ghl import ghl_off_readiness
+    silent = ghl_off_readiness()
+    assert [s["env"] for s in silent] == list(READINESS_KEYS) + [None]
+    assert "C2 nurture" in silent[-1]["name"]
+    assert all(set(s) == {"name", "env", "needs"} for s in silent)
+
+
+def test_readiness_lists_only_the_c2_nurture_once_every_key_is_set(ready):
+    from dashboard.ghl import ghl_off_readiness
+    silent = ghl_off_readiness()
+    assert [s["env"] for s in silent] == [None]
+
+
+@pytest.mark.parametrize("key,bad", [("SEQ_WELCOME_ENABLED", "true"),
+                                     ("SEQ_SCAN_REMINDER_ENABLED", " 1"),
+                                     ("SEQ_REORDER_REMINDER_ENABLED", "0"),
+                                     ("TRACKING_EMAIL_TRANSPORT", "ghl"),
+                                     ("SUPPLEMENT_REVIEW_EMAIL_TRANSPORT", ""),
+                                     ("LIVE_INVITE_TRANSPORT", "sendgrid")])
+def test_readiness_flags_each_key_on_its_own(ready, monkeypatch, key, bad):
+    from dashboard.ghl import ghl_off_readiness
+    monkeypatch.setenv(key, bad)
+    assert [s["env"] for s in ghl_off_readiness()] == [key, None]
+
+
+def test_readiness_route_is_owner_only_and_returns_keys_not_values(appmod, unready, off,
+                                                                   monkeypatch):
+    c = appmod.app.test_client()
+    monkeypatch.setattr(appmod, "_portal_open_is_owner", lambda: False)
+    assert c.get("/api/console/ghl-off-readiness").status_code == 403
+    monkeypatch.setattr(appmod, "_portal_open_is_owner", lambda: True)
+    monkeypatch.setenv("LIVE_INVITE_TRANSPORT", "a-value-that-must-not-show")
+    r = c.get("/api/console/ghl-off-readiness")
+    body = r.get_json()
+    assert r.status_code == 200 and body["ghl_off"] is True and body["ready"] is False
+    assert "LIVE_INVITE_TRANSPORT" in [s["env"] for s in body["silent"]]
+    assert "a-value-that-must-not-show" not in r.get_data(as_text=True)
+
+
+def test_startup_line_names_the_keys_when_off(appmod, unready, off, capsys):
+    appmod._ghl_off_readiness_at_startup()
+    out = capsys.readouterr().out
+    assert "[ghl-off-readiness] !!! warning: GHL_OFF is on and 7 sender(s) will go silent" in out
+    assert "SEQ_WELCOME_ENABLED" in out and "C2 nurture" in out
+
+
+def test_startup_line_is_silent_when_on(appmod, unready, on, capsys):
+    appmod._ghl_off_readiness_at_startup()
+    assert "ghl-off-readiness" not in capsys.readouterr().out
+
+
 
 
 # ── dashboard/supplement_review_notify.py ────────────────────────────────────
@@ -417,6 +564,67 @@ def test_review_notice_reaches_ghl_when_on(on, review, net, live):
     from dashboard import supplement_review_notify as srn
     cx, rid = review
     assert srn.notify_confirmed(cx, rid)["sent"] is True
+    assert len(ghl_hits(net)) == 2
+
+
+# A notice skipped under GHL_OFF stays owed: a later Confirm press sends it (round 1).
+
+@pytest.fixture
+def unconfirmed(review):
+    from dashboard import supplement_reviews as sr
+    cx, _ = review
+    rid = sr.create_request(cx, "second@example.com", "Zinc", "Acme", source="portal")["id"]
+    sr.set_draft(cx, rid, "text")
+    return cx, rid
+
+
+def _press(cx, rid):
+    from dashboard import supplement_reviews_actions as sra
+    return sra._exec_confirm({"id": rid}, {"cx": cx, "actor": {"name": "Glen"}})["notified"]
+
+
+def test_a_ghl_off_skip_is_sent_by_a_later_press_once_ghl_is_back(off, unconfirmed, net, live,
+                                                                   monkeypatch):
+    live()
+    cx, rid = unconfirmed
+    assert _press(cx, rid) == {"sent": False, "reason": "ghl-off"}
+    assert _press(cx, rid) == {"sent": False, "reason": "ghl-off"}   # still owed, still off
+    assert ghl_hits(net) == []
+    monkeypatch.delenv("GHL_OFF")
+    assert _press(cx, rid)["sent"] is True
+    assert len(ghl_hits(net)) == 2
+    assert _press(cx, rid) == {"sent": False, "reason": "no-transition"}   # once only
+    assert len(ghl_hits(net)) == 2
+
+
+def test_a_ghl_off_skip_is_sent_through_ses_once_the_transport_is_switched(
+        off, unconfirmed, net, live, monkeypatch):
+    live()
+    from dashboard import email_suppression as es
+    from dashboard import ses_mail
+    from tests.test_retina_waitlist import _people
+    cx, rid = unconfirmed
+    es.init_table(cx)
+    _people(cx)
+    assert _press(cx, rid)["reason"] == "ghl-off"
+    monkeypatch.setenv("SUPPLEMENT_REVIEW_EMAIL_TRANSPORT", "ses")
+    monkeypatch.setattr(ses_mail, "enabled", lambda: True)
+    monkeypatch.setattr(ses_mail, "deliver", lambda *a, **k: ("ses", "mid-1"))
+    assert _press(cx, rid) == {"sent": True, "email": "second@example.com", "via": "ses"}
+    assert _press(cx, rid) == {"sent": False, "reason": "no-transition"}
+    assert ghl_hits(net) == [] and real_sends(net) == []
+
+
+def test_with_ghl_off_unset_a_repeat_press_still_sends_nothing(on, unconfirmed, net, live):
+    # Today's behaviour: only the first move to confirmed notifies, even after a failure.
+    live()
+    from dashboard import supplement_review_notify as srn
+    cx, rid = unconfirmed
+    srn.init_notice_table(cx)
+    assert _press(cx, rid)["sent"] is True
+    cx.execute("UPDATE supplement_review_notices SET status='failed', channel='ses'")
+    cx.commit()
+    assert _press(cx, rid) == {"sent": False, "reason": "no-transition"}
     assert len(ghl_hits(net)) == 2
 
 
@@ -554,3 +762,20 @@ def test_weekly_invitation_api_reaches_ghl_when_on(on, weekly, net, monkeypatch)
     monkeypatch.setenv("GHL_CONTENT_PIT", "pit-fake")
     status, _ = weekly._api("POST", "/contacts/search", "2021-07-28", {})
     assert status == 200 and len(ghl_hits(net)) == 1
+
+
+# ── The net itself: every transport an "on" test could reach is intercepted ───
+
+def test_the_net_intercepts_smtp_boto3_and_http_client(net):
+    import boto3
+    with smtplib.SMTP("smtp.example.com", 587) as s:
+        s.sendmail("a@x.co", ["b@x.co"], "msg")
+    smtplib.SMTP_SSL("smtp.example.com").sendmail("a@x.co", ["c@x.co"], "msg")
+    boto3.client("sesv2", region_name="us-west-2").send_email(Content={})
+    boto3.session.Session().client("sesv2").send_email(Content={})
+    with pytest.raises(OSError, match="test net"):
+        conn = http.client.HTTPSConnection("example.com")
+        conn.request("GET", "/")
+    kinds = [c[0] for c in real_sends(net)]
+    assert kinds.count("smtp") == 4 and kinds.count("boto3") == 2
+    assert kinds.count("http.client") == 1

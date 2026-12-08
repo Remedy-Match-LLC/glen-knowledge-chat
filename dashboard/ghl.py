@@ -29,6 +29,43 @@ def ghl_off() -> bool:
     return (os.environ.get(GHL_OFF_ENV) or "").strip().lower() in _TRUTHY
 
 
+# Senders whose only path is GHL unless an env key routes them elsewhere (review round 1).
+# Each entry is (name, env key).
+_SEQUENCE_FLAGS = (
+    ("Welcome email (app copy)", "SEQ_WELCOME_ENABLED"),
+    ("Scan reminder (app copy)", "SEQ_SCAN_REMINDER_ENABLED"),
+    ("Reorder reminder (app copy)", "SEQ_REORDER_REMINDER_ENABLED"),
+)
+_SES_TRANSPORTS = (
+    ("Tracking emails", "TRACKING_EMAIL_TRANSPORT"),
+    ("Supplement review notice", "SUPPLEMENT_REVIEW_EMAIL_TRANSPORT"),
+    ("Weekly live invitation", "LIVE_INVITE_TRANSPORT"),
+)
+_GHL_ONLY = (
+    # A GHL workflow with no app copy and no switch. It stops under GHL_OFF.
+    ("C2 nurture (GHL workflow, no app copy)", None),
+)
+
+
+def ghl_off_readiness():
+    """Every sender that would go silent under GHL_OFF with the current environment.
+
+    Returns a list of {"name", "env", "needs"}: names and env keys only, never a value.
+    `needs` is what the key must be set to for a non-GHL path, or None when there is
+    none. A sequence flag counts as on only when it is exactly "1", the rule
+    dashboard.sequence_triggers uses. Reads the environment and nothing else."""
+    out = []
+    for name, key in _SEQUENCE_FLAGS:
+        if os.environ.get(key, "") != "1":
+            out.append({"name": name, "env": key, "needs": "1"})
+    for name, key in _SES_TRANSPORTS:
+        if (os.environ.get(key) or "").strip().lower() != "ses":
+            out.append({"name": name, "env": key, "needs": "ses"})
+    for name, key in _GHL_ONLY:
+        out.append({"name": name, "env": key, "needs": None})
+    return out
+
+
 def _get(url, **kwargs):
     """requests.get to GHL, refused under GHL_OFF before any connection is made."""
     if ghl_off():
