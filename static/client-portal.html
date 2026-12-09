@@ -9242,20 +9242,54 @@ function _chatLinkTail(raw){
   }
   return raw.slice(end);
 }
+// Glen's chat answers mark remedy names as **Name**. A bubble showed the two stars
+// literally (teaching, 2026-11-20). A matched pair becomes bold; a stray pair left by a
+// link that cut a bold run in two is dropped. Text only: nothing becomes innerHTML.
+// Pairs are found over the whole answer, so a link inside a bold run cannot shift the
+// bold onto the wrong words. A one-character run ("**2**") is tried first.
+var CHAT_BOLD_RE = /\*\*([^*\n]|[^*\n][^\n]*?[^*\n])\*\*/g;
+function _chatBoldPlan(text){
+  var marks = {}, bold = {}, m;
+  CHAT_BOLD_RE.lastIndex = 0;
+  while((m = CHAT_BOLD_RE.exec(text))){
+    var end = m.index + m[0].length;
+    marks[m.index] = marks[m.index + 1] = marks[end - 2] = marks[end - 1] = true;
+    for(var i = m.index + 2; i < end - 2; i++) bold[i] = true;
+  }
+  return {marks: marks, bold: bold};
+}
+function _chatAppendText(el, text, from, to, plan){
+  var run = "", runBold = false;
+  function flush(){
+    if(!run) return;
+    if(runBold){ var b = document.createElement("strong"); b.textContent = run; el.appendChild(b); }
+    else el.appendChild(document.createTextNode(run.replace(/\*\*/g, "")));
+    run = "";
+  }
+  for(var i = from; i < to; i++){
+    if(plan.marks[i]) continue;
+    var isBold = !!plan.bold[i];
+    if(isBold !== runBold){ flush(); runBold = isBold; }
+    run += text.charAt(i);
+  }
+  flush();
+}
 function setChatText(el, text){
   if(!el) return;
   text = String(text == null ? "" : text);
   while(el.firstChild) el.removeChild(el.firstChild);
+  var plan = _chatBoldPlan(text);
   var last = 0, m;
   CHAT_LINK_RE.lastIndex = 0;
   while((m = CHAT_LINK_RE.exec(text))){
     if(m[2]){
-      if(m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
+      if(m.index > last) _chatAppendText(el, text, last, m.index, plan);
       var md = document.createElement("a");
       md.href = m[2]; md.target = "_blank"; md.rel = "noopener";
       // A label that looks like an address must be that address. Otherwise show the
       // real one, so a reply can never dress an outside link as our invoice page.
-      var label = m[1];
+      // Stars come off first, so the address check below sees what the client sees.
+      var label = m[1].replace(/\*\*/g, "");
       if(/:\/\/|\b(?:truly\.vip|truly\.so|myhealingoasis\.com|illtowell\.com)\b|www\./i.test(label)){
         var asUrl = /^https?:\/\//i.test(label) ? label : "https://" + label;
         // Scheme and host compare without case; the path, query and fragment exactly.
@@ -9280,7 +9314,7 @@ function setChatText(el, text){
     if(/_$/.test(shown) && /_$/.test(before)){ shown = shown.slice(0, -1); }
     // "you@myhealingoasis.com" is an email address, not a link.
     if(!shown || /[@\w.+-]$/.test(before) && !/^https?:/i.test(shown)){ continue; }
-    if(before) el.appendChild(document.createTextNode(before));
+    if(before) _chatAppendText(el, text, last, m.index, plan);
     var a = document.createElement("a");
     a.href = /^https?:\/\//i.test(shown) ? shown : "https://" + shown;
     a.target = "_blank"; a.rel = "noopener";
@@ -9288,7 +9322,7 @@ function setChatText(el, text){
     el.appendChild(a);
     last = m.index + shown.length;
   }
-  if(last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
+  if(last < text.length) _chatAppendText(el, text, last, text.length, plan);
 }
 window.setChatText = setChatText;
 
@@ -9989,7 +10023,8 @@ async function sendChatMessage(){
                 if(assistantBubble.className !== "chat-bubble assistant") assistantBubble.className = "chat-bubble assistant";
                 // Plain text while it streams: a half-written link must not be
                 // clickable, and an anchor rebuilt on every token can eat a click.
-                assistantBubble.textContent = assistantText;
+                // The stars come off while it streams; setChatText draws the bold at the end.
+                assistantBubble.textContent = assistantText.replace(/\*\*/g, "");
               }
               if(msgs) msgs.scrollTop = msgs.scrollHeight;
             } else if(evt.suggestion){
@@ -10026,7 +10061,7 @@ async function sendChatMessage(){
               // back to plain text: it must never cost the door link or the voice.
               if(assistantBubble && assistantText){
                 try{ setChatText(assistantBubble, assistantText); }
-                catch(linkErr){ assistantBubble.textContent = assistantText; }
+                catch(linkErr){ assistantBubble.textContent = assistantText.replace(/\*\*/g, ""); }
               }
               if(assistantBubble && assistantText){
                 if(window.PortalVoice && window.PortalVoice.armed()){

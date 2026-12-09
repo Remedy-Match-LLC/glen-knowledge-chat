@@ -99,7 +99,8 @@ assert.strictEqual(plain(e), '(see https://truly.vip/E4L).');
 e = render('**https://myhealingoasis.com/portal/me#orders**');
 assert.deepStrictEqual(links(e), [['https://myhealingoasis.com/portal/me#orders',
                                    'https://myhealingoasis.com/portal/me#orders']]);
-assert.strictEqual(plain(e), '**https://myhealingoasis.com/portal/me#orders**');
+// Since 2026-12-08 the stars around it are dropped too (section 14).
+assert.strictEqual(plain(e), 'https://myhealingoasis.com/portal/me#orders');
 e = render('Use `truly.vip/E4L` or \u201chttps://truly.vip/Intro\u201d\u3002');
 assert.deepStrictEqual(links(e).map(l => l[0]), ['https://truly.vip/E4L', 'https://truly.vip/Intro']);
 
@@ -146,7 +147,8 @@ assert.ok(/role!=="user"&&typeof window\.setChatText==="function"\)\{try\{window
 
 // 11. Streaming draws plain text; links are drawn once the reply is done, before the
 // voice controls attach. Restored history is linked; a user bubble is not.
-assert.ok(/assistantBubble\.textContent = assistantText;/.test(page), 'stream should draw plain text');
+assert.ok(/The stars come off while it streams[^\n]*\n\s*assistantBubble\.textContent = assistantText\.replace\(\/\\\*\\\*\/g, ""\);/.test(page),
+          'stream should draw plain text without the stars');
 const done = page.indexOf('else if(evt.done)');
 assert.ok(done !== -1, 'done branch not found');
 const doneSrc = page.slice(done, page.indexOf('appendChatDoorLink(routedDoor', done));
@@ -155,4 +157,56 @@ assert.ok(linkAt !== -1, 'done branch does not draw links');
 assert.ok(linkAt < doneSrc.indexOf('PortalVoice.onReply'), 'links must be drawn before voice controls attach');
 assert.ok(/if\(cls === "user"\) body\.textContent = entry\.content \|\| "";\s*else setChatText\(body/.test(page),
           'history bubbles not linked');
+
+// 14. Teaching, 2026-11-20: remedy names showed as **Name**. A pair is bold, no star shows.
+function strongs(e) { return e.children.filter(c => c.tag === 'strong').map(c => c.text); }
+e = render('Take **Brain Cleanse** and **Focus**, 15 drops twice a day.');
+assert.deepStrictEqual(strongs(e), ['Brain Cleanse', 'Focus']);
+assert.strictEqual(plain(e), 'Take Brain Cleanse and Focus, 15 drops twice a day.');
+// A link inside a bold run: the link still works and no star is left anywhere.
+e = render('Order **Terrain Restore at https://myhealingoasis.com/store** today.');
+assert.deepStrictEqual(links(e), [['https://myhealingoasis.com/store', 'https://myhealingoasis.com/store']]);
+assert.ok(!plain(e).includes('*'), 'a star was left: ' + plain(e));
+// A markdown link with a bold label shows the label without stars.
+e = render('See [**Brain Cleanse**](https://myhealingoasis.com/brain) now.');
+assert.deepStrictEqual(links(e), [['https://myhealingoasis.com/brain', 'Brain Cleanse']]);
+// One star (a footnote or a multiplier) is left alone, and nothing is bold.
+e = render('2 * 3 drops, see note*');
+assert.deepStrictEqual(strongs(e), []);
+assert.strictEqual(plain(e), '2 * 3 drops, see note*');
+// Bold text is text: markup inside it is never parsed.
+e = render('**<img src=x onerror=alert(1)>**');
+assert.deepStrictEqual(strongs(e), ['<img src=x onerror=alert(1)>']);
+assert.ok(!e.children.some(c => c.tag === 'img'));
+// A pair across lines is not bold; the stray stars are dropped.
+e = render('**Brain\nCleanse**');
+assert.deepStrictEqual(strongs(e), []);
+assert.strictEqual(plain(e), 'Brain\nCleanse');
+// Round 1: a one-character run, and a link inside a bold run, keep the bold on the right words.
+e = render('Use **2** drops of **Brain Cleanse**.');
+assert.deepStrictEqual(strongs(e), ['2', 'Brain Cleanse']);
+assert.strictEqual(plain(e), 'Use 2 drops of Brain Cleanse.');
+e = render('**Use truly.vip/E4L** then **Focus**');
+assert.deepStrictEqual(strongs(e), ['Use ', 'Focus']);
+assert.deepStrictEqual(links(e), [['https://truly.vip/E4L', 'truly.vip/E4L']]);
+assert.strictEqual(plain(e), 'Use truly.vip/E4L then Focus');
+// Round 2: an address-looking label is checked after its stars come off.
+for (const [t, href] of [['[**https://myhealingoasis.com/portal/me#orders**](https://truly.vip/E4L)', 'https://truly.vip/E4L'],
+                         ['[**myhealingoasis.com/x**](https://evil.example/x)', 'https://evil.example/x'],
+                         ['[**www.truly.vip**](https://evil.example)', 'https://evil.example']]) {
+  e = render(t);
+  assert.deepStrictEqual(links(e), [[href, href]], t);
+}
+e = render('[**myhealingoasis.com/x**](https://myhealingoasis.com/x)');
+assert.deepStrictEqual(links(e), [['https://myhealingoasis.com/x', 'myhealingoasis.com/x']]);
+// The mentor card streams without stars too, and its fallbacks drop them.
+assert.ok(mentor.includes('answerBubble.textContent=answer.replace(/\\*\\*/g,"");'), 'mentor stream shows stars');
+assert.ok(mentor.includes('catch(linkErr){answerBubble.textContent=answer.replace('), 'mentor fallback shows stars');
+assert.ok(page.includes('catch(linkErr){ assistantBubble.textContent = assistantText.replace('), 'portal fallback shows stars');
+assert.ok(mentor.includes('catch(linkErr){b.textContent=text.replace('), 'mentor history fallback shows stars');
+// Round 3: bold before a markdown link is drawn bold, with no stars left.
+e = render('**Brain** see [x](https://truly.vip/E4L)');
+assert.deepStrictEqual(strongs(e), ['Brain']);
+assert.ok(!plain(e).includes('*'), plain(e));
+assert.deepStrictEqual(links(e), [['https://truly.vip/E4L', 'x']]);
 console.log('OK');
