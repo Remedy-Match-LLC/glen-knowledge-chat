@@ -410,6 +410,38 @@ def test_a_normal_manual_order_still_prices_and_holds(manual):
     assert holds == [j["order_id"]]
 
 
+
+# ── no_hold: a split parcel opens no household hold (money, card #977, 10 Dec 2026) ──
+
+def test_no_hold_skips_the_hold_and_its_invite(manual):
+    appmod, db, holds = manual
+    r = _manual(appmod, [{"slug": "microbiome", "qty": 2}], pickup=False, no_hold=True)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    j = r.get_json()
+    assert j["totals"]["total_cents"] > 0      # a priced order, so only the flag skips it
+    assert holds == []
+
+
+@pytest.mark.parametrize("val", ["true", 1, "yes"])
+def test_only_a_json_true_counts_as_no_hold(manual, val):
+    appmod, db, holds = manual
+    r = _manual(appmod, [{"slug": "microbiome", "qty": 2}], pickup=False, no_hold=val)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert holds == [r.get_json()["order_id"]]
+
+
+def test_no_hold_is_refused_when_invoices_go_to_a_caregiver(manual, monkeypatch):
+    appmod, db, holds = manual
+    from dashboard import household as H
+    monkeypatch.setattr(H, "bill_with_caregiver_for", lambda cx, em: "carer@example.com")
+    monkeypatch.setattr(appmod, "_bill_lines_to_caregiver",
+                        lambda *a, **k: pytest.fail("billed to the caregiver"))
+    r = _manual(appmod, [{"slug": "microbiome", "qty": 2}], pickup=False, no_hold=True)
+    assert r.status_code == 409
+    assert holds == []
+    with sqlite3.connect(db) as cx:
+        assert cx.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+
 # ── round 2 review ─────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("col,val", [("ship_credit_applied_cents", 900),
@@ -685,3 +717,27 @@ def test_markers_come_from_the_pinned_read(env, monkeypatch):
     O.mark_no_charge(cx, oid, already_taken=True)
     assert _moves(cx, oid) == [("microbiome", 2, 2)]
     assert SC.get_count(cx, "lymph-flow") == 10 and SC.get_count(cx, "microbiome") == 10
+
+
+def test_no_hold_cannot_skip_the_caregiver_check(manual, monkeypatch):
+    """Round 2: _caregiver_route false would bypass the 409 above."""
+    appmod, db, holds = manual
+    r = _manual(appmod, [{"slug": "microbiome", "qty": 2}], pickup=False, no_hold=True,
+                _caregiver_route=False)
+    assert r.status_code == 400
+    assert holds == []
+    with sqlite3.connect(db) as cx:
+        assert cx.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("val", [True, 1, "yes"])
+def test_no_hold_cannot_replace_an_open_order(manual, val):
+    """Round 1: _replace_order moves the new order into the old one's hold group. Any
+    truthy replace_open replaces, so any truthy one is refused (round 3, M10)."""
+    appmod, db, holds = manual
+    r = _manual(appmod, [{"slug": "microbiome", "qty": 2}], pickup=False, no_hold=True,
+                replace_open=val)
+    assert r.status_code == 400
+    assert holds == []
+    with sqlite3.connect(db) as cx:
+        assert cx.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0

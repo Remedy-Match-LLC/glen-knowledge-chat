@@ -68197,6 +68197,20 @@ def api_orders_manual():
     _wl = _cart_waitlist_refusal(lines_in if isinstance(lines_in, list) else [])
     if _wl:
         return jsonify({"ok": False, "error": _wl, **_wl_fields(_wl)}), 400
+    # Owner-only (the route already refuses anyone else): open the order without the
+    # household hold, so no hold group opens and no "ship now" invite is emailed. For
+    # a split parcel to another address (money, Agnes Verches's order 38, card #977,
+    # 10 Dec 2026). Only a JSON true counts.
+    _no_hold = body.get("no_hold") is True
+    if _no_hold and body.get("_caregiver_route", True) is False:
+        # The caregiver check below must run for a no-hold order (review round 2).
+        return jsonify({"ok": False, "error":
+                        "no_hold cannot skip the caregiver check."}), 400
+    if _no_hold and body.get("replace_open"):
+        # A replacement takes the old order's hold group (_replace_order), so the
+        # new parcel would still wait (review round 1).
+        return jsonify({"ok": False, "error":
+                        "no_hold cannot replace an open order."}), 400
     # Bill with caregiver: a member whose invoices are remembered to go to a caregiver
     # has these lines placed on the caregiver's invoice instead of an order of their own.
     if body.get("_caregiver_route", True) is not False and (customer.get("email") or "").strip():
@@ -68220,6 +68234,10 @@ def api_orders_manual():
                     _prior = None
         finally:
             _hcx.close()
+        if _carer and _no_hold:
+            return jsonify({"ok": False, "error":
+                            "This client's invoices go to a caregiver, so a no-hold "
+                            "order cannot be opened for them here."}), 409
         if _carer:
             try:
                 res = _bill_lines_to_caregiver(
@@ -68477,7 +68495,7 @@ def api_orders_manual():
         # held for a household parcel and opens no group, so no caregiver invite goes out.
         _gift_order = (total_cents == 0 and not _sc_apply and not points_redeemed_cents)
         try:
-            if not _took_hold and not _gift_order:
+            if not _took_hold and not _gift_order and not _no_hold:
                 _hold_new_order_and_invite(cx, oid)
         except Exception as _e:
             print(f"[hold] hold+invite skipped: {_e!r}", flush=True)
