@@ -137,8 +137,11 @@ def house(tmp_path):
     def fetch(ids):
         if st["fetch_error"]:
             return [], st["fetch_error"]
-        return [{"id": SHARED, "status": st["shared_status"], "pay_status": "unpaid",
-                 "email": CARER},
+        extra = ([{"id": 400, "status": "proposed", "pay_status": "unpaid",
+                   "email": CARER, "total_cents": 900}] if st.get("replaced") else [])
+        return extra + [{"id": SHARED, "status": st["shared_status"], "pay_status": "unpaid",
+                 "email": CARER, "total_cents": 900,
+                 "superseded_by_order_id": 400 if st.get("replaced") else None},
                 {"id": DEAD, "status": "cancelled", "pay_status": "unpaid",
                  "email": MEMBER}], None
 
@@ -285,3 +288,67 @@ def test_the_header_fee_draft_stores_a_caregiver_link(house):
     house.st["paid"] = True
     j = house.post(f"/author/{house.carer}/invoice").get_json()
     assert j["ok"], j
+
+
+# ---- round 3, 14 Dec 2026 ----------------------------------------------------------
+
+def test_a_household_merge_with_a_pet_keeps_the_members_lines():
+    """The caregiver has a pet on her email, so the household merge runs instead."""
+    merged = bfi.merge_household_lines(
+        [{"slug": "z", "qty": 1, "source": "biofield"}], CARER_ITEMS + MEMBER_ITEMS, "",
+        own_tags={""}, known_tags={"For Skylar"}, own_email=CARER)
+    kept = [l for l in merged if l.get("billed_for") == MEMBER]
+    assert sorted(l["slug"] for l in kept) == ["es1", "es2"]
+    assert all(l["unit_cents"] == 4000 for l in kept)
+    assert "liver-support" not in [l["slug"] for l in merged]
+
+
+def test_the_create_call_reads_prods_caregiver_reply(monkeypatch):
+    import json
+    import urllib.request
+    monkeypatch.setenv("CONSOLE_SECRET", "fake")
+
+    class _R:
+        def __init__(self, body): self.body = body
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return json.dumps(self.body).encode()
+
+    reply = {"ok": True, "order_id": SHARED, "billed_to_caregiver": True,
+             "caregiver_email": CARER, "totals": {}}
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=0: _R(reply))
+    out = bfi.default_create_order({"name": "M", "email": MEMBER}, [{"slug": "es1", "qty": 1}])
+    assert out["billed_to_caregiver"] is True and out["caregiver_email"] == CARER
+    reply.pop("billed_to_caregiver")
+    out = bfi.default_create_order({"name": "M", "email": MEMBER}, [{"slug": "es1", "qty": 1}])
+    assert out["billed_to_caregiver"] is False
+
+
+def test_the_caregiver_publishes_an_order_only_the_member_holds(house):
+    house.post(f"/author/{house.member}/invoice")
+    r = house.post(f"/author/{house.carer}/invoice/publish", json={"order_id": SHARED})
+    assert r.status_code == 200, r.get_json()
+    assert house.st["published"] == [SHARED]
+
+
+def _list_publish(house, tid, oid):
+    return house.post(f"/author/{tid}/progress/invoice-publish",
+                      json={"confirm": True, "order_id": oid, "amount_cents": 900,
+                            "recipient": CARER})
+
+
+def test_the_list_acts_on_the_shared_order_from_the_members_row(house):
+    house.post(f"/author/{house.carer}/invoice")
+    house.post(f"/author/{house.member}/invoice")
+    r = _list_publish(house, house.member, SHARED)
+    assert r.status_code == 200, r.get_json()
+
+
+def test_a_replaced_shared_order_keeps_the_caregiver_link(house):
+    house.post(f"/author/{house.carer}/invoice")
+    house.post(f"/author/{house.member}/invoice")
+    house.st["replaced"] = True
+    r = _list_publish(house, house.member, 400)
+    assert r.status_code == 200, r.get_json()
+    links, sources = _links(house)
+    assert links[house.member] == 400 and sources[house.member] == "caregiver"

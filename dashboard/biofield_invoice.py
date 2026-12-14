@@ -478,7 +478,8 @@ def _strip_household_tag(note):
     return text
 
 
-def merge_household_lines(new_lines, existing_items, tag, own_tags=(), known_tags=None):
+def merge_household_lines(new_lines, existing_items, tag, own_tags=(), known_tags=None,
+                          own_email=""):
     """Merge one intake's freshly raised lines into a draft other intakes share.
 
     tag is this intake's tag ("" for the owner). own_tags are tags it wrote before,
@@ -499,6 +500,11 @@ def merge_household_lines(new_lines, existing_items, tag, own_tags=(), known_tag
     for item in existing_items or []:
         slug = (item.get("slug") or "").strip()
         if not slug:
+            continue
+        # A member billed with a caregiver: never this intake's (round 3, 14 Dec 2026).
+        kept = other_members_line(item, own_email)
+        if kept:
+            merged.append(kept)
             continue
         is_bf = (slug == BIOFIELD_SLUG or
                  (item.get("source") or "").strip().lower() == "biofield")
@@ -609,6 +615,32 @@ def is_not_ready(slug, catalog):
     return any(it.get("slug") == slug and it.get("waitlist_only") for it in catalog or [])
 
 
+def other_members_line(item, own_email):
+    """The editor line for a stored line billed for another household member, or None.
+
+    prod's bill with caregiver marks a member's lines on the caregiver's invoice with
+    billed_for. They are that member's, never this intake's, so every merge keeps them
+    as they are (14 Dec 2026). The stored price goes with them, override or not: prod
+    set it when it billed them (her own price without a family plan), and another
+    subject's raise must not reprice her lines (round 2)."""
+    slug = (item.get("slug") or "").strip()
+    member = (item.get("billed_for") or "").strip().lower()
+    if not slug or not member or member == (own_email or "").strip().lower():
+        return None
+    line = {"slug": slug, "qty": max(1, int(item.get("qty") or 1)), "billed_for": member}
+    for key in ("source", "note", "format", "box"):
+        if item.get(key):
+            line[key] = item[key]
+    if item.get("unit_cents") is not None:
+        line["unit_cents"] = item["unit_cents"]
+    return line
+
+
+def is_other_members_line(line, own_email):
+    member = (line.get("billed_for") or "").strip().lower()
+    return bool(member) and member != (own_email or "").strip().lower()
+
+
 def merge_manual_invoice_lines(new_lines, existing_items, own_email=""):
     """Preserve invoice-editor additions while refreshing Biofield schedule lines.
 
@@ -619,22 +651,11 @@ def merge_manual_invoice_lines(new_lines, existing_items, own_email=""):
     line billed for it is this intake's own and is refreshed like any other."""
     merged = [dict(line) for line in (new_lines or [])]
     present = {(line.get("slug") or "").strip() for line in merged}
-    own = (own_email or "").strip().lower()
     for item in existing_items or []:
         slug = (item.get("slug") or "").strip()
-        member = (item.get("billed_for") or "").strip().lower()
-        if slug and member and member != own:
-            line = {"slug": slug, "qty": max(1, int(item.get("qty") or 1)),
-                    "billed_for": member}
-            for key in ("source", "note", "format", "box"):
-                if item.get(key):
-                    line[key] = item[key]
-            # The member's stored price, override or not: prod set it when it billed
-            # the lines to the caregiver (her own price without a family plan), and
-            # the caregiver's raise must not reprice her lines (round 2, 14 Dec 2026).
-            if item.get("unit_cents") is not None:
-                line["unit_cents"] = item["unit_cents"]
-            merged.append(line)
+        kept = other_members_line(item, own_email)
+        if kept:
+            merged.append(kept)
             continue
         if (not slug or slug == BIOFIELD_SLUG or
                 (item.get("source") or "").strip().lower() == "biofield" or

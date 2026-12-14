@@ -3214,12 +3214,14 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                 # the other subject's lines, fee and hand-added lines as they are.
                 built["lines"] = biofield_invoice.merge_household_lines(
                     built["lines"], previous.get("items") or [], tag,
-                    own_tags=share["own_tags"], known_tags=share["known_tags"])
+                    own_tags=share["own_tags"], known_tags=share["known_tags"],
+                    own_email=email)
                 joining = bool(tag)
                 # A pet's lines kept on the draft, hand-added ones too, are gated
                 # like its raised ones (2026-11-14 review, round 2).
                 _pets = [ln for ln in built["lines"] if biofield_invoice.household_tag_of(
-                    ln.get("note"), share["animal_tags"])]
+                    ln.get("note"), share["animal_tags"])
+                    and not biofield_invoice.is_other_members_line(ln, email)]
                 if _pets:
                     if not gate:
                         with sqlite3.connect(db_path) as cx:
@@ -3234,9 +3236,14 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                 if gate:
                     # The merge keeps lines already on the open draft, and one of those
                     # can be an FF from before (2026-11-06 review). Filter them too.
-                    built["lines"] = _gate_invoice_lines(built["lines"], catalog,
-                                                         previous.get("items") or [],
-                                                         _known_info, animal_refused)
+                    # Another member's lines are hers, never this animal's (round 3).
+                    _theirs = [ln for ln in built["lines"]
+                               if biofield_invoice.is_other_members_line(ln, email)]
+                    built["lines"] = _gate_invoice_lines(
+                        [ln for ln in built["lines"]
+                         if not biofield_invoice.is_other_members_line(ln, email)],
+                        catalog, previous.get("items") or [],
+                        _known_info, animal_refused) + _theirs
         note = biofield_invoice.build_invoice_note(rep.get("phase"), rep.get("location"))
         create_kwargs = {"invoice_note": note,
                          "idempotency_key": ((request.get_json(silent=True) or {})
