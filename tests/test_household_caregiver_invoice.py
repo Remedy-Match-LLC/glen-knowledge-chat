@@ -113,7 +113,7 @@ def house(tmp_path):
         other = create_test(cx, name="Olga Other", email="other@x.com", date="2026-12-14")
         add_chain_row(cx, other, layer=1, head="", most_affected="", remedy="Sleep")
     st = {"shared_items": list(CARER_ITEMS), "creates": [], "published": [],
-          "shared_status": "proposed", "fetch_error": None}
+          "shared_status": "proposed", "fetch_error": None, "paid": True}
 
     def latest(email):
         if email == CARER:
@@ -148,7 +148,8 @@ def house(tmp_path):
                                        {"slug": "es1", "name": "ES1"}],
         invoice_create=create, invoice_latest=latest,
         invoice_link=lambda oid: {"ok": True, "print_url": f"inv/{oid}"},
-        invoice_paid_check=lambda email: {"paid": True, "order_id": 1},
+        invoice_paid_check=lambda email: ({"paid": True, "order_id": 1} if st["paid"]
+                                          else {"paid": False}),
         invoice_publish=lambda oid: st["published"].append(oid) or {"ok": True},
         order_fetch=fetch, auto_publish=lambda *a, **k: None)
     app.testing = True
@@ -250,3 +251,37 @@ def test_another_person_on_the_caregivers_email_is_still_refused(house, carer_fi
     r = house.post(f"/author/{lodger}/invoice")
     assert r.status_code == 409 and "Not raised" in r.get_json()["error"]
     assert len(house.st["creates"]) == n
+
+
+# ---- round 1, 14 Dec 2026 ----------------------------------------------------------
+
+def test_a_stranger_cannot_publish_an_order_only_the_member_holds(house):
+    house.post(f"/author/{house.member}/invoice")          # the caregiver never raised
+    r = house.post(f"/author/{house.other}/invoice/publish", json={"order_id": SHARED})
+    assert r.status_code == 409 and house.st["published"] == []
+
+
+def test_the_caregiver_raises_onto_an_order_only_the_member_holds(house):
+    house.post(f"/author/{house.member}/invoice")
+    j = house.post(f"/author/{house.carer}/invoice").get_json()
+    assert j["ok"], j
+    links, sources = _links(house)
+    assert links[house.carer] == SHARED and sources[house.member] == "caregiver"
+
+
+def test_the_header_fee_draft_stores_a_caregiver_link(house):
+    """The header opens a fee draft for a new intake. Billed to the caregiver, its
+    link must be a caregiver link, or the caregiver is locked out."""
+    house.post(f"/author/{house.carer}/invoice")
+    house.st["paid"] = False
+    with sqlite3.connect(house.db) as cx:
+        fresh = create_test(cx, name="", email="", date="2026-12-14")
+    n = len(house.st["creates"])
+    house.post(f"/author/{fresh}/header", json={"name": "Mia Member", "email": MEMBER,
+                                                 "date": "2026-12-14"})
+    assert len(house.st["creates"]) == n + 1                 # the fee draft was raised
+    links, sources = _links(house)
+    assert links[fresh] == SHARED and sources[fresh] == "caregiver"
+    house.st["paid"] = True
+    j = house.post(f"/author/{house.carer}/invoice").get_json()
+    assert j["ok"], j
