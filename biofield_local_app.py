@@ -19,6 +19,7 @@ Then open http://127.0.0.1:8011
 import argparse
 import datetime
 import logging
+import datetime as _dt_mod
 import os
 import sys
 import re
@@ -160,6 +161,30 @@ def _default_fetch_animal_owner(email):
         if name:
             return name
     return ""
+
+
+def _history_may_be_arriving(cx, test_id, profile, now=None):
+    """True when an authored test is under a minute old and its client's profile has
+    no conditions yet. Glen, 2026-12-14 (card #1151): intake 78 opened 23 seconds
+    before the client's history reached the console, so the Clinical Summary was empty
+    and read as "no history". Never raises; any doubt returns False."""
+    try:
+        if (profile or {}).get("conditions"):
+            return False
+        tid = str(test_id or "")
+        if not tid.startswith("a") or not tid[1:].isdigit():
+            return False
+        row = cx.execute("SELECT created_at FROM biofield_auth_tests WHERE id=?",
+                         (int(tid[1:]),)).fetchone()
+        if not row or not row[0]:
+            return False
+        created = _dt_mod.datetime.fromisoformat(str(row[0]).replace("Z", "+00:00"))
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=_dt_mod.timezone.utc)
+        now = now or _dt_mod.datetime.now(_dt_mod.timezone.utc)
+        return 0 <= (now - created).total_seconds() < 60
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _default_fetch_profile(email):
@@ -2352,6 +2377,8 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
             )
             # None means the lookup FAILED, which is not an empty profile.
             profile_unavailable = bool(c_email) and profile is None
+            history_arriving = (bool(c_email) and not profile_unavailable
+                                and _history_may_be_arriving(cx, test_id, profile))
             profile = _with_hand_added(cx, test_id, profile)
             from dashboard.biofield_clinical_checklist import remedies_for
             from dashboard.biofield_clinical_checklist import stress_pattern
@@ -2588,6 +2615,7 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                                            intake_priorities=(profile or {}).get(
                                                "intake_priorities") or [],
                                            profile_unavailable=profile_unavailable,
+                                           history_arriving=history_arriving,
                                            alias_map=_alias_map, display_map=_display_map,
                                            history_links_html=_hl_html,
                                            e4l_suggestion=_suggest,

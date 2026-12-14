@@ -3521,7 +3521,8 @@ def _botanical_switch_html(setting):
 
 
 def render_clinical_checklist(items, layers=None, intake_priorities=None,
-                             profile_unavailable=False, alias_map=None,
+                             profile_unavailable=False, history_arriving=False,
+                             alias_map=None,
                              display_map=None, bottles_by_remedy=None,
                              bottles_unavailable=False, free_factors=None,
                              botanical=None):
@@ -3767,6 +3768,13 @@ def render_clinical_checklist(items, layers=None, intake_priorities=None,
                      "did not load</b> (couldn't reach console). This list may be "
                      "incomplete, so do not read it as a complete history. Nothing "
                      "was deleted. Reload in a moment.</div>")
+    elif history_arriving:
+        # Glen, 2026-12-14 (card #1151): intake 78 opened 23 seconds before the
+        # client's history reached the console, and the empty list read as no history.
+        warn_html = ("<div class='clinical-warn clinical-warn-big'><b>Client history "
+                     "may still be arriving.</b> This intake is under a minute old and "
+                     "no conditions have reached the console yet. Reload in a moment."
+                     "</div>")
     else:
         warn_html = ""
 
@@ -4377,7 +4385,8 @@ def render_author_html(report, depth_values=None, transcript="", covered_by_laye
                        narrative="", fee_state=None, transcript_updated="",
                        clinical_checklist=None, dispensed=None, dispensed_error=None,
                        intake_priorities=None,
-                       profile_unavailable=False, alias_map=None, display_map=None,
+                       profile_unavailable=False, history_arriving=False,
+                       alias_map=None, display_map=None,
                        narrative_warnings=None, history_links_html="",
                        clinical_free_factors=None, clinical_botanical=None,
                        client_notified=False, e4l_suggestion=None,
@@ -4541,6 +4550,7 @@ def render_author_html(report, depth_values=None, transcript="", covered_by_laye
                  + render_clinical_checklist(clinical_checklist, report.get("layers") or [],
                                             intake_priorities=intake_priorities,
                                             profile_unavailable=profile_unavailable,
+                                            history_arriving=history_arriving,
                                             alias_map=alias_map, display_map=display_map,
                                             bottles_by_remedy=_bottles_by_remedy(dispensed),
                                             bottles_unavailable=bool(dispensed_error),
