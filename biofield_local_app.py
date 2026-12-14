@@ -2710,10 +2710,8 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                     # its lines as this intake's (2026-11-14 review, round 5).
                     try:
                         if invoice.get("ok") and invoice.get("order_id"):
+                            _store_invoice_link(test_id, invoice, only_if_unlinked=True)
                             with sqlite3.connect(db_path) as _lcx:
-                                biofield_progress.link_order(
-                                    _lcx, test_id, invoice["order_id"],
-                                    only_if_unlinked=True)
                                 if _htag:
                                     biofield_progress.remember_household_tag(
                                         _lcx, test_id, _htag)
@@ -2861,7 +2859,7 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         from dashboard.biofield_e4l import _person_key
         return _person_key(_intake_ident(cx, tid_a)[1]) == _person_key(_intake_ident(cx, tid_b)[1])
 
-    def _draft_clash(test_id, email, oid, allow_household=False):
+    def _draft_clash(test_id, email, oid, allow_household=False, on_my_email=False):
         """Why this intake must not edit the open draft on its email, or "".
 
         Prod finds the open draft by email, and an owner and her pet share one. The
@@ -2872,10 +2870,22 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         newest one by email and merge into it."""
         with sqlite3.connect(db_path) as cx:
             links = biofield_progress.stored_links(cx)
+            sources = biofield_progress.link_sources(cx)
             # Every test stored for this order, never only the first: a pet and two
             # people on one email must not let the second person past the pet's link
             # (2026-11-14 review, round 1).
             holders = [t for t, o in links.items() if int(o) == int(oid)]
+            # A household member billed with a caregiver shares the caregiver's
+            # invoice. Its lines carry billed_for and the merge keeps them, so it
+            # does not block the caregiver (14 Dec 2026). Only a caller tied to the
+            # order is let past: one that holds it, or one on the order's own email
+            # (on_my_email). Anyone else still meets the member as its holder
+            # (round 1 and round 2, 14 Dec 2026).
+            _me_holds = str(test_id) in holders
+            if _me_holds or on_my_email:
+                holders = [t for t in holders if t == str(test_id)
+                           or not biofield_progress.caregiver_shared(
+                               sources, test_id, t, _me_holds)]
             owner = next((t for t in holders if t != str(test_id)), None)
             if holders and all(t == str(test_id) for t in holders):
                 return ""
@@ -3014,6 +3024,50 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         out["animal_tags"] = set(out["known_tags"])
         return out
 
+    def _store_invoice_link(test_id, created, sharers=(), only_if_unlinked=False):
+        """Remember which order this test's invoice is. Returns (stored, why, note).
+
+        Every path that opens an order for an intake stores it here. Prod may bill the
+        lines to a caregiver's open order (bill with caregiver): then the link is
+        stored as "caregiver" and shared with that order's holders, and note says
+        whose invoice it is (14 Dec 2026). Otherwise only the given sharers and
+        members stored as billed with a caregiver may hold the same order. Raises on
+        a database error; callers treat the link as best-effort."""
+        oid = created.get("order_id")
+        if not oid:
+            return False, "", ""
+        with sqlite3.connect(db_path) as cx:
+            links = biofield_progress.stored_links(cx)
+            sources = biofield_progress.link_sources(cx)
+        # Replacement chains, so an order another test reaches through a replaced
+        # order is refused too. Unreadable: only the same number counts here, and
+        # the list and the click guard still check chains.
+        chains, cerr = order_fetch(sorted(set(links.values()) | {int(oid)}))
+        if cerr:
+            print(f"[progress] {test_id}: chains not read: {cerr}", flush=True)
+        resolve = biofield_progress.resolver(chains)
+        new = resolve(int(oid))
+        carer = created.get("billed_to_caregiver") is True
+        co = sorted(t for t, o in links.items() if t != str(test_id)
+                    and (int(o) == int(oid) or resolve(int(o)) == new)
+                    and (carer or sources.get(t) == "caregiver"))
+        note = ""
+        with sqlite3.connect(db_path) as cx:
+            ok, why = biofield_progress.link_order(
+                cx, test_id, oid, source="caregiver" if carer else "invoice",
+                only_if_unlinked=only_if_unlinked, resolve=resolve,
+                share_with=list(sharers or ()) + co)
+            if ok and carer:
+                # Named from the caregiver's own intake: a holder not itself billed
+                # with a caregiver.
+                own = [t for t in co if sources.get(t) != "caregiver"]
+                who = next((n for n in (_intake_ident(cx, t)[1] for t in own) if n),
+                           "") or "the caregiver"
+                note = (f"On {who}'s invoice #{oid}"
+                        + (f", shared with intake {', '.join(co)}" if co else "")
+                        + ". This intake's lines are marked as its own.")
+        return ok, ("" if ok else why), note
+
     def _invoice_refused_note(refused, species_unknown):
         if not refused:
             return ""
@@ -3149,7 +3203,9 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                                                  _known_info, animal_refused)
         joining = False
         if update_order_id:
-            clash = _draft_clash(test_id, email, update_order_id, allow_household=True)
+            # update_order_id is the newest order on this intake's own email.
+            clash = _draft_clash(test_id, email, update_order_id, allow_household=True,
+                                 on_my_email=True)
             if clash:
                 return {"ok": False, "error": clash, "draft_order_id": update_order_id}, 409
             if sharers and share["pet_only"] and any(
@@ -3186,12 +3242,14 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                 # the other subject's lines, fee and hand-added lines as they are.
                 built["lines"] = biofield_invoice.merge_household_lines(
                     built["lines"], previous.get("items") or [], tag,
-                    own_tags=share["own_tags"], known_tags=share["known_tags"])
+                    own_tags=share["own_tags"], known_tags=share["known_tags"],
+                    own_email=email)
                 joining = bool(tag)
                 # A pet's lines kept on the draft, hand-added ones too, are gated
                 # like its raised ones (2026-11-14 review, round 2).
                 _pets = [ln for ln in built["lines"] if biofield_invoice.household_tag_of(
-                    ln.get("note"), share["animal_tags"])]
+                    ln.get("note"), share["animal_tags"])
+                    and not biofield_invoice.is_other_members_line(ln, email)]
                 if _pets:
                     if not gate:
                         with sqlite3.connect(db_path) as cx:
@@ -3202,13 +3260,18 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                     built["lines"] = [ln for ln in built["lines"] if id(ln) not in _drop]
             else:
                 built["lines"] = biofield_invoice.merge_manual_invoice_lines(
-                    built["lines"], previous.get("items") or [])
+                    built["lines"], previous.get("items") or [], own_email=email)
                 if gate:
                     # The merge keeps lines already on the open draft, and one of those
                     # can be an FF from before (2026-11-06 review). Filter them too.
-                    built["lines"] = _gate_invoice_lines(built["lines"], catalog,
-                                                         previous.get("items") or [],
-                                                         _known_info, animal_refused)
+                    # Another member's lines are hers, never this animal's (round 3).
+                    _theirs = [ln for ln in built["lines"]
+                               if biofield_invoice.is_other_members_line(ln, email)]
+                    built["lines"] = _gate_invoice_lines(
+                        [ln for ln in built["lines"]
+                         if not biofield_invoice.is_other_members_line(ln, email)],
+                        catalog, previous.get("items") or [],
+                        _known_info, animal_refused) + _theirs
         note = biofield_invoice.build_invoice_note(rep.get("phase"), rep.get("location"))
         create_kwargs = {"invoice_note": note,
                          "idempotency_key": ((request.get_json(silent=True) or {})
@@ -3233,24 +3296,10 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         # it by email (Glen, 2026-10-23). Best-effort: the invoice already exists.
         # Refused when another test holds the order (a household raise that updated the
         # same open order); the page says so.
-        link_refused = ""
+        link_refused, carer_note = "", ""
         try:
-            if created.get("order_id"):
-                with sqlite3.connect(db_path) as cx:
-                    _held = set(biofield_progress.stored_links(cx).values())
-                # Replacement chains, so an order another test reaches through a
-                # replaced order is refused too. Unreadable: only the same number
-                # counts here, and the list and the click guard still check chains.
-                _chains, _cerr = order_fetch(sorted(_held | {int(created["order_id"])}))
-                if _cerr:
-                    print(f"[progress] {test_id}: chains not read: {_cerr}", flush=True)
-                with sqlite3.connect(db_path) as cx:
-                    _ok, _why = biofield_progress.link_order(
-                        cx, test_id, created["order_id"],
-                        resolve=biofield_progress.resolver(_chains),
-                        share_with=sharers)
-                if not _ok:
-                    link_refused = _why
+            _ok, link_refused, carer_note = _store_invoice_link(test_id, created,
+                                                                sharers=sharers)
         except Exception as _le:
             print(f"[progress] {test_id}: order link not stored: {_le!r}", flush=True)
         link = invoice_link(created.get("order_id"))
@@ -3273,6 +3322,8 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         off = _rsplit.left_off_warning(left_off, fee_only=include_fee and not remedies)
         if off:
             warning = (warning + " " if warning else "") + _esc(off)
+        if carer_note:
+            warning = (warning + " " if warning else "") + _esc(carer_note)
         if link_refused:
             warning = ((warning + " " if warning else "") + _esc(
                 f"Not stored against this test: {link_refused}. Its line in the list "
@@ -3295,16 +3346,44 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                 "supply_months": supply_months,
                 "total_dollars": biofield_fee.cents_to_dollars(total) if total is not None else ""}
 
+    def _this_tests_invoice(test_id, email):
+        """(order_id, error) for View invoice and Edit invoice.
+
+        The order stored for this test wins, followed to whatever replaced it: a
+        household member's lines sit on the caregiver's order, under another email.
+        Without one, the newest Biofield order on the intake's email. A cancelled
+        unpaid order is never the answer: its link opens nothing (Hershey Connour's
+        View invoice opened #191, 14 Dec 2026)."""
+        with sqlite3.connect(db_path) as cx:
+            linked = biofield_progress.linked_order(cx, test_id)
+        if linked:
+            orders, ferr = order_fetch([int(linked)])
+            cur = None if ferr else biofield_progress.follow(int(linked), orders)
+            if cur is None:
+                # Unreadable: no guess by email, and no link that may be dead
+                # (round 2, 14 Dec 2026). Say so instead.
+                return None, (f"Could not check order #{int(linked)}, stored for this "
+                              f"intake ({ferr or 'prod did not return it'}). Try again.")
+            if not biofield_progress.is_dead(cur):
+                return int(cur["id"]), None
+        if not email:
+            return None, "Add a client email first."
+        latest = invoice_latest(email) or {}
+        oid = latest.get("order_id")
+        if not latest.get("ok") or not oid:
+            return None, latest.get("error") or "No invoice found."
+        if biofield_progress.is_dead(latest):
+            return None, (f"No open invoice for this intake. The latest on its email, "
+                          f"order #{oid}, is cancelled.")
+        return oid, None
+
     @app.route("/author/<test_id>/invoice/status")
     def author_invoice_status(test_id):
         with sqlite3.connect(db_path) as cx:
             rep = authored_report(cx, test_id)
         email = ((rep.get("client") or {}).get("email") or "").strip()
-        if not email:
-            return {"ok": True, "exists": False}
-        latest = invoice_latest(email) or {}
-        oid = latest.get("order_id")
-        if not latest.get("ok") or not oid:
+        oid, _err = _this_tests_invoice(test_id, email)
+        if not oid:
             return {"ok": True, "exists": False}
         return {"ok": True, "exists": True, "order_id": oid,
                 "edit_url": biofield_invoice.default_edit_order_link(oid)}
@@ -3314,12 +3393,10 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         with sqlite3.connect(db_path) as cx:
             rep = authored_report(cx, test_id)
         email = ((rep.get("client") or {}).get("email") or "").strip()
-        if not email:
-            return {"ok": False, "error": "Add a client email first."}, 400
-        latest = invoice_latest(email) or {}
-        oid = latest.get("order_id")
-        if not latest.get("ok") or not oid:
-            return {"ok": False, "error": latest.get("error") or "No invoice found."}, 404
+        oid, err = _this_tests_invoice(test_id, email)
+        if not oid:
+            return {"ok": False, "error": err}, (
+                502 if err.startswith("Could not check") else 400 if not email else 404)
         link = invoice_link(oid) or {}
         if not link.get("ok") or not link.get("print_url"):
             return {"ok": False, "error": link.get("error") or "Invoice link unavailable."}, 502
@@ -3336,7 +3413,11 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         # Another subject's order is never published from this intake (outside review).
         with sqlite3.connect(db_path) as cx:
             _pub_email = _intake_ident(cx, test_id)[0]
-        clash = _draft_clash(test_id, _pub_email, oid) if _pub_email else ""
+        # The order is on this intake's own email when it is that email's newest.
+        _mine = bool(_pub_email) and str(
+            (invoice_latest(_pub_email) or {}).get("order_id") or "") == str(oid)
+        clash = (_draft_clash(test_id, _pub_email, oid, on_my_email=_mine)
+                 if _pub_email else "")
         _pub_sh = (_household_share(test_id, _pub_email) if _pub_email
                    else {"tag": "", "sharers": [], "known_tags": set()})
         if not clash and _pub_sh["tag"] and _pub_sh.get("sharers"):
@@ -3344,7 +3425,8 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
             # carrying its own lines (2026-11-14 review, round 2).
             clash = ("Not raised: this order carries none of this pet's lines. "
                      "Raising this one would change another client's invoice.")
-        if clash and not _draft_clash(test_id, _pub_email, oid, allow_household=True):
+        if clash and not _draft_clash(test_id, _pub_email, oid, allow_household=True,
+                                      on_my_email=_mine):
             # A shared household invoice is published from either intake (2026-11-14
             # review, round 1), but only once it carries this pet's lines, or for the
             # owner a pet's. An owner's own order is still never published by the pet.
@@ -3450,10 +3532,14 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         # (2026-11-14 review, round 1). Anyone else holding it still blocks.
         with sqlite3.connect(db_path) as cx:
             _em = _intake_ident(cx, test_id)[0] or ""
+            _sources = biofield_progress.link_sources(cx)
         _shared = set(_household_share(test_id, _em)["sharers"]) if _em else set()
+        # A member billed with a caregiver shares the caregiver's invoice too.
         others = sorted(t for t, o in links.items()
                         if t != str(test_id) and t not in _shared
-                        and (int(o) in (int(linked), cur_id) or resolve(o) == cur_id))
+                        and (int(o) in (int(linked), cur_id) or resolve(o) == cur_id)
+                        and not biofield_progress.caregiver_shared(
+                            _sources, test_id, t, True))
         if others:
             return None, ({"ok": False, "error": f"Not done: order #{cur_id} is also stored "
                            f"for {', '.join(others)}. Open the order to act on it."}, 409)
@@ -3477,8 +3563,13 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                                    "error": f"Invoice #{cur_id} was emailed at {sent}."}, 409)
         if cur_id != int(linked):
             with sqlite3.connect(db_path) as cx:
-                ok, why = biofield_progress.link_order(cx, test_id, cur_id, source="replaced",
-                                                       resolve=resolve)
+                _cg = _sources.get(str(test_id)) == "caregiver"
+                ok, why = biofield_progress.link_order(
+                    cx, test_id, cur_id, source="caregiver" if _cg else "replaced",
+                    resolve=resolve,
+                    share_with=sorted(_shared) + sorted(
+                        t for t in links if t != str(test_id)
+                        and biofield_progress.caregiver_shared(_sources, test_id, t, True)))
             if not ok:
                 return None, ({"ok": False, "error": f"Not done: {why}."}, 409)
         return cur_id, None
@@ -3672,9 +3763,7 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                     # (2026-11-14 review, round 3). Best-effort, as in the raise.
                     try:
                         if created.get("order_id"):
-                            with sqlite3.connect(db_path) as cx:
-                                biofield_progress.link_order(cx, test_id,
-                                                             created["order_id"])
+                            _store_invoice_link(test_id, created)
                     except Exception as _le:
                         print(f"[progress] {test_id}: hand-off link not stored: {_le!r}",
                               flush=True)

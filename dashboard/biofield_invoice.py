@@ -478,7 +478,8 @@ def _strip_household_tag(note):
     return text
 
 
-def merge_household_lines(new_lines, existing_items, tag, own_tags=(), known_tags=None):
+def merge_household_lines(new_lines, existing_items, tag, own_tags=(), known_tags=None,
+                          own_email=""):
     """Merge one intake's freshly raised lines into a draft other intakes share.
 
     tag is this intake's tag ("" for the owner). own_tags are tags it wrote before,
@@ -499,6 +500,11 @@ def merge_household_lines(new_lines, existing_items, tag, own_tags=(), known_tag
     for item in existing_items or []:
         slug = (item.get("slug") or "").strip()
         if not slug:
+            continue
+        # A member billed with a caregiver: never this intake's (round 3, 14 Dec 2026).
+        kept = other_members_line(item, own_email)
+        if kept:
+            merged.append(kept)
             continue
         is_bf = (slug == BIOFIELD_SLUG or
                  (item.get("source") or "").strip().lower() == "biofield")
@@ -609,12 +615,48 @@ def is_not_ready(slug, catalog):
     return any(it.get("slug") == slug and it.get("waitlist_only") for it in catalog or [])
 
 
-def merge_manual_invoice_lines(new_lines, existing_items):
-    """Preserve invoice-editor additions while refreshing Biofield schedule lines."""
+def other_members_line(item, own_email):
+    """The editor line for a stored line billed for another household member, or None.
+
+    prod's bill with caregiver marks a member's lines on the caregiver's invoice with
+    billed_for. They are that member's, never this intake's, so every merge keeps them
+    as they are (14 Dec 2026). The stored price goes with them, override or not: prod
+    set it when it billed them (her own price without a family plan), and another
+    subject's raise must not reprice her lines (round 2)."""
+    slug = (item.get("slug") or "").strip()
+    member = (item.get("billed_for") or "").strip().lower()
+    if not slug or not member or member == (own_email or "").strip().lower():
+        return None
+    line = {"slug": slug, "qty": max(1, int(item.get("qty") or 1)), "billed_for": member}
+    for key in ("source", "note", "format", "box"):
+        if item.get(key):
+            line[key] = item[key]
+    if item.get("unit_cents") is not None:
+        line["unit_cents"] = item["unit_cents"]
+    return line
+
+
+def is_other_members_line(line, own_email):
+    member = (line.get("billed_for") or "").strip().lower()
+    return bool(member) and member != (own_email or "").strip().lower()
+
+
+def merge_manual_invoice_lines(new_lines, existing_items, own_email=""):
+    """Preserve invoice-editor additions while refreshing Biofield schedule lines.
+
+    A line billed for another household member (billed_for, set by prod's bill with
+    caregiver) is that member's, never this intake's. It is kept as it is, Biofield
+    or not: the caregiver's re-raise dropped them all before (Hershey Connour's five
+    lines on Sharon's order #368, 14 Dec 2026). own_email is this intake's email; a
+    line billed for it is this intake's own and is refreshed like any other."""
     merged = [dict(line) for line in (new_lines or [])]
     present = {(line.get("slug") or "").strip() for line in merged}
     for item in existing_items or []:
         slug = (item.get("slug") or "").strip()
+        kept = other_members_line(item, own_email)
+        if kept:
+            merged.append(kept)
+            continue
         if (not slug or slug == BIOFIELD_SLUG or
                 (item.get("source") or "").strip().lower() == "biofield" or
                 slug in present):
@@ -701,7 +743,10 @@ def default_create_order(customer, lines, replace_open=False, invoice_note=None,
                 "external_ref": resp.get("external_ref"),
                 "total_cents": totals.get("total_cents"),
                 "cancelled": resp.get("cancelled") or [],
-                "accepted_slugs": accepted, "error": None}
+                "accepted_slugs": accepted, "error": None,
+                # Prod put these lines on a caregiver's invoice (bill with caregiver).
+                "billed_to_caregiver": resp.get("billed_to_caregiver") is True,
+                "caregiver_email": resp.get("caregiver_email") or ""}
     except Exception:
         return {"ok": False, "error": "Couldn't reach the console to create the order."}
 
