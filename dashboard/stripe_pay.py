@@ -340,6 +340,25 @@ def expire_session(session_id: str) -> dict:
     return _post(f"/checkout/sessions/{session_id}/expire", {})
 
 
+def paid_session_exists_for_invoice(invoice_id: str, *, limit: int = 100) -> bool:
+    """True when a recent Checkout Session for this invoice id has been paid or completed.
+
+    A payment can complete at Stripe before its webhook or return reaches us, so an order
+    can read unpaid here while its money has already moved. A caller about to cancel an
+    unpaid order asks this first. Raises on a Stripe error: the caller must then leave
+    the order alone rather than guess."""
+    target = str(invoice_id or "").strip()
+    if not target:
+        return False
+    result = _get(f"/checkout/sessions?limit={max(1, min(int(limit), 100))}")
+    for session in result.get("data") or []:
+        if (session.get("metadata") or {}).get("invoice_id") != target:
+            continue
+        if session.get("status") == "complete" or session.get("payment_status") == "paid":
+            return True
+    return False
+
+
 def expire_open_sessions_for_invoice(invoice_id: str, *, limit: int = 100) -> int:
     """Expire recent open Checkout Sessions carrying metadata.invoice_id."""
     target = str(invoice_id or "").strip()
