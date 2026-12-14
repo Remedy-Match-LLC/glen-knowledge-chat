@@ -609,12 +609,30 @@ def is_not_ready(slug, catalog):
     return any(it.get("slug") == slug and it.get("waitlist_only") for it in catalog or [])
 
 
-def merge_manual_invoice_lines(new_lines, existing_items):
-    """Preserve invoice-editor additions while refreshing Biofield schedule lines."""
+def merge_manual_invoice_lines(new_lines, existing_items, own_email=""):
+    """Preserve invoice-editor additions while refreshing Biofield schedule lines.
+
+    A line billed for another household member (billed_for, set by prod's bill with
+    caregiver) is that member's, never this intake's. It is kept as it is, Biofield
+    or not: the caregiver's re-raise dropped them all before (Hershey Connour's five
+    lines on Sharon's order #368, 14 Dec 2026). own_email is this intake's email; a
+    line billed for it is this intake's own and is refreshed like any other."""
     merged = [dict(line) for line in (new_lines or [])]
     present = {(line.get("slug") or "").strip() for line in merged}
+    own = (own_email or "").strip().lower()
     for item in existing_items or []:
         slug = (item.get("slug") or "").strip()
+        member = (item.get("billed_for") or "").strip().lower()
+        if slug and member and member != own:
+            line = {"slug": slug, "qty": max(1, int(item.get("qty") or 1)),
+                    "billed_for": member}
+            for key in ("source", "note", "format", "box"):
+                if item.get(key):
+                    line[key] = item[key]
+            if item.get("override") and item.get("unit_cents") is not None:
+                line["unit_cents"] = item["unit_cents"]
+            merged.append(line)
+            continue
         if (not slug or slug == BIOFIELD_SLUG or
                 (item.get("source") or "").strip().lower() == "biofield" or
                 slug in present):
@@ -701,7 +719,10 @@ def default_create_order(customer, lines, replace_open=False, invoice_note=None,
                 "external_ref": resp.get("external_ref"),
                 "total_cents": totals.get("total_cents"),
                 "cancelled": resp.get("cancelled") or [],
-                "accepted_slugs": accepted, "error": None}
+                "accepted_slugs": accepted, "error": None,
+                # Prod put these lines on a caregiver's invoice (bill with caregiver).
+                "billed_to_caregiver": resp.get("billed_to_caregiver") is True,
+                "caregiver_email": resp.get("caregiver_email") or ""}
     except Exception:
         return {"ok": False, "error": "Couldn't reach the console to create the order."}
 

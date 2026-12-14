@@ -135,6 +135,29 @@ def stored_links(cx):
             cx.execute(f"SELECT test_id, order_id FROM {LINK_TABLE}").fetchall()}
 
 
+def link_sources(cx):
+    """{test_id: source}. "caregiver" marks a member whose lines prod billed onto a
+    caregiver's invoice (14 Dec 2026). Reads only."""
+    if not _has_table(cx, LINK_TABLE):
+        return {}
+    return {str(t): (s or "") for t, s in
+            cx.execute(f"SELECT test_id, source FROM {LINK_TABLE}").fetchall()}
+
+
+def caregiver_shared(sources, me, other, me_holds_it):
+    """True when `other`, which holds an order, shares it with `me` through bill with
+    caregiver.
+
+    A member's lines on the caregiver's invoice carry billed_for, and each raise
+    replaces only its own lines, so either test may hold, raise onto and publish it.
+    Only a link stored as "caregiver" counts: it is stored only when prod said it
+    billed the lines to a caregiver, never from a guess by email. me_holds_it: my own
+    stored link is this same order. My caregiver link to some other order counts for
+    nothing here."""
+    return (sources.get(str(other)) == "caregiver"
+            or (bool(me_holds_it) and sources.get(str(me)) == "caregiver"))
+
+
 def linked_order(cx, test_id):
     if not _has_table(cx, LINK_TABLE):
         return None
@@ -279,8 +302,8 @@ def match_order(test, link_id, orders):
     shown. A stored link whose order prod did not return gives a stub order with
     only the id, so the line says which order it is waiting on rather than guessing.
     Without a link, this is the old lookup: the client's newest order with a Biofield
-    line, skipping replaced orders, cancelled included (as the Orders board search
-    returns them).
+    line, skipping replaced orders. A cancelled unpaid order is chosen only when the
+    email has no other.
     """
     by_id = {int(o["id"]): o for o in orders or [] if o.get("id") is not None}
     if link_id:
@@ -296,7 +319,7 @@ def match_order(test, link_id, orders):
     email = (test.get("email") or "").strip().lower()
     if not email:
         return None, None
-    best = None
+    best = best_live = None
     for o in orders or []:
         if (o.get("email") or "").strip().lower() != email:
             continue
@@ -306,7 +329,19 @@ def match_order(test, link_id, orders):
             continue
         if best is None or int(o["id"]) > int(best["id"]):
             best = o
+        # A cancelled unpaid order is a guess that can never be paid. Any other
+        # order on the email wins over it (Hershey Connour's row showed #191
+        # cancelled, 14 Dec 2026). With nothing else, it is still shown.
+        if not is_dead(o) and (best_live is None or int(o["id"]) > int(best_live["id"])):
+            best_live = o
+    best = best_live or best
     return (best, "email") if best else (None, None)
+
+
+def is_dead(order):
+    """Cancelled and unpaid: its invoice link opens nothing (prod's own rule)."""
+    return ((order.get("status") or "").strip().lower() == "cancelled"
+            and (order.get("pay_status") or "").strip().lower() != "paid")
 
 
 def paid_state(order):

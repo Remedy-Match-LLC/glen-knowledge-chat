@@ -1,0 +1,224 @@
+"""A household member billed with a caregiver shares the caregiver's invoice.
+
+14 Dec 2026, from a live case (invented people here). A member's intake bills to her
+caregiver: prod put the member's five lines on the caregiver's open order, each marked
+billed_for. Then the local app:
+  - refused to store the order against the member's test ("already stored for test"),
+  - opened the member's cancelled September order from View invoice (a dead link),
+  - and on the caregiver's next raise would have dropped all five member lines.
+"""
+import sqlite3
+
+import pytest
+
+from biofield_local_app import create_app
+from dashboard import biofield_invoice as bfi
+from dashboard import biofield_progress as bp
+from dashboard.biofield_authoring import add_chain_row, create_test, init_auth_tables
+
+CARER = "carer@x.com"
+MEMBER = "member@x.com"
+SHARED = 368
+DEAD = 191
+
+
+def _member_line(slug):
+    return {"slug": slug, "qty": 1, "source": "biofield", "billed_for": MEMBER,
+            "note": "For Mia", "unit_cents": 4000}
+
+
+CARER_ITEMS = [{"slug": "liver-support", "qty": 1, "source": "biofield", "unit_cents": 5000}]
+MEMBER_ITEMS = [_member_line("es1"), _member_line("es2")]
+
+
+# ---- the merge ----------------------------------------------------------------------
+
+def test_the_caregivers_raise_keeps_the_members_lines():
+    new = [{"slug": "sleep", "qty": 1, "source": "biofield"}]
+    merged = bfi.merge_manual_invoice_lines(new, CARER_ITEMS + MEMBER_ITEMS,
+                                            own_email=CARER)
+    slugs = [l["slug"] for l in merged]
+    assert "liver-support" not in slugs                  # her own old line refreshed
+    assert "sleep" in slugs and "es1" in slugs and "es2" in slugs
+    es1 = next(l for l in merged if l["slug"] == "es1")
+    assert es1["billed_for"] == MEMBER and es1["note"] == "For Mia"
+
+
+def test_one_remedy_for_both_stays_two_lines():
+    new = [{"slug": "es1", "qty": 1, "source": "biofield"}]
+    merged = bfi.merge_manual_invoice_lines(new, MEMBER_ITEMS, own_email=CARER)
+    assert [l["slug"] for l in merged].count("es1") == 2
+
+
+def test_a_line_billed_for_this_intake_is_refreshed():
+    merged = bfi.merge_manual_invoice_lines([], MEMBER_ITEMS, own_email=MEMBER)
+    assert merged == []
+
+
+# ---- the list's email fallback ------------------------------------------------------
+
+def _o(i, status="proposed", pay="unpaid"):
+    return {"id": i, "email": MEMBER, "status": status, "pay_status": pay,
+            "biofield": True}
+
+
+def test_the_list_skips_a_cancelled_unpaid_order_when_another_exists():
+    o, basis = bp.match_order({"email": MEMBER}, None, [_o(120), _o(DEAD, "cancelled")])
+    assert o["id"] == 120 and basis == "email"
+
+
+def test_the_list_still_shows_a_cancelled_order_when_it_is_the_only_one():
+    o, _ = bp.match_order({"email": MEMBER}, None, [_o(DEAD, "cancelled")])
+    assert o["id"] == DEAD
+
+
+def test_a_paid_cancelled_order_is_not_dead():
+    o, _ = bp.match_order({"email": MEMBER}, None,
+                          [_o(120), _o(DEAD, "cancelled", "paid")])
+    assert o["id"] == DEAD
+
+
+# ---- who may share ------------------------------------------------------------------
+
+def test_my_caregiver_link_to_another_order_shares_nothing():
+    sources = {"a2": "caregiver", "a1": "invoice"}
+    assert bp.caregiver_shared(sources, "a2", "a1", True) is True
+    assert bp.caregiver_shared(sources, "a2", "a1", False) is False
+    assert bp.caregiver_shared(sources, "a1", "a2", False) is True
+    assert bp.caregiver_shared({"a3": "invoice", "a1": "invoice"}, "a3", "a1", True) is False
+
+
+# ---- the routes ---------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch):
+    monkeypatch.delenv("CONSOLE_SECRET", raising=False)
+    import dashboard as _d
+    monkeypatch.setattr(_d, "CONSOLE_SECRET", "", raising=False)
+    import dashboard.biofield_e4l as _be
+    monkeypatch.setattr(_be, "species_from_e4l", lambda e4l_db, email: "Human")
+    monkeypatch.setattr(bfi, "default_edit_order_link", lambda oid: f"edit/{oid}")
+
+
+@pytest.fixture
+def house(tmp_path):
+    db = str(tmp_path / "t.db")
+    with sqlite3.connect(db) as cx:
+        init_auth_tables(cx)
+        carer = create_test(cx, name="Sara Carer", email=CARER, date="2026-12-14")
+        add_chain_row(cx, carer, layer=1, head="", most_affected="", remedy="Sleep")
+        member = create_test(cx, name="Mia Member", email=MEMBER, date="2026-12-14")
+        add_chain_row(cx, member, layer=1, head="", most_affected="", remedy="ES1")
+        other = create_test(cx, name="Olga Other", email="other@x.com", date="2026-12-14")
+        add_chain_row(cx, other, layer=1, head="", most_affected="", remedy="Sleep")
+    st = {"shared_items": list(CARER_ITEMS), "creates": [], "published": [],
+          "shared_status": "proposed"}
+
+    def latest(email):
+        if email == CARER:
+            return {"ok": True, "order_id": SHARED, "status": "proposed",
+                    "pay_status": "unpaid", "items": st["shared_items"]}
+        if email == MEMBER:
+            return {"ok": True, "order_id": DEAD, "status": "cancelled",
+                    "pay_status": "unpaid", "items": []}
+        return {"ok": False, "error": "No Biofield invoice found for this client."}
+
+    def create(customer, lines, replace_open=False, invoice_note=None,
+               update_order_id=None, idempotency_key="", supply_months=None):
+        st["creates"].append({"email": customer["email"], "lines": lines,
+                              "update": update_order_id})
+        out = {"ok": True, "order_id": SHARED, "total_cents": 1, "error": None,
+               "accepted_slugs": [l["slug"] for l in lines]}
+        if customer["email"] == MEMBER:
+            out.update(billed_to_caregiver=True, caregiver_email=CARER)
+        return out
+
+    def fetch(ids):
+        return [{"id": SHARED, "status": st["shared_status"], "pay_status": "unpaid",
+                 "email": CARER},
+                {"id": DEAD, "status": "cancelled", "pay_status": "unpaid",
+                 "email": MEMBER}], None
+
+    app = create_app(
+        db_path=db,
+        invoice_fetch_catalog=lambda: [{"slug": "sleep", "name": "Sleep"},
+                                       {"slug": "es1", "name": "ES1"}],
+        invoice_create=create, invoice_latest=latest,
+        invoice_link=lambda oid: {"ok": True, "print_url": f"inv/{oid}"},
+        invoice_paid_check=lambda email: {"paid": True, "order_id": 1},
+        invoice_publish=lambda oid: st["published"].append(oid) or {"ok": True},
+        order_fetch=fetch, auto_publish=lambda *a, **k: None)
+    app.testing = True
+    c = app.test_client()
+    c.db, c.st, c.carer, c.member, c.other = db, st, carer, member, other
+    return c
+
+
+def _links(c):
+    with sqlite3.connect(c.db) as cx:
+        return bp.stored_links(cx), bp.link_sources(cx)
+
+
+def test_both_tests_hold_the_caregivers_order(house):
+    assert house.post(f"/author/{house.carer}/invoice").get_json()["ok"]
+    j = house.post(f"/author/{house.member}/invoice").get_json()
+    assert j["ok"], j
+    assert "Not stored" not in (j.get("warning") or "")
+    assert f"Sara Carer&#x27;s invoice #{SHARED}" in j["warning"]   # escaped for innerHTML
+    assert f"shared with intake {house.carer}" in j["warning"]
+    links, sources = _links(house)
+    assert links[house.carer] == SHARED and links[house.member] == SHARED
+    assert sources[house.member] == "caregiver"
+
+
+def test_view_and_edit_open_the_shared_order_not_the_dead_one(house):
+    house.post(f"/author/{house.carer}/invoice")
+    house.post(f"/author/{house.member}/invoice")
+    v = house.get(f"/author/{house.member}/invoice/view").get_json()
+    assert v["ok"] and v["order_id"] == SHARED and v["print_url"] == f"inv/{SHARED}"
+    s = house.get(f"/author/{house.member}/invoice/status").get_json()
+    assert s["exists"] and s["order_id"] == SHARED
+
+
+def test_view_never_opens_a_cancelled_unpaid_order(house):
+    r = house.get(f"/author/{house.member}/invoice/view")
+    assert r.status_code == 404
+    assert f"order #{DEAD}, is cancelled" in r.get_json()["error"]
+    assert house.get(f"/author/{house.member}/invoice/status").get_json()["exists"] is False
+
+
+def test_publish_works_from_the_members_intake(house):
+    house.post(f"/author/{house.carer}/invoice")
+    house.post(f"/author/{house.member}/invoice")
+    r = house.post(f"/author/{house.member}/invoice/publish", json={"order_id": SHARED})
+    assert r.status_code == 200, r.get_json()
+    assert house.st["published"] == [SHARED]
+
+
+def test_the_caregivers_next_raise_keeps_the_members_lines(house):
+    house.post(f"/author/{house.carer}/invoice")
+    house.post(f"/author/{house.member}/invoice")
+    house.st["shared_items"] = list(CARER_ITEMS) + list(MEMBER_ITEMS)
+    j = house.post(f"/author/{house.carer}/invoice").get_json()
+    assert j["ok"], j
+    sent = house.st["creates"][-1]
+    assert sent["update"] == SHARED
+    kept = [l for l in sent["lines"] if l.get("billed_for") == MEMBER]
+    assert sorted(l["slug"] for l in kept) == ["es1", "es2"]
+    links, _ = _links(house)
+    assert links[house.carer] == SHARED and links[house.member] == SHARED
+
+
+def test_an_unrelated_test_still_cannot_hold_the_order(house):
+    house.post(f"/author/{house.carer}/invoice")
+    with sqlite3.connect(house.db) as cx:
+        ok, why = bp.link_order(cx, house.other, SHARED)
+    assert not ok and house.carer in why
+
+
+def test_a_stored_order_cancelled_since_is_not_opened(house):
+    house.post(f"/author/{house.carer}/invoice")
+    house.post(f"/author/{house.member}/invoice")
+    house.st["shared_status"] = "cancelled"
+    r = house.get(f"/author/{house.member}/invoice/view")
+    assert r.status_code == 404 and r.get_json()["ok"] is False
