@@ -25333,6 +25333,85 @@ def api_practitioner_dropship_quote():
     return jsonify({"ok": True, **quote})
 
 
+def _dropship_recipient_key(addr):
+    """Who a drop-ship parcel goes to: name, street and zip, case and spacing folded."""
+    a = addr or {}
+    return tuple(" ".join(str(a.get(k) or "").lower().split())
+                 for k in ("name", "street", "zip"))
+
+
+def _retire_prior_dropship_copies(pid, keep_ref):
+    """Retire this practitioner's older unpaid card copies of a drop-ship order.
+
+    Glen, 2026-12-14: "If an order is updated or changed, the old order version needs to
+    be retired, not show." A card checkout keeps the cart until Stripe confirms, so every
+    retry, back-button or failed card made a new order and left the old one open as an
+    unpaid back order. One practitioner had seven for one parcel on 14 Dec 2026.
+
+    A copy is retired only when it is the same practitioner's card drop-ship to the same
+    recipient, older than the keeper, unpaid with no money and an empty ledger, and not
+    cancelled or superseded. Its open Stripe sessions are expired FIRST: if that fails the
+    copy is left alone, so no cancelled order keeps a live payment link. Then it is
+    cancelled and linked to the keeper. A copy with fulfillment rows, a payment ledger
+    row, tracking, a shipment or a combined-shipment group is never touched; it is logged
+    for the console instead. Never raises: checkout and the paid return must not fail
+    because this cleanup did. Returns (retired_ids, flagged_ids)."""
+    retired, flagged = [], []
+    if not pid or not keep_ref:
+        return retired, flagged
+    try:
+        from dashboard import stripe_pay as _sp_retire
+        with db.connect(LOG_DB) as cx:
+            cx.row_factory = _sqlite3.Row
+            keep = _bos_orders.find_order_by_external_ref(cx, keep_ref)
+            if not keep:
+                return retired, flagged
+            keep = _bos_orders.get_order(cx, int(keep["id"]))
+            if not keep or keep.get("source") != "dropship" \
+                    or str(keep.get("practitioner_id") or "") != str(pid):
+                return retired, flagged
+            want = _dropship_recipient_key(keep.get("address"))
+            rows = cx.execute(
+                "SELECT id FROM orders WHERE source='dropship' AND practitioner_id=? "
+                "AND id<? AND COALESCE(status,'')<>'cancelled' "
+                "AND superseded_by_order_id IS NULL "
+                "AND COALESCE(pay_status,'unpaid')<>'paid' AND COALESCE(paid_cents,0)=0 "
+                "AND pay_method='card' ORDER BY id",
+                (str(pid), int(keep["id"]))).fetchall()
+            for r in rows:
+                oid = int(r["id"])
+                old = _bos_orders.get_order(cx, oid)
+                if not old or _dropship_recipient_key(old.get("address")) != want:
+                    continue
+                blocked = []
+                if cx.execute("SELECT 1 FROM order_fulfillments WHERE order_id=? LIMIT 1",
+                              (oid,)).fetchone() is not None:
+                    blocked.append("fulfillment rows")
+                if cx.execute("SELECT 1 FROM order_payments WHERE order_id=? LIMIT 1",
+                              (oid,)).fetchone() is not None:
+                    blocked.append("payment ledger rows")
+                if old.get("tracking_number") or old.get("shipment_id") \
+                        or old.get("group_shipment_id"):
+                    blocked.append("tracking or a shipment")
+                if blocked:
+                    flagged.append(oid)
+                    print(f"[dropship-retire] left #{oid} for the console (newer #{keep['id']}): "
+                          + ", ".join(blocked), flush=True)
+                    continue
+                try:
+                    _sp_retire.expire_open_sessions_for_invoice(old.get("external_ref") or "")
+                except Exception as e:  # noqa: BLE001
+                    print(f"[dropship-retire] left #{oid}: Stripe expiry failed {e!r}", flush=True)
+                    continue
+                _bos_orders.set_order_status(cx, oid, "cancelled")
+                _bos_orders.supersede_order(cx, oid, int(keep["id"]))
+                retired.append(oid)
+                print(f"[dropship-retire] #{oid} cancelled, replaced by #{keep['id']}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[dropship-retire] skipped for {keep_ref}: {e!r}", flush=True)
+    return retired, flagged
+
+
 @app.route("/api/practitioner/dropship/checkout", methods=["POST"])
 def api_practitioner_dropship_checkout():
     """Practitioner pays drop-ship wholesale; we ship to the patient."""
@@ -25412,6 +25491,9 @@ def api_practitioner_dropship_checkout():
                     _bos_orders.set_order_qbo_lines(_lcx, out.get("invoice_id"), out["qbo_payload"])
             except Exception as e:
                 print(f"[dropship-checkout] persist qbo_lines failed: {e!r}", flush=True)
+        # Glen, 2026-12-14: a retry retires the older unpaid card copy, so it never
+        # shows as a back order beside the order that is actually paid.
+        _retire_prior_dropship_copies(pid, str(out.get("invoice_id") or ""))
         # Glen, 2026-10-13: a product's order note shows after checkout, by any method.
         out["order_notes"] = _order_notes_for(items)
         if method in ("zelle", "wise"):
@@ -50480,6 +50562,7 @@ def practitioner_checkout_return():
                     except Exception as _e:
                         print(f"[practitioner-return] paid-only book: {_e!r}", flush=True)
                 if checkout_kind == "dropship" and inv:
+                    _co = None
                     try:
                         with db.connect(LOG_DB) as _ccx:
                             _ccx.row_factory = _sqlite3.Row
@@ -50492,6 +50575,10 @@ def practitioner_checkout_return():
                                 practitioner_id, _co.get("items") or [])
                     except Exception as _e:
                         print(f"[practitioner-return] cart clear skipped: {_e!r}", flush=True)
+                    # Paid: retire any older unpaid copy of this parcel (Glen, 2026-12-14).
+                    _retire_prior_dropship_copies(
+                        str(md.get("practitioner_id") or (_co or {}).get("practitioner_id") or ""),
+                        inv)
         except Exception as e:
             print(f"[stripe-return] {e!r}", flush=True)
     dest = ("/practitioner/dropship" if checkout_kind == "dropship"
