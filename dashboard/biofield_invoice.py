@@ -629,7 +629,10 @@ def merge_manual_invoice_lines(new_lines, existing_items, own_email=""):
             for key in ("source", "note", "format", "box"):
                 if item.get(key):
                     line[key] = item[key]
-            if item.get("override") and item.get("unit_cents") is not None:
+            # The member's stored price, override or not: prod set it when it billed
+            # the lines to the caregiver (her own price without a family plan), and
+            # the caregiver's raise must not reprice her lines (round 2, 14 Dec 2026).
+            if item.get("unit_cents") is not None:
                 line["unit_cents"] = item["unit_cents"]
             merged.append(line)
             continue

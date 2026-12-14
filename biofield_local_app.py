@@ -3314,9 +3314,10 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
             orders, ferr = order_fetch([int(linked)])
             cur = None if ferr else biofield_progress.follow(int(linked), orders)
             if cur is None:
-                # Unreadable: the stored order still beats a guess by email. Prod's
-                # own link follows a replacement and refuses a cancelled order.
-                return int(linked), None
+                # Unreadable: no guess by email, and no link that may be dead
+                # (round 2, 14 Dec 2026). Say so instead.
+                return None, (f"Could not check order #{int(linked)}, stored for this "
+                              f"intake ({ferr or 'prod did not return it'}). Try again.")
             if not biofield_progress.is_dead(cur):
                 return int(cur["id"]), None
         if not email:
@@ -3348,7 +3349,8 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         email = ((rep.get("client") or {}).get("email") or "").strip()
         oid, err = _this_tests_invoice(test_id, email)
         if not oid:
-            return {"ok": False, "error": err}, (400 if not email else 404)
+            return {"ok": False, "error": err}, (
+                502 if err.startswith("Could not check") else 400 if not email else 404)
         link = invoice_link(oid) or {}
         if not link.get("ok") or not link.get("print_url"):
             return {"ok": False, "error": link.get("error") or "Invoice link unavailable."}, 502

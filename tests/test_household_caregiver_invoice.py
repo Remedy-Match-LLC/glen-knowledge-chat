@@ -42,6 +42,7 @@ def test_the_caregivers_raise_keeps_the_members_lines():
     assert "sleep" in slugs and "es1" in slugs and "es2" in slugs
     es1 = next(l for l in merged if l["slug"] == "es1")
     assert es1["billed_for"] == MEMBER and es1["note"] == "For Mia"
+    assert es1["unit_cents"] == 4000          # her stored price, never repriced
 
 
 def test_one_remedy_for_both_stays_two_lines():
@@ -112,7 +113,7 @@ def house(tmp_path):
         other = create_test(cx, name="Olga Other", email="other@x.com", date="2026-12-14")
         add_chain_row(cx, other, layer=1, head="", most_affected="", remedy="Sleep")
     st = {"shared_items": list(CARER_ITEMS), "creates": [], "published": [],
-          "shared_status": "proposed"}
+          "shared_status": "proposed", "fetch_error": None}
 
     def latest(email):
         if email == CARER:
@@ -134,6 +135,8 @@ def house(tmp_path):
         return out
 
     def fetch(ids):
+        if st["fetch_error"]:
+            return [], st["fetch_error"]
         return [{"id": SHARED, "status": st["shared_status"], "pay_status": "unpaid",
                  "email": CARER},
                 {"id": DEAD, "status": "cancelled", "pay_status": "unpaid",
@@ -222,3 +225,28 @@ def test_a_stored_order_cancelled_since_is_not_opened(house):
     house.st["shared_status"] = "cancelled"
     r = house.get(f"/author/{house.member}/invoice/view")
     assert r.status_code == 404 and r.get_json()["ok"] is False
+
+
+def test_an_unreadable_stored_order_is_reported_not_guessed(house):
+    house.post(f"/author/{house.carer}/invoice")
+    house.post(f"/author/{house.member}/invoice")
+    house.st["fetch_error"] = "timed out"
+    r = house.get(f"/author/{house.member}/invoice/view")
+    assert r.status_code == 502 and f"order #{SHARED}" in r.get_json()["error"]
+    assert house.get(f"/author/{house.member}/invoice/status").get_json()["exists"] is False
+
+
+@pytest.mark.parametrize("carer_first", [True, False])
+def test_another_person_on_the_caregivers_email_is_still_refused(house, carer_first):
+    """Round 2: a member-only caregiver link must not open the order to anyone."""
+    if carer_first:
+        house.post(f"/author/{house.carer}/invoice")
+    house.post(f"/author/{house.member}/invoice")
+    # A second person on the caregiver's own email arrives after.
+    with sqlite3.connect(house.db) as cx:
+        lodger = create_test(cx, name="Lee Lodger", email=CARER, date="2026-12-14")
+        add_chain_row(cx, lodger, layer=1, head="", most_affected="", remedy="Sleep")
+    n = len(house.st["creates"])
+    r = house.post(f"/author/{lodger}/invoice")
+    assert r.status_code == 409 and "Not raised" in r.get_json()["error"]
+    assert len(house.st["creates"]) == n
