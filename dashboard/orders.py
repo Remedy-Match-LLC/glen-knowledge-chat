@@ -169,6 +169,11 @@ def init_orders_table(cx):
     # 2026-11-14, money tab: "recalculate"; platform tab: "yes").
     if not db.column_exists(cx, "orders", "shipping_hand_set"):
         cx.execute("ALTER TABLE orders ADD COLUMN shipping_hand_set INTEGER")
+    # The GrooveKart cart number (the webhook's id_cart). The store sends it as the card
+    # processor's invoice number, so dashboard/store_paid_capture.py finds the charge by
+    # it. NULL for every order that arrived before 2026-12-15 and for every other source.
+    if not db.column_exists(cx, "orders", "store_cart_id"):
+        cx.execute("ALTER TABLE orders ADD COLUMN store_cart_id TEXT")
     # The one figure on record as Glen's own (Mona's #300 at $33, kept on 11 Nov when
     # the cloth raised the quote to $65). Only while it is still $33 and unmarked.
     cx.execute("UPDATE orders SET shipping_hand_set=1 WHERE id=300 "
@@ -822,6 +827,18 @@ def cancel_unpaid_checkout(cx, order_id):
         (_now(), int(order_id)))
     cx.commit()
     return cur.rowcount
+
+
+def set_order_store_cart(cx, source, external_ref, cart_id):
+    """Store the shop's cart number on an order. Blank cart: nothing changes."""
+    cart = str(cart_id or "").strip()
+    ref = str(external_ref or "").strip()
+    if not cart or not ref:
+        return False
+    cur = cx.execute("UPDATE orders SET store_cart_id=?, updated_at=? "
+                     "WHERE source=? AND external_ref=?", (cart, _now(), source, ref))
+    cx.commit()
+    return cur.rowcount > 0
 
 
 def find_order_by_external_ref(cx, external_ref):

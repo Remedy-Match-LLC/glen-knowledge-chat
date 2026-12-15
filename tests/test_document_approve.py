@@ -216,7 +216,7 @@ def test_console_document_file_nosniff_header_present(tmp_path, monkeypatch):
 
 
 def test_out_of_vocabulary_fact_key_is_skipped_not_written(tmp_path, monkeypatch):
-    """A model-proposed fact_key outside ALLOWED_CLIENT_FACT_KEYS must never
+    """A model-proposed fact_key outside ALLOWED_CLIENT_FACT_NAMES must never
     reach client_facts -- but the rest of the approval (attributes, confirm)
     still succeeds."""
     appmod = _app(tmp_path, monkeypatch)
