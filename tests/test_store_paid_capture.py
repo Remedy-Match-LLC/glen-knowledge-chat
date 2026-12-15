@@ -1576,3 +1576,43 @@ def test_bad_store_addresses_never_match_a_blank_zip(cx, stored):
                                "customer": {"email": "partner@example.com"}},
                           store_addresses_json=stored)
     assert _payments(cx, oid) == [] and res["errors"] == []
+
+
+@pytest.mark.parametrize("value,want", [
+    ("96720", "96720"), (" 96720-1234 ", "96720"), ("967201234", "96720"), ("00000", ""),
+    ("110001", ""), ("bad10001", ""), ("9672", ""), ("K1A 0B1", ""), ("N/A", ""), (None, "")])
+def test_only_a_real_us_zip_counts(value, want):
+    assert spc._zip5(value) == want
+
+
+def test_resend_without_addresses_keeps_the_saved_ones(cx):
+    oid = _order(cx)
+    orders.set_order_store_addresses(cx, "groovekart", "1040", _SHIP, _BILL)
+    assert orders.set_order_store_addresses(cx, "groovekart", "1040", {}, {}) is False
+    saved = cx.execute("SELECT store_addresses_json FROM orders WHERE id=?", (oid,)).fetchone()[0]
+    assert json.loads(saved) == {"delivery": _SHIP, "invoice": _BILL}
+
+
+def test_webhook_without_a_store_order_id_saves_no_addresses(monkeypatch, tmp_path):
+    o = _hook(monkeypatch, tmp_path, id=None, reference="REF-1", delivery=_SHIP, invoice=_BILL)
+    assert o["store_addresses_json"] is None and o["store_cart_id"] is None
+
+
+def test_webhook_does_not_rerun_the_table_setup(monkeypatch, tmp_path):
+    """The setup takes table locks; one wait there lost the addresses in review."""
+    real = orders.init_orders_table
+    calls = []
+    app = _import_app()
+    monkeypatch.setattr(app._bos_orders, "init_orders_table",
+                        lambda cx: (calls.append(1), real(cx))[1])
+    _hook(monkeypatch, tmp_path, delivery=_SHIP, invoice=_BILL)
+    assert calls == [1]                         # _hook's own setup only
+
+
+def test_staff_order_list_hides_the_billing_address(monkeypatch, tmp_path):
+    o = _hook(monkeypatch, tmp_path, delivery=_SHIP, invoice=_BILL)
+    app = _import_app()
+    monkeypatch.setattr(app, "_bos_actor", lambda: {"role": "owner", "name": "t"})
+    r = app.app.test_client().get("/api/orders?limit=5")
+    assert r.status_code == 200 and str(o["id"]) in r.get_data(as_text=True)
+    assert "Billing St" not in r.get_data(as_text=True)

@@ -405,7 +405,10 @@ def _payer_matches(order, t):
 
 
 def _zip5(value):
-    return re.sub(r"\D", "", str(value or ""))[:5]
+    """The five digits of a real US ZIP, else "". A placeholder or a foreign code must
+    not match another one."""
+    m = re.fullmatch(r"(\d{5})(?:-?\d{4})?", str(value or "").strip())
+    return m.group(1) if m and m.group(1) != "00000" else ""
 
 
 def _order_zips(order):
@@ -419,7 +422,7 @@ def _order_zips(order):
         blocks = {}
     if isinstance(blocks, dict):
         zips += [b.get("postcode") for b in blocks.values() if isinstance(b, dict)]
-    return {z for z in map(_zip5, zips) if len(z) == 5}
+    return {z for z in map(_zip5, zips) if z}
 
 
 def _payer_details_match(order, details):
