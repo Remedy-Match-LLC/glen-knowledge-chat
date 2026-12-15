@@ -271,7 +271,7 @@ def _checked_fmp_id(table, fields, db_path=None):
     if not fid:
         del f["fmp_id"]
         return f
-    if not (fid.isascii() and fid.isdigit()):
+    if not (fid.isascii() and fid.isdigit()) or fid.startswith("0"):
         raise ValueError("fmp_id must be a FileMaker record number")
     with _connect(db_path) as cx:
         row = cx.execute(f"SELECT id FROM {table} WHERE fmp_id=?", (fid,)).fetchone()
@@ -300,9 +300,13 @@ def create_source(ingredient_id, fields, db_path=None) -> int:
     calls set_preferred_source after insert to clear other preferred flags.
     """
     with _connect(db_path) as cx:
-        if not cx.execute("SELECT 1 FROM ingredients WHERE id=?", (ingredient_id,)).fetchone():
-            raise ValueError(f"no ingredient {ingredient_id}")
+        parent = cx.execute("SELECT fmp_id FROM ingredients WHERE id=?", (ingredient_id,)).fetchone()
+    if not parent:
+        raise ValueError(f"no ingredient {ingredient_id}")
     f = {**_checked_fmp_id("ingredient_sources", fields, db_path), "ingredient_id": ingredient_id}
+    # An import finds the parent by its FileMaker id; without one it would detach the source.
+    if f.get("fmp_id") and not parent["fmp_id"]:
+        raise ValueError(f"ingredient {ingredient_id} is not linked to FileMaker, so its source cannot be")
     # Robust truthiness (callers incl. the email collector may send 1/"1"/true/2/etc.);
     # normalize the stored flag to 0/1 so WHERE preferred=1 always matches.
     _pref = f.get("preferred")

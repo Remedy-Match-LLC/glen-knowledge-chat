@@ -28,7 +28,7 @@ def test_create_ingredient(tmp_path):
     with pytest.raises(ValueError):
         create_ingredient({"form": "powder"}, db_path=db)            # name required
     with pytest.raises(ValueError):
-        create_ingredient({"name": "X", "fmp_id": "hack"}, db_path=db)  # non-creatable field
+        create_ingredient({"name": "X", "fmp_id": "hack"}, db_path=db)  # not a record number
 
 
 def test_create_supplier_and_source(tmp_path):
@@ -93,7 +93,7 @@ def test_create_refuses_a_used_or_bad_fmp_id(tmp_path):
         create_ingredient({"name": "B", "fmp_id": "5620"}, db_path=db)
     with pytest.raises(ValueError, match="already in the app"):
         create_source(iid, {"fmp_id": "4314"}, db_path=db)
-    for bad in ("12a", "-1", "1.5", "\u0665"):
+    for bad in ("12a", "-1", "1.5", "05620", "0", "\u0665"):
         with pytest.raises(ValueError, match="record number"):
             create_ingredient({"name": "C", "fmp_id": bad}, db_path=db)
     with sqlite3.connect(db) as cx:
@@ -106,3 +106,13 @@ def test_blank_fmp_id_is_stored_as_none(tmp_path):
     for name in ("A", "B"):
         iid = create_ingredient({"name": name, "fmp_id": " "}, db_path=db)
         assert get_ingredient(iid, db_path=db)["fmp_id"] is None
+
+
+def test_a_linked_source_needs_a_linked_ingredient(tmp_path):
+    db = _db(tmp_path)
+    iid = create_ingredient({"name": "A"}, db_path=db)
+    with pytest.raises(ValueError, match="not linked to FileMaker"):
+        create_source(iid, {"fmp_id": "4314"}, db_path=db)
+    create_source(iid, {"supplier_name": "S"}, db_path=db)      # an unlinked one still works
+    with sqlite3.connect(db) as cx:
+        assert cx.execute("SELECT COUNT(*) FROM ingredient_sources").fetchone()[0] == 1
