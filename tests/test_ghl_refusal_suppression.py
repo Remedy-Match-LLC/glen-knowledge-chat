@@ -56,13 +56,21 @@ def test_bad_requests_write_nothing(env, body, code):
     assert _rows(path) == before
 
 
-@pytest.mark.parametrize("bad", ["nope", "", None, 5, "a@b", "a@x.com,b@x.com", "A <a@x.com>"])
+@pytest.mark.parametrize("bad", ["nope", "", None, 5, "a@b", "a@x.com,b@x.com", "A <a@x.com>",
+                                 "mailto:a@x.com", "(a@x.com)", "a@x.com.", "\u200ba@x.com", "a\x00@x.com",
+                                 "a" * 250 + "@x.com", "a@" + "a." * 50000])
 def test_one_bad_entry_refuses_all_and_names_only_its_position(env, bad):
     c, path = env
     before = _rows(path)
     r = c.post(ADD, json={"emails": ["good@x.com", bad]}, headers=KEY)
     assert r.status_code == 400 and r.get_json()["positions"] == [1]
     assert _rows(path) == before and "good@x.com" not in r.get_data(as_text=True)
+
+
+def test_ordinary_odd_addresses_are_accepted(env):
+    c, _ = env
+    r = c.post(ADD, json={"emails": ["o'brien+list@mail.example.co.uk", "a_b-c.d@x-y.org"]}, headers=KEY)
+    assert r.get_json()["added"] == 2
 
 
 def test_a_hundred_addresses_are_accepted(env):
@@ -138,3 +146,27 @@ def test_the_tracking_email_is_held_as_a_draft_with_no_recipient(env):
         out = w._send_via_ses(cx, lambda *a, **k: sent.append(a), "new@x.com", {}, [], {}, "m1", 1.0,
                               None, lambda to: drafts.append(to) or "d1", {}, {})
     assert out[0] == "suppressed" and sent == [] and drafts == [None]
+
+
+_PG = __import__("os").environ.get("BIOFIELD_PG_TEST_DSN")
+
+
+@pytest.mark.skipif(not _PG, reason="BIOFIELD_PG_TEST_DSN not set")
+def test_counts_takeover_and_undo_on_postgres(monkeypatch):
+    """Production is Postgres. Needs a throwaway database; skipped in CI."""
+    monkeypatch.setenv("DB_BACKEND", "postgres")
+    monkeypatch.setenv("PG_DSN", _PG)
+    from dashboard import db
+    with db.connect("unused") as cx:
+        assert db.backend_of(cx) == "postgres"
+        cx.execute("DROP TABLE IF EXISTS email_suppression")
+        es.init_table(cx)
+        es.add(cx, "dead@x.com", "hard", "NXDOMAIN", "bounce-scan")
+        assert es.add_ghl_refusals(cx, ["New@x.com", "b@x.com", "dead@x.com"]) == 2
+        assert es.add_ghl_refusals(cx, ["new@x.com", "b@x.com"]) == 0
+        es.add(cx, "b@x.com", "ghl-dnd", "GHL email DND", "ghl", overwrite=False)
+        es.add(cx, "dead@x.com", "optout", "x", "ghl", overwrite=False)
+        assert [es.remove_ghl_refusal(cx, e) for e in ("new@x.com", "b@x.com", "dead@x.com")] == [1, 0, 0]
+        cx.commit()
+        assert es.suppression_reasons(cx, ["b@x.com"])["b@x.com"] == "ghl-dnd"
+        assert es._table_reason(cx, "dead@x.com") == "hard"

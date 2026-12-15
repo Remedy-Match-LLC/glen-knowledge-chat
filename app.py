@@ -51380,7 +51380,12 @@ def api_console_email_suppression_check():
 
 
 _GHL_REFUSAL_MAX = 100
-_ONE_EMAIL_RE = re.compile(r"[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+")
+_ONE_EMAIL_RE = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+")
+
+
+def _is_one_email(e):
+    """One plain, already-normalised address. 254 is the longest a mailbox may be."""
+    return len(e) <= 254 and bool(_ONE_EMAIL_RE.fullmatch(e))
 
 
 @app.route("/api/console/email-suppression/ghl-refusals", methods=["POST"])
@@ -51401,7 +51406,7 @@ def api_console_ghl_refusals_add():
     if len(emails) > _GHL_REFUSAL_MAX:
         return jsonify({"ok": False, "error": f"at most {_GHL_REFUSAL_MAX} addresses"}), 413
     from dashboard import email_suppression as _es
-    bad = [i for i, e in enumerate(emails) if not _ONE_EMAIL_RE.fullmatch(_es.normalize(e))]
+    bad = [i for i, e in enumerate(emails) if not _is_one_email(_es.normalize(e))]
     if bad:
         return jsonify({"ok": False, "error": "not an email address", "positions": bad}), 400
     try:
@@ -51422,13 +51427,13 @@ def api_console_ghl_refusals_add():
 def api_console_ghl_refusals_remove():
     """Undo one row written by the route above, on Glen's instruction. Body
     {"email": "..."}. removed is 1, or 0 when the address has no row with that label:
-    any other block on it stays."""
+    any other block on it stays, including one GHL's own sync has since recorded."""
     if not _portal_open_is_owner():
         return jsonify({"ok": False, "error": "unauthorized"}), 401
     body = request.get_json(silent=True)
     from dashboard import email_suppression as _es
     email = _es.normalize(body.get("email")) if isinstance(body, dict) else ""
-    if not _ONE_EMAIL_RE.fullmatch(email):
+    if not _is_one_email(email):
         return jsonify({"ok": False, "error": "body must be {\"email\": \"...\"}"}), 400
     try:
         with db.connect(LOG_DB) as cx:
