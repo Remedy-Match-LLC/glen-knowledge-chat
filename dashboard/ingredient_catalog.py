@@ -222,7 +222,8 @@ def set_preferred_source(source_id, db_path=None):
 
 
 # ---------------------------------------------------------------------------
-# Console-create helpers (fmp_id=NULL — importer-invisible by construction)
+# Console-create helpers. fmp_id stays NULL (importer-invisible) unless the caller names
+# the FileMaker row, so a later import updates this row instead of adding a second one.
 # ---------------------------------------------------------------------------
 
 _ING_CREATABLE = _ING_CORE | _ING_CURATED               # name/form/common_names/par_*/curated
@@ -261,9 +262,29 @@ def _insert_allowed(table, fields, allowed, required, numeric_extra=None, db_pat
         return int(new_id)
 
 
+def _checked_fmp_id(table, fields, db_path=None):
+    """Fields with a clean fmp_id: digits only, and not already on a row of this table."""
+    f = dict(fields or {})
+    if "fmp_id" not in f:
+        return f
+    fid = str(f["fmp_id"] if f["fmp_id"] is not None else "").strip()
+    if not fid:
+        del f["fmp_id"]
+        return f
+    if not (fid.isascii() and fid.isdigit()):
+        raise ValueError("fmp_id must be a FileMaker record number")
+    with _connect(db_path) as cx:
+        row = cx.execute(f"SELECT id FROM {table} WHERE fmp_id=?", (fid,)).fetchone()
+    if row:
+        raise ValueError(f"FileMaker record {fid} is already in the app, as {table} {row['id']}")
+    f["fmp_id"] = fid
+    return f
+
+
 def create_ingredient(fields, db_path=None) -> int:
-    """Create a new ingredient with fmp_id=NULL (console-created, importer-invisible)."""
-    return _insert_allowed("ingredients", fields, _ING_CREATABLE, {"name"}, db_path=db_path)
+    """Create a new ingredient. Give fmp_id to link it to its FileMaker raw."""
+    return _insert_allowed("ingredients", _checked_fmp_id("ingredients", fields, db_path),
+                           _ING_CREATABLE | {"fmp_id"}, {"name"}, db_path=db_path)
 
 
 def create_supplier(fields, db_path=None) -> int:
@@ -274,13 +295,14 @@ def create_supplier(fields, db_path=None) -> int:
 def create_source(ingredient_id, fields, db_path=None) -> int:
     """Create a new ingredient_source row linking to an existing ingredient.
 
+    fmp_id, when given, links it to its FileMaker ingredients_supplier row.
     Validates the ingredient exists; injects ingredient_id; if `preferred` is truthy,
     calls set_preferred_source after insert to clear other preferred flags.
     """
     with _connect(db_path) as cx:
         if not cx.execute("SELECT 1 FROM ingredients WHERE id=?", (ingredient_id,)).fetchone():
             raise ValueError(f"no ingredient {ingredient_id}")
-    f = {**(fields or {}), "ingredient_id": ingredient_id}
+    f = {**_checked_fmp_id("ingredient_sources", fields, db_path), "ingredient_id": ingredient_id}
     # Robust truthiness (callers incl. the email collector may send 1/"1"/true/2/etc.);
     # normalize the stored flag to 0/1 so WHERE preferred=1 always matches.
     _pref = f.get("preferred")
@@ -288,7 +310,7 @@ def create_source(ingredient_id, fields, db_path=None) -> int:
         or (isinstance(_pref, (int, float)) and not isinstance(_pref, bool) and _pref != 0)
     if "preferred" in f:
         f["preferred"] = 1 if want_pref else 0
-    sid = _insert_allowed("ingredient_sources", f, _SRC_CREATABLE, set(),
+    sid = _insert_allowed("ingredient_sources", f, _SRC_CREATABLE | {"fmp_id"}, set(),
                           numeric_extra=_SRC_NUMERIC_EXTRA, db_path=db_path)
     if want_pref:
         set_preferred_source(sid, db_path=db_path)   # unsets others for this ingredient

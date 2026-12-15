@@ -5,7 +5,7 @@ from dashboard.ingredient_catalog import (
     init_ingredients_schema, create_ingredient, create_supplier, create_source, get_ingredient,
     list_sources_for_ingredient,
 )
-from scripts.import_ingredients_from_fmp import import_ingredients
+from scripts.import_ingredients_from_fmp import import_ingredients, import_sources
 
 
 def _db(tmp_path):
@@ -69,3 +69,40 @@ def test_create_source_preferred_normalized(tmp_path):
     sid = create_source(iid, {"supplier_id": sup, "price_per_unit": "1", "preferred": 2}, db_path=db)
     srcs = list_sources_for_ingredient(iid, db_path=db)
     assert srcs[0]["preferred"] == 1          # 2 normalized to 1, and it's the preferred source
+
+
+def test_create_with_fmp_id_is_updated_not_duplicated_by_an_import(tmp_path):
+    db = _db(tmp_path)
+    iid = create_ingredient({"name": "Organicaps 00", "fmp_id": 5620}, db_path=db)
+    sid = create_source(iid, {"supplier_name": "Lonza", "price_per_unit": "977.20",
+                              "unit_size": "70000", "fmp_id": " 4314 "}, db_path=db)
+    with sqlite3.connect(db) as cx:
+        import_ingredients(cx, [{"id_pk": "5620", "name_common": "Organicaps 00", "active": "1"}])
+        import_sources(cx, [{"id_pk": "4314", "id_fk_raw": "5620", "price": "977.20"}])
+        cx.commit()
+        assert cx.execute("SELECT id, fmp_id FROM ingredients").fetchall() == [(iid, "5620")]
+        assert cx.execute("SELECT id, fmp_id, ingredient_id FROM ingredient_sources"
+                          ).fetchall() == [(sid, "4314", iid)]
+
+
+def test_create_refuses_a_used_or_bad_fmp_id(tmp_path):
+    db = _db(tmp_path)
+    iid = create_ingredient({"name": "A", "fmp_id": "5620"}, db_path=db)
+    create_source(iid, {"fmp_id": "4314"}, db_path=db)
+    with pytest.raises(ValueError, match=f"already in the app, as ingredients {iid}"):
+        create_ingredient({"name": "B", "fmp_id": "5620"}, db_path=db)
+    with pytest.raises(ValueError, match="already in the app"):
+        create_source(iid, {"fmp_id": "4314"}, db_path=db)
+    for bad in ("12a", "-1", "1.5", "\u0665"):
+        with pytest.raises(ValueError, match="record number"):
+            create_ingredient({"name": "C", "fmp_id": bad}, db_path=db)
+    with sqlite3.connect(db) as cx:
+        assert cx.execute("SELECT COUNT(*) FROM ingredients").fetchone()[0] == 1
+
+
+def test_blank_fmp_id_is_stored_as_none(tmp_path):
+    """Two blanks must not collide on the unique index."""
+    db = _db(tmp_path)
+    for name in ("A", "B"):
+        iid = create_ingredient({"name": name, "fmp_id": " "}, db_path=db)
+        assert get_ingredient(iid, db_path=db)["fmp_id"] is None
