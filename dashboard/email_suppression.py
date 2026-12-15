@@ -139,25 +139,58 @@ def is_suppressed(cx, email):
     return suppression_reason(cx, email) is not None
 
 
+# Rows written when GHL refused a send because the person unsubscribed in GHL (Glen, card
+# #1232, 15 Dec 2026). GHL's own list is unreadable, so the refusal is the only signal.
+# The label marks the rows this path wrote, and the undo removes nothing else.
+GHL_REFUSAL_SOURCE = "ghl-send-refusal"
+GHL_REFUSAL_REASON = "GHL email service: unsubscribed"
+
+
 def add(cx, email, bounce_type, reason, source, *, overwrite=True, commit=True):
     """Record an address-level block.
 
-    overwrite=False keeps an existing row exactly as it is (ON CONFLICT DO NOTHING).
+    overwrite=False keeps an existing row exactly as it is, except a GHL_REFUSAL_SOURCE row.
     The People hub upsert uses that, so an hourly GHL sync never rewrites a bounce
     scanner's row or downgrades an opt-out. commit=False lets a caller that holds the
-    transaction (the hub upsert) keep holding it."""
+    transaction (the hub upsert) keep holding it. Returns the rows written, 0 or 1."""
     if not email:
-        return
+        return 0
     if overwrite:
         conflict = ("DO UPDATE SET bounce_type=excluded.bounce_type, "
                     "reason=excluded.reason, source=excluded.source")
     else:
         conflict = "DO NOTHING"
-    cx.execute(f"""INSERT INTO email_suppression(email,bounce_type,reason,source)
+    cur = cx.execute(f"""INSERT INTO email_suppression(email,bounce_type,reason,source)
         VALUES(lower(?),?,?,?) ON CONFLICT(email) {conflict}""",
-               (email.strip().lower(), bounce_type, reason, source))
+                     (email.strip().lower(), bounce_type, reason, source))
+    written = cur.rowcount
+    if not written and source != GHL_REFUSAL_SOURCE:
+        # A send-refusal row is the one kind that can be undone. A block found elsewhere
+        # takes it over, so the undo can never lift that later block. A separate UPDATE,
+        # because ON CONFLICT DO UPDATE ... WHERE locks rows it leaves alone on Postgres,
+        # and the hub sync would hold up a person's own unsubscribe.
+        written = cx.execute(
+            "UPDATE email_suppression SET bounce_type=?, reason=?, source=? "
+            "WHERE email=? AND source=?",
+            (bounce_type, reason, source, normalize(email), GHL_REFUSAL_SOURCE)).rowcount
     if commit:
         cx.commit()
+    return written
+
+
+def add_ghl_refusals(cx, emails):
+    """Block addresses GHL refused as unsubscribed. An existing row is left exactly as it
+    is. Returns the number of rows written. The caller commits."""
+    return sum(add(cx, email, "ghl-dnd", GHL_REFUSAL_REASON, GHL_REFUSAL_SOURCE,
+                   overwrite=False, commit=False)
+               for email in sorted({normalize(e) for e in emails} - {""}))
+
+
+def remove_ghl_refusal(cx, email):
+    """Undo one add_ghl_refusals row. Returns 1 or 0. Any other block
+    recorded since has replaced the label, so that block stays. The caller commits."""
+    return cx.execute("DELETE FROM email_suppression WHERE email=? AND source=?",
+                      (normalize(email), GHL_REFUSAL_SOURCE)).rowcount
 
 
 def list_recent(cx, limit=200):

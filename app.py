@@ -51379,6 +51379,74 @@ def api_console_email_suppression_check():
         return jsonify({"ok": False, "error": "check failed"}), 500
 
 
+_GHL_REFUSAL_MAX = 100
+_ONE_EMAIL_RE = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+")
+
+
+def _is_one_email(e):
+    """One plain, already-normalised address. 254 is the longest a mailbox may be."""
+    return len(e) <= 254 and bool(_ONE_EMAIL_RE.fullmatch(e))
+
+
+@app.route("/api/console/email-suppression/ghl-refusals", methods=["POST"])
+def api_console_ghl_refusals_add():
+    """Block addresses GHL refused with CONVERSATIONS_MSG_UNSUBSCRIBED_EMAIL (card #1232).
+
+    Body {"emails": [...]}, at most 100, addresses only: the kind, reason and label are
+    fixed in email_suppression. An address already listed keeps its row. The app cannot
+    see the refusal, so the sender must pass only addresses refused with that code. One
+    bad entry refuses the whole request, naming its position, and writes nothing. Safe
+    to repeat. Never logs or returns an address."""
+    if not _portal_open_is_owner():   # fails closed when no secret is configured
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    body = request.get_json(silent=True)
+    emails = body.get("emails") if isinstance(body, dict) else None
+    if not isinstance(emails, list) or not emails or set(body) != {"emails"}:
+        return jsonify({"ok": False, "error": "body must be {\"emails\": [...]}"}), 400
+    if len(emails) > _GHL_REFUSAL_MAX:
+        return jsonify({"ok": False, "error": f"at most {_GHL_REFUSAL_MAX} addresses"}), 413
+    from dashboard import email_suppression as _es
+    bad = [i for i, e in enumerate(emails) if not _is_one_email(_es.normalize(e))]
+    if bad:
+        return jsonify({"ok": False, "error": "not an email address", "positions": bad}), 400
+    try:
+        with db.connect(LOG_DB) as cx:
+            _es.init_table(cx)
+            added = _es.add_ghl_refusals(cx, emails)
+            cx.commit()
+        distinct = len({_es.normalize(e) for e in emails})
+        app.logger.info("ghl-refusals: %d received, %d added", distinct, added)
+        return jsonify({"ok": True, "received": distinct, "added": added,
+                        "already_listed": distinct - added})
+    except Exception as e:
+        app.logger.error("ghl-refusals add failed: %s", type(e).__name__)
+        return jsonify({"ok": False, "error": "write failed"}), 500
+
+
+@app.route("/api/console/email-suppression/ghl-refusals/remove", methods=["POST"])
+def api_console_ghl_refusals_remove():
+    """Undo one row written by the route above, on Glen's instruction. Body
+    {"email": "..."}. removed is 1, or 0 when the address has no row with that label:
+    any other block on it stays, including one GHL's own sync has since recorded."""
+    if not _portal_open_is_owner():
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    body = request.get_json(silent=True)
+    from dashboard import email_suppression as _es
+    email = _es.normalize(body.get("email")) if isinstance(body, dict) else ""
+    if not _is_one_email(email):
+        return jsonify({"ok": False, "error": "body must be {\"email\": \"...\"}"}), 400
+    try:
+        with db.connect(LOG_DB) as cx:
+            _es.init_table(cx)
+            removed = _es.remove_ghl_refusal(cx, email)
+            cx.commit()
+        app.logger.info("ghl-refusals: %d removed", removed)
+        return jsonify({"ok": True, "removed": removed})
+    except Exception as e:
+        app.logger.error("ghl-refusals remove failed: %s", type(e).__name__)
+        return jsonify({"ok": False, "error": "write failed"}), 500
+
+
 @app.route("/api/console/ses-feedback", methods=["GET"])
 def api_console_ses_feedback():
     """Owner only, read only: SES bounces and complaints over ?days= (default 28, at
