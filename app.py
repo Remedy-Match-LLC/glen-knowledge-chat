@@ -427,7 +427,7 @@ AUTH_TOKEN_TTL_MIN  = 7 * 24 * 60  # magic-link token validity window (a week, s
 # requesting it at a keyboard. A short-lived credential here is a smaller
 # risk than a long-lived one to the highest-value surface in the app.
 CONSOLE_OWNER_MAGIC_TTL_MIN = 15
-AUTH_TOKEN_TTL_LABEL = _format_ttl(AUTH_TOKEN_TTL_MIN)  # human-readable form of AUTH_TOKEN_TTL_MIN for email/UI copy
+AUTH_TTL_LABEL = _format_ttl(AUTH_TOKEN_TTL_MIN)  # human-readable form of AUTH_TOKEN_TTL_MIN for email/UI copy
 LEAD_MAGNET_GUIDE_TTL_DAYS = 30    # free-guide download link; the pending page quotes this
 MEMBERSHIP_MAGIC_TTL_MIN = AUTH_TOKEN_TTL_MIN   # sign-in link the member asked for, seconds ago
 MEMBERSHIP_GRANT_TTL_MIN = 60 * 24 * 30         # 30 days: grant emails are UNPROMPTED, so the
@@ -751,7 +751,7 @@ def send_magic_link_email(to_email: str, name: str, magic_url: str) -> tuple:
     body = (
         f"Hi {name or 'there'},\n\n"
         f"Click the link below to sign in to Ask Dr. Glen. The link expires in "
-        f"{AUTH_TOKEN_TTL_LABEL}.\n\n"
+        f"{AUTH_TTL_LABEL}.\n\n"
         f"{magic_url}\n\n"
         f"If you didn't request this, you can ignore this email.\n\n"
         f"— Dr. Glen Swartwout\n"
@@ -759,7 +759,7 @@ def send_magic_link_email(to_email: str, name: str, magic_url: str) -> tuple:
     html_body = (
         f"<p>Hi {html.escape(name or 'there')},</p>"
         f"<p>Click the link below to sign in to Ask Dr. Glen. The link expires in "
-        f"{AUTH_TOKEN_TTL_LABEL}.</p>"
+        f"{AUTH_TTL_LABEL}.</p>"
         f"<p><a href=\"{magic_url}\">Sign in to Ask Dr. Glen</a></p>"
         f"<p style=\"color:#666;font-size:12px;\">Or paste this URL into your browser: {magic_url}</p>"
         f"<p>If you didn't request this, you can ignore this email.</p>"
@@ -24000,7 +24000,7 @@ def _send_affiliate_magic_link(to_email: str, name: str, magic_url: str) -> tupl
     body = (
         f"Hi {name or 'there'},\n\n"
         f"Click the link below to access your affiliate portal. The link is "
-        f"single-use and expires in {AUTH_TOKEN_TTL_LABEL}.\n\n"
+        f"single-use and expires in {AUTH_TTL_LABEL}.\n\n"
         f"{magic_url}\n\n"
         f"If you didn't request this, you can ignore this email.\n\n"
         f"— Remedy Match Affiliate Team\n"
@@ -24008,7 +24008,7 @@ def _send_affiliate_magic_link(to_email: str, name: str, magic_url: str) -> tupl
     html_body = (
         f"<p>Hi {html.escape(name or 'there')},</p>"
         f"<p>Click the link below to access your affiliate portal. The link is "
-        f"single-use and expires in {AUTH_TOKEN_TTL_LABEL}.</p>"
+        f"single-use and expires in {AUTH_TTL_LABEL}.</p>"
         f"<p><a href=\"{magic_url}\">Open my affiliate portal</a></p>"
         f"<p style=\"color:#666;font-size:12px;\">Or paste this URL into your browser: {magic_url}</p>"
         f"<p>If you didn't request this, you can ignore this email.</p>"
@@ -35732,7 +35732,7 @@ def api_console_client_document_approve(doc_id):
             if i not in keep_facts:
                 continue
             fact_key = f.get("fact_key")
-            # client_facts is a controlled vocabulary (ALLOWED_CLIENT_FACT_KEYS,
+            # client_facts is a controlled vocabulary (ALLOWED_CLIENT_FACT_NAMES,
             # same gate the portal client-fact route enforces). A model-proposed
             # key outside it -- or a malformed item with no string fact_key at
             # all -- must never reach set_fact(): set_fact is an UPSERT, so a
@@ -35740,7 +35740,7 @@ def api_console_client_document_approve(doc_id):
             # overwrite a client-reported fact that drives support-program
             # logic, and a missing fact_key raises IntegrityError (NOT NULL)
             # and would abort the whole approval. Skip and keep going instead.
-            if not isinstance(fact_key, str) or fact_key not in ALLOWED_CLIENT_FACT_KEYS:
+            if not isinstance(fact_key, str) or fact_key not in ALLOWED_CLIENT_FACT_NAMES:
                 skipped_facts += 1
                 print(f"api_console_client_document_approve: doc_id={doc_id} "
                       f"skipped out-of-vocabulary/invalid fact_key="
@@ -37586,7 +37586,7 @@ _CLIENT_FACT_COPY = {
     },
 }
 
-ALLOWED_CLIENT_FACT_KEYS = set(_CLIENT_FACT_COPY.keys())  # e.g. {"on_areds2"}
+ALLOWED_CLIENT_FACT_NAMES = set(_CLIENT_FACT_COPY.keys())  # e.g. {"on_areds2"}
 
 
 def _client_facts_offered(prog, facts):
@@ -38071,7 +38071,7 @@ def api_portal_client_fact(token):
         return ("", 404)
     body = request.get_json(silent=True) or {}
     key = (body.get("key") or "").strip()
-    if key not in ALLOWED_CLIENT_FACT_KEYS:
+    if key not in ALLOWED_CLIENT_FACT_NAMES:
         return jsonify({"ok": False, "error": "unknown fact key"}), 400
     with db.connect(LOG_DB) as cx:
         cx.row_factory = sqlite3.Row
@@ -52514,6 +52514,23 @@ def _stock_groovekart_arrival(external_ref, raw_products, payload=None):
         print(f"[stock] GrooveKart arrival skipped: {e!r}", flush=True)
 
 
+def _store_gk_cart_id(external_ref, cart_id):
+    """Keep the store's cart number on the order: Authorize.net carries it as the
+    invoice number, which is how dashboard/store_paid_capture.py finds the charge.
+    Never raises: a raise here would 500 the webhook into a GrooveKart retry storm."""
+    try:
+        if not str(cart_id or "").strip():
+            return
+        cx = db.connect(LOG_DB)
+        try:
+            _bos_orders.init_orders_table(cx)
+            _bos_orders.set_order_store_cart(cx, "groovekart", external_ref, cart_id)
+        finally:
+            cx.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"[gk-webhook] cart number not stored for {external_ref!r}: {e!r}", flush=True)
+
+
 @app.route("/webhook/groovekart", methods=["POST"])
 def groovekart_webhook():
     """GrooveKart order → GHL E4L pipeline with purchase tag."""
@@ -52598,12 +52615,17 @@ def groovekart_webhook():
     _log_inbound_lead("groovekart", email, first, last, phone, raw, ghl_result)
     credited = _attribute_conversion_by_email(
         email, "store-purchase", product, order_total, "groovekart", raw)
+    _gk_ref = str(data.get("id") or data.get("order_id")
+                  or data.get("reference") or email or _bos_orders._now())
     _ingest_order(source="groovekart",
-                  external_ref=str(data.get("id") or data.get("order_id")
-                                   or data.get("reference") or email or _bos_orders._now()),
+                  external_ref=_gk_ref,
                   email=email, name=(first + " " + last).strip(), phone=phone,
                   items=_gk_order_items(product_names, _raw_products),
                   total_cents=int(round(float(order_total or 0) * 100)), channel="retail")
+    # Only with the store's own order id: the fallback refs (reference, email, a
+    # timestamp) do not identify one store order, so no cart number goes on them.
+    if data.get("id") or data.get("order_id"):
+        _store_gk_cart_id(_gk_ref, data.get("id_cart"))
     _stock_groovekart_arrival(str(data.get("id") or data.get("order_id")
                                   or data.get("reference") or ""), _raw_products, data)
     threading.Thread(
@@ -59081,6 +59103,73 @@ def _run_due_deliveries():
         print(f"[stock] due deliveries failed: {e!r}", flush=True)
 
 
+def _store_paid_card(title, body, dedup_key):
+    """A card for Glen from the store paid check: a console todo, deduped by key.
+    TODO: Glen's Bridge list is written only by
+    /Users/remedymatch/AI-Training/00 System/scripts/post-card.py on his Mac, which the
+    app cannot reach. The console todo is the app's own card path."""
+    _init_todos_table()
+    with db.connect(LOG_DB) as cx:
+        cur = cx.execute(
+            """INSERT INTO todos (created_at, owner, category, title, body, priority, source, dedup_key)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(dedup_key) DO NOTHING""",
+            (datetime.now(timezone.utc).isoformat(), "glen", "Money", title, body,
+             "high", "store-paid-capture", dedup_key))
+        cx.commit()
+        print(f"[store-paid] card {'posted' if cur.rowcount else 'already open'}: {title}",
+              flush=True)
+        return True
+
+
+def _store_paid_sent_mail(email, since):
+    """Sent mail to this customer since the order, for the tracking-number check.
+    Read only: a Gmail search through the console inbox account; nothing is marked.
+    Returns {"mailbox": address, "messages": [{"subject", "text", "date_ms"}]}."""
+    from dashboard import inbox as _ibx
+    q = f"in:sent to:{email}"
+    try:
+        d = datetime.fromisoformat(str(since).replace("Z", "+00:00"))
+        q += f" after:{(d - timedelta(days=1)).strftime('%Y/%m/%d')}"
+    except ValueError:
+        pass
+    try:
+        mailbox = _ibx._get_gmail_service().users().getProfile(
+            userId="me").execute().get("emailAddress") or "console inbox"
+    except Exception:  # noqa: BLE001
+        mailbox = "console inbox"
+    out, want = [], email.strip().lower()
+    for t in _ibx.list_threads(query=q, max_results=20, include_hidden=True):
+        for m in (_ibx.get_thread(t["id"]).get("messages") or []):
+            if "SENT" not in (m.get("labels") or []):
+                continue
+            if want not in f"{m.get('to') or ''} {m.get('cc') or ''}".lower():
+                continue
+            out.append({"subject": m.get("subject") or "",
+                        "text": m.get("body_clean") or m.get("snippet") or "",
+                        "date_ms": m.get("internal_date_ms") or 0})
+    return {"mailbox": mailbox, "messages": out}
+
+
+def _run_store_paid_capture():
+    """Every 15 minutes: mark store orders paid from Authorize.net. Flag-gated inside
+    (STORE_PAID_CAPTURE_ENABLED, off unless set), so a no-op until switched on."""
+    from dashboard import store_paid_capture as _spc
+    if not _spc.enabled():
+        return
+    try:
+        cx = db.connect(LOG_DB)
+        cx.row_factory = _sqlite3.Row
+        try:
+            res = _spc.run(cx, an_post=_money.an_post, card=_store_paid_card,
+                           sent_mail_search=_store_paid_sent_mail)
+        finally:
+            cx.close()
+        print(_spc.log_line(res), flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"[store-paid] run failed, nothing recorded this pass: {e!r}", flush=True)
+
+
 def _start_scheduler():
     try:
         from apscheduler.schedulers.background import BackgroundScheduler
@@ -59109,6 +59198,11 @@ def _start_scheduler():
         # repeat, and safe in both workers: each order sync locks its row.
         scheduler.add_job(_run_due_deliveries, "interval", hours=1, id="stock_due_deliveries",
                           next_run_time=datetime.now(timezone.utc) + timedelta(minutes=7))
+        # Store orders paid by card: marked paid from Authorize.net. Flag-gated inside
+        # (STORE_PAID_CAPTURE_ENABLED); a lease keeps both workers from running at once.
+        scheduler.add_job(_run_store_paid_capture, "interval", minutes=15,
+                          id="store_paid_capture",
+                          next_run_time=datetime.now(timezone.utc) + timedelta(minutes=4))
         scheduler.add_job(_drain_sales_image_queue, "interval", minutes=1, id="sales_image_gen")
         scheduler.add_job(_drain_review_videos, "interval", minutes=1, id="review_videos")
         # Portal triage: retry any high-urgency email that did not deliver. Rows are
@@ -64145,7 +64239,7 @@ def coaching_login_request():
     body = (
         f"Hi,\n\n"
         f"Use this link to sign in to your Remedy Match coaching dashboard:\n{magic_link_url}\n\n"
-        f"The link is good for {AUTH_TOKEN_TTL_LABEL}. If you don't have an active membership, "
+        f"The link is good for {AUTH_TTL_LABEL}. If you don't have an active membership, "
         f"recording a fresh 3-5 minute video at https://truly.vip/Results will earn you "
         f"30 days of access.\n\n"
         f"---\n"
