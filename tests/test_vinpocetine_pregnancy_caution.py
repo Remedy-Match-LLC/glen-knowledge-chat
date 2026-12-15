@@ -49,7 +49,11 @@ FOLLOWED = {
     "you have liver disease, consult your physician before use. Stop use and consult your "
     "physician if your skin or the whites of your eyes turn yellow. If you are breastfeeding, "
     "consult your physician before use. If you are under 18, consult your physician before "
-    "use. Keep out of reach of children.")}
+    "use. Keep out of reach of children."),
+    # Glen "yes" 2026-10-31, production tab (2026-10-31-dhea-in-sport).
+    "acetaldehyde-detox": (
+    "Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, "
+    "do not use this product.")}
 # Its label's Bioavailability Factors list vinpocetine, while the app rows wait on the panel
 # spec (formulation, 2026-10-31-macular-wellness-safranal-contents).
 LABEL_ONLY = ["macular-wellness-safranal"]

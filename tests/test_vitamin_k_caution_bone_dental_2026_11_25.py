@@ -4,7 +4,8 @@ the retired Dental Regen Powder record).
 
 Live chat, 2026-11-25: "Can I take Bone Builder if I am on warfarin?" got no caution and
 advice to let a doctor adjust the warfarin dose. `chat_caution` gives the bot the real line.
-The sentence is word for word Vitamin D Syntropy's.
+The first sentence is word for word Vitamin D Syntropy's. The DHEA sport line follows it
+(Glen "yes" 2026-10-31, production tab; tests/test_dhea_sport_caution.py).
 """
 import importlib
 import json
@@ -14,7 +15,8 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WARNING = ("If you take a blood thinner such as warfarin, consult your physician before use, "
-           "because vitamin K affects it.")
+           "because vitamin K affects it. Contains DHEA, which is prohibited in sport. If you "
+           "compete in drug-tested sport, do not use this product.")
 LINE = f"Caution: {WARNING}"
 # Dental Powder left this list on 2026-11-29: v12 has no vitamin K2, and its caution is
 # marketing's v4 lines (Glen "yes", platform tab; tests/test_dental_powder_v12_page.py).
@@ -51,7 +53,7 @@ def test_the_record_and_its_pin_carry_the_approved_caution(catalogue, correction
 
 
 def test_the_sentence_is_vitamin_d_syntropys(catalogue):
-    assert catalogue["vitamin-d-syntropy"]["warning"].startswith(WARNING)
+    assert catalogue["vitamin-d-syntropy"]["warning"].startswith(WARNING.split(" Contains DHEA")[0])
 
 
 def test_the_replay_restores_the_caution(catalogue, corrections):
