@@ -13,7 +13,8 @@ from dashboard._core_edit import (
 from dashboard import dbwrite
 
 _ING_CORE = {"name", "form", "common_names", "par_level", "par_level_unit"}
-_SRC_CORE = {"price_per_unit", "unit_size", "unit_type"}
+_SRC_CORE = {"price_per_unit", "unit_size", "unit_type", "sku", "shipping_quote",
+             "supplier_id", "supplier_name"}
 
 
 def _default_db_path() -> str:
@@ -145,7 +146,7 @@ def search_ingredients(q="", limit=50, offset=0, db_path=None):
     with _connect(db_path) as cx:
         rows = cx.execute(
             "SELECT * FROM ingredients WHERE LOWER(name) LIKE LOWER(?) "
-            "ORDER BY name LIMIT ? OFFSET ?",
+            "ORDER BY name, id LIMIT ? OFFSET ?",      # names repeat: id keeps pages whole
             (f"%{q}%", int(limit), int(offset)),
         ).fetchall()
     return [dict(r) for r in rows]
@@ -172,7 +173,7 @@ def list_suppliers(q="", limit=50, offset=0, db_path=None):
     with _connect(db_path) as cx:
         rows = cx.execute(
             "SELECT * FROM suppliers WHERE LOWER(company) LIKE LOWER(?) "
-            "ORDER BY company LIMIT ? OFFSET ?",
+            "ORDER BY company, id LIMIT ? OFFSET ?",
             (f"%{q}%", int(limit), int(offset)),
         ).fetchall()
     return [dict(r) for r in rows]
@@ -222,7 +223,8 @@ def set_preferred_source(source_id, db_path=None):
 
 
 # ---------------------------------------------------------------------------
-# Console-create helpers (fmp_id=NULL — importer-invisible by construction)
+# Console-create helpers. fmp_id stays NULL (importer-invisible) unless the caller names
+# the FileMaker row, so a later import updates this row instead of adding a second one.
 # ---------------------------------------------------------------------------
 
 _ING_CREATABLE = _ING_CORE | _ING_CURATED               # name/form/common_names/par_*/curated
@@ -261,9 +263,66 @@ def _insert_allowed(table, fields, allowed, required, numeric_extra=None, db_pat
         return int(new_id)
 
 
+# Columns scripts/import_ingredients_from_fmp.py writes. On a row linked to FileMaker, the
+# ones filled in here are locked (overrides), because the app is the primary record
+# (Glen, card #1221, 15 Dec 2026) and an import writes FileMaker's value even when blank.
+_ING_IMPORTED = _ING_CORE
+_SRC_IMPORTED = _SRC_CORE | {"ingredient_id"}
+
+
+def _filled(row, columns):
+    out = {c for c in columns
+           if str(row.get(c) if row.get(c) is not None else "").strip() not in ("", "[]")}
+    if out & {"supplier_id", "supplier_name"}:      # together, or a row names two companies
+        out |= {"supplier_id", "supplier_name"}
+    return sorted(out)
+
+
+def _checked_fmp_id(table, fields, db_path=None):
+    """Fields with a clean fmp_id: digits only, and not already on a row of this table."""
+    f = dict(fields or {})
+    if "fmp_id" not in f:
+        return f
+    fid = str(f["fmp_id"] if f["fmp_id"] is not None else "").strip()
+    if not fid:
+        del f["fmp_id"]
+        return f
+    if not (fid.isascii() and fid.isdigit()) or fid.startswith("0"):
+        raise ValueError("fmp_id must be a FileMaker record number")
+    with _connect(db_path) as cx:
+        row = cx.execute(f"SELECT id FROM {table} WHERE fmp_id=?", (fid,)).fetchone()
+    if row:
+        raise ValueError(f"FileMaker record {fid} is already in the app, as {table} {row['id']}")
+    f["fmp_id"] = fid
+    return f
+
+
 def create_ingredient(fields, db_path=None) -> int:
-    """Create a new ingredient with fmp_id=NULL (console-created, importer-invisible)."""
-    return _insert_allowed("ingredients", fields, _ING_CREATABLE, {"name"}, db_path=db_path)
+    """Create a new ingredient. Give fmp_id to link it to its FileMaker raw."""
+    f = _checked_fmp_id("ingredients", fields, db_path)
+    allowed = _ING_CREATABLE | {"fmp_id"}
+    if f.get("fmp_id") and set(f) <= allowed:
+        f["overrides"], allowed = json.dumps(_filled(f, _ING_IMPORTED)), allowed | {"overrides"}
+    return _insert_allowed("ingredients", f, allowed, {"name"}, db_path=db_path)
+
+
+def link_ingredient_to_fmp(ingredient_id, fmp_id, db_path=None) -> None:
+    """Link an ingredient made in the app to its FileMaker raw. Never relinks one."""
+    fid = _checked_fmp_id("ingredients", {"fmp_id": fmp_id}, db_path).get("fmp_id")
+    if not fid:
+        raise ValueError("fmp_id is required")
+    with _connect(db_path) as cx:
+        row = cx.execute("SELECT * FROM ingredients WHERE id=?", (ingredient_id,)).fetchone()
+        if not row:
+            raise ValueError(f"no ingredient {ingredient_id}")
+        row = dict(row)
+        locked = set(json.loads(row["overrides"] or "[]")) | set(_filled(row, _ING_IMPORTED))
+        cur = cx.execute("UPDATE ingredients SET fmp_id=?, overrides=?, updated_at=datetime('now') "
+                         "WHERE id=? AND fmp_id IS NULL",
+                         (fid, json.dumps(sorted(locked)), ingredient_id))
+        cx.commit()
+    if not cur.rowcount:
+        raise ValueError(f"ingredient {ingredient_id} is already linked to FileMaker {row['fmp_id']}")
 
 
 def create_supplier(fields, db_path=None) -> int:
@@ -274,13 +333,18 @@ def create_supplier(fields, db_path=None) -> int:
 def create_source(ingredient_id, fields, db_path=None) -> int:
     """Create a new ingredient_source row linking to an existing ingredient.
 
+    fmp_id, when given, links it to its FileMaker ingredients_supplier row.
     Validates the ingredient exists; injects ingredient_id; if `preferred` is truthy,
     calls set_preferred_source after insert to clear other preferred flags.
     """
     with _connect(db_path) as cx:
-        if not cx.execute("SELECT 1 FROM ingredients WHERE id=?", (ingredient_id,)).fetchone():
-            raise ValueError(f"no ingredient {ingredient_id}")
-    f = {**(fields or {}), "ingredient_id": ingredient_id}
+        parent = cx.execute("SELECT fmp_id FROM ingredients WHERE id=?", (ingredient_id,)).fetchone()
+    if not parent:
+        raise ValueError(f"no ingredient {ingredient_id}")
+    f = {**_checked_fmp_id("ingredient_sources", fields, db_path), "ingredient_id": ingredient_id}
+    # An import finds the parent by its FileMaker id; without one it would detach the source.
+    if f.get("fmp_id") and not parent["fmp_id"]:
+        raise ValueError(f"ingredient {ingredient_id} is not linked to FileMaker, so its source cannot be")
     # Robust truthiness (callers incl. the email collector may send 1/"1"/true/2/etc.);
     # normalize the stored flag to 0/1 so WHERE preferred=1 always matches.
     _pref = f.get("preferred")
@@ -288,7 +352,10 @@ def create_source(ingredient_id, fields, db_path=None) -> int:
         or (isinstance(_pref, (int, float)) and not isinstance(_pref, bool) and _pref != 0)
     if "preferred" in f:
         f["preferred"] = 1 if want_pref else 0
-    sid = _insert_allowed("ingredient_sources", f, _SRC_CREATABLE, set(),
+    allowed = _SRC_CREATABLE | {"fmp_id"}
+    if f.get("fmp_id") and set(f) <= allowed:
+        f["overrides"], allowed = json.dumps(_filled(f, _SRC_IMPORTED)), allowed | {"overrides"}
+    sid = _insert_allowed("ingredient_sources", f, allowed, set(),
                           numeric_extra=_SRC_NUMERIC_EXTRA, db_path=db_path)
     if want_pref:
         set_preferred_source(sid, db_path=db_path)   # unsets others for this ingredient
@@ -360,7 +427,8 @@ def unlock_ingredient_core(row_id, field, db_path=None):
 
 def set_source_core(row_id, field, value, db_path=None):
     """Write a core ingredient_sources field and record it in the overrides set."""
-    _set_core_field(_connect, "ingredient_sources", _SRC_CORE, row_id, field, value, db_path=db_path)
+    _set_core_field(_connect, "ingredient_sources", _SRC_CORE, row_id, field, value, db_path=db_path,
+                    numeric_extra=_SRC_NUMERIC_EXTRA)
 
 
 def unlock_source_core(row_id, field, db_path=None):
