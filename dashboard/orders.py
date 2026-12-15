@@ -174,6 +174,11 @@ def init_orders_table(cx):
     # it. NULL for every order that arrived before 2026-12-15 and for every other source.
     if not db.column_exists(cx, "orders", "store_cart_id"):
         cx.execute("ALTER TABLE orders ADD COLUMN store_cart_id TEXT")
+    # The shop's own delivery and invoice (billing) address blocks, as sent. Kept apart
+    # from address_json on purpose: tracking emails, label links, reorder defaults and
+    # the tax report all act on address_json, and store orders have never carried one.
+    if not db.column_exists(cx, "orders", "store_addresses_json"):
+        cx.execute("ALTER TABLE orders ADD COLUMN store_addresses_json TEXT")
     # The one figure on record as Glen's own (Mona's #300 at $33, kept on 11 Nov when
     # the cloth raised the quote to $65). Only while it is still $33 and unmarked.
     cx.execute("UPDATE orders SET shipping_hand_set=1 WHERE id=300 "
@@ -837,6 +842,20 @@ def set_order_store_cart(cx, source, external_ref, cart_id):
         return False
     cur = cx.execute("UPDATE orders SET store_cart_id=?, updated_at=? "
                      "WHERE source=? AND external_ref=?", (cart, _now(), source, ref))
+    cx.commit()
+    return cur.rowcount > 0
+
+
+def set_order_store_addresses(cx, source, external_ref, delivery, invoice):
+    """Store the shop's address blocks on an order. Both empty: nothing changes."""
+    ref = str(external_ref or "").strip()
+    blocks = {k: v for k, v in (("delivery", delivery), ("invoice", invoice))
+              if v and isinstance(v, dict)}
+    if not blocks or not ref:
+        return False
+    cur = cx.execute("UPDATE orders SET store_addresses_json=?, updated_at=? "
+                     "WHERE source=? AND external_ref=?",
+                     (json.dumps(blocks), _now(), source, ref))
     cx.commit()
     return cur.rowcount > 0
 

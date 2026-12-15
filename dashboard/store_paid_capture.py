@@ -405,17 +405,30 @@ def _payer_matches(order, t):
 
 
 def _zip5(value):
-    return re.sub(r"\D", "", str(value or ""))[:5]
+    """The five digits of a real US ZIP, else "". A placeholder or a foreign code must
+    not match another one."""
+    m = re.fullmatch(r"(\d{5})(?:-?\d{4})?", str(value or "").strip())
+    return m.group(1) if m and m.group(1) != "00000" else ""
+
+
+def _order_zips(order):
+    """ZIPs the order is known by: its ship-to, and the shop's delivery and billing."""
+    addr = order.get("address") if isinstance(order.get("address"), dict) else {}
+    zips = [addr.get("zip") or addr.get("postal_code") or addr.get("postcode")
+            or addr.get("postalCode")]
+    try:
+        blocks = json.loads(order.get("store_addresses_json") or "{}")
+    except (TypeError, ValueError):
+        blocks = {}
+    if isinstance(blocks, dict):
+        zips += [b.get("postcode") for b in blocks.values() if isinstance(b, dict)]
+    return {z for z in map(_zip5, zips) if z}
 
 
 def _payer_details_match(order, details):
     """Glen, 15 Dec 2026: "a spouse's card should count as a match". When the name
     differs, the charge's billing ZIP or customer email must match the order."""
-    addr = order.get("address") if isinstance(order.get("address"), dict) else {}
-    want_zip = _zip5(addr.get("zip") or addr.get("postal_code") or addr.get("postcode")
-                     or addr.get("postalCode"))
-    got_zip = _zip5((details.get("billTo") or {}).get("zip"))
-    if len(want_zip) == 5 and want_zip == got_zip:
+    if _zip5((details.get("billTo") or {}).get("zip")) in _order_zips(order):
         return True
     want_mail = str(order.get("email") or "").strip().casefold()
     got_mail = str((details.get("customer") or {}).get("email") or "").strip().casefold()

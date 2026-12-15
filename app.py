@@ -52514,21 +52514,22 @@ def _stock_groovekart_arrival(external_ref, raw_products, payload=None):
         print(f"[stock] GrooveKart arrival skipped: {e!r}", flush=True)
 
 
-def _store_gk_cart_id(external_ref, cart_id):
-    """Keep the store's cart number on the order: Authorize.net carries it as the
-    invoice number, which is how dashboard/store_paid_capture.py finds the charge.
-    Never raises: a raise here would 500 the webhook into a GrooveKart retry storm."""
+def _store_gk_details(external_ref, cart_id, delivery, invoice):
+    """Keep the store's cart number and address blocks on the order, for
+    dashboard/store_paid_capture.py: Authorize.net carries the cart number as the
+    invoice number, and a spouse's card is matched by ZIP. The columns are made at
+    startup; creating them here too took table locks on every order and could lose the
+    write. Never raises: a raise here would 500 the webhook into a GrooveKart retry storm."""
     try:
-        if not str(cart_id or "").strip():
-            return
         cx = db.connect(LOG_DB)
         try:
-            _bos_orders.init_orders_table(cx)
             _bos_orders.set_order_store_cart(cx, "groovekart", external_ref, cart_id)
+            _bos_orders.set_order_store_addresses(
+                cx, "groovekart", external_ref, delivery, invoice)
         finally:
             cx.close()
     except Exception as e:  # noqa: BLE001
-        print(f"[gk-webhook] cart number not stored for {external_ref!r}: {e!r}", flush=True)
+        print(f"[gk-webhook] store details not stored for {external_ref!r}: {e!r}", flush=True)
 
 
 @app.route("/webhook/groovekart", methods=["POST"])
@@ -52625,7 +52626,7 @@ def groovekart_webhook():
     # Only with the store's own order id: the fallback refs (reference, email, a
     # timestamp) do not identify one store order, so no cart number goes on them.
     if data.get("id") or data.get("order_id"):
-        _store_gk_cart_id(_gk_ref, data.get("id_cart"))
+        _store_gk_details(_gk_ref, data.get("id_cart"), delivery, invoice)
     _stock_groovekart_arrival(str(data.get("id") or data.get("order_id")
                                   or data.get("reference") or ""), _raw_products, data)
     threading.Thread(
@@ -71656,6 +71657,7 @@ def bos_orders_create():
                 rows = _bos_orders.list_orders(cx, include_cancelled=False)
             for o in rows:
                 o["source_label"] = _order_board_source_label(o.get("source"))
+                o.pop("store_addresses_json", None)   # billing address: payment check only
             # Packing photos: a count per order, for the card and its drop-ship reminder.
             try:
                 from dashboard import packing_photos as _pkp
