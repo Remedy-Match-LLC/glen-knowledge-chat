@@ -116,7 +116,12 @@ def test_no_other_product_or_key_changes(name):
         seven = {"soothe-powder", "allerfree-homeoenergetic-drops", "cistus-shield",
                  "gerd-guard", "gerd-guard-powder", "ocuheal-eye-drops",
                  "ocuheal-plus-eye-drops"}
-        assert added <= seven, added
+        # The DHEA sport line (Glen "yes" 2026-10-31, production tab) added these three.
+        # tests/test_dhea_sport_caution.py holds their text.
+        dhea = {"endocrine-restore", "endocrine-restore-powder", "dental-regen-powder"}
+        assert added <= seven | dhea, added
+        for s in dhea:
+            assert set(new[s]) == {"warning", "chat_caution", "ingredients_source"}, s
         for s in seven:
             # OcuHeal+ also pins its 16 Oct 2026 panel (spec 2026-10-16-ocuheal-plus-panel,
             # reviewed 7 Dec 2026), so its entry carries `ingredients` too.
@@ -154,6 +159,9 @@ def test_no_other_product_or_key_changes(name):
                                        "intro", "description"}
     later["nes-scanner"] = {"inactive", "superseded_by", "retired_note"}
     later["bioenergetic-wellness-scanner"] = {"inactive", "superseded_by", "retired_note"}
+    from tests.test_dhea_sport_caution import WANT as _DHEA
+    for s in _DHEA:
+        later.setdefault(s, set()).update({"warning", "chat_caution"})
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])
