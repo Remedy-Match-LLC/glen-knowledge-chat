@@ -2905,9 +2905,9 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                         # Each raise replaces only its own tagged lines.
                         continue
                     who = _intake_ident(cx, t)[1] or "another client"
-                    return (f"Not raised: the open invoice draft on this email (order "
+                    return (f"Not added: the open invoice draft on this email (order "
                             f"#{oid}) {'is' if owner else 'may be'} {who}'s, another "
-                            "intake on this email. Raising this one would change their "
+                            "intake on this email. Adding this one would change their "
                             "invoice. Finish or cancel that draft first.")
         return ""
 
@@ -3073,7 +3073,7 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
             return ""
         if species_unknown:
             return ("Left off: this client's species is unknown, so only infoceuticals "
-                    "were invoiced. Record person or animal, then raise it again. Not "
+                    "were invoiced. Record person or animal, then click Add remedies to invoice again. Not "
                     "invoiced: " + ", ".join(refused) + ".")
         return ("Left off: an animal gets infoceuticals only, so these were not "
                 "invoiced: " + ", ".join(refused) + ".")
@@ -3167,9 +3167,9 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                                                      supply_months=supply_months)
         if not built["lines"]:
             note = ("No charge for this analysis and no remedies to invoice, so no "
-                    "invoice was raised." if no_charge else
+                    "invoice was created." if no_charge else
                     f"Biofield Analysis already paid (order #{paid.get('order_id')}) — "
-                    "no remedies to invoice, so no new invoice was raised.")
+                    "no remedies to invoice, so no new invoice was created.")
             return {"ok": True, "already_paid": not no_charge, "no_charge": no_charge,
                     "order_id": None if no_charge else paid.get("order_id"),
                     "added": 0, "skipped": built["skipped"],
@@ -3217,9 +3217,9 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                 with sqlite3.connect(db_path) as cx:
                     _pn = _intake_ident(cx, share["pet_only"][0])[1] or "the pet"
                 return {"ok": False, "draft_order_id": update_order_id, "error": (
-                    f"Not raised: the open invoice draft on this email (order "
+                    f"Not added: the open invoice draft on this email (order "
                     f"#{update_order_id}) is {_pn}'s, and its lines are not yet marked "
-                    f"as {_pn}'s. Raise {_pn}'s invoice again first, then this one.")}, 409
+                    f"as {_pn}'s. Open {_pn}'s intake and click Add remedies to invoice first, then this one.")}, 409
             if sharers and tag and not share["linked"]:
                 # No test is stored for this draft. Its untagged lines are read as the
                 # owner's, so a pet whose remedies are already there untagged would
@@ -3233,10 +3233,10 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                                and it.get("slug") in _new})
                 if _dup:
                     return {"ok": False, "draft_order_id": update_order_id, "error": (
-                        f"Not raised: the open invoice draft on this email (order "
+                        f"Not added: the open invoice draft on this email (order "
                         f"#{update_order_id}) already has {', '.join(_dup)} with no "
                         "name on it, and no intake is stored for it. Open the order and "
-                        "check whose lines they are, or cancel it, then raise again.")}, 409
+                        "check whose lines they are, or cancel it, then click Add remedies to invoice again.")}, 409
             if sharers:
                 # A shared household invoice: replace only this intake's lines and keep
                 # the other subject's lines, fee and hand-added lines as they are.
@@ -3423,8 +3423,8 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         if not clash and _pub_sh["tag"] and _pub_sh.get("sharers"):
             # A pet stored as the order's only holder still publishes only an order
             # carrying its own lines (2026-11-14 review, round 2).
-            clash = ("Not raised: this order carries none of this pet's lines. "
-                     "Raising this one would change another client's invoice.")
+            clash = ("Not added: this order carries none of this pet's lines. "
+                     "Adding this one would change another client's invoice.")
         if clash and not _draft_clash(test_id, _pub_email, oid, allow_household=True,
                                       on_my_email=_mine):
             # A shared household invoice is published from either intake (2026-11-14
@@ -3438,8 +3438,8 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                             for i in (_lt.get("items") or []))):
                 clash = ""
         if clash:
-            return {"ok": False, "error": clash.replace("Not raised", "Not published")
-                    .replace("Raising", "Publishing")}, 409
+            return {"ok": False, "error": clash.replace("Not added", "Not published")
+                    .replace("Adding", "Publishing")}, 409
         # The pay card must not carry an FF for an animal or an unknown species
         # (2026-11-06 review, round 3). The order's own lines are checked.
         # On a shared invoice only the pets' marked lines are gated, from either
@@ -3731,16 +3731,16 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
             if not built["lines"]:
                 invoice = {"ok": False, "already_paid": not no_charge, "no_charge": no_charge,
                            "order_id": None if no_charge else paid.get("order_id"),
-                           "note": ("No charge for this analysis; no invoice raised."
+                           "note": ("No charge for this analysis; no invoice created."
                                     if no_charge else
                                     f"Biofield Analysis already paid (order #{paid.get('order_id')}); "
-                                    "no new invoice raised.")}
+                                    "no new invoice created.")}
             elif _email_has_household(test_id, email):
                 # replace_open would cancel a draft a pet and its owner share, with the
                 # other's lines on it (2026-11-14 review, round 1).
                 invoice = {"ok": False,
-                           "error": ("Not raised: another intake on this email may share "
-                                     "its open invoice. Use Raise invoice, which edits "
+                           "error": ("Not added: another intake on this email may share "
+                                     "its open invoice. Use Add remedies to invoice, which edits "
                                      "only this intake's lines.")}
             else:
                 # An animal's lines are marked as its own, as on a raise.
@@ -3785,7 +3785,7 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
             invoice["warning"] = _rsplit.left_off_warning(_left_off, fee_only=fee_only)
             invoice["left_off"] = _left_off
         except Exception as e:
-            invoice = {"ok": False, "error": "invoice raise failed"}
+            invoice = {"ok": False, "error": "adding to the invoice failed"}
         return {"ok": True, "layers": len(content["layers"]),
                 "remedies": len(content["reorder_items"]), "email": email, "invoice": invoice}
 

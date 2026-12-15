@@ -252,7 +252,7 @@ def test_another_person_on_the_caregivers_email_is_still_refused(house, carer_fi
         add_chain_row(cx, lodger, layer=1, head="", most_affected="", remedy="Sleep")
     n = len(house.st["creates"])
     r = house.post(f"/author/{lodger}/invoice")
-    assert r.status_code == 409 and "Not raised" in r.get_json()["error"]
+    assert r.status_code == 409 and "Not added" in r.get_json()["error"]
     assert len(house.st["creates"]) == n
 
 
