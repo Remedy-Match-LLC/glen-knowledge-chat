@@ -52531,6 +52531,21 @@ def _store_gk_cart_id(external_ref, cart_id):
         print(f"[gk-webhook] cart number not stored for {external_ref!r}: {e!r}", flush=True)
 
 
+def _store_gk_addresses(external_ref, delivery, invoice):
+    """Keep the store's address blocks on the order, for matching a spouse's card by
+    ZIP (dashboard/store_paid_capture.py). Never raises, as _store_gk_cart_id."""
+    try:
+        cx = db.connect(LOG_DB)
+        try:
+            _bos_orders.init_orders_table(cx)
+            _bos_orders.set_order_store_addresses(
+                cx, "groovekart", external_ref, delivery, invoice)
+        finally:
+            cx.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"[gk-webhook] addresses not stored for {external_ref!r}: {e!r}", flush=True)
+
+
 @app.route("/webhook/groovekart", methods=["POST"])
 def groovekart_webhook():
     """GrooveKart order → GHL E4L pipeline with purchase tag."""
@@ -52626,6 +52641,7 @@ def groovekart_webhook():
     # timestamp) do not identify one store order, so no cart number goes on them.
     if data.get("id") or data.get("order_id"):
         _store_gk_cart_id(_gk_ref, data.get("id_cart"))
+        _store_gk_addresses(_gk_ref, delivery, invoice)
     _stock_groovekart_arrival(str(data.get("id") or data.get("order_id")
                                   or data.get("reference") or ""), _raw_products, data)
     threading.Thread(

@@ -1504,3 +1504,75 @@ def test_r8_3_set_unpaid_accepts_an_empty_pay_method(cx, method):
     oid = _order(cx, pay_status="paid", pay_method=method)
     assert spc._set_unpaid(cx, oid) is True
     assert orders.get_order(cx, oid)["pay_status"] == "unpaid"
+
+
+# ── the webhook keeps the store's addresses (Glen, 15 Dec 2026: "yes") ──────────
+
+_SHIP = {"address": "9 Ship Ave", "city": "Hilo", "state_name": "Hawaii",
+         "country": "United States", "postcode": "96720", "firstname": "Pat", "lastname": "Kim"}
+_BILL = {**_SHIP, "address": "1 Billing St", "postcode": "10001", "state_name": "New York"}
+
+
+def _hook(monkeypatch, tmp_path, **blocks):
+    """Post to the real webhook, with the real order writer on a scratch database."""
+    app = _import_app()
+    monkeypatch.setattr(app, "LOG_DB", str(tmp_path / "chat_log.db"))
+    monkeypatch.setattr(app, "ghl_onboard_contact", lambda **k: {})
+    for fn in ("_log_inbound_lead", "_attribute_conversion_by_email",
+               "_stock_groovekart_arrival", "_send_kloud_order_instructions",
+               "_notify_store_order"):
+        monkeypatch.setattr(app, fn, lambda *a, **k: None)
+    with sqlite3.connect(app.LOG_DB) as c:      # the app does this at startup
+        orders.init_orders_table(c)
+    r = app.app.test_client().post("/webhook/groovekart", json={
+        "id": 77, "id_cart": 88, "customer_email": "pat@example.com",
+        "customer_firstname": "Pat", "customer_lastname": "Kim",
+        "total_paid": "83.00", "products": [{"product_name": "Widget"}], **blocks})
+    assert r.status_code == 200
+    c = sqlite3.connect(app.LOG_DB)
+    c.row_factory = sqlite3.Row
+    rows = c.execute("SELECT * FROM orders").fetchall()
+    assert len(rows) == 1
+    return orders._row_to_dict(rows[0])
+
+
+def test_webhook_keeps_both_store_addresses(monkeypatch, tmp_path):
+    o = _hook(monkeypatch, tmp_path, delivery=_SHIP, invoice=_BILL)
+    assert json.loads(o["store_addresses_json"]) == {"delivery": _SHIP, "invoice": _BILL}
+    assert spc._order_zips(o) == {"96720", "10001"}
+
+
+def test_webhook_leaves_the_ship_to_empty(monkeypatch, tmp_path):
+    """address_json drives tracking emails, label links and reorder defaults."""
+    assert _hook(monkeypatch, tmp_path, delivery=_SHIP, invoice=_BILL)["address"] == {}
+
+
+def test_webhook_digital_order_keeps_billing_only(monkeypatch, tmp_path):
+    o = _hook(monkeypatch, tmp_path, delivery=[], invoice=_BILL)
+    assert json.loads(o["store_addresses_json"]) == {"invoice": _BILL}
+
+
+def test_webhook_survives_a_failed_address_write(monkeypatch, tmp_path):
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(orders, "set_order_store_addresses", boom)
+    assert _hook(monkeypatch, tmp_path, delivery=_SHIP, invoice=_BILL)["store_cart_id"] == "88"
+
+
+@pytest.mark.parametrize("card_zip,paid", [("10001-1234", True), ("96720", True),
+                                           ("33333", False), ("", False)])
+def test_spouse_card_matches_either_store_zip(cx, card_zip, paid):
+    blocks = json.dumps({"delivery": _SHIP, "invoice": _BILL})
+    oid, _, _ = _spouse(cx, {"transId": "940", "billTo": {"zip": card_zip},
+                             "customer": {"email": "partner@example.com"}},
+                        store_addresses_json=blocks)
+    assert bool(_payments(cx, oid)) is paid
+
+
+@pytest.mark.parametrize("stored", [None, "", "not json", "[]", '{"delivery": []}',
+                                    '{"delivery": {"postcode": null}}'])
+def test_bad_store_addresses_never_match_a_blank_zip(cx, stored):
+    oid, _, res = _spouse(cx, {"transId": "940", "billTo": {"zip": ""},
+                               "customer": {"email": "partner@example.com"}},
+                          store_addresses_json=stored)
+    assert _payments(cx, oid) == [] and res["errors"] == []
