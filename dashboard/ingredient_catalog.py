@@ -13,7 +13,8 @@ from dashboard._core_edit import (
 from dashboard import dbwrite
 
 _ING_CORE = {"name", "form", "common_names", "par_level", "par_level_unit"}
-_SRC_CORE = {"price_per_unit", "unit_size", "unit_type"}
+_SRC_CORE = {"price_per_unit", "unit_size", "unit_type", "sku", "shipping_quote",
+             "supplier_id", "supplier_name"}
 
 
 def _default_db_path() -> str:
@@ -266,12 +267,15 @@ def _insert_allowed(table, fields, allowed, required, numeric_extra=None, db_pat
 # ones filled in here are locked (overrides), because the app is the primary record
 # (Glen, card #1221, 15 Dec 2026) and an import writes FileMaker's value even when blank.
 _ING_IMPORTED = _ING_CORE
-_SRC_IMPORTED = {"supplier_id", "supplier_name", "sku", "price_per_unit", "unit_size",
-                 "unit_type", "shipping_quote"}
+_SRC_IMPORTED = _SRC_CORE | {"ingredient_id"}
 
 
 def _filled(row, columns):
-    return sorted(c for c in columns if str(row.get(c) if row.get(c) is not None else "").strip())
+    out = {c for c in columns
+           if str(row.get(c) if row.get(c) is not None else "").strip() not in ("", "[]")}
+    if out & {"supplier_id", "supplier_name"}:      # together, or a row names two companies
+        out |= {"supplier_id", "supplier_name"}
+    return sorted(out)
 
 
 def _checked_fmp_id(table, fields, db_path=None):
@@ -423,7 +427,8 @@ def unlock_ingredient_core(row_id, field, db_path=None):
 
 def set_source_core(row_id, field, value, db_path=None):
     """Write a core ingredient_sources field and record it in the overrides set."""
-    _set_core_field(_connect, "ingredient_sources", _SRC_CORE, row_id, field, value, db_path=db_path)
+    _set_core_field(_connect, "ingredient_sources", _SRC_CORE, row_id, field, value, db_path=db_path,
+                    numeric_extra=_SRC_NUMERIC_EXTRA)
 
 
 def unlock_source_core(row_id, field, db_path=None):

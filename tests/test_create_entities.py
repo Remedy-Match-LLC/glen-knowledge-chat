@@ -169,3 +169,29 @@ def test_search_pages_do_not_skip_repeated_names(tmp_path):
     ids = [create_ingredient({"name": "Same"}, db_path=db) for _ in range(5)]
     got = [search_ingredients("", limit=1, offset=n, db_path=db)[0]["id"] for n in range(5)]
     assert got == ids
+
+
+def test_an_import_never_moves_or_renames_the_supplier_of_a_linked_source(tmp_path):
+    db = _db(tmp_path)
+    a = create_ingredient({"name": "A", "fmp_id": "1"}, db_path=db)
+    create_ingredient({"name": "B", "fmp_id": "2"}, db_path=db)
+    with sqlite3.connect(db) as cx:
+        cx.execute("INSERT INTO suppliers (fmp_id, company) VALUES ('9', 'Capsugel')")
+    create_source(a, {"supplier_name": "Lonza", "fmp_id": "50"}, db_path=db)
+    for raw in ("2", ""):
+        _import(db, src=[{"id_pk": "50", "id_fk_raw": raw, "id_fk_supplier": "9"}])
+        src = list_sources_for_ingredient(a, db_path=db)
+        assert len(src) == 1 and src[0]["supplier_name"] == "Lonza" and src[0]["supplier_id"] is None
+
+
+def test_every_locked_source_field_can_be_edited_and_unlocked(tmp_path):
+    from dashboard import ingredient_catalog as ic
+    db = _db(tmp_path)
+    iid = create_ingredient({"name": "A", "fmp_id": "1"}, db_path=db)
+    sid = create_source(iid, {"sku": "BAD", "shipping_quote": "5", "fmp_id": "50"}, db_path=db)
+    ic.set_source_core(sid, "sku", "GOOD", db_path=db)
+    ic.set_source_core(sid, "shipping_quote", "7", db_path=db)
+    src = list_sources_for_ingredient(iid, db_path=db)[0]
+    assert (src["sku"], src["shipping_quote"]) == ("GOOD", 7.0)
+    for field in ic._SRC_CORE:
+        ic.unlock_source_core(sid, field, db_path=db)
