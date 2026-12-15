@@ -158,19 +158,24 @@ def add(cx, email, bounce_type, reason, source, *, overwrite=True, commit=True):
     if overwrite:
         conflict = ("DO UPDATE SET bounce_type=excluded.bounce_type, "
                     "reason=excluded.reason, source=excluded.source")
-    elif source == GHL_REFUSAL_SOURCE:
-        conflict = "DO NOTHING"
     else:
-        # A send-refusal row is the one kind that can be undone. A block found elsewhere
-        # takes it over, so the undo can never lift that later block.
-        conflict = ("DO UPDATE SET bounce_type=excluded.bounce_type, reason=excluded.reason, "
-                    f"source=excluded.source WHERE email_suppression.source='{GHL_REFUSAL_SOURCE}'")
+        conflict = "DO NOTHING"
     cur = cx.execute(f"""INSERT INTO email_suppression(email,bounce_type,reason,source)
         VALUES(lower(?),?,?,?) ON CONFLICT(email) {conflict}""",
                      (email.strip().lower(), bounce_type, reason, source))
+    written = cur.rowcount
+    if not written and source != GHL_REFUSAL_SOURCE:
+        # A send-refusal row is the one kind that can be undone. A block found elsewhere
+        # takes it over, so the undo can never lift that later block. A separate UPDATE,
+        # because ON CONFLICT DO UPDATE ... WHERE locks rows it leaves alone on Postgres,
+        # and the hub sync would hold up a person's own unsubscribe.
+        written = cx.execute(
+            "UPDATE email_suppression SET bounce_type=?, reason=?, source=? "
+            "WHERE email=? AND source=?",
+            (bounce_type, reason, source, normalize(email), GHL_REFUSAL_SOURCE)).rowcount
     if commit:
         cx.commit()
-    return cur.rowcount
+    return written
 
 
 def add_ghl_refusals(cx, emails):

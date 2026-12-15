@@ -67,6 +67,15 @@ def test_one_bad_entry_refuses_all_and_names_only_its_position(env, bad):
     assert _rows(path) == before and "good@x.com" not in r.get_data(as_text=True)
 
 
+def test_the_console_tool_cannot_write_the_removable_label(env):
+    from dashboard import email_suppression_actions as act
+    _, path = env
+    before = _rows(path)
+    with sqlite3.connect(path) as cx, pytest.raises(ValueError):
+        act._exec_add({"source": " ghl-send-refusal ", "entries": [{"email": "dead@x.com"}]}, {"cx": cx})
+    assert _rows(path) == before
+
+
 def test_ordinary_odd_addresses_are_accepted(env):
     c, _ = env
     r = c.post(ADD, json={"emails": ["o'brien+list@mail.example.co.uk", "a_b-c.d@x-y.org"]}, headers=KEY)
@@ -170,3 +179,10 @@ def test_counts_takeover_and_undo_on_postgres(monkeypatch):
         cx.commit()
         assert es.suppression_reasons(cx, ["b@x.com"])["b@x.com"] == "ghl-dnd"
         assert es._table_reason(cx, "dead@x.com") == "hard"
+        # A sync passing over a row it does not change must not lock it: the person's own
+        # unsubscribe would wait, then fail.
+        es.add(cx, "dead@x.com", "hard", "y", "ghl", overwrite=False, commit=False)
+        with db.connect("unused") as other:
+            other.execute("SET LOCAL lock_timeout = '500ms'")
+            es.add_optout(other, "dead@x.com", "unsubscribe-link")
+        cx.rollback()

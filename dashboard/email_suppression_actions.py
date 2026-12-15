@@ -10,6 +10,10 @@ def _exec_add(params, ctx):
     cx = ctx["cx"]
     _es.init_table(cx)
     src = (params.get("source") or "console").strip()
+    if src == _es.GHL_REFUSAL_SOURCE:
+        # That label marks rows the ghl-refusals undo may delete. This tool overwrites rows,
+        # so it could turn a hard bounce into one.
+        raise ValueError(f"source {src} is written only by the ghl-refusals route")
     n = 0
     for e in (params.get("entries") or []):
         email = (e.get("email") or "").strip()
