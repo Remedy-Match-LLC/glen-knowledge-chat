@@ -83,18 +83,21 @@ def test_remove_takes_only_a_row_this_path_wrote(env):
         assert c.post(REMOVE, json=body, headers=KEY).status_code == 400
 
 
-@pytest.mark.parametrize("later", ["bounce", "optout"])
+@pytest.mark.parametrize("later", ["bounce", "optout", "hourly sync"])
 def test_a_later_bounce_or_opt_out_is_not_removable(env, later):
     c, path = env
     c.post(ADD, json={"emails": ["new@x.com"]}, headers=KEY)
     with sqlite3.connect(path) as cx:
         if later == "bounce":
             es.add(cx, "new@x.com", "hard", "gone", "ses")
+        elif later == "hourly sync":
+            es.add(cx, "new@x.com", "ghl-dnd", "GHL email DND", "ghl", overwrite=False)
+            es.add(cx, "new@x.com", "hard", "other", "ghl", overwrite=False)   # kept as it is
         else:
             es.add_optout(cx, "new@x.com", "unsubscribe-link:global")
     assert c.post(REMOVE, json={"email": "new@x.com"}, headers=KEY).get_json()["removed"] == 0
     with sqlite3.connect(path) as cx:
-        assert es.is_suppressed(cx, "new@x.com")
+        assert es.suppression_reason(cx, "new@x.com") == {"bounce": "hard"}.get(later, "ghl-dnd")
 
 
 @pytest.mark.parametrize("url,body", [(ADD, {"emails": ["new@x.com"]}), (REMOVE, {"email": "ours@x.com"})])
@@ -122,7 +125,7 @@ def test_logs_and_errors_carry_no_address(env, monkeypatch, caplog):
             raise RuntimeError("secret@x.com")
         monkeypatch.setattr(es, "add_ghl_refusals", boom)
         r = c.post(ADD, json={"emails": ["secret@x.com"]}, headers=KEY)
-    assert r.status_code == 500 and "secret" not in r.get_data(as_text=True)
+    assert r.status_code == 500 and "@x.com" not in r.get_data(as_text=True)
     assert "secret@x.com" not in caplog.text and "1 added" in caplog.text
 
 
