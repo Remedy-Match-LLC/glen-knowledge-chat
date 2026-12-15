@@ -17,6 +17,9 @@ WANT = {
                     "use, because vitamin K affects it. " + DHEA,
     "acetaldehyde-detox": "This formula contains vinpocetine, so do not use it if you are pregnant "
                           "or could become pregnant. " + KETO,
+    # Approved for the label only while the app redirected it, and for the app if it did not
+    # (the spec's last section). It is on sale in the app, with no redirect.
+    "dental-regen-powder": KETO,
     "adrenal-syntropy": KETO + PREG,
     "endocrine-restore": BOTH + PREG,
     "endocrine-restore-powder": BOTH + PREG,
@@ -32,30 +35,30 @@ def test_the_record_and_its_correction_carry_the_line(slug):
 
 
 def test_every_product_that_lists_dhea_carries_a_sport_line():
-    """dental-regen-powder is the one exception: its page redirects to Dental Powder, which
-    has none, so a caution there would never show (the approved spec says so)."""
+    """dhea-sulfate-in-terrain-restore was not in the approved list. It waits for Glen's yes."""
     lists = {s for s, p in PRODUCTS.items()
-             for i in p.get("ingredients") or []
-             if any(w in str(i.get("name")).lower() for w in ("dhea", "dehydroepiandrosterone"))}
+             for n in [p.get("name"), *(i.get("name") for i in p.get("ingredients") or [])]
+             if any(w in str(n).lower() for w in ("dhea", "dehydroepiandrosterone"))}
     missing = {s for s in lists if "prohibited in sport" not in (PRODUCTS[s].get("warning") or "")}
     assert set(WANT) <= lists
-    assert missing == {"dental-regen-powder"}
+    assert missing == {"dhea-sulfate-in-terrain-restore"}
 
 
-@pytest.mark.parametrize("slug", ["bone-builder", "acetaldehyde-detox", "adrenal-syntropy", "endocrine-restore"])
+@pytest.mark.parametrize("slug", ["bone-builder", "acetaldehyde-detox", "adrenal-syntropy", "endocrine-restore",
+                                  "dental-regen-powder"])
 def test_the_product_page_shows_it(slug):
     import app as appmod
     d = appmod.app.test_client().get(f"/begin/product-page-data/{slug}").get_json()
     assert [s["body"] for s in d["sections"] if s["id"] == "caution"] == [WANT[slug]]
 
 
-@pytest.mark.parametrize("slug", ["bone-builder", "adrenal-syntropy", "endocrine-restore"])
+@pytest.mark.parametrize("slug", WANT)
 def test_an_enrichment_rerun_keeps_it(slug):
     import sys
     sys.path.insert(0, str(ROOT / "scripts"))
     import apply_enrichment as ae
     products = json.loads(json.dumps(PRODUCTS))
-    products[slug].pop("warning")
+    del products[slug]["warning"], products[slug]["chat_caution"]
     ae.apply_corrections(products, CORRECTIONS)
-    assert products[slug]["warning"] == WANT[slug]
+    assert products[slug]["warning"] == WANT[slug] and products[slug]["chat_caution"] is True
     assert products[slug]["ingredients_source"] == PRODUCTS[slug]["ingredients_source"]

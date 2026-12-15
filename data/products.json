@@ -12411,6 +12411,8 @@
    "fmp_id": "106"
   },
   "dental-regen-powder": {
+   "warning": "Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
+   "chat_caution": true,
    "name": "Dental Regen Powder",
    "price_cents": 7000,
    "pinecone_title": "Dental Regen Powder",

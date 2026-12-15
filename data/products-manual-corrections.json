@@ -5916,5 +5916,10 @@
     "warning": "Contains DHEA and 7-keto DHEA, which are prohibited in sport. If you compete in drug-tested sport, do not use this product. If you are pregnant or breastfeeding, consult your health professional before use.",
     "chat_caution": true,
     "ingredients_source": "fmp-bom-2026-05-23"
+  },
+  "dental-regen-powder": {
+    "warning": "Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
+    "chat_caution": true,
+    "ingredients_source": "db-formulations-2026-06-25"
   }
 }
