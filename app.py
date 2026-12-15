@@ -61003,6 +61003,19 @@ def api_merge_duplicate_ingredient(dup_id, into_id):
         return fail(e)
 
 
+@app.route("/api/ingredients/<int:iid>/link-fmp", methods=["POST"])
+@require_console_key
+def api_link_ingredient_fmp(iid):
+    """Body {fmp_id}. Links an app-made ingredient to its FileMaker raw."""
+    try:
+        _ingredients.link_ingredient_to_fmp(iid, (request.get_json(silent=True) or {}).get("fmp_id"))
+        return ok({"id": iid})
+    except ValueError as e:
+        return fail(str(e), status=400)
+    except Exception as e:
+        return fail(e)
+
+
 @app.route("/api/ingredients/<int:iid>/sources", methods=["POST"])
 @require_console_key
 def api_create_source(iid):

@@ -145,7 +145,7 @@ def search_ingredients(q="", limit=50, offset=0, db_path=None):
     with _connect(db_path) as cx:
         rows = cx.execute(
             "SELECT * FROM ingredients WHERE LOWER(name) LIKE LOWER(?) "
-            "ORDER BY name LIMIT ? OFFSET ?",
+            "ORDER BY name, id LIMIT ? OFFSET ?",      # names repeat: id keeps pages whole
             (f"%{q}%", int(limit), int(offset)),
         ).fetchall()
     return [dict(r) for r in rows]
@@ -172,7 +172,7 @@ def list_suppliers(q="", limit=50, offset=0, db_path=None):
     with _connect(db_path) as cx:
         rows = cx.execute(
             "SELECT * FROM suppliers WHERE LOWER(company) LIKE LOWER(?) "
-            "ORDER BY company LIMIT ? OFFSET ?",
+            "ORDER BY company, id LIMIT ? OFFSET ?",
             (f"%{q}%", int(limit), int(offset)),
         ).fetchall()
     return [dict(r) for r in rows]
@@ -262,6 +262,18 @@ def _insert_allowed(table, fields, allowed, required, numeric_extra=None, db_pat
         return int(new_id)
 
 
+# Columns scripts/import_ingredients_from_fmp.py writes. On a row linked to FileMaker, the
+# ones filled in here are locked (overrides), because the app is the primary record
+# (Glen, card #1221, 15 Dec 2026) and an import writes FileMaker's value even when blank.
+_ING_IMPORTED = _ING_CORE
+_SRC_IMPORTED = {"supplier_id", "supplier_name", "sku", "price_per_unit", "unit_size",
+                 "unit_type", "shipping_quote"}
+
+
+def _filled(row, columns):
+    return sorted(c for c in columns if str(row.get(c) if row.get(c) is not None else "").strip())
+
+
 def _checked_fmp_id(table, fields, db_path=None):
     """Fields with a clean fmp_id: digits only, and not already on a row of this table."""
     f = dict(fields or {})
@@ -283,8 +295,30 @@ def _checked_fmp_id(table, fields, db_path=None):
 
 def create_ingredient(fields, db_path=None) -> int:
     """Create a new ingredient. Give fmp_id to link it to its FileMaker raw."""
-    return _insert_allowed("ingredients", _checked_fmp_id("ingredients", fields, db_path),
-                           _ING_CREATABLE | {"fmp_id"}, {"name"}, db_path=db_path)
+    f = _checked_fmp_id("ingredients", fields, db_path)
+    allowed = _ING_CREATABLE | {"fmp_id"}
+    if f.get("fmp_id") and set(f) <= allowed:
+        f["overrides"], allowed = json.dumps(_filled(f, _ING_IMPORTED)), allowed | {"overrides"}
+    return _insert_allowed("ingredients", f, allowed, {"name"}, db_path=db_path)
+
+
+def link_ingredient_to_fmp(ingredient_id, fmp_id, db_path=None) -> None:
+    """Link an ingredient made in the app to its FileMaker raw. Never relinks one."""
+    fid = _checked_fmp_id("ingredients", {"fmp_id": fmp_id}, db_path).get("fmp_id")
+    if not fid:
+        raise ValueError("fmp_id is required")
+    with _connect(db_path) as cx:
+        row = cx.execute("SELECT * FROM ingredients WHERE id=?", (ingredient_id,)).fetchone()
+        if not row:
+            raise ValueError(f"no ingredient {ingredient_id}")
+        row = dict(row)
+        locked = set(json.loads(row["overrides"] or "[]")) | set(_filled(row, _ING_IMPORTED))
+        cur = cx.execute("UPDATE ingredients SET fmp_id=?, overrides=?, updated_at=datetime('now') "
+                         "WHERE id=? AND fmp_id IS NULL",
+                         (fid, json.dumps(sorted(locked)), ingredient_id))
+        cx.commit()
+    if not cur.rowcount:
+        raise ValueError(f"ingredient {ingredient_id} is already linked to FileMaker {row['fmp_id']}")
 
 
 def create_supplier(fields, db_path=None) -> int:
@@ -314,7 +348,10 @@ def create_source(ingredient_id, fields, db_path=None) -> int:
         or (isinstance(_pref, (int, float)) and not isinstance(_pref, bool) and _pref != 0)
     if "preferred" in f:
         f["preferred"] = 1 if want_pref else 0
-    sid = _insert_allowed("ingredient_sources", f, _SRC_CREATABLE | {"fmp_id"}, set(),
+    allowed = _SRC_CREATABLE | {"fmp_id"}
+    if f.get("fmp_id") and set(f) <= allowed:
+        f["overrides"], allowed = json.dumps(_filled(f, _SRC_IMPORTED)), allowed | {"overrides"}
+    sid = _insert_allowed("ingredient_sources", f, allowed, set(),
                           numeric_extra=_SRC_NUMERIC_EXTRA, db_path=db_path)
     if want_pref:
         set_preferred_source(sid, db_path=db_path)   # unsets others for this ingredient

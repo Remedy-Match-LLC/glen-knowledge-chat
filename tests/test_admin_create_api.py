@@ -35,3 +35,11 @@ def test_create_flow(tmp_path, monkeypatch):
     item = c.post(f"/api/formulations/1/items", json={"ingredient_id": iid, "dose": "500", "dose_unit": "mg"}).get_json()["data"]["id"]
     assert c.delete(f"/api/formulation-items/{item}").status_code == 200
     assert c.post("/api/ingredients", json={"form": "powder"}).status_code == 400   # name required
+
+
+def test_link_route(tmp_path, monkeypatch):
+    c = _client(tmp_path, monkeypatch)
+    iid = c.post("/api/ingredients", json={"name": "KNO3"}).get_json()["data"]["id"]
+    assert c.post(f"/api/ingredients/{iid}/link-fmp", json={"fmp_id": "5618"}).status_code == 200
+    assert c.post(f"/api/ingredients/{iid}/link-fmp", json={"fmp_id": "5619"}).status_code == 400
+    assert c.post("/api/ingredients", json={"name": "Twin", "fmp_id": "5618"}).status_code == 400
