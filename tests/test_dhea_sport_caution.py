@@ -62,3 +62,9 @@ def test_an_enrichment_rerun_keeps_it(slug):
     ae.apply_corrections(products, CORRECTIONS)
     assert products[slug]["warning"] == WANT[slug] and products[slug]["chat_caution"] is True
     assert products[slug]["ingredients_source"] == PRODUCTS[slug]["ingredients_source"]
+
+
+def test_the_chat_gets_dental_regen_powders_caution():
+    import app as appmod
+    block = appmod.named_product_facts_block("Tell me about Dental Regen Powder")
+    assert KETO in block
