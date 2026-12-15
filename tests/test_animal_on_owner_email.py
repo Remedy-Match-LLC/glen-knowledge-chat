@@ -1270,7 +1270,7 @@ def test_the_owner_waits_until_a_pet_only_draft_is_marked(tmp_path):
     ann = _intake(client, "Ann Owner", OWNER)
     _chain(db, ann, [FF])
     r = client.post(f"/author/{ann}/invoice", json={})
-    assert r.status_code == 409 and "again first" in r.get_json()["error"], r.get_json()
+    assert r.status_code == 409 and "click Add remedies to invoice first" in r.get_json()["error"], r.get_json()
     assert calls == {}
     # The pet's re-raise marks its lines, replacing its untagged ones.
     _chain(db, pet, [INFO])
