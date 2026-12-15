@@ -1326,7 +1326,7 @@
     "directions": "1 to 3 capsules a day with food, or as guided.",
     "panel_note": "Bioavailability Blend contains: Lipid Solubility: Phosphatides 30% (Helianthus annuus). Mucosa Integrity/Mineral Transport: Humic & Fulvic Acids. Nutrient Absorption: Moringa 100:1 (Moringa oleifera), Gingerol 10% (Zingiber officinale), Piperine (Piper nigrum). Vascular Delivery: EGb 761 (Ginkgo biloba) (24%, 6%, <0.0005%), Vitamin B3 (as Niacin) 5 mg, Vinpocetine (Vinca minor). Entourage Effect: Licorice Omnipotent (Glycyrrhiza glabra). Regulation of Healing: Spirit Minerals (ORMUS).",
     "note": "Label-read 2026-09-26 by production, approved by Glen ('approve'); replaces GrooveKart rows.",
-    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
     "chat_caution": true,
     "content_since": "2026-11-10T17:19:24+00:00"
   },
@@ -2733,6 +2733,8 @@
     "note": "Transcribed from bottle photos. INCI-style list with no amounts, so dose is blank except the printed MSM 10%."
   },
   "adrenal-syntropy": {
+    "warning": "Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product. If you are pregnant or breastfeeding, consult your health professional before use.",
+    "chat_caution": true,
     "ingredients": [
       {
         "name": "7-Keto (7-Ketodehydroepiandrosterone)",
@@ -5807,7 +5809,7 @@
     "ingredient_doses": {
       "Vitamin D3: Cholecalciferol": "6.25 mcg (250 IU)"
     },
-    "warning": "If you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it.",
+    "warning": "If you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it. Contains DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
     "chat_caution": true,
     "note": "D3 corrected 23 Nov 2026: the recipe uses 0.5 mg of a 500,000 IU/g premix, so 250 IU (6.25 mcg) per capsule. The old '5 mg' line read as 2,500 IU. Only that line changed; the rest keeps its original source."
   },
@@ -5904,5 +5906,15 @@
     ],
     "directions": "1 drop in each eye 2 times a day, or as guided.",
     "ingredients_source": "store-update-2026-10-16-ocuheal-plus-panel, batch 2026-10-16, reviewed 2026-12-07"
+  },
+  "endocrine-restore": {
+    "warning": "Contains DHEA and 7-keto DHEA, which are prohibited in sport. If you compete in drug-tested sport, do not use this product. If you are pregnant or breastfeeding, consult your health professional before use.",
+    "chat_caution": true,
+    "ingredients_source": "db-formulations-2026-06-25"
+  },
+  "endocrine-restore-powder": {
+    "warning": "Contains DHEA and 7-keto DHEA, which are prohibited in sport. If you compete in drug-tested sport, do not use this product. If you are pregnant or breastfeeding, consult your health professional before use.",
+    "chat_caution": true,
+    "ingredients_source": "fmp-bom-2026-05-23"
   }
 }
