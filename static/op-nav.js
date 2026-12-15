@@ -50,7 +50,7 @@
                        {id:"intake",label:"Intake",href:"/console/biofield-intake"+qs}, {id:"tags",label:"Tags",href:"/console/clinical-tags"+qs},
                        {id:"scan-trends",label:"Scan Trends",href:"/console/scan-trends"+qs}, {id:"remedy-meanings",label:"Remedy Meanings",href:"/console/remedy-meanings"+qs} ],
       sales:         [ {id:"orders",label:"Orders",href:"/console/orders"+qs}, {id:"new-order",label:"New Order",href:"/orders/new"+qs},
-                       {id:"client-orders",label:"Client Orders",href:"/console/client-orders"+qs} ],
+                       {id:"client-orders",label:"Client Orders",href:"/console/client-orders"+qs}, {id:"all-orders",label:"All Orders",href:"/console/all-orders"+qs} ],
       fulfillment:   [ {id:"shipping",label:"Shipping",href:"/admin/shipping"+qs}, {id:"household",label:"Household",href:"/console/household"+qs},
                        {id:"statement",label:"Family Statement",href:"/console/statement"+qs} ],
       people:        [ {id:"client",label:"Client",href:"/console/client"+qs}, {id:"crm",label:"CRM",href:"/console/crm"+qs}, {id:"members",label:"Members",href:"/console/members"+qs}, {id:"photo-inbox",label:"Photo Inbox",href:"/console/photo-inbox"+qs},
@@ -412,9 +412,9 @@
   //   Records : look up a specific person / product / order (/api/console/search).
   // The choice is remembered in localStorage; both render into the same dropdown.
   // ---------------------------------------------------------------------------
-  var SEARCH_MODE_KEY = "console_search_mode";
+  var SEARCH_MODE_STORE = "console_search_mode";
   var searchMode = "pages";
-  try { searchMode = localStorage.getItem(SEARCH_MODE_KEY) || "pages"; } catch (e) {}
+  try { searchMode = localStorage.getItem(SEARCH_MODE_STORE) || "pages"; } catch (e) {}
   if (searchMode !== "records") searchMode = "pages";
 
   var pagesIndex = null;          // cached destination catalog
@@ -592,7 +592,7 @@
       while (b && b.tagName !== "BUTTON") b = b.parentNode;
       if (!b || !b.getAttribute("data-mode")) return;
       searchMode = b.getAttribute("data-mode");
-      try { localStorage.setItem(SEARCH_MODE_KEY, searchMode); } catch (e) {}
+      try { localStorage.setItem(SEARCH_MODE_STORE, searchMode); } catch (e) {}
       paintMode();
       input.focus();
       runSearch();

@@ -1,0 +1,180 @@
+"""The All Orders page (card #1243): one read-only list of live and past orders."""
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from dashboard import all_orders as ao, fmp_orders, orders
+
+ROOT = Path(__file__).resolve().parent.parent
+H = {"X-Console-Key": "test-secret"}
+
+
+def _store(n, **k):
+    return {"store_number": n, "order_code": "ABC", "ordered_on": "2024-05-17", "email": "Ann@x.com",
+            "name": "Ann", "total_cents": 8994, "payment": "Credit Card",
+            "items": [{"name": "Drops", "qty": "2", "price": "$39.97", "total": "$79.94"}], **k}
+
+
+def _fill(cx):
+    fmp_orders.ensure_tables(cx)
+    orders.init_orders_table(cx)
+    ao.init_table(cx)
+    cx.execute("INSERT INTO fmp_clients (id_pk,name_first,name_last,email) VALUES ('1','Ann','Lee','ann@x.com')")
+
+    def inv(i, d, st, t, cid="1"):
+        cx.execute("INSERT INTO fmp_invoices (id_pk,id_fk_client,invoice_date,status,total) VALUES (?,?,?,?,?)",
+                   (i, cid, d, st, t))
+    inv("23", "1999-05-21", "Historical", "10")
+    inv("23", "2022-01-01", "Active", "20")             # the other file's own number 23
+    inv("17000", "2024-12-14", "Active", "700", "")     # one number used twice: both stay
+    inv("17000", "2025-01-11", "Active", "700", "")
+    inv("900", "2024-05-20", "Active", "89.94")         # store order 184, typed in later
+    inv("901", "2024-07-01", "Active", "55")            # near store order 185, other total
+    for a, i, d in (("healing-oasis:5", "23", "Old tea"), ("77", "23", "New tea")):
+        cx.execute("INSERT INTO fmp_invoice_items (id_pk,id_fk_invoice,description,qty,ext_price) "
+                   "VALUES (?,?,?,'1','10')", (a, i, d))
+    ao.add_store_orders(cx, [ao.clean_store_order(_store(184)),
+                             ao.clean_store_order(_store(185, ordered_on="2024-07-03"))])
+    cx.execute("INSERT INTO orders (id,created_at,source,external_ref,email,name,items_json,total_cents,status) "
+               "VALUES (5,'2026-12-01T00:00:00','groovekart','1030','bo@x.com','Bo',?,1000,'new')",
+               (json.dumps([{"name": "Mat", "stock_qty": 3}]),))
+    cx.commit()
+
+
+@pytest.fixture
+def cx(tmp_path):
+    c = sqlite3.connect(tmp_path / "t.db")
+    _fill(c)
+    yield c
+    c.close()
+
+
+def _by(entries, number):
+    return [e for e in entries if e["number"] == number]
+
+
+def test_every_record_is_counted_and_both_invoices_17000_show(cx):
+    rows, counts = ao.build(cx)
+    assert counts["records"] == 9 == sum(counts["by_place"].values())
+    assert counts["by_place"] == {ao.REMEDY_MATCH: 5, ao.HEALING_OASIS: 1, ao.STORE: 3}
+    assert [e["date"] for e in _by(rows, "17000")] == ["2025-01-11", "2024-12-14"]
+    assert rows[0]["date"] == "2026-12-01" and rows[-1]["date"] == "1999-05-21"
+
+
+def test_a_store_order_typed_into_filemaker_shows_once(cx):
+    rows, counts = ao.build(cx)
+    (one,) = _by(rows, "184")
+    assert (one["placed"], one["also_in"], one["maybe_same"]) == (ao.STORE, [ao.REMEDY_MATCH], False)
+    assert not _by(rows, "900") and counts["joined"] == 1
+
+
+def test_a_different_total_is_marked_not_joined(cx):
+    rows, _ = ao.build(cx)
+    assert _by(rows, "185")[0]["maybe_same"] and _by(rows, "901")[0]["maybe_same"]
+    assert not _by(rows, "1030")[0]["maybe_same"]
+
+
+def test_orders_more_than_14_days_apart_stay_apart(cx):
+    cx.execute("UPDATE fmp_invoices SET invoice_date='2024-06-01' WHERE id_pk='900'")
+    rows, _ = ao.build(cx)
+    assert _by(rows, "900") and not _by(rows, "184")[0]["also_in"]
+
+
+def test_one_invoice_is_never_joined_to_two_store_orders(cx):
+    ao.add_store_orders(cx, [ao.clean_store_order(_store(186))])
+    rows, counts = ao.build(cx)
+    assert len(_by(rows, "184")) == len(_by(rows, "186")) == 1 and counts["joined"] == 1
+
+
+def test_lines_come_from_the_right_file(cx):
+    assert [x["name"] for x in ao.lines(cx, "ho:23:1")] == ["Old tea"]
+    assert [x["name"] for x in ao.lines(cx, "rm:23:1")] == ["New tea"]
+    assert ao.lines(cx, "store:184")[0]["qty"] == "2"
+    assert ao.lines(cx, "app:5") == [{"name": "Mat", "qty": "3", "total": ""}]
+    for bad in ("", "x:1", "app:zz"):
+        with pytest.raises(ValueError):
+            ao.lines(cx, bad)
+
+
+def test_search(cx):
+    rows, _ = ao.build(cx)
+    assert ao.search(rows, q="17000")[1] == 2
+    assert ao.search(rows, q="BO")[1] == 1
+    assert ao.search(rows, place=ao.REMEDY_MATCH)[1] == 5      # a joined one counts in both
+    assert len(ao.search(rows, limit=2, offset=1)[0]) == 2
+
+
+def test_a_stored_order_is_never_changed(cx):
+    assert ao.add_store_orders(cx, [ao.clean_store_order(_store(184, name="Other"))]) == 0
+    assert cx.execute("SELECT name FROM past_store_orders WHERE store_number=184").fetchone()[0] == "Ann"
+
+
+@pytest.mark.parametrize("bad", [
+    {"store_number": "8"}, {"store_number": True}, {"store_number": 0}, {"total_cents": -1},
+    {"ordered_on": "05-17-2024"}, {"name": None}, {"items": "x"}, {"items": [{"name": "a"}]}])
+def test_a_bad_row_is_refused(bad):
+    with pytest.raises(ValueError):
+        ao.clean_store_order(_store(1, **bad))
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    import app as appmod
+    db = str(tmp_path / "chat_log.db")
+    monkeypatch.setattr(appmod, "LOG_DB", db)
+    monkeypatch.setattr(appmod, "CONSOLE_SECRET", "test-secret")
+    monkeypatch.setenv("CONSOLE_SECRET", "test-secret")
+    c = sqlite3.connect(db)
+    _fill(c)
+    c.close()
+    appmod.app.config["TESTING"] = True
+    t = appmod.app.test_client()
+    t.db = db
+    return t
+
+
+def test_both_routes_need_the_owner(client):
+    assert client.get("/api/console/all-orders").status_code == 401
+    assert client.post("/api/console/past-store-orders", json={"orders": [_store(9)]}).status_code == 401
+
+
+def test_the_list_and_its_lines(client):
+    d = client.get("/api/console/all-orders?limit=3", headers=H).get_json()
+    assert d["ok"] and len(d["orders"]) == 3 and d["total"] == 8
+    assert client.get("/api/console/all-orders?key_of=store:184", headers=H).get_json()["lines"]
+    assert client.get("/api/console/all-orders?key_of=app:zz", headers=H).status_code == 404
+    assert client.get("/api/console/all-orders?limit=x", headers=H).status_code == 400
+
+
+def test_the_import_previews_then_writes_only_its_own_table(client):
+    def tables():
+        with sqlite3.connect(client.db) as c:
+            return {t: c.execute(f"SELECT * FROM {t}").fetchall()
+                    for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    before, body = tables(), {"orders": [_store(9), _store(184)]}
+    r = client.post("/api/console/past-store-orders", json=body, headers=H).get_json()
+    assert r == {"ok": True, "committed": False, "received": 2, "added": 1} and tables() == before
+    assert client.post("/api/console/past-store-orders?commit=1", json=body, headers=H).get_json()["added"] == 1
+    after = tables()
+    assert [t for t in after if after[t] != before.get(t)] == ["past_store_orders"]
+
+
+@pytest.mark.parametrize("body", [None, {}, {"orders": []}, {"orders": [1]}, {"orders": [_store(9), _store(9)]}])
+def test_the_import_refuses_a_bad_body(client, body):
+    assert client.post("/api/console/past-store-orders?commit=1", json=body, headers=H).status_code == 400
+
+
+def test_nothing_else_reads_the_past_store_orders():
+    """Stock, sales, reports and mail must never see them (the card's promise)."""
+    users = {p.name for p in [ROOT / "app.py", *(ROOT / "dashboard").glob("*.py")]
+             if "past_store_orders" in p.read_text(errors="replace").replace("api_console_past_store_orders", "")}
+    assert users <= {"all_orders.py", "app.py"}
+    src = (ROOT / "app.py").read_text()
+    assert not [l for l in src.splitlines() if "past_store_orders" in l and "SELECT" in l.upper()]
+
+
+def test_the_page_is_served_and_linked(client):
+    assert "Originally placed" in client.get("/console/all-orders").get_data(as_text=True)
+    assert "/console/all-orders" in (ROOT / "static" / "op-nav.js").read_text()

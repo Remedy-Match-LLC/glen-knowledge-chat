@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <link rel="icon" type="image/png" href="/static/favicon.png">
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>All Orders - Business OS</title>
+<style>
+  :root { --bg:#0a150d; --surface:#111f16; --surface2:#162318; --border:#21472d;
+          --cream:#fdf4d8; --muted:#a89870; --gold:#d4a843; --green:#3d8a52; --red:#c0432b; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--cream);
+         font-family:"Open Sans",system-ui,sans-serif; padding:24px; }
+  body > :not(.op-nav-bar):not(.op-nav-sub):not(#gate):not(script):not(style) {
+    max-width:1000px; margin-left:auto; margin-right:auto; }
+  h1 { font-family:"Raleway",sans-serif; font-size:22px; margin-bottom:2px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:20px; }
+  .search { display:flex; gap:8px; margin-bottom:20px; }
+  .search input { flex:1; padding:10px 12px; border:1px solid var(--border); background:var(--surface2);
+                  color:var(--cream); border-radius:8px; font-size:14px; }
+  .search button { padding:10px 16px; border:1px solid var(--border); background:var(--gold);
+                   color:#0a150d; border-radius:8px; cursor:pointer; font-weight:600; }
+  .client { background:var(--surface); border:1px solid var(--border); border-radius:12px;
+            padding:16px; margin-bottom:16px; }
+  .client .name { font-family:"Raleway",sans-serif; font-size:17px; }
+  .client .co { color:var(--gold); font-size:13px; }
+  .client .contact { color:var(--muted); font-size:12px; margin-top:3px; }
+  .addrs { margin:12px 0; padding:10px 12px; background:var(--surface2); border:1px solid var(--border); border-radius:9px; }
+  .addrs h3 { font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin-bottom:6px; }
+  .addrs .a { font-size:13px; margin:3px 0; }
+  .order { border-top:1px solid var(--border); padding:10px 0; }
+  .order .head { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; align-items:baseline; }
+  .order .date { font-weight:600; font-size:14px; }
+  .order .tot { color:var(--gold); font-size:14px; }
+  .order .st { font-size:11px; color:var(--muted); border:1px solid var(--border); border-radius:5px; padding:1px 6px; }
+  .order .owe { color:var(--red); font-size:12px; }
+  .order .items { margin:6px 0 0; font-size:13px; color:var(--cream); }
+  .order .items .it { color:var(--muted); margin:2px 0; }
+  .muted { color:var(--muted); }
+  select { padding:10px; border:1px solid var(--border); background:var(--surface2); color:var(--cream); border-radius:8px; font-size:14px; max-width:100%; }
+  .search { flex-wrap:wrap; } .search input { min-width:200px; }
+  .places { display:flex; flex-wrap:wrap; gap:6px 18px; color:var(--muted); font-size:12px; margin-bottom:16px; }
+  .wrap { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th { text-align:left; color:var(--muted); font-size:12px; font-weight:600; padding:6px 8px; border-bottom:1px solid var(--border); }
+  td { padding:9px 8px; border-bottom:1px solid var(--border); vertical-align:top; }
+  td.n, th.n { text-align:right; white-space:nowrap; }
+  td .small { color:var(--muted); font-size:12px; }
+  td .maybe { color:var(--gold); font-size:12px; }
+  button.link { background:none; border:0; color:var(--cream); font:inherit; padding:0; cursor:pointer; text-decoration:underline; text-align:left; }
+  #more { margin:16px 0; padding:10px 16px; border:1px solid var(--border); background:var(--surface2); color:var(--cream); border-radius:8px; cursor:pointer; }
+  #msg { color:var(--muted); font-size:13px; }
+  #gate { position:fixed; inset:0; background:var(--bg); display:flex; align-items:center; justify-content:center; }
+  #gate input { padding:10px; border-radius:8px; border:1px solid var(--border); background:var(--surface); color:var(--cream); }
+</style>
+</head>
+<body>
+<script src="/static/op-nav.js" data-active="sales" data-sub="all-orders"></script>
+  <div id="gate" style="display:none"><div style="text-align:center">
+    <p style="margin-bottom:10px;color:var(--muted)">Enter console key</p>
+    <input id="key" type="password" placeholder="console key" />
+    <button onclick="unlock()" style="padding:10px 14px;margin-left:6px;border-radius:8px;border:1px solid var(--border);background:var(--gold);color:#0a150d;cursor:pointer">Unlock</button>
+  </div></div>
+
+  <h1>All Orders</h1>
+  <div class="sub">Every live and past order, newest first, with where it was first placed. This page only shows orders. It changes nothing.</div>
+  <div class="search">
+    <input id="q" type="text" aria-label="Search" placeholder="Name, email or order number" />
+    <select id="place" aria-label="Originally placed" onchange="load(true)"><option value="">Placed anywhere</option></select>
+    <button onclick="load(true)">Search</button>
+  </div>
+  <div id="places" class="places"></div>
+  <div id="msg" role="status"></div>
+  <div class="wrap"><table id="tbl" hidden>
+    <thead><tr><th>Date</th><th>Order</th><th>Customer</th><th>Originally placed</th><th class="n">Total</th></tr></thead>
+    <tbody id="rows"></tbody></table></div>
+  <button id="more" hidden onclick="load(false)">Show more</button>
+
+<script>
+  var shown=0, orders=[], turn=0;
+  function key(){ return localStorage.getItem('console_key') || ''; }
+  (function(){ var u=new URLSearchParams(location.search).get('key'); if(u) localStorage.setItem('console_key', u); })();
+  function $(id){ return document.getElementById(id); }
+  function unlock(){ localStorage.setItem('console_key', $('key').value); $('gate').style.display='none'; load(true); }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  function money(c){ return c==null?'':'$'+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}); }
+  async function get(params){
+    var r=await fetch('/api/console/all-orders?'+new URLSearchParams(params), {headers:{'X-Console-Key':key()}});
+    if(r.status===401){ $('gate').style.display='flex'; throw new Error('Please enter the console key.'); }
+    var d=await r.json(); if(!d.ok) throw new Error(d.error||'Could not read the orders.'); return d;
+  }
+  function row(o,i){
+    var also=o.also_in.length?'<div class="small">Also in '+o.also_in.map(esc).join(', ')+'</div>':'';
+    var maybe=o.maybe_same?'<div class="maybe">May be the same as another order nearby</div>':'';
+    return '<tr><td>'+esc(o.date||'No date')+'</td><td><button class="link" aria-expanded="false" onclick="items('+i+',this)">'+esc(o.number)+'</button>'+
+      (o.status?'<div class="small">'+esc(o.status)+'</div>':'')+'</td><td>'+(esc(o.name)||'<span class="muted">No name</span>')+
+      '<div class="small">'+esc(o.email)+'</div></td><td>'+esc(o.placed)+also+maybe+'</td><td class="n">'+money(o.total_cents)+'</td></tr>';
+  }
+  async function items(i,b){
+    var tr=b.closest('tr'), next=tr.nextElementSibling;
+    if(next&&next.classList.contains('lines')){ next.remove(); b.setAttribute('aria-expanded','false'); return; }
+    var x=document.createElement('tr'); x.className='lines'; x.innerHTML='<td colspan="5" class="muted">Loading...</td>'; tr.after(x); b.setAttribute('aria-expanded','true');
+    try { var d=await get({key_of:orders[i].keys[0]});
+      x.firstChild.innerHTML=d.lines.map(function(l){ return '<div>'+esc(l.qty)+' \u00d7 '+esc(l.name)+(l.total?' <span class="small">'+esc(l.total)+'</span>':'')+'</div>'; }).join('')||'No items recorded.';
+    } catch(e){ x.firstChild.textContent=e.message; }
+  }
+  async function load(fresh){
+    var mine=++turn; if(fresh){ shown=0; orders=[]; $('rows').innerHTML=''; } $('msg').textContent='Loading...'; $('more').hidden=true;
+    try {
+      var d=await get({q:$('q').value.trim(), place:$('place').value, offset:shown, limit:100}); if(mine!==turn) return;
+      var base=orders.length; orders=orders.concat(d.orders); shown=orders.length;
+      $('rows').insertAdjacentHTML('beforeend', d.orders.map(function(o,i){ return row(o,base+i); }).join(''));
+      $('tbl').hidden=!shown; $('more').hidden=shown>=d.total;
+      $('msg').textContent=d.total?('Showing '+shown.toLocaleString()+' of '+d.total.toLocaleString()+' orders.'):'No orders match.';
+      var p=d.counts.by_place, s=$('place');
+      if(s.options.length===1) Object.keys(p).forEach(function(k){ s.add(new Option(k,k)); });
+      $('places').innerHTML=Object.keys(p).map(function(k){ return '<span>'+esc(k)+': '+p[k].toLocaleString()+'</span>'; }).join('')+
+        '<span>Recorded in two places, shown once: '+d.counts.joined.toLocaleString()+'</span>';
+    } catch(e){ if(mine===turn) $('msg').textContent=e.message; }
+  }
+  $('q').addEventListener('keydown', function(e){ if(e.key==='Enter') load(true); });
+  load(true);
+</script>
+</body>
+</html>
