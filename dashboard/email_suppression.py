@@ -145,19 +145,42 @@ def add(cx, email, bounce_type, reason, source, *, overwrite=True, commit=True):
     overwrite=False keeps an existing row exactly as it is (ON CONFLICT DO NOTHING).
     The People hub upsert uses that, so an hourly GHL sync never rewrites a bounce
     scanner's row or downgrades an opt-out. commit=False lets a caller that holds the
-    transaction (the hub upsert) keep holding it."""
+    transaction (the hub upsert) keep holding it. Returns the rows written, 0 or 1."""
     if not email:
-        return
+        return 0
     if overwrite:
         conflict = ("DO UPDATE SET bounce_type=excluded.bounce_type, "
                     "reason=excluded.reason, source=excluded.source")
     else:
         conflict = "DO NOTHING"
-    cx.execute(f"""INSERT INTO email_suppression(email,bounce_type,reason,source)
+    cur = cx.execute(f"""INSERT INTO email_suppression(email,bounce_type,reason,source)
         VALUES(lower(?),?,?,?) ON CONFLICT(email) {conflict}""",
-               (email.strip().lower(), bounce_type, reason, source))
+                     (email.strip().lower(), bounce_type, reason, source))
     if commit:
         cx.commit()
+    return cur.rowcount
+
+
+# Rows written when GHL refused a send because the person unsubscribed in GHL (Glen, card
+# #1232, 15 Dec 2026). GHL's own list is unreadable, so the refusal is the only signal.
+# The label marks the rows this path wrote, and the undo removes nothing else.
+GHL_REFUSAL_SOURCE = "ghl-send-refusal"
+GHL_REFUSAL_REASON = "GHL email service: unsubscribed"
+
+
+def add_ghl_refusals(cx, emails):
+    """Block addresses GHL refused as unsubscribed. An existing row is left exactly as it
+    is. Returns the number of rows written. The caller commits."""
+    return sum(add(cx, email, "ghl-dnd", GHL_REFUSAL_REASON, GHL_REFUSAL_SOURCE,
+                   overwrite=False, commit=False)
+               for email in sorted({normalize(e) for e in emails} - {""}))
+
+
+def remove_ghl_refusal(cx, email):
+    """Undo one add_ghl_refusals row. Returns 1 or 0. A bounce, complaint or opt-out
+    recorded since has replaced the label, so that block stays. The caller commits."""
+    return cx.execute("DELETE FROM email_suppression WHERE email=? AND source=?",
+                      (normalize(email), GHL_REFUSAL_SOURCE)).rowcount
 
 
 def list_recent(cx, limit=200):
