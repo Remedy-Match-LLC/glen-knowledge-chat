@@ -65,6 +65,7 @@ def _link(appmod):
 @pytest.mark.parametrize("q", [
     "is stress release safe with warfarin?",
     "is stress release safe in pregnancy?",
+    "can I take stress release while pregnant?",
     "Can I take Stress Release before surgery?",
 ])
 def test_a_caution_question_links_the_caution_and_never_quotes_it(appmod, q):
@@ -81,9 +82,9 @@ def test_the_warfarin_question_names_a_caution_subject(appmod):
     assert appmod._caution_subjects_asked("is stress release safe with warfarin?")
 
 
-# Known misses, left as they are (spec): "while" and "before" are not cue words.
-@pytest.mark.parametrize("q", ["can I take stress release while pregnant?",
-                               "can i take stress release before surgery?"])
+# A known miss, left as it is (spec): "before" is not a cue word. "while pregnant" is one
+# since 2026-12-16, so that question now links the caution (above).
+@pytest.mark.parametrize("q", ["can i take stress release before surgery?"])
 def test_known_misses_get_no_block(appmod, q):
     assert "### Stress Release" not in appmod.named_product_facts_block(q)
 
