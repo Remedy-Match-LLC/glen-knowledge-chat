@@ -490,8 +490,14 @@ def test_any_upload_keeps_the_ordinary_path(appmod, monkeypatch, route):
     """One that could not be read may name a pacemaker."""
     monkeypatch.setattr(appmod, "_normalize_attachments", lambda i, d: ([{"type": "image"}], []))
     monkeypatch.setattr(appmod, "extract_attachment_content", lambda *a: "[attachment-extraction-error: x]")
+
+    class Stream:
+        text_stream = ["ok"]
+        __enter__ = lambda self: self
+        __exit__ = lambda self, *a: False
+    monkeypatch.setattr(appmod._cl.messages, "stream", lambda **kw: appmod._streamed.append(kw) or Stream())
     c, body = appmod.app.test_client(), {"query": Q, "level": "self-healing", "mode": "brief",
-                                               "images": ["x"], "images_consented": True}
+                                               "images": ["x"], "images_consented": True, "session_id": "up1"}
     if route == "portal":
         _post(appmod, "portal").get_data()
         appmod._asked.clear()
@@ -501,6 +507,9 @@ def test_any_upload_keeps_the_ordinary_path(appmod, monkeypatch, route):
         _events(c.post(path, json=body))
     assert appmod._asked or appmod._streamed
     assert not [k for k in appmod._asked if k.get("system") == sa._SYSTEM]
+    if route in ("match", "concierge"):     # and so does the next question in that session
+        _events(c.post(path, json={"query": Q, "history": [], "session_id": "up1"}))
+        assert not [k for k in appmod._asked if k.get("system") == sa._SYSTEM]
 
 
 @pytest.mark.parametrize("route", ["chat", "match", "concierge"])

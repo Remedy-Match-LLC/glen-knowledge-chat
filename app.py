@@ -19791,6 +19791,14 @@ def begin_concierge_chat():
             yield sse({"status": f"Reading {len(attachment_blocks)} attachment(s)…"})
             extracted_text = extract_attachment_content(attachment_blocks, query)
 
+        if raw_images or raw_documents:
+            # This chat logs nothing else. A later Kloud question must know a file came.
+            try:
+                log_query(query, "self-healing", "", session_id=session_id, mode="brief",
+                          image_count=max(1, len(attachment_blocks)))
+            except Exception as e:  # noqa: BLE001 - never break chat
+                print(f"[concierge] upload not logged: {e!r}", flush=True)
+
         # A little RAG for rationale/benefits (inside generate so the extracted
         # attachment text can sharpen retrieval).
         context_str, _q_vec = "", None
@@ -19822,7 +19830,7 @@ def begin_concierge_chat():
         _scoped = _scoped_reply(
             query, _session_turns(session_id, history), _q_vec,
             uploaded=bool(raw_images or raw_documents),
-            # This chat keeps no log, so an earlier upload shows only in the website's replies.
+            # This chat logs only its uploads, so what they said is in the website's replies.
             safety_text="\n".join(str(t.get("content") or "") for t in history
                                   if isinstance(t, dict) and t.get("role") != "user")) if _q_vec is not None else ""
         if _scoped:
