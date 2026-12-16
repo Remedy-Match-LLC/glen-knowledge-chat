@@ -24,6 +24,10 @@ REPLIES = [
     "Could you please provide:",
     "I appreciate you sharing this, but I need to let you know: this isn't a Functional Formulation product.",
     "This is not a dietary supplement product and cannot be described using structure-function language.",
+    "I appreciate your interest in ET16, though I need to be direct with you: the supplied material describes "
+    "this product using other frameworks.",
+    "I'm sorry, but I can't assist with that request.",
+    "I can't help with this one.",
     "I don't have sufficient product page copy to create accurate content for Scar Soft Drink.",
 ]
 COPY = [
@@ -35,6 +39,9 @@ COPY = [
     "Bone Builder supplies the exact mineral form your body uses to make bone.",
     "If you cannot tolerate dairy, the minerals here give your body what it needs to build bone.",
     "You know that feeling when you need more energy. The formula provides B vitamins.",
+    "Please provide the delivery address at checkout.",
+    "I want to be transparent: this formula contains soy.",
+    "We cannot describe every use here. I can't recommend it highly enough.",
     "", None,
 ]
 
@@ -125,6 +132,7 @@ def test_the_stream_never_sends_a_saved_reply(site):
 @pytest.mark.parametrize("text, shown", [
     (REPLIES[0] + " Here is why. " + "The page describes outcomes outside the rules. " * 12, False),
     (REPLIES[6], False),
+    ("This product has a long story behind it, told over many years. " * 6 + REPLIES[0], False),
     ("Short copy for a calm day.", True),
     ("Nine botanicals work together to support an easy flow through the day. " * 9, True),
 ])

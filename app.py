@@ -278,7 +278,7 @@ from dashboard import db
 from dashboard import scan_reward as _scan_reward  # SCAN_REWARD_ENABLED, default off
 from dashboard import browser_languages as _browser_languages
 from dashboard import dbwrite
-from dashboard.model_reply import is_model_reply as _is_model_reply
+from dashboard.model_reply import OPENING as _REPLY_OPENING, is_model_reply as _is_model_reply
 from dashboard.chat_limits import (client_ip, VelocityLimiter, LIMITS,
                                     tier_for, monthly_full_words, is_flagged)
 from dashboard.voice_doorway import voice_signal_tags
@@ -15208,15 +15208,15 @@ def begin_product_page_gen(slug, section):
                         tok = _strip_dash(tok)
                         acc.append(tok)
                         yield tok
-                # Hold the opening back until it is long enough to tell copy from the model's
-                # own reply to the request, which must never reach the page.
+                # Hold back as much as the check reads, so a live text and the same text read
+                # from the table always get the same answer.
                 held, shown = "", False
                 for delta in _store_links_stream(_toks(), chat=False):
                     if shown:
                         yield sse({"token": delta})
                         continue
                     held += delta
-                    if len(held) >= 300 and not _is_model_reply(held):
+                    if len(held) >= _REPLY_OPENING and not _is_model_reply(held):
                         shown = True
                         yield sse({"token": held})
                 if not shown and held and not _is_model_reply(held):

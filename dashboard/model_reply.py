@@ -12,8 +12,8 @@ where a reply speaks about the request. Ordinary copy may say "supplied as glyci
 """
 import re
 
-_OPENING = 700
-_WRITE = r"(?:write|create|provide|produce|offer|describe|generate|responsibly|ethically|fulfil+)"
+OPENING = 700
+_WRITE = r"(?:write|create|provide|produce|offer|describe|generate|responsibly|ethically|fulfil+|assist|help (?:you )?with)"
 _REPLY = re.compile(
     r"\bI(?:'m| am) (?:unable|not able|not permitted) to\b"
     r"|\bI (?:cannot|can't|can not|won't)\b[^.\n]{0,60}\b" + _WRITE + r"\b"
@@ -22,16 +22,18 @@ _REPLY = re.compile(
     r"|\bthe page copy appears incomplete\b"
     r"|\bI (?:don't|do not) (?:have|see)\b[^.\n]{0,40}\b(?:product|page copy|ingredient list|description)\b"
     r"|\bI(?:'d| would)? need (?:the|you to|more|a)\b[^.\n]{0,60}\b(?:description|copy|information|details|share|provide|complete)\b"
-    r"|\b(?:please|could you(?: please)?) (?:provide|share|supply) (?:the|a|more|me)\b"
+    r"|\b(?:please|could you(?: please)?) (?:provide|share|supply) (?:me |the |a |more )*"
+    r"(?:details|information|product|full|complete|page copy|ingredient list|description|following)\b"
+    r"|\bI(?:'m| am) sorry,? but I\b"
     r"|\b(?:outside|beyond) (?:of )?(?:my|the) (?:scope|framework) (?:I|of what I)\b|\boutside my scope\b"
     r"|\bI need to (?:respectfully )?(?:decline|pause here|flag)\b"
-    r"|\bI (?:need|want|have) to (?:be (?:direct|straightforward|transparent)|let you know)\b"
+    r"|\AI appreciate you[^\n]{0,250}\bI (?:need|want|have) to (?:be (?:direct|straightforward|transparent)|let you know)\b"
     r"|\bcannot be described using\b", re.I)
 
 
 def is_model_reply(text):
     # A curly apostrophe is the same refusal.
-    return bool(_REPLY.search(str(text or "")[:_OPENING].replace("’", "'")))
+    return bool(_REPLY.search(str(text or "")[:OPENING].replace("’", "'")))
 
 
 def visible(text):

@@ -467,7 +467,8 @@ def get_or_generate(product, content_type, force=False):
     if not force:
         hit = _cache_get(slug, content_type)
         if hit and not (since and str(hit.get("generated_at") or "") < since):
-            return {**hit, "content": _hide_replies(hit["content"])}
+            shown = _hide_replies(hit["content"])
+            return hit if shown == hit["content"] else {**hit, "content": shown}
 
     # After a reformulation the catalog is the truth; the scraped store page in
     # Pinecone still carries the old formula.
