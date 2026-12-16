@@ -159,9 +159,13 @@ def _pair(rows):
         group[x] += group.pop(y)
 
     live = {r["number"]: r for r in rows if r.get("store")}      # the same store number
+    clash = set()
     for r in rows:
         if r["kind"] == "store" and r["number"] in live:
-            join(r, live[r["number"]])
+            if r["total"] == live[r["number"]]["total"]:
+                join(r, live[r["number"]])
+            else:
+                clash |= {r["key"], live[r["number"]]["key"]}
     by_email = defaultdict(list)
     for r in rows:
         if r["email"] and r["date"] and (r["total"] or 0) > 0 and r["status"] != "cancelled" \
@@ -178,7 +182,7 @@ def _pair(rows):
     for _, _, _, a, b in near:
         if a["total"] == b["total"]:
             join(a, b)
-    maybe = set()
+    maybe = clash
     for _, _, _, a, b in near:
         if a["total"] != b["total"] and parent[a["key"]] != parent[b["key"]]:
             maybe |= {a["key"], b["key"]}

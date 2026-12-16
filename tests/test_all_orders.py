@@ -202,9 +202,15 @@ def test_a_joined_order_is_still_marked_beside_a_different_total(cx):
 
 
 def test_the_live_record_leads_when_the_store_number_matches(cx):
-    ao.add_store_orders(cx, [ao.clean_store_order(_store(1030, ordered_on="2026-11-30", total_cents=999))])
+    ao.add_store_orders(cx, [ao.clean_store_order(_store(1030, ordered_on="2026-11-30", total_cents=1000))])
     (one,) = _by(ao.build(cx)[0], "1030")
-    assert one["total_cents"] == 1000 and one["keys"] == ["app:5", "store:1030"]
+    assert one["keys"] == ["app:5", "store:1030"]
+
+
+def test_a_matching_store_number_with_another_total_shows_both_marked(cx):
+    ao.add_store_orders(cx, [ao.clean_store_order(_store(1030, ordered_on="2026-11-30", total_cents=999))])
+    two = _by(ao.build(cx)[0], "1030")
+    assert len(two) == 2 and all(e["maybe_same"] for e in two)
 
 
 def test_shared_invoice_numbers_are_counted_per_file(cx):
