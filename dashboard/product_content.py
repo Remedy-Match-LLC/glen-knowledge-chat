@@ -24,6 +24,7 @@ import re
 import json
 import sqlite3
 from dashboard import db
+from dashboard.model_reply import is_model_reply
 import datetime as _dt
 from pathlib import Path
 
@@ -439,6 +440,21 @@ def _generate_how_it_works(product, page):
         return {"text": ""}
 
 
+def _hide_replies(content):
+    """The content with any model's own reply blanked (dashboard/model_reply.py). The saved
+    row keeps it, so a page view does not ask the model the same question again. The
+    ingredient list is copied from the page, so it stays."""
+    if not isinstance(content, dict):
+        return content
+    out = dict(content)
+    for key in ("text", "markdown", "description"):
+        if is_model_reply(out.get(key)):
+            out[key] = ""
+    if isinstance(out.get("benefits"), list):
+        out["benefits"] = [b for b in out["benefits"] if not is_model_reply(b)]
+    return out
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 def get_or_generate(product, content_type, force=False):
     """Return cached content for (product, content_type), generating + caching on miss.
@@ -451,7 +467,8 @@ def get_or_generate(product, content_type, force=False):
     if not force:
         hit = _cache_get(slug, content_type)
         if hit and not (since and str(hit.get("generated_at") or "") < since):
-            return hit
+            shown = _hide_replies(hit["content"])
+            return hit if shown == hit["content"] else {**hit, "content": shown}
 
     # After a reformulation the catalog is the truth; the scraped store page in
     # Pinecone still carries the old formula.
@@ -476,4 +493,4 @@ def get_or_generate(product, content_type, force=False):
         return None
 
     _cache_put(slug, content_type, content, sources)
-    return {"content": content, "sources": sources, "generated_at": _now(), "cached": False}
+    return {"content": _hide_replies(content), "sources": sources, "generated_at": _now(), "cached": False}

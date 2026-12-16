@@ -278,6 +278,8 @@ from dashboard import db
 from dashboard import scan_reward as _scan_reward  # SCAN_REWARD_ENABLED, default off
 from dashboard import browser_languages as _browser_languages
 from dashboard import dbwrite
+from dashboard.model_reply import (OPENING as _REPLY_OPENING, opening as _reply_opening,
+                                   is_model_reply as _is_model_reply)
 from dashboard.chat_limits import (client_ip, VelocityLimiter, LIMITS,
                                     tier_for, monthly_full_words, is_flagged)
 from dashboard.voice_doorway import voice_signal_tags
@@ -14982,7 +14984,9 @@ def begin_product_page_data(slug):
                     if _s["id"] not in ("intro", "description", "research") or _s["id"] in _pinned:
                         continue
                     _draft = _sp.get_section(_cx, slug, _s["id"])
-                    if _draft:
+                    if _draft and _is_model_reply(_draft):
+                        pass  # the page keeps its own text, and never asks for this again
+                    elif _draft:
                         _s["ai"] = "cached"
                         if _s["id"] == "research" and isinstance(_s["body"], dict):
                             _s["body"]["how_it_works"] = _draft
@@ -15184,7 +15188,8 @@ def begin_product_page_gen(slug, section):
                 print(f"[sales-gen] cache read failed (degrading to generate): {_dbe}", flush=True)
                 cached = None
             if cached:
-                yield sse({"token": cached})
+                if not _is_model_reply(cached):
+                    yield sse({"token": cached})
                 yield sse({"done": True, "cached": True})
                 return
             prod = dict(p)
@@ -15204,9 +15209,21 @@ def begin_product_page_gen(slug, section):
                         tok = _strip_dash(tok)
                         acc.append(tok)
                         yield tok
+                # Hold back as much as the check reads, so a live text and the same text read
+                # from the table always get the same answer.
+                held, shown = "", False
                 for delta in _store_links_stream(_toks(), chat=False):
-                    yield sse({"token": delta})
-            text = _store_links_text("".join(acc).strip(), chat=False)  # cache what the page showed
+                    if shown:
+                        yield sse({"token": delta})
+                        continue
+                    held += delta
+                    if len(_reply_opening(held)) >= _REPLY_OPENING and not _is_model_reply(held):
+                        shown = True
+                        yield sse({"token": held})
+                if not shown and held and not _is_model_reply(held):
+                    yield sse({"token": held})
+            # Cached as generated. A model's own reply is kept too, and hidden on read.
+            text = _store_links_text("".join(acc).strip(), chat=False)
             if text:
                 try:
                     with db.connect(LOG_DB) as cx:

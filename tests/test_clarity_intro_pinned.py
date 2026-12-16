@@ -224,7 +224,7 @@ def test_only_https_links_whose_label_is_in_the_text_are_served(appmod):
 
 def _render_research(body):
     html = open(os.path.join(ROOT, "static", "begin-product.html"), encoding="utf-8").read()
-    start = html.index("    function renderResearchBody(body){")
+    start = html.index("    function renderResearchBody(body, pending){")
     end = html.index("    function renderPick(wrap, pick){")
     js = """
     function el(tag){ return {tag: tag, kids: [], className: '', textContent: '', href: '',
