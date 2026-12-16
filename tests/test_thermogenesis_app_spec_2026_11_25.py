@@ -118,7 +118,8 @@ def test_no_other_product_or_key_changes(name):
                  "ocuheal-plus-eye-drops"}
         # The DHEA sport line (Glen "yes" 2026-10-31, production tab) added these three.
         # tests/test_dhea_sport_caution.py holds their text.
-        dhea = {"endocrine-restore", "endocrine-restore-powder", "dental-regen-powder"}
+        dhea = {"endocrine-restore", "endocrine-restore-powder", "dental-regen-powder",
+                "dhea-sulfate-in-terrain-restore"}  # card #1249, 2026-12-16
         assert added <= seven | dhea, added
         for s in dhea:
             assert set(new[s]) == {"warning", "chat_caution", "ingredients_source"}, s

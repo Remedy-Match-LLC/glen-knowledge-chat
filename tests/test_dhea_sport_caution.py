@@ -11,18 +11,37 @@ SPORT = "{} prohibited in sport. If you compete in drug-tested sport, do not use
 DHEA = SPORT.format("Contains DHEA, which is")
 KETO = SPORT.format("Contains 7-keto DHEA, which is")
 BOTH = SPORT.format("Contains DHEA and 7-keto DHEA, which are")
+# Glen, card #1250, 16 December 2026: page only, never the label.
+COMFREY = ("This batch contains comfrey (knitbone). Comfrey contains pyrrolizidine alkaloids, which "
+           "can damage the liver. Do not use it if you have liver disease. Stop use and see your "
+           "physician if you notice dark urine or yellowing skin or eyes. ")
 PREG = " If you are pregnant or breastfeeding, consult your health professional before use."
+# Glen, card #1248, 16 December 2026: the store page's warnings, one paragraph a line. No
+# comfrey line: every bottle on sale is from the December batch, which has none.
+BONE = "\n".join((
+    "Do not use if you are pregnant or breastfeeding. Not for anyone under 18. Keep out of reach "
+    "of children.",
+    "This formula contains DHEA sulfate and pregnenolone, which are hormones, and red clover "
+    "isoflavones, which act like estrogen. If you have or have had a hormone-sensitive condition, "
+    "such as breast, ovarian or prostate cancer, ask your physician before use. If you take "
+    "tamoxifen or an aromatase inhibitor, ask your physician before use.",
+    "Berberine can change how the body processes many medicines, including some diabetes "
+    "medicines. If you take any medicine or supplement, consult your physician before use.",
+    "If you take a blood thinner such as warfarin, consult your physician before use, because "
+    "vitamin K affects it.",
+    DHEA))
 WANT = {
-    "bone-builder": "If you take a blood thinner such as warfarin, consult your physician before "
-                    "use, because vitamin K affects it. " + DHEA,
+    "bone-builder": BONE,
     "acetaldehyde-detox": "This formula contains vinpocetine, so do not use it if you are pregnant "
                           "or could become pregnant. " + KETO,
     # Approved for the label only while the app redirected it, and for the app if it did not
     # (the spec's last section). It is on sale in the app, with no redirect.
-    "dental-regen-powder": KETO,
+    "dental-regen-powder": COMFREY + KETO,
     "adrenal-syntropy": KETO + PREG,
     "endocrine-restore": BOTH + PREG,
     "endocrine-restore-powder": BOTH + PREG,
+    # Glen, card #1249, 16 December 2026.
+    "dhea-sulfate-in-terrain-restore": DHEA + PREG,
 }
 PRODUCTS = json.loads((ROOT / "data/products.json").read_text())["products"]
 CORRECTIONS = json.loads((ROOT / "data/products-manual-corrections.json").read_text())
@@ -35,17 +54,16 @@ def test_the_record_and_its_correction_carry_the_line(slug):
 
 
 def test_every_product_that_lists_dhea_carries_a_sport_line():
-    """dhea-sulfate-in-terrain-restore was not in the approved list. It waits for Glen's yes."""
     lists = {s for s, p in PRODUCTS.items()
              for n in [p.get("name"), *(i.get("name") for i in p.get("ingredients") or [])]
              if any(w in str(n).lower() for w in ("dhea", "dehydroepiandrosterone"))}
     missing = {s for s in lists if "prohibited in sport" not in (PRODUCTS[s].get("warning") or "")}
     assert set(WANT) <= lists
-    assert missing == {"dhea-sulfate-in-terrain-restore"}
+    assert not missing
 
 
 @pytest.mark.parametrize("slug", ["bone-builder", "acetaldehyde-detox", "adrenal-syntropy", "endocrine-restore",
-                                  "dental-regen-powder"])
+                                  "dental-regen-powder", "dhea-sulfate-in-terrain-restore"])
 def test_the_product_page_shows_it(slug):
     import app as appmod
     d = appmod.app.test_client().get(f"/begin/product-page-data/{slug}").get_json()
@@ -67,4 +85,11 @@ def test_an_enrichment_rerun_keeps_it(slug):
 def test_the_chat_gets_dental_regen_powders_caution():
     import app as appmod
     block = appmod.named_product_facts_block("Tell me about Dental Regen Powder")
-    assert KETO in block
+    assert COMFREY + KETO in block
+
+
+@pytest.mark.parametrize("q", ["Can I use Dental Regen Powder? I have liver disease.",
+                               "Is Dental Regen Powder ok with cirrhosis?"])
+def test_liver_disease_gets_dental_regen_powders_do_not_use_reply(q):
+    import app as appmod
+    assert COMFREY + KETO in str(appmod._do_not_use_caution_reply(q))
