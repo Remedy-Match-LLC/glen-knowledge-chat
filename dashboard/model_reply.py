@@ -18,7 +18,7 @@ _WRITE = (r"(?:write|writing|create|creating|provide|produce|offer|describe|gene
 _REPLY = re.compile(
     r"\bI(?:'m| am) (?:unable|not able|not permitted|not comfortable)\b[^.\n]{0,30}\b" + _WRITE + r"\b"
     r"|\bI (?:cannot|can't|can not|won't) (?:\w+ ){0,3}?" + _WRITE + r"\b[^.\n]{0,80}"
-    r"\b(?:copy|content|piece|explainer|product|changes|page|format)\b"
+    r"\b(?:copy|content|text|piece|explainer|description|product|supplement|formula|page|format)\b"
     r"|\bI (?:cannot|can't) (?:assist|help) with (?:this|that)\b"
     r"|\b(?:page copy|copy|material|materials|text|information)(?: that)? you(?:'ve| have) (?:provided|supplied|shared)\b"
     r"|\b(?:page copy|copy|material|request)(?: you)? (?:provided|supplied) (?:contains|doesn't|does not|lists|describes|is|appears)\b"
@@ -28,6 +28,7 @@ _REPLY = re.compile(
     r"|\bI(?:'d| would)? need (?:you to\b|(?:the|more|a) (?:\w+ ){0,3}(?:description|copy|information|details)\b)"
     r"|\b(?:please|could you(?: please)?) (?:provide|share|supply) (?:me |the |a |more )*"
     r"(?:details|information|product|full|complete|page copy|ingredient list|description|following)\b"
+    r"(?![^.\n]{0,60}\bwith (?:your|a|us)\b)"
     r"|\bI(?:'m| am) sorry,? but I (?:can't|cannot|am unable|'m unable)\b|\bI apologi[sz]e,? but\b"
     r"|\b(?:outside|beyond) (?:of )?(?:my|the) (?:scope|framework) (?:I|of what I)\b|\boutside my scope\b"
     r"|\bI (?:need to|must) (?:respectfully )?(?:decline|pause here|flag)\b"
