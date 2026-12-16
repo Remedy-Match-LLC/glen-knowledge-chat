@@ -101,6 +101,7 @@ def test_the_writers_note_about_missing_sources_is_not_shown(end):
     "Copy.\n\n## Sources\n\nNo research sources were provided for zinc.\n\n- [A study](https://x.test/1)",
     "Copy.\n\n## Sources\n\nNo research sources were provided for zinc. For magnesium: [A study](https://x.test/1).",
     "Copy.\n\n## Sources\n\nNo research sources were provided for zinc. Smith et al., J Nutr 2019 studied magnesium.",
+    "Copy.\n\n## Sources\n\nNo research sources were provided for zinc; magnesium: Zhang et al (2016), Hypertension 68.",
     "No research sources were provided to the panel, the paper says."])
 def test_real_sources_and_ordinary_text_stay(text):
     assert pc._hide_replies({"markdown": text}) == {"markdown": text}

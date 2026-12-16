@@ -453,7 +453,7 @@ def _generate_how_it_works(product, page):
 _EMPTY_SOURCES = re.compile(
     r"(?:\n+-{3,})?\n+(?:#{1,4} *|\*\*)Sources:?(?:\*\*)?:?[ \t]*\n+[*_(]*No (?:[a-z]+ ){0,2}"
     r"(?:sources|studies)(?: (?:were|are|have been))? (?:provided|retrieved|supplied|available|found)\b"
-    r"(?:(?!http|\[)[^\n.])*\.?[*_)]*\s*\Z", re.I)
+    r"(?:(?!http)[^\n.;:\d\[])*\.?[*_)]*\s*\Z", re.I)
 
 
 def _hide_replies(content):
