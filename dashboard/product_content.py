@@ -474,10 +474,15 @@ def _hide_replies(content):
 
 
 def _sources_shown(content, sources):
-    """With the note hidden, the page would open its own Sources box, and for these texts it
-    holds only a link to the old store page."""
+    """With a whole refusal hidden there is no text, so no source backs anything. With only
+    the empty note hidden, the page would open its own Sources box for a link to the old
+    store page."""
     md = content.get("markdown") if isinstance(content, dict) else None
-    if isinstance(md, str) and _EMPTY_SOURCES.search(md):
+    if not isinstance(md, str):
+        return sources
+    if not (_hide_replies(content).get("markdown") or "").strip():
+        return []
+    if _EMPTY_SOURCES.search(md):
         return [s for s in sources if s.get("label") != "Product page"]
     return sources
 
@@ -494,9 +499,9 @@ def get_or_generate(product, content_type, force=False):
     if not force:
         hit = _cache_get(slug, content_type)
         if hit and not (since and str(hit.get("generated_at") or "") < since):
-            shown = _hide_replies(hit["content"])
-            return hit if shown == hit["content"] else {
-                **hit, "content": shown, "sources": _sources_shown(hit["content"], hit.get("sources") or [])}
+            shown = {**hit, "content": _hide_replies(hit["content"]),
+                     "sources": _sources_shown(hit["content"], hit.get("sources") or [])}
+            return hit if shown == hit else shown
 
     # After a reformulation the catalog is the truth; the scraped store page in
     # Pinecone still carries the old formula.
