@@ -346,13 +346,19 @@ def _gen_compliant(cl, system, user, max_tokens, check):
     return raw2, not _deny_hits(check(raw2))
 
 
+def _warning(product):
+    from dashboard.sales_copy import warning_block
+    block = warning_block(product)
+    return "\n\n" + block if block else ""
+
+
 def _generate_card(product, page):
     idx, cl, embed = _clients()
     name = product.get("display_name") or product.get("name", "")  # page name, see sales_copy
     page_text = (page or {}).get("text", "")
     if not page_text:
         return {"description": "", "ingredients": [], "benefits": []}
-    user = f"PRODUCT: {name}\n\nPAGE COPY:\n{page_text[:14000]}"
+    user = f"PRODUCT: {name}\n\nPAGE COPY:\n{page_text[:14000]}" + _warning(product)
     try:
         raw, ok = _gen_compliant(cl, _CARD_SYSTEM, user, 1200, lambda r: _without_own_name(r, product))
         raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
@@ -396,7 +402,7 @@ def _generate_learn_more(product, page, sources):
         f"- [{s['ingredient']}] {s['study_title']} ({s['publication']} {s['year']}) {s['url']}\n  {s['text']}"
         for s in sources) or "(no research sources retrieved)"
     user = (f"PRODUCT: {name}\n\nPAGE COPY:\n{page_text[:9000]}\n\n"
-            f"RESEARCH SOURCES (cite only these urls):\n{src_block[:8000]}")
+            f"RESEARCH SOURCES (cite only these urls):\n{src_block[:8000]}" + _warning(product))
     try:
         raw, ok = _gen_compliant(cl, _LEARN_SYSTEM, user, 2400, lambda r: _without_own_name(r, product))
         if not ok:
@@ -428,7 +434,7 @@ def _generate_how_it_works(product, page):
     page_text = (page or {}).get("text", "")
     if not page_text:
         return {"text": ""}
-    user = f"PRODUCT: {name}\n\nPAGE COPY:\n{page_text[:12000]}"
+    user = f"PRODUCT: {name}\n\nPAGE COPY:\n{page_text[:12000]}" + _warning(product)
     try:
         raw, ok = _gen_compliant(cl, _HOW_SYSTEM, user, 600, lambda r: _without_own_name(r, product))
         if not ok:
@@ -438,6 +444,12 @@ def _generate_how_it_works(product, page):
     except Exception as e:
         print(f"[product_content] how_it_works gen failed {name}: {e}", flush=True)
         return {"text": ""}
+
+
+# With no study to cite, the writer closed with "## Sources / No research sources were
+# provided for this product." That is its note to us. 23 pages showed it on 2026-12-16.
+_EMPTY_SOURCES = re.compile(
+    r"(?:\n+-{3,})?\n+#{1,4} *Sources[ \t]*\n+[*_(]*No (?:[a-z]+ ){0,2}research sources (?:were|are)\b[^\n]*\s*\Z", re.I)
 
 
 def _hide_replies(content):
@@ -450,6 +462,8 @@ def _hide_replies(content):
     for key in ("text", "markdown", "description"):
         if is_model_reply(out.get(key)):
             out[key] = ""
+    if isinstance(out.get("markdown"), str):
+        out["markdown"] = _EMPTY_SOURCES.sub("", out["markdown"])
     if isinstance(out.get("benefits"), list):
         out["benefits"] = [b for b in out["benefits"] if not is_model_reply(b)]
     return out
