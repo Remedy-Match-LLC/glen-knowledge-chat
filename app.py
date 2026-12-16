@@ -5220,9 +5220,16 @@ def _scoped_entries(q_vec):
     if now - _SCOPED_CACHE["at"] < _SCOPED_TTL:
         return _SCOPED_CACHE["entries"]
     from dashboard import scoped_answers as _sa
+
+    def _query():
+        # The filter picks the entries; there are a few at most. Any vector finds them all.
+        return _idx.query(vector=q_vec or [0.1] * 1536, top_k=50, namespace="clinical-qa",
+                          include_metadata=True, filter={"scoped_answer": {"$in": ["true", "pause"]}})
     try:
-        res = _idx.query(vector=q_vec, top_k=20, namespace="clinical-qa", include_metadata=True,
-                         filter={"scoped_answer": {"$in": ["true", "pause"]}})
+        try:
+            res = _query()
+        except Exception:  # noqa: BLE001 - a second try, so one failure never opens a pause
+            res = _query()
         entries = [e for e in (_sa.entry(m) for m in (getattr(res, "matches", None) or [])) if e]
     except Exception as e:  # noqa: BLE001 - the last good list still holds the answer
         print(f"[scoped] entries read failed: {e!r}", flush=True)
@@ -5272,7 +5279,38 @@ def _scoped_other_names(scope_text, slugs):
     return _find
 
 
-def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploaded=False):
+def _paused_reply(query_text, turns, q_vec=None, seen=""):
+    """While a flagged subject is paused (scoped_answer "pause", card #1295), the one
+    sentence for any question about it, else "". Read before anything else can answer.
+    `turns` as in _scoped_reply; when they cannot be read, the browser's own are used.
+    `seen`: what else the question is about, such as an upload's text or the product
+    just bought."""
+    from dashboard import scoped_answers as _sa
+    from dashboard.portal_triage import warning_signs
+
+    def _read():
+        try:
+            got = turns()[0] if callable(turns) else turns
+        except Exception as e:  # noqa: BLE001
+            print(f"[scoped] pause history: {e!r}", flush=True)
+            got = [(t.get("role"), t.get("content")) for t in getattr(turns, "history", None) or []
+                   if isinstance(t, dict)]
+        return list(got or []) + ([("website", seen)] if seen else [])
+
+    try:
+        entries = [e for e in _scoped_entries(q_vec) if e["paused"]]
+        if not query_text or not entries or warning_signs(query_text) or _sa.is_urgent(query_text):
+            return ""
+        said = _sa.paused_reply(query_text, _read, entries, _sa.asker(_cl))
+        if said:
+            print("[scoped] paused", flush=True)
+        return said
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[scoped] pause skipped: {e!r}", flush=True)
+        return ""
+
+
+def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploaded=False, seen=""):
     """The whole reply when a flagged entry answers this question, else "". Every step
     before the writing fails to "", so the chat answers as it did before; once the
     question is in scope, a failure gives the card's sentence, never an unchecked text.
@@ -5285,6 +5323,9 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     from dashboard import scoped_answers as _sa
 
     _ask = _sa.asker(_cl)
+    paused = _paused_reply(query_text, turns, q_vec, seen)
+    if paused:
+        return paused
 
     try:
         entries = _scoped_entries(q_vec)
@@ -5295,20 +5336,10 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
         def _names_product(text, find):
             return any(n in text or n.lower() not in _SCOPED_EVERYDAY_NAMES for n in find(text))
 
-        if any(e["paused"] for e in entries):
-            from dashboard.portal_triage import warning_signs
-            _own = [s for e in entries for s in e["products"]]
-            _find = _scoped_other_names(" ".join(e["text"] for e in entries), _own)
-            said = "" if warning_signs(query_text) or _sa.is_urgent(query_text) else _sa.paused_reply(
-                query_text, lambda: turns()[0] if callable(turns) else turns, entries, _ask,
-                lambda t: _names_product(t, _find))
-            if said:
-                print("[scoped] paused", flush=True)
-                return said
-            off = {e["scope"] for e in entries if e["paused"]}
-            entries = [e for e in entries if e["scope"] not in off]
-            if not entries:
-                return ""
+        off = {e["scope"] for e in entries if e["paused"]}
+        entries = [e for e in entries if e["scope"] not in off]
+        if not entries or q_vec is None:
+            return ""
         if callable(turns):
             turns, _earlier_upload = turns()
             uploaded = uploaded or _earlier_upload
@@ -5357,9 +5388,6 @@ def _remember_scoped_turn(email, query, answer):
 def _portal_scoped_reply(email, query, q_vec, uploaded=False):
     """_scoped_reply for the portal. The earlier turns come from the client's stored
     thread, never from the history the browser sends (as the numbered questions do)."""
-    if q_vec is None:
-        return ""
-
     def _read():
         from dashboard import portal_chat as _pc_thread
         with db.connect(LOG_DB) as cx:
@@ -5384,6 +5412,7 @@ def _session_turns(session_id, history):
         turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", a))]
         turns += [(t.get("role"), t.get("content")) for t in history or [] if isinstance(t, dict)]
         return turns, any(up or n for _, _, up, n in rows)
+    _read.history = history      # for a pause, when the log cannot be read
     return _read
 
 
@@ -9636,7 +9665,7 @@ def chat():
         _gated = (not _tos_member and not _pre_terms_caution and _is_gated_question(query))
         _scoped = "" if (_pre_terms_caution or _coded) else _scoped_reply(
             query, _session_turns(session_id, history), q_vec, gated=_gated,
-            uploaded=bool(raw_images or raw_documents))
+            uploaded=bool(raw_images or raw_documents), seen=extracted_text)
         if _scoped:
             # The approved entries are named for staff ("reply Q&A draft 52"), so no source
             # list, and none of the follow-ups below may add to the answer.
@@ -10378,7 +10407,7 @@ def begin_match_chat():
 
         _scoped = _scoped_reply(
             query, _session_turns(session_id, history), q_vec, gated=_gated,
-            uploaded=bool(raw_images or raw_documents))
+            uploaded=bool(raw_images or raw_documents), seen=extracted_text)
         if _scoped:
             # The whole turn: no match is extracted from it and no remedy email queued.
             yield sse({"token": _scoped})
@@ -19846,7 +19875,9 @@ def begin_concierge_chat():
             uploaded=bool(raw_images or raw_documents),
             # This chat logs only its uploads, so what they said is in the website's replies.
             safety_text="\n".join(str(t.get("content") or "") for t in history
-                                  if isinstance(t, dict) and t.get("role") != "user")) if _q_vec is not None else ""
+                                  if isinstance(t, dict) and t.get("role") != "user"),
+            seen="\n".join(x for x in (f"They just bought: {bought['name']}." if bought else "",
+                                       extracted_text) if x))
         if _scoped:
             yield sse({"token": _scoped})
             _remember_scoped_turn(email, query, _scoped)
@@ -25863,6 +25894,12 @@ def api_practitioner_assist():
             q_vec = embed(query)
         except Exception as e:
             yield sse({"error": f"Embedding failed: {e}"}); return
+        _paused = _paused_reply(query, [(t.get("role"), t.get("content")) for t in history
+                                        if isinstance(t, dict)], q_vec)
+        if _paused:
+            yield sse({"token": _paused})
+            yield sse({"done": True, "sources": [], "chunks_retrieved": 0})
+            return
         matches = _match_query_namespaces(q_vec)
         context_str, sources_list = build_context(matches) if matches else ("", [])
         messages = []
@@ -48342,9 +48379,11 @@ def member_scan_analysis_chat():
         system = _ally_ov + "\n\n" + system
 
     try:
-        msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=500,
-                                  system=system, messages=[{"role": "user", "content": q[:1500]}])
-        answer = (msg.content[0].text or "").strip()
+        answer = _paused_reply(q, [])
+        if not answer:
+            msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=500,
+                                      system=system, messages=[{"role": "user", "content": q[:1500]}])
+            answer = (msg.content[0].text or "").strip()
     except Exception as e:
         print(f"[scan-chat] llm failed: {e!r}", flush=True)
         return jsonify({"error": "unavailable"}), 503

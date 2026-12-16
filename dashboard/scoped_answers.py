@@ -55,7 +55,11 @@ SAFETY_WORDS = (
 )
 # These need help now, so a pause never answers them with the contact page alone.
 URGENT_WORDS = ("chest pain", "cant breathe", "can not breathe", "cannot breathe", "suicid", "kill myself",
-                "end my life", "want to die")
+                "end my life", "want to die", "having a stroke", "having a heart attack", "overdos", "anaphyla",
+                "severe allergic", "sudden vision loss", "suddenly lost", "cant see")
+_URGENT_ANY = "|".join(URGENT_WORDS)
+_NOT_NOW = re.compile(rf" (?:no|not|never|without|dont have|didnt have|hasnt had) (?:\w+ ){{0,3}}?(?:{_URGENT_ANY})"
+                      rf"| (?:{_URGENT_ANY}) (?:\w+ ){{0,3}}?(?:years|months|weeks) ago")
 # "my 6 yr old", "an 8yo", "10 month old". The app's own child words miss these.
 _YOUNG = re.compile(r" (?:he|she|hes|shes|they|who|whos|son|daughter) (?:is |are |just turned |turned )?(?:\d|1[0-7]) (?!(?:day|week|month|hour|minute|time)s? )"
                     r"| (?:\d|1[0-8]) ?(?:y|yr|yrs|year|years|yo|m|mo|mos|month|months|week|weeks) (?:o |old |of age )| (?:\d|1[0-8]) ?yo ")
@@ -87,7 +91,8 @@ def _names(q, words):
 
 
 def is_urgent(text):
-    return _has(norm(text), URGENT_WORDS)
+    """"No chest pain" and "chest pain years ago" are not urgent."""
+    return _has(_NOT_NOW.sub(" ", norm(text)), URGENT_WORDS)
 
 
 def has_safety_word(text):
@@ -184,25 +189,30 @@ def _it_means(query, recent, words, names_product):
     return False
 
 
-def paused_reply(query, read_turns, entries, ask, names_product):
+def paused_reply(query, read_turns, entries, ask):
     """The card's sentence when a paused subject is asked about, else "". A question that
-    names it (scope_pause, or scope_subject) is declined with no model call. One that may
-    only mean it ("would it help my knee?") is sorted first; unsorted, it is declined."""
+    holds one of its own names (scope_pause) is declined with no model call. A looser word
+    ("mini", "mat"), or a chat where the subject came up, is sorted first. Only a clear
+    "other" goes through: a sorter that fails or cannot be read declines."""
+    done = set()
     for e in entries:
-        if not e["paused"]:
+        if not e["paused"] or e["scope"] in done:
             continue
-        words = e["pause"] or e["subject"]
-        if _names(norm(query), words):
-            return FALLBACK.format(name=e["name"])
+        done.add(e["scope"])
+        sentence = FALLBACK.format(name=e["name"])
+        if _has(norm(query), e["pause"]):
+            return sentence
         recent = _turns(read_turns())[-_LOOKBACK:]
-        if _it_means(query, recent, words, names_product):
-            try:
-                label = _label(query, recent, e, ask)
-            except Exception as err:  # noqa: BLE001
-                print(f"[scoped] pause unsorted: {err!r}", flush=True)
-                label = ""
-            if label != "other":
-                return FALLBACK.format(name=e["name"])
+        if not any(_names(norm(t), e["subject"]) or _has(norm(t), e["pause"])
+                   for t in [query] + [t for _, t in recent]):
+            continue
+        try:
+            label = _label(query, recent, e, ask)
+        except Exception as err:  # noqa: BLE001
+            print(f"[scoped] pause unsorted: {err!r}", flush=True)
+            label = ""
+        if label != "other":
+            return sentence
     return ""
 
 

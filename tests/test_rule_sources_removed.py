@@ -178,6 +178,12 @@ def test_an_ordinary_bullet_streams_without_waiting_for_its_line():
     ("**CONSENT GATE \u2014 NO TERMS.** You can add your name.\n", "You can add your name.\n"),
     ("[OPENING INSIGHT \u2014 NO LABEL]\nMagnesium helps.\n", "Magnesium helps.\n"),
     ("[CLEAR THE WAY \u2014 DIRECT PRODUCT ANSWER]", ""),
+    ("CONSENT GATE \u2014 NO TERMS. 5-HTP helps sleep.\n", "5-HTP helps sleep.\n"),
+    ("CONSENT GATE. MSM and DMSO help.\n", "MSM and DMSO help.\n"),
+    ("**CONSENT GATE**: You can add your name.\n", "You can add your name.\n"),
+    ("CONSENT GATE \u2014 User has not agreed to terms.\n", ""),
+    ("[OPENING INSIGHT \u2014 NO LABEL] Magnesium helps.\n", "Magnesium helps.\n"),
+    ("[EPA, DHA, CLA]\n", None), ("[DO NOT USE]\n", None),
     ("[Brain Cleanse](https://x.test/z) is one.\n", None), ("**HOW LONG WILL IT LAST?**\nA month.\n", None),
     ("[E4L] scans.\n", None), ("CoQ10 helps.\nCONSENT matters.\n", None), ("EPA AND DHA\n", None),
 ])
