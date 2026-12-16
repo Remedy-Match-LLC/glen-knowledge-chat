@@ -928,15 +928,16 @@
       return wrap;
     }
 
-    function renderResearchBody(body){
+    function renderResearchBody(body, pending){
       var frag = document.createDocumentFragment();
-      if (body && body.how_it_works){
+      // A pending section needs its paragraph even when empty: the new text streams into it.
+      if (body && (body.how_it_works || pending)){
         var hw = document.createElement('p');
         hw.className = 'sp-how';
         hw.setAttribute('data-ai-text', '1');
         // An approved research text may carry source links: each label, found in order
         // in the text, becomes a link. Text nodes only, never HTML; https URLs only.
-        var text = String(body.how_it_works), pos = 0;
+        var text = String(body.how_it_works || ''), pos = 0;
         var links = Array.isArray(body.links) ? body.links : [];
         links.forEach(function(lk){
           if (!lk || !lk.label || !/^https:\/\//.test(String(lk.url || ''))) return;
@@ -1501,7 +1502,7 @@
         case 'video':       return renderVideoBody(sec.body);
         case 'ingredients': return renderIngredientsBody(sec.body);
         case 'comparison':  return renderComparisonBody(sec.body, mironAssets, mironStory);
-        case 'research':    return renderResearchBody(sec.body);
+        case 'research':    return renderResearchBody(sec.body, sec.ai === 'pending');
         case 'reviews':     return renderReviewsBody(sec.body);
         case 'images':      return renderImagesBody(sec.body);
         case 'related':     return renderRelatedBody(sec.body);
