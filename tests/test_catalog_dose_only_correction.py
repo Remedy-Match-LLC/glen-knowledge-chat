@@ -24,15 +24,29 @@ DOSE_FIX = {"ingredient_doses": {D3: "6.25 mcg (250 IU)"}}
 def test_bone_builder_shows_the_december_label():
     """Label v2 of 15 December 2026, which every bottle on sale carries (Glen, card #1248)."""
     p = PRODUCTS["bone-builder"]
-    assert [(i["name"].split(" (")[0], i["dose"]) for i in p["ingredients"]] == [
-        ("Berberine HCl", "30 mg"), ("Boron", "1 mg"), ("Calcium", "40 mg"),
-        ("Magnesium", "13 mg"), ("Manganese", "0.66 mg"), ("Selenium", "33 mcg"),
-        ("Bamboo silica 70%", "5 mg"), ("Strontium citrate", "10 mg"), ("Zinc", "5 mg"),
-        ("Polyphenols", "150 mg"), ("Chlorogenic acid 20%", ""), ("Isoflavones 8%", ""),
-        ("Celery seed apigenin 98%", ""), ("Treasurer of the Gods 20:1", ""),
-        ("Steroids", "11 mg"), ("DHEA-S", ""), ("Pregnenolone", ""),
-        ("Vitamin B6", "2.1 mg"), ("Vitamin B12", "0.7 mcg"), ("Vitamin C", "30 mg"),
-        ("Vitamin D3", "6.25 mcg (250 IU)"), ("Vitamin K2", "2,466 mcg"),
+    assert [(i["name"], i["dose"]) for i in p["ingredients"]] == [
+        ("Berberine HCl (Berberis aristata) (root)", "30 mg"),
+        ("Boron (as glycinate)", "1 mg"),
+        ("Calcium (as hydroxyapatite)", "40 mg"),
+        ("Magnesium (citrate and glycinate)", "13 mg"),
+        ("Manganese (glycinate)", "0.66 mg"),
+        ("Selenium (methylselenocysteine)", "33 mcg"),
+        ("Bamboo silica 70% (Bambusa arundinacea)", "5 mg"),
+        ("Strontium citrate", "10 mg"),
+        ("Zinc (monomethionine)", "5 mg"),
+        ("Polyphenols (proprietary formula)", "150 mg"),
+        ("Chlorogenic acid 20% (Eucommia ulmoides)", ""),
+        ("Isoflavones 8% (Trifolium pratense)", ""),
+        ("Celery seed apigenin 98% (Apium graveolens)", ""),
+        ("Treasurer of the Gods 20:1 (Butea frondosa)", ""),
+        ("Steroids (proprietary formula)", "11 mg"),
+        ("DHEA-S (dehydroepiandrosterone sulfate)", ""),
+        ("Pregnenolone", ""),
+        ("Vitamin B6 (as pyridoxal 5-phosphate)", "2.1 mg"),
+        ("Vitamin B12 (cobalamins)", "0.7 mcg"),
+        ("Vitamin C (as L-ascorbic acid)", "30 mg"),
+        ("Vitamin D3 (as cholecalciferol)", "6.25 mcg (250 IU)"),
+        ("Vitamin K2 (MK-4 and MK-7)", "2,466 mcg"),
     ]
     assert p["directions"] == ("1 to 3 capsules daily with meals, or as guided. "
                                "Synergistic with dietary calcium and prunes.")

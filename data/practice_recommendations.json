@@ -1,7 +1,7 @@
 {
   "_note": "Curated 'next Functional Formulations to add' per practice type, keyed to the practitioner's credentials. 'default' is the fallback. Blurbs use structure/function language only (supports / promotes / helps maintain), never disease claims. Blurbs grounded 2026-07-03 in Dr. Glen's own formulation data via the formulation-analyzer. Dr. Glen has final edit.",
   "default": [
-    {"slug": "bone-builder", "blurb": "Supports healthy bone density and skeletal strength with whole-bone MCHC calcium, magnesium, phosphorus, and concomitant trace minerals."},
+    {"slug": "bone-builder", "blurb": "Supports healthy bone density and skeletal strength with hydroxyapatite calcium, magnesium, phosphorus, and concomitant trace minerals."},
     {"slug": "wholomega", "blurb": "Supports healthy cardiovascular, brain, and cellular membrane function with whole-food omega fatty acids and antioxidants."},
     {"slug": "magnesium-syntropy", "blurb": "Supports healthy magnesium status, cellular energy production, muscle relaxation, and calm, balanced nervous-system function."},
     {"slug": "vitality", "blurb": "A botanical and B-vitamin blend that supports energy, memory, mood balance, and youthful vitality."},
@@ -29,7 +29,7 @@
     {"slug": "chelation", "blurb": "Supports the body's natural metal-binding and detoxification pathways and helps maintain healthy antioxidant and glutathione status."}
   ],
   "DC": [
-    {"slug": "bone-builder", "blurb": "Supports healthy bone density and skeletal strength with whole-bone MCHC calcium, magnesium, phosphorus, and concomitant trace minerals."},
+    {"slug": "bone-builder", "blurb": "Supports healthy bone density and skeletal strength with hydroxyapatite calcium, magnesium, phosphorus, and concomitant trace minerals."},
     {"slug": "hydrolyzed-collagen", "blurb": "Supports skin elasticity, joint comfort, and healthy connective tissue with bioavailable Type I and III collagen peptides."},
     {"slug": "comfort-synovial-syntropy", "blurb": "Supports a healthy inflammatory response and helps maintain joint comfort, cartilage, and connective tissue for active mobility."},
     {"slug": "neuro-magnesium", "blurb": "Supports healthy nervous-system and neuromuscular function while helping maintain calm focus, relaxation, and restful readiness."}
