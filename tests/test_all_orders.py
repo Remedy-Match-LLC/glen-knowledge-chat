@@ -66,8 +66,10 @@ def test_every_record_is_counted_and_both_invoices_17000_show(cx):
 def test_a_store_order_typed_into_filemaker_shows_once(cx):
     rows, counts = ao.build(cx)
     (one,) = _by(rows, "184")
-    assert (one["placed"], one["also_in"], one["maybe_same"]) == (ao.STORE, [ao.REMEDY_MATCH], False)
+    assert (one["placed"], one["also_in"], one["maybe_same"]) == (ao.STORE, [
+        {"place": ao.REMEDY_MATCH, "number": "900", "key": "rm:900:1", "date": "2024-05-20"}], False)
     assert not _by(rows, "900") and counts["joined"] == 1
+    assert ao.search(rows, q="900")[0] == [one] == ao.search(rows, q="#184")[0]
 
 
 def test_a_different_total_is_marked_not_joined(cx):
@@ -112,7 +114,7 @@ def test_a_stored_order_is_never_changed(cx):
 
 
 @pytest.mark.parametrize("bad", [
-    {"store_number": "8"}, {"store_number": True}, {"store_number": 0}, {"total_cents": -1},
+    {"store_number": "8"}, {"store_number": True}, {"store_number": 0}, {"total_cents": -1}, {"store_number": 2**31},
     {"ordered_on": "05-17-2024"}, {"name": None}, {"items": "x"}, {"items": [{"name": "a"}]}])
 def test_a_bad_row_is_refused(bad):
     with pytest.raises(ValueError):
@@ -190,7 +192,7 @@ def test_a_chain_never_joins_orders_more_than_14_days_apart(cx):
     """Store 17 May, FileMaker 20 May, app 2 June: each near the next, 16 days end to end."""
     _app(cx, 50, "2024-06-02", 8994)
     rows, counts = ao.build(cx)
-    assert counts["joined"] == 1 and _by(rows, "50") and _by(rows, "184")[0]["also_in"] == [ao.REMEDY_MATCH]
+    assert counts["joined"] == 1 and _by(rows, "50") and [a["number"] for a in _by(rows, "184")[0]["also_in"]] == ["900"]
 
 
 def test_a_joined_order_is_still_marked_beside_a_different_total(cx):
@@ -207,3 +209,52 @@ def test_the_live_record_leads_when_the_store_number_matches(cx):
 
 def test_shared_invoice_numbers_are_counted_per_file(cx):
     assert [ao.sharing(cx, k) for k in ("rm:17000:1", "rm:23:1", "ho:23:1", "store:184")] == [2, 1, 1, 1]
+    cx.execute("INSERT INTO fmp_invoices (id_pk,status) VALUES ('23','Historical')")
+    assert [ao.sharing(cx, k) for k in ("rm:23:1", "ho:23:1")] == [1, 2]
+
+
+def test_each_file_keys_its_own_items(cx):
+    """The keys build() gives out, not hand-written ones, open the right file's items."""
+    got = {e["placed"]: ao.lines(cx, e["keys"][0])[0]["name"] for e in _by(ao.build(cx)[0], "23")}
+    assert got == {ao.HEALING_OASIS: "Old tea", ao.REMEDY_MATCH: "New tea"}
+
+
+def test_exactly_14_days_joins_and_15_does_not(cx):
+    for day, joined in (("2024-05-31", 1), ("2024-06-01", 0)):
+        cx.execute("UPDATE fmp_invoices SET invoice_date=? WHERE id_pk='900'", (day,))
+        assert ao.build(cx)[1]["joined"] == joined, day
+
+
+def test_blank_emails_free_and_cancelled_orders_never_pair(cx):
+    base = ao.build(cx)[1]
+    cx.execute("INSERT INTO fmp_invoices (id_pk,id_fk_client,invoice_date,status,total) "
+               "VALUES ('950','','2024-03-01','Historical','25'), ('951','1','2023-03-01','Active','0')")
+    _app(cx, 60, "2024-03-01", 2500, email="")
+    _app(cx, 61, "2023-03-01", 0)
+    _app(cx, 62, "2024-07-01", 5500)
+    cx.execute("UPDATE orders SET status='cancelled' WHERE id=62")
+    now = ao.build(cx)[1]
+    assert (now["joined"], now["maybe_same"]) == (base["joined"], base["maybe_same"])
+    assert now["shown"] == base["shown"] + 5
+
+
+def test_an_invoice_with_no_client_shows_no_name(cx):
+    cx.execute("INSERT INTO fmp_clients (id_pk,name_first,name_last,email) VALUES ('','Not','Them','not@x.com')")
+    assert {(e["name"], e["email"]) for e in _by(ao.build(cx)[0], "17000")} == {("", "")}
+
+
+def test_a_client_number_with_two_people_shows_both_and_joins_nothing(cx):
+    cx.execute("INSERT INTO fmp_clients (id_pk,name_first,name_last,email) VALUES ('1','Zed','Roe','zed@x.com')")
+    rows, counts = ao.build(cx)
+    (one,) = _by(rows, "900")
+    assert (one["name"], one["email"]) == ("Ann Lee or Zed Roe", "ann@x.com or zed@x.com")
+    assert counts["joined"] == 0 and ao.search(rows, q="zed@x.com")[1] > 0
+
+
+def test_a_replaced_order_says_so(cx):
+    orders.init_orders_table(cx)
+    if "superseded_by_order_id" not in [r[1] for r in cx.execute("PRAGMA table_info(orders)")]:
+        cx.execute("ALTER TABLE orders ADD COLUMN superseded_by_order_id INTEGER")
+    _app(cx, 70, "2026-01-01", 100)
+    cx.execute("UPDATE orders SET superseded_by_order_id=71 WHERE id=70")
+    assert _by(ao.build(cx)[0], "70")[0]["status"] == "replaced by order 71"

@@ -57,7 +57,7 @@ def clean_store_order(r):
     out = {}
     for k in ("store_number", "total_cents"):
         v = r.get(k)
-        if isinstance(v, bool) or not isinstance(v, int) or v < (1 if k == "store_number" else 0):
+        if isinstance(v, bool) or not isinstance(v, int) or not (k == "store_number") <= v < 2**31:
             raise ValueError(k)
         out[k] = v
     try:
@@ -103,8 +103,14 @@ def _read(cx):
         for cid, f, l, co, em in cx.execute(
                 "SELECT id_pk, name_first, name_last, company, email FROM fmp_clients").fetchall():
             if str(cid or "").strip():
-                who[cid] = (" ".join(x.strip() for x in (f or "", l or "") if x.strip())
-                            or (co or "").strip(), (em or "").strip().lower())
+                names, emails = who.setdefault(cid, ({}, {}))
+                name = " ".join(x.strip() for x in (f or "", l or "") if x.strip()) or (co or "").strip()
+                for seen_, v in ((names, name), (emails, (em or "").strip().lower())):
+                    if v:
+                        seen_.setdefault(v.lower(), v)
+        # A few client numbers name two people. Both are shown, since neither can be ruled
+        # out, and "a or b" equals no one's email, so such an invoice is never joined.
+        who = {c: tuple(" or ".join(sorted(v.values())) for v in pair) for c, pair in who.items()}
         seen = Counter()
         for iid, cid, d, st, tot in cx.execute(
                 "SELECT id_pk, id_fk_client, invoice_date, status, total FROM fmp_invoices "
@@ -123,11 +129,12 @@ def _read(cx):
                         "name": name or "", "email": (em or "").strip().lower(), "total": tot,
                         "status": "", "place": STORE})
     if _has(cx, "orders", "external_ref"):
-        for oid, d, src, ref, em, name, tot, st in cx.execute(
-                "SELECT id, created_at, source, external_ref, email, name, total_cents, status FROM orders").fetchall():
+        replaced = "superseded_by_order_id" if _has(cx, "orders", "superseded_by_order_id") else "NULL"
+        for oid, d, src, ref, em, name, tot, st, new in cx.execute(
+                f"SELECT id, created_at, source, external_ref, email, name, total_cents, status, {replaced} FROM orders").fetchall():
             out.append({"key": f"app:{oid}", "kind": "app", "number": str(ref) if src == "groovekart" else str(oid),
                         "date": _day(d), "name": name or "", "email": (em or "").strip().lower(), "total": tot,
-                        "status": st or "", "place": _APP_PLACES.get(src) or f"In the app ({src})",
+                        "status": f"replaced by order {new}" if new else st or "", "replaced": bool(new), "place": _APP_PLACES.get(src) or f"In the app ({src})",
                         "store": src == "groovekart"})
     return out
 
@@ -157,7 +164,8 @@ def _pair(rows):
             join(r, live[r["number"]])
     by_email = defaultdict(list)
     for r in rows:
-        if r["email"] and r["date"] and (r["total"] or 0) > 0 and r["status"] != "cancelled":
+        if r["email"] and r["date"] and (r["total"] or 0) > 0 and r["status"] != "cancelled" \
+                and not r.get("replaced"):
             by_email[r["email"]].append(r)
     near = []
     for rs in by_email.values():
@@ -191,7 +199,8 @@ def build(cx):
                     "name": next((r["name"] for r in g if r["name"]), ""), "email": top["email"],
                     "total_cents": top["total"],
                     "status": next((r["status"] for r in g if r["status"]), ""),
-                    "placed": top["place"], "also_in": [r["place"] for r in g[1:] if r["place"] != top["place"]],
+                    "placed": top["place"], "also_in": [{"place": r["place"], "number": r["number"], "key": r["key"],
+                                 "date": r["date"].isoformat() if r["date"] else ""} for r in g[1:]],
                     "maybe_same": any(r["key"] in maybe for r in g)})
     out.sort(key=lambda r: (r["date"], r["keys"][0]), reverse=True)
     return out, {"by_place": dict(Counter(r["place"] for r in rows).most_common()), "records": len(rows),
@@ -199,10 +208,11 @@ def build(cx):
 
 
 def search(entries, q="", place="", limit=100, offset=0):
-    q = (q or "").strip().lower()
+    q = (q or "").strip().lower().lstrip("#")
     hit = [e for e in entries
-           if (not place or place == e["placed"] or place in e["also_in"])
-           and (not q or q in e["name"].lower() or q in e["email"] or q == e["number"].lower())]
+           if (not place or place == e["placed"] or any(place == a["place"] for a in e["also_in"]))
+           and (not q or q in e["name"].lower() or q in e["email"] or q == e["number"].lower()
+                or any(q == a["number"].lower() for a in e["also_in"]))]
     return hit[offset:offset + limit], len(hit)
 
 

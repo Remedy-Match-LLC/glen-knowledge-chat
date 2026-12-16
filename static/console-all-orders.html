@@ -90,17 +90,17 @@
     var d=await r.json(); if(!d.ok) throw new Error(d.error||'Could not read the orders.'); return d;
   }
   function row(o,i){
-    var also=o.also_in.length?'<div class="small">Also in '+o.also_in.map(esc).join(', ')+'</div>':'';
+    var also=o.also_in.length?'<div class="small">Also in '+o.also_in.map(function(a,j){ return esc(a.place)+' <button class="link" aria-expanded="false" onclick="items('+i+',this,'+(j+1)+')">'+esc(a.number)+'</button>'+(a.date?', '+esc(a.date):''); }).join('; ')+'</div>':'';
     var maybe=o.maybe_same?'<div class="maybe">May be the same as another order nearby</div>':'';
     return '<tr><td>'+esc(o.date||'No date')+'</td><td><button class="link" aria-expanded="false" onclick="items('+i+',this)">'+esc(o.number)+'</button>'+
       (o.status?'<div class="small">'+esc(o.status)+'</div>':'')+'</td><td>'+(esc(o.name)||'<span class="muted">No name</span>')+
       '<div class="small">'+esc(o.email)+'</div></td><td>'+esc(o.placed)+also+maybe+'</td><td class="n">'+money(o.total_cents)+'</td></tr>';
   }
-  async function items(i,b){
+  async function items(i,b,n){
     var tr=b.closest('tr'), next=tr.nextElementSibling;
     if(next&&next.classList.contains('lines')){ next.remove(); b.setAttribute('aria-expanded','false'); return; }
     var x=document.createElement('tr'); x.className='lines'; x.innerHTML='<td colspan="5" class="muted">Loading...</td>'; tr.after(x); b.setAttribute('aria-expanded','true');
-    try { var d=await get({key_of:orders[i].keys[0]});
+    try { var d=await get({key_of:orders[i].keys[n||0]});
       x.firstChild.innerHTML=d.lines.map(function(l){ return '<div>'+esc(l.qty)+' \u00d7 '+esc(l.name)+(l.total?' <span class="small">'+esc(l.total)+'</span>':'')+'</div>'; }).join('')||'No items recorded.';
       if(d.lines.length&&d.sharing>1) x.firstChild.insertAdjacentHTML('afterbegin','<div class="maybe">'+d.sharing+' invoices share this number. These items may belong to any of them.</div>');
     } catch(e){ x.firstChild.textContent=e.message; }
