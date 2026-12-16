@@ -402,7 +402,7 @@
    "gk_stale_reason": "GK page missing: Chlorogenic Acid, Isoflavones, Dihydroberberine (GlucoVantage), Pyridoxamine, Ketosterone (3-Ketosteroid)",
    "gk_extra_accepted": true,
    "bottle_type": "30 Caps",
-   "warning": "If you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it. Contains DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
+   "warning": "Do not use if you are pregnant or breastfeeding. Not for anyone under 18. Keep out of reach of children.\nThis formula contains DHEA sulfate and pregnenolone, which are hormones, and red clover isoflavones, which act like estrogen. If you have or have had a hormone-sensitive condition, such as breast, ovarian or prostate cancer, ask your physician before use. If you take tamoxifen or an aromatase inhibitor, ask your physician before use.\nBerberine can change how the body processes many medicines, including some diabetes medicines. If you take any medicine or supplement, consult your physician before use.\nIf you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it.\nContains DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
    "chat_caution": true,
    "fmp_id": "366",
    "enrichment_note": "D3 corrected 23 Nov 2026: the recipe uses 0.5 mg of a 500,000 IU/g premix, so 250 IU (6.25 mcg) per capsule. The old '5 mg' line read as 2,500 IU. Only that line changed; the rest keeps its original source."
@@ -12411,7 +12411,7 @@
    "fmp_id": "106"
   },
   "dental-regen-powder": {
-   "warning": "Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
+   "warning": "This batch contains comfrey (knitbone). Comfrey contains pyrrolizidine alkaloids, which can damage the liver. Do not use it if you have liver disease. Stop use and see your physician if you notice dark urine or yellowing skin or eyes. Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
    "chat_caution": true,
    "name": "Dental Regen Powder",
    "price_cents": 7000,
@@ -22587,6 +22587,8 @@
    "bottle_type": "Dropper 50 mL"
   },
   "dhea-sulfate-in-terrain-restore": {
+   "warning": "Contains DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product. If you are pregnant or breastfeeding, consult your health professional before use.",
+   "chat_caution": true,
    "name": "DHEA Sulfate in Terrain Restore",
    "price_cents": 7000,
    "fixed_price": true,
