@@ -42,6 +42,7 @@ HISTORY_TABLES = frozenset({
     "scan_invites",                   # who invited whom to a scan (2026-11-06); a record of
     #                                   what happened, like referral_events
     "scan_arrivals",                  # one E4L scan notice as it arrived (2026-11-06)
+    "past_store_orders",              # old store orders as their emails say (2026-12-15)
     "supplement_review_notices",      # one review notice per parcel as sent (2026-12-07);
     #                                   a send record, kept as made so it is never resent
     "fmp_client_links",               # a FileMaker client linked to one email by name

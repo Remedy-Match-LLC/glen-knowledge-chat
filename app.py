@@ -70880,6 +70880,75 @@ def bos_client_orders_page():
     return resp
 
 
+@app.route("/console/all-orders")
+def bos_all_orders_page():
+    resp = send_from_directory(STATIC, "console-all-orders.html")
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return resp
+
+
+@app.route("/api/console/all-orders", methods=["GET"])
+def api_console_all_orders():
+    """Live and past orders in one list, with where each was placed (card #1243). Read only.
+    ?key_of=<key> returns that record's item lines instead. Owner only."""
+    if not _portal_open_is_owner():
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    from dashboard import all_orders as _ao
+    try:
+        limit = max(1, min(200, int(request.args.get("limit", 100))))
+        offset = max(0, int(request.args.get("offset", 0)))
+    except ValueError:
+        return jsonify({"ok": False, "error": "limit and offset must be numbers"}), 400
+    try:
+        with db.connect(LOG_DB) as cx:
+            if request.args.get("key_of"):
+                try:
+                    key_of = request.args["key_of"]
+                    return jsonify({"ok": True, "lines": _ao.lines(cx, key_of),
+                                    "sharing": _ao.sharing(cx, key_of)})
+                except ValueError:
+                    return jsonify({"ok": False, "error": "unknown order"}), 404
+            entries, counts = _ao.build(cx)
+        page, total = _ao.search(entries, request.args.get("q", ""), request.args.get("place", ""),
+                                 limit, offset)
+        return jsonify({"ok": True, "orders": page, "total": total, "counts": counts})
+    except Exception as e:
+        app.logger.error("all-orders read failed: %s", type(e).__name__)
+        return jsonify({"ok": False, "error": "could not read the orders"}), 500
+
+
+@app.route("/api/console/past-store-orders", methods=["POST"])
+def api_console_past_store_orders():
+    """Save remedymatch.com orders from before the live feed (card #1243). They go to
+    past_store_orders, which only the All Orders page reads. Body {"orders": [...]}, at
+    most 500. Writes nothing without ?commit=1. A stored order is never changed."""
+    if not _portal_open_is_owner():
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    body = request.get_json(silent=True)
+    raw = body.get("orders") if isinstance(body, dict) else None
+    if not isinstance(raw, list) or not 0 < len(raw) <= 500:
+        return jsonify({"ok": False, "error": "orders must be a list of 1 to 500"}), 400
+    from dashboard import all_orders as _ao
+    rows = []
+    for i, r in enumerate(raw):
+        try:
+            rows.append(_ao.clean_store_order(r))
+        except ValueError as e:
+            return jsonify({"ok": False, "error": f"order {i}: bad {e}"}), 400
+    if len({r["store_number"] for r in rows}) != len(rows):
+        return jsonify({"ok": False, "error": "a store number appears twice"}), 400
+    commit = request.args.get("commit", "0") == "1"
+    try:
+        with db.connect(LOG_DB) as cx:
+            _ao.init_table(cx)
+            added = _ao.add_store_orders(cx, rows)
+            cx.commit() if commit else cx.rollback()
+        return jsonify({"ok": True, "committed": commit, "received": len(rows), "added": added})
+    except Exception as e:
+        app.logger.error("past-store-orders failed: %s", type(e).__name__)
+        return jsonify({"ok": False, "error": "write failed"}), 500
+
+
 @app.route("/console/cert")
 def bos_cert_page():
     resp = send_from_directory(STATIC, "console-cert.html")
