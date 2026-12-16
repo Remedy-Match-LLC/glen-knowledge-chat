@@ -1516,7 +1516,6 @@
       else if (scoreVal >= 0.76) scoreClass = 'score-mid';
 
       const chunks = (s.chunks || []).join(', ');
-      const file = s.source_file || '';
 
       return `<div class="source-card" id="src-${i}">
         <div class="source-card-header" onclick="toggleSource(${i})">
@@ -1529,7 +1528,6 @@
         </div>
         <div class="source-card-body">
           <div class="source-chunks">Chunks: ${escHtml(chunks)}</div>
-          <div class="source-file">${escHtml(file)}</div>
         </div>
       </div>`;
     }).join('');

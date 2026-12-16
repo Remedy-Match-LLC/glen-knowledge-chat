@@ -474,10 +474,10 @@ def _hide_replies(content):
 
 
 def _sources_shown(content, sources):
-    """With the note hidden, the page would open its own Sources box, and for these texts it
-    holds only a link to the old store page."""
+    """With the note or a whole refusal hidden, the page would open its own Sources box, and
+    for these texts it holds only a link to the old store page."""
     md = content.get("markdown") if isinstance(content, dict) else None
-    if isinstance(md, str) and _EMPTY_SOURCES.search(md):
+    if isinstance(md, str) and (_EMPTY_SOURCES.search(md) or not _hide_replies(content).get("markdown")):
         return [s for s in sources if s.get("label") != "Product page"]
     return sources
 
