@@ -346,9 +346,9 @@ def _gen_compliant(cl, system, user, max_tokens, check):
     return raw2, not _deny_hits(check(raw2))
 
 
-def _warning(product):
+def _warning(product, shown_here=True):
     from dashboard.sales_copy import warning_block
-    block = warning_block(product)
+    block = warning_block(product, shown_here)
     return "\n\n" + block if block else ""
 
 
@@ -360,7 +360,9 @@ def _generate_card(product, page):
         return {"description": "", "ingredients": [], "benefits": []}
     user = f"PRODUCT: {name}\n\nPAGE COPY:\n{page_text[:14000]}" + _warning(product)
     try:
-        raw, ok = _gen_compliant(cl, _CARD_SYSTEM, user, 1200, lambda r: _without_own_name(r, product))
+        system = _CARD_SYSTEM if not _warning(product) else _CARD_SYSTEM.replace(
+            "what this is and who it helps", "what this is and what it supports")
+        raw, ok = _gen_compliant(cl, system, user, 1200, lambda r: _without_own_name(r, product))
         raw = raw.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
         data = json.loads(raw)
         # If still non-compliant after retry, drop the generated prose (keep the
@@ -402,7 +404,7 @@ def _generate_learn_more(product, page, sources):
         f"- [{s['ingredient']}] {s['study_title']} ({s['publication']} {s['year']}) {s['url']}\n  {s['text']}"
         for s in sources) or "(no research sources retrieved)"
     user = (f"PRODUCT: {name}\n\nPAGE COPY:\n{page_text[:9000]}\n\n"
-            f"RESEARCH SOURCES (cite only these urls):\n{src_block[:8000]}" + _warning(product))
+            f"RESEARCH SOURCES (cite only these urls):\n{src_block[:8000]}" + _warning(product, shown_here=False))
     try:
         raw, ok = _gen_compliant(cl, _LEARN_SYSTEM, user, 2400, lambda r: _without_own_name(r, product))
         if not ok:
@@ -449,7 +451,9 @@ def _generate_how_it_works(product, page):
 # With no study to cite, the writer closed with "## Sources / No research sources were
 # provided for this product." That is its note to us. 23 pages showed it on 2026-12-16.
 _EMPTY_SOURCES = re.compile(
-    r"(?:\n+-{3,})?\n+#{1,4} *Sources[ \t]*\n+[*_(]*No (?:[a-z]+ ){0,2}research sources (?:were|are|have been)\b(?:(?!http|\[)[^\n])*\s*\Z", re.I)
+    r"(?:\n+-{3,})?\n+(?:#{1,4} *|\*\*)Sources:?(?:\*\*)?:?[ \t]*\n+[*_(]*No (?:[a-z]+ ){0,2}"
+    r"(?:sources|studies)(?: (?:were|are|have been))? (?:provided|retrieved|supplied|available|found)\b"
+    r"(?:(?!http|\[)[^\n.])*\.?[*_)]*\s*\Z", re.I)
 
 
 def _hide_replies(content):
@@ -469,6 +473,15 @@ def _hide_replies(content):
     return out
 
 
+def _sources_shown(content, sources):
+    """With the note hidden, the page would open its own Sources box, and for these texts it
+    holds only a link to the old store page."""
+    md = content.get("markdown") if isinstance(content, dict) else None
+    if isinstance(md, str) and _EMPTY_SOURCES.search(md):
+        return [s for s in sources if s.get("label") != "Product page"]
+    return sources
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 def get_or_generate(product, content_type, force=False):
     """Return cached content for (product, content_type), generating + caching on miss.
@@ -482,7 +495,8 @@ def get_or_generate(product, content_type, force=False):
         hit = _cache_get(slug, content_type)
         if hit and not (since and str(hit.get("generated_at") or "") < since):
             shown = _hide_replies(hit["content"])
-            return hit if shown == hit["content"] else {**hit, "content": shown}
+            return hit if shown == hit["content"] else {
+                **hit, "content": shown, "sources": _sources_shown(hit["content"], hit.get("sources") or [])}
 
     # After a reformulation the catalog is the truth; the scraped store page in
     # Pinecone still carries the old formula.
@@ -507,4 +521,4 @@ def get_or_generate(product, content_type, force=False):
         return None
 
     _cache_put(slug, content_type, content, sources)
-    return {"content": _hide_replies(content), "sources": sources, "generated_at": _now(), "cached": False}
+    return {"content": _hide_replies(content), "sources": _sources_shown(content, sources), "generated_at": _now(), "cached": False}

@@ -1,3 +1,7 @@
+import json
+from functools import lru_cache
+from pathlib import Path
+
 NARRATIVE_SECTIONS = ("intro", "description", "research")
 
 COMPLIANCE = (
@@ -22,19 +26,39 @@ SECTION_BRIEFS = {
                  "stay with what it supports."),
 }
 
-def warning_block(product):
-    """What an AI writer is told about the product's own warning, or "". The writers never
-    saw it, so a formula not for use in pregnancy was sold as "for anyone" (2026-12-16)."""
-    warning = str((product or {}).get("warning") or "").strip()
+@lru_cache(maxsize=1)
+def _catalog():
+    path = Path(__file__).resolve().parent.parent / "data" / "products.json"
+    return json.loads(path.read_text(encoding="utf-8"))["products"]
+
+
+def _warning_text(product):
+    """The product's own warning. A bundle has none, so it is the warnings of the parts it
+    lists, the same ones its page shows (app._bundle_caution_sections)."""
+    product = product or {}
+    out = [str(product.get("warning") or "").strip()]
+    for slug in product.get("caution_components") or []:
+        out.append(str((_catalog().get(slug) or {}).get("warning") or "").strip())
+    return "\n".join(w for w in out if w)
+
+
+def warning_block(product, shown_here=True):
+    """What an AI writer is told about the product's warning, or "". The writers never saw
+    it, so a formula not for use in pregnancy was sold as "for anyone" (2026-12-16).
+    `shown_here` is False for a text whose page does not show the warning itself: the writer
+    must then keep any caution its source states, never drop it."""
+    warning = _warning_text(product)
     if not warning:
         return ""
-    return ("WARNING SHOWN ON THE SAME PAGE (not source material for the copy):\n" + warning +
+    rule = ("Do not mention the warning, any caution, pregnancy, medicines or a doctor: the page "
+            "already shows the warning in full." if shown_here else
+            "If the page copy states a caution, keep it in its own words. Never soften one.")
+    return ("THE PRODUCT'S WARNING (a rule for you, not source material for the copy):\n" + warning +
             "\n\nWrite nothing that conflicts with this warning. Never say or suggest the product "
             "is for everyone, for anyone, for any age, or for a person or condition the warning "
             "names. Never call it safe or gentle. Give no dose, length of use or combination that "
             "differs from it. Write about what the product supports, never about who it is for or "
-            "who should avoid it. Do not mention the warning, any caution, pregnancy, medicines or "
-            "a doctor: the page already shows the warning in full.")
+            "who should avoid it. " + rule)
 
 
 def _ingredient_lines(product):

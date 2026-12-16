@@ -47,9 +47,49 @@ def test_the_card_how_it_works_and_learn_more_get_it_too(monkeypatch, write, rep
     assert "WARNING" not in sent[1]
 
 
+def test_a_bundle_gets_the_cautions_of_the_parts_it_lists():
+    cat = sc._catalog()
+    _, user = sc.build_section_prompt("description", cat["sleep-bundle"])
+    for part in cat["sleep-bundle"]["caution_components"]:
+        assert cat[part]["warning"].strip() in user
+    assert "who it is for." not in user.split("Task:")[1]
+
+
+def test_the_learn_more_writer_is_not_told_its_page_shows_the_warning():
+    assert "already shows the warning" in sc.warning_block({"warning": W})
+    block = sc.warning_block({"warning": W}, shown_here=False)
+    assert "already shows" not in block and "keep it in its own words" in block
+
+
+def test_the_card_is_not_asked_who_a_warned_product_helps(monkeypatch):
+    sent = []
+
+    def create(**kw):
+        sent.append(kw["system"])
+        return types.SimpleNamespace(content=[types.SimpleNamespace(text="{}")])
+    monkeypatch.setattr(pc, "_clients", lambda: (None, types.SimpleNamespace(
+        messages=types.SimpleNamespace(create=create)), None))
+    pc._generate_card({**P, "warning": W}, {"text": "copy"})
+    pc._generate_card(P, {"text": "copy"})
+    assert "who it helps" not in sent[0] and sent[1] == pc._CARD_SYSTEM and "who it helps" in sent[1]
+
+
+def test_hiding_the_note_does_not_open_a_box_with_only_the_old_store_page(monkeypatch):
+    note = "Copy.\n\n## Sources\n\nNo research sources were provided for this product."
+    page = {"label": "Product page", "url": "https://old.test/p"}
+    row = {"content": {"markdown": note}, "sources": [page], "generated_at": "2026-12-01"}
+    monkeypatch.setattr(pc, "_cache_get", lambda *a: row)
+    got = pc.get_or_generate(P, "learn_more")
+    assert got["content"] == {"markdown": "Copy."} and got["sources"] == []
+    row["content"] = {"markdown": "Copy."}
+    assert pc.get_or_generate(P, "learn_more")["sources"] == [page]
+
+
 @pytest.mark.parametrize("end", [
     "\n\n## Sources\n\nNo research sources were provided for this product.",
     "\n\n---\n\n## Sources\n\n*No research sources were retrieved for this product.*\n",
+    "\n\n## Sources:\n\nNo studies were provided.", "\n\n**Sources**\n\nNo sources were provided.",
+    "\n\n## Sources\n\n*(No research sources retrieved for this product.)*",
     "\n\n## Sources\n\nNo research sources have been provided for this product.",
     "\n\n## Sources\n\nNo clinical research sources were provided for this formula."])
 def test_the_writers_note_about_missing_sources_is_not_shown(end):
@@ -60,6 +100,7 @@ def test_the_writers_note_about_missing_sources_is_not_shown(end):
     "Copy.\n\n## Sources\n\n- [A study](https://pubmed.ncbi.nlm.nih.gov/1/)",
     "Copy.\n\n## Sources\n\nNo research sources were provided for zinc.\n\n- [A study](https://x.test/1)",
     "Copy.\n\n## Sources\n\nNo research sources were provided for zinc. For magnesium: [A study](https://x.test/1).",
+    "Copy.\n\n## Sources\n\nNo research sources were provided for zinc. Smith et al., J Nutr 2019 studied magnesium.",
     "No research sources were provided to the panel, the paper says."])
 def test_real_sources_and_ordinary_text_stay(text):
     assert pc._hide_replies({"markdown": text}) == {"markdown": text}
