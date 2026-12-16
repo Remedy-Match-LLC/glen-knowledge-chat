@@ -288,7 +288,9 @@ def test_what_is_in_it_gets_the_pinned_label_panel(fresh_app):
 
 def test_a_product_without_pinned_ingredients_gets_no_panel(fresh_app):
     # Estro-Clear was the example until its ingredients were pinned (2026-10-10).
-    assert "from the label:" not in fresh_app._named_product_facts("What is in Bone Builder?")
+    # Bone Builder was next, until its December label was pinned (2026-12-16).
+    block = fresh_app._named_product_facts("What is in Stone Solvent?")
+    assert "### Stone Solvent" in block and "from the label:" not in block
 
 
 def test_each_program_product_carries_its_own_page(fresh_app):

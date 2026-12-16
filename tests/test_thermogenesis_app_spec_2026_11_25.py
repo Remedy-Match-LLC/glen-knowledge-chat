@@ -160,6 +160,11 @@ def test_no_other_product_or_key_changes(name):
                                        "intro", "description"}
     later["nes-scanner"] = {"inactive", "superseded_by", "retired_note"}
     later["bioenergetic-wellness-scanner"] = {"inactive", "superseded_by", "retired_note"}
+    # Bone Builder's December label (Glen, card #1248, 2026-12-16), held word for word by
+    # tests/test_catalog_dose_only_correction.py.
+    later["bone-builder"] = {"ingredients", "ingredients_source", "ingredient_doses", "panel_note",
+                             "description", "directions", "copy_pinned", "content_since",
+                             "enrichment_note", "note", "gk_stale", "gk_stale_reason"}
     from tests.test_dhea_sport_caution import WANT as _DHEA
     for s in _DHEA:
         later.setdefault(s, set()).update({"warning", "chat_caution"})

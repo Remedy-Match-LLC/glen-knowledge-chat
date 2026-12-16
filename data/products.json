@@ -272,140 +272,109 @@
    "qty_pricing": true,
    "ingredients": [
     {
-     "name": "Microcrystalline Hydroxyapatite Caclium MCHA MCHC",
-     "dose": "100 mg"
+     "name": "Berberine HCl (Berberis aristata) (root)",
+     "dose": "30 mg"
     },
     {
-     "name": "Zinc Monomethionine",
-     "dose": "24 mg"
+     "name": "Boron (as glycinate)",
+     "dose": "1 mg"
     },
     {
-     "name": "MSC",
-     "dose": "80 mcg"
+     "name": "Calcium (as hydroxyapatite)",
+     "dose": "40 mg"
     },
     {
-     "name": "Bamboo Silica Botanical quartz",
+     "name": "Magnesium (citrate and glycinate)",
+     "dose": "13 mg"
+    },
+    {
+     "name": "Manganese (glycinate)",
+     "dose": "0.66 mg"
+    },
+    {
+     "name": "Selenium (methylselenocysteine)",
+     "dose": "33 mcg"
+    },
+    {
+     "name": "Bamboo silica 70% (Bambusa arundinacea)",
      "dose": "5 mg"
     },
     {
-     "name": "Boron Glycinate Organic Boron Amino Acid Chelated Boron",
-     "dose": "20 mg"
+     "name": "Strontium citrate",
+     "dose": "10 mg"
     },
     {
-     "name": "Adenosyl 90% & Methyl 10% Cobalamin",
-     "dose": "7 mcg"
+     "name": "Zinc (monomethionine)",
+     "dose": "5 mg"
     },
     {
-     "name": "Natural Vitamin C, L-Ascorbic Acid",
-     "dose": "30 mg"
+     "name": "Polyphenols (proprietary formula)",
+     "dose": "150 mg"
     },
     {
-     "name": "Vitamin D3: Cholecalciferol",
-     "dose": "6.25 mcg (250 IU)"
+     "name": "Chlorogenic acid 20% (Eucommia ulmoides)",
+     "dose": ""
     },
     {
-     "name": "Mk-7",
-     "dose": "1.2 mg"
+     "name": "Isoflavones 8% (Trifolium pratense)",
+     "dose": ""
     },
     {
-     "name": "Vitamin K2: MK-4 (Menaquinone)",
-     "dose": "2.5 mg"
+     "name": "Celery seed apigenin 98% (Apium graveolens)",
+     "dose": ""
+    },
+    {
+     "name": "Treasurer of the Gods 20:1 (Butea frondosa)",
+     "dose": ""
+    },
+    {
+     "name": "Steroids (proprietary formula)",
+     "dose": "11 mg"
+    },
+    {
+     "name": "DHEA-S (dehydroepiandrosterone sulfate)",
+     "dose": ""
     },
     {
      "name": "Pregnenolone",
-     "dose": "3 mg"
-    },
-    {
-     "name": "DHEA Sulfate",
-     "dose": "8 mg"
-    },
-    {
-     "name": "Comfrey, common comfrey[2] or true comfrey. Other English names include boneset, knitbone, consound, and slippery-root",
-     "dose": "10 mg"
-    },
-    {
-     "name": "Butea frondosa 20:1 extract Preserves bone mass The Treasurer of the Gods and of Sacrifice Flame of the Forest",
-     "dose": "10 mg"
-    },
-    {
-     "name": "Chlorogenic Acid 20% Eucommia ulmoides",
-     "dose": "100 mg"
-    },
-    {
-     "name": "Pyridoxal 5-Phosphate, P-5-P, P5P, Vitamin B6",
-     "dose": "1.5 mg"
-    },
-    {
-     "name": "Isoflaones v8% (Trifolium praetense)",
-     "dose": "25 mg"
-    },
-    {
-     "name": "Isoflavones",
      "dose": ""
     },
     {
-     "name": "Magnesium Glycinate",
-     "dose": "50 mg"
+     "name": "Vitamin B6 (as pyridoxal 5-phosphate)",
+     "dose": "2.1 mg"
     },
     {
-     "name": "Magnesium Glycinate, Magnesium Bisglycinate",
-     "dose": ""
+     "name": "Vitamin B12 (cobalamins)",
+     "dose": "0.7 mcg"
     },
     {
-     "name": "Magnesium Citrate",
-     "dose": "50 mg"
-    },
-    {
-     "name": "Strontium Citrate",
-     "dose": "10 mg"
-    },
-    {
-     "name": "Manganese Glycinate (soluble) [molds]",
-     "dose": "3 mg"
-    },
-    {
-     "name": "Chlorogenic Acid",
-     "dose": ""
-    },
-    {
-     "name": "Honeysuckle vine Hall's honeysuckle Japanese honeysuckle Silver foliage honeysuckle White honeysuckle Woodbine",
-     "dose": ""
-    },
-    {
-     "name": "Gutta-percha tree, Hardy rubber tree, Chinese rubber tree Bark tree Eucommia tree Du Zhong (, literally \"tree for the kidney\") Soft cork tree Touch tree Fire tree",
-     "dose": ""
-    },
-    {
-     "name": "Berberis aristata",
+     "name": "Vitamin C (as L-ascorbic acid)",
      "dose": "30 mg"
     },
     {
-     "name": "5x more bioavailable active berberine metabolite; 2x longer lasting; 20x greater area under the curve (AUC) DHB",
-     "dose": ""
+     "name": "Vitamin D3 (as cholecalciferol)",
+     "dose": "6.25 mcg (250 IU)"
     },
     {
-     "name": "Vitamin B6 equivalent: Pyridoxamine 99%",
-     "dose": "1.5 mg"
-    },
-    {
-     "name": "Celery extract (seed specified by Geekee) Apium graveolens 4’,5,7-trihydroxyflavone",
-     "dose": "15 mg"
-    },
-    {
-     "name": "Bone Setter",
-     "dose": ""
+     "name": "Vitamin K2 (MK-4 and MK-7)",
+     "dose": "2,466 mcg"
     }
    ],
-   "ingredients_source": "db-formulations-2026-06-25",
-   "description": "Bone Builder . Bone Builder Bone Builder Bone Builder makes the minerals in your diet more effective. Microcrystalline Hydroxyapatite (MCHA) is the mineral form of calcium found in your bones. When you take this form, it supplies the exact nutrients your body needs to make bone... Your body intelligently senses this and turns on its second calcium absorption channel... This is an active calcium channel, while the other passive channel is always on... This means you absorb double the calcium from MCHA supplements and the meal you take them with, such as bone broth. That means you’ll only need...",
-   "gk_stale": true,
-   "gk_stale_reason": "GK page missing: Chlorogenic Acid, Isoflavones, Dihydroberberine (GlucoVantage), Pyridoxamine, Ketosterone (3-Ketosteroid)",
+   "ingredients_source": "manual",
+   "description": "Bone Builder makes the minerals in your diet more effective. Hydroxyapatite is the mineral form of calcium found in your bones. When you take this form, it supplies the exact nutrients your body needs to make bone. Your body intelligently senses this and turns on its second calcium absorption channel. This is an active calcium channel, while the other passive channel is always on. This means you absorb double the calcium from hydroxyapatite supplements and the meal you take them with, such as bone broth.",
    "gk_extra_accepted": true,
    "bottle_type": "30 Caps",
    "warning": "Do not use if you are pregnant or breastfeeding. Not for anyone under 18. Keep out of reach of children.\nThis formula contains DHEA sulfate and pregnenolone, which are hormones, and red clover isoflavones, which act like estrogen. If you have or have had a hormone-sensitive condition, such as breast, ovarian or prostate cancer, ask your physician before use. If you take tamoxifen or an aromatase inhibitor, ask your physician before use.\nBerberine can change how the body processes many medicines, including some diabetes medicines. If you take any medicine or supplement, consult your physician before use.\nIf you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it.\nContains DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
    "chat_caution": true,
    "fmp_id": "366",
-   "enrichment_note": "D3 corrected 23 Nov 2026: the recipe uses 0.5 mg of a 500,000 IU/g premix, so 250 IU (6.25 mcg) per capsule. The old '5 mg' line read as 2,500 IU. Only that line changed; the rest keeps its original source."
+   "enrichment_note": "December 2026 formula (FileMaker 366), per label v2 of 15 December 2026: no comfrey, no pyridoxamine, calcium 40 mg. Every bottle on sale is from this batch (Glen, card #1248, 16 December 2026). Source: production/05 Formulations/bone-builder/2026-12-05/bone-builder-label-2026-12-15-v2.pdf.",
+   "copy_pinned": [
+    "ingredients",
+    "directions"
+   ],
+   "content_since": "2026-12-16T19:59:00+00:00",
+   "directions": "1 to 3 capsules daily with meals, or as guided. Synergistic with dietary calcium and prunes.",
+   "panel_note": "Polyphenols (proprietary formula) contains the four plant extracts listed under it. Steroids (proprietary formula) contains DHEA-S and pregnenolone. Other ingredients: pullulan vegicaps (Aureobasidium pullulans, fermented on organic tapioca), Healing Energy, Love and Prayer. 30 vegicaps."
   },
   "brain-boost": {
    "name": "Brain Boost",

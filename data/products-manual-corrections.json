@@ -5806,12 +5806,108 @@
     ]
   },
   "bone-builder": {
-    "ingredient_doses": {
-      "Vitamin D3: Cholecalciferol": "6.25 mcg (250 IU)"
-    },
+    "ingredients": [
+      {
+        "name": "Berberine HCl (Berberis aristata) (root)",
+        "dose": "30 mg"
+      },
+      {
+        "name": "Boron (as glycinate)",
+        "dose": "1 mg"
+      },
+      {
+        "name": "Calcium (as hydroxyapatite)",
+        "dose": "40 mg"
+      },
+      {
+        "name": "Magnesium (citrate and glycinate)",
+        "dose": "13 mg"
+      },
+      {
+        "name": "Manganese (glycinate)",
+        "dose": "0.66 mg"
+      },
+      {
+        "name": "Selenium (methylselenocysteine)",
+        "dose": "33 mcg"
+      },
+      {
+        "name": "Bamboo silica 70% (Bambusa arundinacea)",
+        "dose": "5 mg"
+      },
+      {
+        "name": "Strontium citrate",
+        "dose": "10 mg"
+      },
+      {
+        "name": "Zinc (monomethionine)",
+        "dose": "5 mg"
+      },
+      {
+        "name": "Polyphenols (proprietary formula)",
+        "dose": "150 mg"
+      },
+      {
+        "name": "Chlorogenic acid 20% (Eucommia ulmoides)",
+        "dose": ""
+      },
+      {
+        "name": "Isoflavones 8% (Trifolium pratense)",
+        "dose": ""
+      },
+      {
+        "name": "Celery seed apigenin 98% (Apium graveolens)",
+        "dose": ""
+      },
+      {
+        "name": "Treasurer of the Gods 20:1 (Butea frondosa)",
+        "dose": ""
+      },
+      {
+        "name": "Steroids (proprietary formula)",
+        "dose": "11 mg"
+      },
+      {
+        "name": "DHEA-S (dehydroepiandrosterone sulfate)",
+        "dose": ""
+      },
+      {
+        "name": "Pregnenolone",
+        "dose": ""
+      },
+      {
+        "name": "Vitamin B6 (as pyridoxal 5-phosphate)",
+        "dose": "2.1 mg"
+      },
+      {
+        "name": "Vitamin B12 (cobalamins)",
+        "dose": "0.7 mcg"
+      },
+      {
+        "name": "Vitamin C (as L-ascorbic acid)",
+        "dose": "30 mg"
+      },
+      {
+        "name": "Vitamin D3 (as cholecalciferol)",
+        "dose": "6.25 mcg (250 IU)"
+      },
+      {
+        "name": "Vitamin K2 (MK-4 and MK-7)",
+        "dose": "2,466 mcg"
+      }
+    ],
+    "panel_note": "Polyphenols (proprietary formula) contains the four plant extracts listed under it. Steroids (proprietary formula) contains DHEA-S and pregnenolone. Other ingredients: pullulan vegicaps (Aureobasidium pullulans, fermented on organic tapioca), Healing Energy, Love and Prayer. 30 vegicaps.",
+    "description": "Bone Builder makes the minerals in your diet more effective. Hydroxyapatite is the mineral form of calcium found in your bones. When you take this form, it supplies the exact nutrients your body needs to make bone. Your body intelligently senses this and turns on its second calcium absorption channel. This is an active calcium channel, while the other passive channel is always on. This means you absorb double the calcium from hydroxyapatite supplements and the meal you take them with, such as bone broth.",
+    "directions": "1 to 3 capsules daily with meals, or as guided. Synergistic with dietary calcium and prunes.",
+    "copy_pinned": [
+      "ingredients",
+      "directions"
+    ],
+    "content_since": "2026-12-16T19:59:00+00:00",
+    "ingredients_source": "manual",
     "warning": "Do not use if you are pregnant or breastfeeding. Not for anyone under 18. Keep out of reach of children.\nThis formula contains DHEA sulfate and pregnenolone, which are hormones, and red clover isoflavones, which act like estrogen. If you have or have had a hormone-sensitive condition, such as breast, ovarian or prostate cancer, ask your physician before use. If you take tamoxifen or an aromatase inhibitor, ask your physician before use.\nBerberine can change how the body processes many medicines, including some diabetes medicines. If you take any medicine or supplement, consult your physician before use.\nIf you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it.\nContains DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
     "chat_caution": true,
-    "note": "D3 corrected 23 Nov 2026: the recipe uses 0.5 mg of a 500,000 IU/g premix, so 250 IU (6.25 mcg) per capsule. The old '5 mg' line read as 2,500 IU. Only that line changed; the rest keeps its original source."
+    "note": "December 2026 formula (FileMaker 366), per label v2 of 15 December 2026: no comfrey, no pyridoxamine, calcium 40 mg. Every bottle on sale is from this batch (Glen, card #1248, 16 December 2026). Source: production/05 Formulations/bone-builder/2026-12-05/bone-builder-label-2026-12-15-v2.pdf."
   },
   "soothe-powder": {
     "directions": "1 scoop (500 mg) 2 times a day in drinks, or as guided.",
