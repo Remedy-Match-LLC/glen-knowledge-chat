@@ -18,16 +18,48 @@ def _dose(p, name):
     return [i["dose"] for i in p["ingredients"] if i["name"] == name]
 
 
-def test_bone_builder_shows_250_iu_of_d3():
-    assert _dose(PRODUCTS["bone-builder"], D3) == ["6.25 mcg (250 IU)"]
+DOSE_FIX = {"ingredient_doses": {D3: "6.25 mcg (250 IU)"}}
+
+
+def test_bone_builder_shows_the_december_label():
+    """Label v2 of 15 December 2026, which every bottle on sale carries (Glen, card #1248)."""
+    p = PRODUCTS["bone-builder"]
+    assert [(i["name"], i["dose"]) for i in p["ingredients"]] == [
+        ("Berberine HCl (Berberis aristata) (root)", "30 mg"),
+        ("Boron (as glycinate)", "1 mg"),
+        ("Calcium (as hydroxyapatite)", "40 mg"),
+        ("Magnesium (citrate and glycinate)", "13 mg"),
+        ("Manganese (glycinate)", "0.66 mg"),
+        ("Selenium (methylselenocysteine)", "33 mcg"),
+        ("Bamboo silica 70% (Bambusa arundinacea)", "5 mg"),
+        ("Strontium citrate", "10 mg"),
+        ("Zinc (monomethionine)", "5 mg"),
+        ("Polyphenols (proprietary formula)", "150 mg"),
+        ("Chlorogenic acid 20% (Eucommia ulmoides)", ""),
+        ("Isoflavones 8% (Trifolium pratense)", ""),
+        ("Celery seed apigenin 98% (Apium graveolens)", ""),
+        ("Treasurer of the Gods 20:1 (Butea frondosa)", ""),
+        ("Steroids (proprietary formula)", "11 mg"),
+        ("DHEA-S (dehydroepiandrosterone sulfate)", ""),
+        ("Pregnenolone", ""),
+        ("Vitamin B6 (as pyridoxal 5-phosphate)", "2.1 mg"),
+        ("Vitamin B12 (cobalamins)", "0.7 mcg"),
+        ("Vitamin C (as L-ascorbic acid)", "30 mg"),
+        ("Vitamin D3 (as cholecalciferol)", "6.25 mcg (250 IU)"),
+        ("Vitamin K2 (MK-4 and MK-7)", "2,466 mcg"),
+    ]
+    assert p["directions"] == ("1 to 3 capsules daily with meals, or as guided. "
+                               "Synergistic with dietary calcium and prunes.")
+    page = json.dumps({k: v for k, v in p.items() if k != "enrichment_note"}).lower()
+    for old in ("comfrey", "knitbone", "symphytum", "pyridoxamine", "gotu kola", "mcha"):
+        assert old not in page
 
 
 def test_a_dose_only_fix_leaves_the_other_lines_and_their_source_to_upstream():
-    upstream = copy.deepcopy(PRODUCTS["bone-builder"])
-    upstream["ingredients_source"] = "db-formulations-later"
-    upstream["ingredients"].append({"name": "A later upstream line", "dose": "1 mg"})
-    upstream["gk_stale"] = True
-    apply_corrections({"bone-builder": upstream}, {"bone-builder": CORR["bone-builder"]})
+    upstream = {"ingredients": [{"name": D3, "dose": "5 mg"},
+                                {"name": "A later upstream line", "dose": "1 mg"}],
+                "ingredients_source": "db-formulations-later", "gk_stale": True}
+    apply_corrections({"x": upstream}, {"x": DOSE_FIX})
     assert _dose(upstream, D3) == ["6.25 mcg (250 IU)"]
     assert _dose(upstream, "A later upstream line") == ["1 mg"]
     assert upstream["ingredients_source"] == "db-formulations-later"
@@ -64,13 +96,14 @@ def test_the_catalogue_is_what_the_replay_produces():
         assert p == PRODUCTS[slug]
 
 
-def test_the_dose_fix_survives_a_rebuild_from_the_enrichment_file():
+def test_the_december_formula_survives_a_rebuild_from_the_enrichment_file():
     clean = json.load(open("data/products-enrich-clean.json"))["bone-builder"]
-    p = {"ingredients": copy.deepcopy(clean["ingredients"]), "ingredients_source": "fmp_new"}
+    p = {"ingredients": copy.deepcopy(clean["ingredients"]), "ingredients_source": "fmp_new",
+         "description": clean.get("description")}
     apply_corrections({"bone-builder": p}, {"bone-builder": CORR["bone-builder"]})
-    d3 = [i["dose"] for i in p["ingredients"] if "cholecalciferol" in i["name"].lower()]
-    assert d3 == ["6.25 mcg (250 IU)"]
-    assert p["ingredients_source"] == "fmp_new"
+    for k in ("ingredients", "description", "directions", "panel_note", "warning",
+              "copy_pinned", "content_since"):
+        assert p[k] == PRODUCTS["bone-builder"][k], k
 
 
 def test_lymph_flow_page_shows_only_approved_sections():

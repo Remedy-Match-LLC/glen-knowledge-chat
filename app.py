@@ -2326,6 +2326,9 @@ _CASE_FREE_NAMES = frozenset({
     # The standalone ingredient: "is vinpocetine safe when pregnant?" must bring its
     # pregnancy line (formulation spec 2026-10-28-vinpocetine-pregnancy-caution).
     "vinpocetine",
+    # Their do-not-use lines must come in any casing: "i have liver disease, can i take
+    # dental regen powder" got no caution (review of #2419, 2026-12-16).
+    "dental-regen-powder", "dhea-sulfate-in-terrain-restore",
 })
 # Pinned products whose name a client may type in lowercase, beside a product cue. Every
 # other pinned name is a generic description ("l-carnosine", "DHT blocker", "hydrolyzed
@@ -2371,6 +2374,9 @@ _CUE_NAMES = frozenset({
     # pregnant?" must bring the caution (Thyroid Support v7, review round 3). A cue keeps
     # "thyroid support for women" an ordinary phrase.
     "thyroid-support",
+    # "can i take bone builder while pregnant?" got no caution (review of #2419,
+    # 2026-12-16; asked for in the 31 October caution spec).
+    "bone-builder",
 })
 # Pinned products whose name is an everyday biology word in any casing ("What does the
 # Microbiome do for immunity?"), so it counts only beside a product cue, capitalised or
@@ -2497,6 +2503,9 @@ def _TITLE_CASED(text: str) -> bool:
 _AFTER_NAME_OK = re.compile(
     r"^\s*(?:$|[?.!,;:)]|(?:should|do|does|did|is|are|can|could|will|would|i|safe|dose|"
     r"dosage|capsules?|caps|bottles?|interact|with|and|or|every|each)\b"
+    # "can i take bone builder while pregnant?" and "... if i have had cancer?" (2026-12-16)
+    r"|(?:while\s+(?:i|im|pregnan\w*|breast\s*feed\w*|nursing|on|taking)|if\s+i|"
+    r"during\s+pregnan\w*)\b"
     r"|(?:daily|a\s+day|per\s+day)\s*(?:$|[?.!,;:)]))", re.IGNORECASE)
 # "a day", "per day" and "daily" count only where they end the clause: "how much
 # apoptogenesis a day?" got no block (review round 1, 2026-10-26), while "how much
@@ -4140,9 +4149,22 @@ _CAUTION_SUBJECT_USE = (" can i ", " could i ", " should i ", " may i ", " ok to
                         " drink a", " drink my", " drink coffee", " drink tea")
 
 
+# "I am a 67 year old woman" is no question about a child (review of #2419, 2026-12-16).
+# Only the visitor's own stated age is dropped, and only when the message names nobody
+# else: "a 16-19 year old" and "my grandson, who is 9" keep the child caution (review
+# round 2). 18 stays, because some cautions say "18 or under".
+_OWN_ADULT_AGE = re.compile(
+    r" i (?:am|m) (?:an? )?(?:19|[2-9]\d|1[01]\d) (?:(?:years?|yrs?) old|yo)(?= )")
+_SOMEONE_ELSE = re.compile(
+    r" (?:he|she|they|his|her|their|who|whose|grand\w*|boys?|girls?|niece|nephew|someone|"
+    r"months? old|weeks? old|students?|patients?|clients?)(?= )")
+
+
 def _asks_subject(key: str, words, q: str) -> bool:
     """True when the padded question `q` uses one of the subject's words, outside the
     dose wording above."""
+    if key == "child" and not _SOMEONE_ELSE.search(_OWN_ADULT_AGE.sub(" ", q)):
+        q = _OWN_ADULT_AGE.sub(" ", q)
     for phrase in _CAUTION_SUBJECT_NOT.get(key, ()):
         q = q.replace(phrase, " ")
     content = _CAUTION_SUBJECT_CONTENT.get(key, ())

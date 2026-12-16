@@ -11,5 +11,8 @@
   ],
   "ocuflow-bedtime": [
     {"hex": "#91816e", "batch_date": "2026-11-23"}
+  ],
+  "bone-builder": [
+    {"hex": "#9c8b72", "batch_date": "2026-12-15"}
   ]
 }
