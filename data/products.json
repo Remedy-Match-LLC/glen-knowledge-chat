@@ -402,7 +402,7 @@
    "gk_stale_reason": "GK page missing: Chlorogenic Acid, Isoflavones, Dihydroberberine (GlucoVantage), Pyridoxamine, Ketosterone (3-Ketosteroid)",
    "gk_extra_accepted": true,
    "bottle_type": "30 Caps",
-   "warning": "If you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it.",
+   "warning": "If you take a blood thinner such as warfarin, consult your physician before use, because vitamin K affects it. Contains DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
    "chat_caution": true,
    "fmp_id": "366",
    "enrichment_note": "D3 corrected 23 Nov 2026: the recipe uses 0.5 mg of a 500,000 IU/g premix, so 250 IU (6.25 mcg) per capsule. The old '5 mg' line read as 2,500 IU. Only that line changed; the rest keeps its original source."
@@ -4804,6 +4804,8 @@
    ]
   },
   "endocrine-restore": {
+   "warning": "Contains DHEA and 7-keto DHEA, which are prohibited in sport. If you compete in drug-tested sport, do not use this product. If you are pregnant or breastfeeding, consult your health professional before use.",
+   "chat_caution": true,
    "name": "Endocrine Restore Sublingual Powder",
    "price_cents": 7000,
    "pinecone_title": "Endocrine Restore",
@@ -9334,7 +9336,7 @@
     "research",
     "benefits"
    ],
-   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
    "chat_caution": true,
    "content_since": "2026-11-10T17:19:24+00:00"
   },
@@ -12409,6 +12411,8 @@
    "fmp_id": "106"
   },
   "dental-regen-powder": {
+   "warning": "Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product.",
+   "chat_caution": true,
    "name": "Dental Regen Powder",
    "price_cents": 7000,
    "pinecone_title": "Dental Regen Powder",
@@ -13889,6 +13893,8 @@
    "fmp_id": "593"
   },
   "adrenal-syntropy": {
+   "warning": "Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product. If you are pregnant or breastfeeding, consult your health professional before use.",
+   "chat_caution": true,
    "name": "Adrenal Syntropy Sublingual Powder",
    "price_cents": 7000,
    "pinecone_title": "Adrenal Syntropy",
@@ -15022,6 +15028,8 @@
    "superseded_by": "sublingual-b12"
   },
   "endocrine-restore-powder": {
+   "warning": "Contains DHEA and 7-keto DHEA, which are prohibited in sport. If you compete in drug-tested sport, do not use this product. If you are pregnant or breastfeeding, consult your health professional before use.",
+   "chat_caution": true,
    "name": "Endocrine Restore Powder",
    "price_cents": 7000,
    "pinecone_title": "Endocrine Restore Powder",
