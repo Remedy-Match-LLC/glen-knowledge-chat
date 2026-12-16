@@ -240,6 +240,14 @@ def test_an_added_claim_found_by_the_second_check_is_tried_again():
     assert "Pulsed fields calm cells." in ask.calls[2][1]
 
 
+def test_the_checker_sees_no_address_but_every_word_around_it():
+    seen = []
+    sa._added(lambda s, u, n: seen.append(u) or '{"added": []}', "Details: https://illtowell.com/kloud.", "q",
+              'See [the page](https://illtowell.com/kloud "It eases arthritis") (https://illtowell.com/kloud and it cures).')
+    assert "http" not in seen[0] and "Details: our page." in seen[0]
+    assert 'See [the page](our page "It eases arthritis") (our page and it cures).' in seen[0]
+
+
 @pytest.mark.parametrize("reply", [
     "All fine.", '{"added": "x"}', '{}', RuntimeError("down"), '{"added": ["a claim" - (not in the source)]}'])
 def test_an_answer_that_was_not_checked_is_never_sent(reply):

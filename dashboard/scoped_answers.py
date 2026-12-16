@@ -197,7 +197,9 @@ _SYSTEM = (
     "- No em dashes."
 )
 _JUDGE = (
-    "You check an answer against its only permitted sources. List every statement in the "
+    "You check an answer against its only permitted sources. The approved answers and the "
+    "product facts count equally: a statement found in either one is supported, even when the "
+    "other does not mention it. List every statement in the "
     "ANSWER that the SOURCES do not support: an added reason or mechanism, a benefit, a "
     "figure, a condition it helps, a product, advice on use, a promise, saying that he rather "
     "than the business is the distributor or the owner, or anything that "
@@ -286,7 +288,15 @@ def with_points(answer, entries):
     return answer + ("\n\n" + " ".join(missing) if missing else "")
 
 
+def _no_links(text):
+    """The text with each web address replaced, and every word around it kept: code has
+    checked the addresses (_bad_links), and the model called an approved one unsupported
+    (blind test, 2026-12-16)."""
+    return re.sub(r"https?://[^\s)\]>\"']*[^\s)\]>\"'.,;:!?]", "our page", text)
+
+
 def _added(ask, sources, question, answer):
+    sources, answer = _no_links(sources), _no_links(answer)
     raw = ask(_JUDGE, f"SOURCES:\n{sources}\n\nQUESTION (not a source): {question}\n\nANSWER:\n{answer}", 400)
     m = re.search(r"\{.*\}", raw or "", re.S)
     if not m:
