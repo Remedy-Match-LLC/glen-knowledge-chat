@@ -170,7 +170,8 @@ def test_nothing_else_reads_the_past_store_orders():
     """Stock, sales, reports and mail must never see them (the card's promise)."""
     users = {p.name for p in [ROOT / "app.py", *(ROOT / "dashboard").glob("*.py")]
              if "past_store_orders" in p.read_text(errors="replace").replace("api_console_past_store_orders", "")}
-    assert users <= {"all_orders.py", "app.py"}
+    # person_merge_discover only names it, to leave it as it is.
+    assert users <= {"all_orders.py", "app.py", "person_merge_discover.py"}
     src = (ROOT / "app.py").read_text()
     assert not [l for l in src.splitlines() if "past_store_orders" in l and "SELECT" in l.upper()]
 
@@ -178,3 +179,31 @@ def test_nothing_else_reads_the_past_store_orders():
 def test_the_page_is_served_and_linked(client):
     assert "Originally placed" in client.get("/console/all-orders").get_data(as_text=True)
     assert "/console/all-orders" in (ROOT / "static" / "op-nav.js").read_text()
+
+
+def _app(cx, oid, day, cents, email="ann@x.com"):
+    cx.execute("INSERT INTO orders (id,created_at,source,external_ref,email,name,items_json,total_cents,status) "
+               "VALUES (?,?,'in-house',?,?,'Ann','[]',?,'shipped')", (oid, day, f"r{oid}", email, cents))
+
+
+def test_a_chain_never_joins_orders_more_than_14_days_apart(cx):
+    """Store 17 May, FileMaker 20 May, app 2 June: each near the next, 16 days end to end."""
+    _app(cx, 50, "2024-06-02", 8994)
+    rows, counts = ao.build(cx)
+    assert counts["joined"] == 1 and _by(rows, "50") and _by(rows, "184")[0]["also_in"] == [ao.REMEDY_MATCH]
+
+
+def test_a_joined_order_is_still_marked_beside_a_different_total(cx):
+    _app(cx, 51, "2024-05-18", 11000)
+    rows, _ = ao.build(cx)
+    assert _by(rows, "51")[0]["maybe_same"] and _by(rows, "184")[0]["maybe_same"]
+
+
+def test_the_live_record_leads_when_the_store_number_matches(cx):
+    ao.add_store_orders(cx, [ao.clean_store_order(_store(1030, ordered_on="2026-11-30", total_cents=999))])
+    (one,) = _by(ao.build(cx)[0], "1030")
+    assert one["total_cents"] == 1000 and one["keys"] == ["app:5", "store:1030"]
+
+
+def test_shared_invoice_numbers_are_counted_per_file(cx):
+    assert [ao.sharing(cx, k) for k in ("rm:17000:1", "rm:23:1", "ho:23:1", "store:184")] == [2, 1, 1, 1]

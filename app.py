@@ -70903,7 +70903,9 @@ def api_console_all_orders():
         with db.connect(LOG_DB) as cx:
             if request.args.get("key_of"):
                 try:
-                    return jsonify({"ok": True, "lines": _ao.lines(cx, request.args["key_of"])})
+                    key_of = request.args["key_of"]
+                    return jsonify({"ok": True, "lines": _ao.lines(cx, key_of),
+                                    "sharing": _ao.sharing(cx, key_of)})
                 except ValueError:
                     return jsonify({"ok": False, "error": "unknown order"}), 404
             entries, counts = _ao.build(cx)

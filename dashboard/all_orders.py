@@ -144,6 +144,9 @@ def _pair(rows):
         x, y = parent[a["key"]], parent[b["key"]]
         if x == y or {r["kind"] for r in group[x]} & {r["kind"] for r in group[y]}:
             return
+        days = [r["date"] for r in group[x] + group[y]]      # 14 days across all of them
+        if not all(days) or (max(days) - min(days)).days > SAME_ORDER_DAYS:
+            return
         for r in group[y]:
             parent[r["key"]] = x
         group[x] += group.pop(y)
@@ -169,7 +172,7 @@ def _pair(rows):
             join(a, b)
     maybe = set()
     for _, _, _, a, b in near:
-        if a["total"] != b["total"] and len(group[parent[a["key"]]]) == len(group[parent[b["key"]]]) == 1:
+        if a["total"] != b["total"] and parent[a["key"]] != parent[b["key"]]:
             maybe |= {a["key"], b["key"]}
     return list(group.values()), maybe
 
@@ -180,7 +183,8 @@ def build(cx):
     groups, maybe = _pair(rows)
     out = []
     for g in groups:
-        g.sort(key=lambda r: (_FIRST[r["kind"]], r["date"] or date.max))
+        # The live feed's own record first, then the store email, the app, FileMaker.
+        g.sort(key=lambda r: (not r.get("store"), _FIRST[r["kind"]], r["date"] or date.max))
         top = g[0]
         out.append({"keys": [r["key"] for r in g], "number": top["number"],
                     "date": top["date"].isoformat() if top["date"] else "",
@@ -188,7 +192,7 @@ def build(cx):
                     "total_cents": top["total"],
                     "status": next((r["status"] for r in g if r["status"]), ""),
                     "placed": top["place"], "also_in": [r["place"] for r in g[1:] if r["place"] != top["place"]],
-                    "maybe_same": top["key"] in maybe})
+                    "maybe_same": any(r["key"] in maybe for r in g)})
     out.sort(key=lambda r: (r["date"], r["keys"][0]), reverse=True)
     return out, {"by_place": dict(Counter(r["place"] for r in rows).most_common()), "records": len(rows),
                  "shown": len(out), "joined": len(rows) - len(out), "maybe_same": len(maybe)}
@@ -200,6 +204,17 @@ def search(entries, q="", place="", limit=100, offset=0):
            if (not place or place == e["placed"] or place in e["also_in"])
            and (not q or q in e["name"].lower() or q in e["email"] or q == e["number"].lower())]
     return hit[offset:offset + limit], len(hit)
+
+
+def sharing(cx, key):
+    """How many invoices in that FileMaker file carry this record's number. FileMaker lines
+    name only the number, so with two invoices nobody can say whose line it is."""
+    kind, _, rest = str(key or "").partition(":")
+    if kind not in ("ho", "rm"):
+        return 1
+    op = "=" if kind == "ho" else "<>"
+    return cx.execute(f"SELECT count(*) FROM fmp_invoices WHERE id_pk=? AND COALESCE(status,'') {op} ?",
+                      (rest.rpartition(":")[0], "Historical")).fetchone()[0]
 
 
 def lines(cx, key):
