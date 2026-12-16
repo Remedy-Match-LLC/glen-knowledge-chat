@@ -6547,6 +6547,9 @@ def _glen_connection_to(meta):
     return ""
 
 
+from dashboard.source_labels import public_field as _public_field, public_label as _public_label  # noqa: E402
+
+
 def build_context(matches):
     seen, sources, parts, total = set(), {}, [], 0
     # Authoritative clinical-qa chunks go in FIRST so the context-char cap can
@@ -6566,15 +6569,13 @@ def build_context(matches):
         approved = _approved_wording(m.id, meta, text) if is_authoritative and text else ""
         if not text or total + len(text) + len(approved) > MAX_CONTEXT_CHARS:
             continue
-        name  = meta.get("name") or meta.get("book") or meta.get("source") or "Unknown"
-        field = meta.get("field") or meta.get("source_type") or ""
+        name, field = _public_label(meta), _public_field(meta)
         score = round(m.score, 3)
-        if name not in sources:
-            sources[name] = {"name": name, "field": field,
-                             "source_file": meta.get("source", ""),
-                             "score": score, "chunks": []}
-        sources[name]["chunks"].append(meta.get("chunk_index", 0))
-        sources[name]["score"] = max(sources[name]["score"], score)
+        # Keyed by both: many notes share a label, and the field marks a protocol.
+        src = sources.setdefault((name, field), {"name": name, "field": field, "score": score,
+                                                 "chunks": []})
+        src["chunks"].append(meta.get("chunk_index", 0))
+        src["score"] = max(src["score"], score)
         tag = "[AUTHORITATIVE — Glen's verified clinical position] " if is_authoritative else ""
         authorship = meta.get("authorship_note") or ""
         # clinical-references holds OTHER AUTHORS' published books. They carry `author`
