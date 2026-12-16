@@ -2417,7 +2417,6 @@ _PREGNANCY_LINE_FORMER_VINPOCETINE = {
 # nerve pulse while pregnant?" keeps the any-case match it had (review round 1).
 _PREGNANCY_LINE_WITHIN = {
     "nerve-pulse": "Do not use if you are pregnant or breastfeeding.",
-    "bone-builder": "Do not use if you are pregnant or breastfeeding.",
 }
 
 
@@ -2504,6 +2503,9 @@ def _TITLE_CASED(text: str) -> bool:
 _AFTER_NAME_OK = re.compile(
     r"^\s*(?:$|[?.!,;:)]|(?:should|do|does|did|is|are|can|could|will|would|i|safe|dose|"
     r"dosage|capsules?|caps|bottles?|interact|with|and|or|every|each)\b"
+    # "can i take bone builder while pregnant?" and "... if i have had cancer?" (2026-12-16)
+    r"|(?:while\s+(?:i|im|pregnan\w*|breast\s*feed\w*|nursing|on|taking)|if\s+i|"
+    r"during\s+pregnan\w*)\b"
     r"|(?:daily|a\s+day|per\s+day)\s*(?:$|[?.!,;:)]))", re.IGNORECASE)
 # "a day", "per day" and "daily" count only where they end the clause: "how much
 # apoptogenesis a day?" got no block (review round 1, 2026-10-26), while "how much
@@ -4147,16 +4149,22 @@ _CAUTION_SUBJECT_USE = (" can i ", " could i ", " should i ", " may i ", " ok to
                         " drink a", " drink my", " drink coffee", " drink tea")
 
 
-# "I am a 67 year old woman" is no question about a child. 18 stays, because some cautions
-# say "18 or under" (review of #2419, 2026-12-16).
-_ADULT_AGE = re.compile(r" (?:19|[2-9]\d) (?:(?:years?|yrs?) old|yo)(?= )")
+# "I am a 67 year old woman" is no question about a child (review of #2419, 2026-12-16).
+# Only the visitor's own stated age is dropped, and only when the message names nobody
+# else: "a 16-19 year old" and "my grandson, who is 9" keep the child caution (review
+# round 2). 18 stays, because some cautions say "18 or under".
+_OWN_ADULT_AGE = re.compile(
+    r" i (?:am|m) (?:an? )?(?:19|[2-9]\d|1[01]\d) (?:(?:years?|yrs?) old|yo)(?= )")
+_SOMEONE_ELSE = re.compile(
+    r" (?:he|she|they|his|her|their|who|whose|grand\w*|boys?|girls?|niece|nephew|someone|"
+    r"months? old|weeks? old|students?|patients?|clients?)(?= )")
 
 
 def _asks_subject(key: str, words, q: str) -> bool:
     """True when the padded question `q` uses one of the subject's words, outside the
     dose wording above."""
-    if key == "child":
-        q = _ADULT_AGE.sub("", q)
+    if key == "child" and not _SOMEONE_ELSE.search(_OWN_ADULT_AGE.sub(" ", q)):
+        q = _OWN_ADULT_AGE.sub(" ", q)
     for phrase in _CAUTION_SUBJECT_NOT.get(key, ()):
         q = q.replace(phrase, " ")
     content = _CAUTION_SUBJECT_CONTENT.get(key, ())
