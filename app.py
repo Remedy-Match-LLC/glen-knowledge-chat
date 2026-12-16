@@ -2326,6 +2326,9 @@ _CASE_FREE_NAMES = frozenset({
     # The standalone ingredient: "is vinpocetine safe when pregnant?" must bring its
     # pregnancy line (formulation spec 2026-10-28-vinpocetine-pregnancy-caution).
     "vinpocetine",
+    # Their do-not-use lines must come in any casing: "i have liver disease, can i take
+    # dental regen powder" got no caution (review of #2419, 2026-12-16).
+    "dental-regen-powder", "dhea-sulfate-in-terrain-restore",
 })
 # Pinned products whose name a client may type in lowercase, beside a product cue. Every
 # other pinned name is a generic description ("l-carnosine", "DHT blocker", "hydrolyzed
@@ -2371,6 +2374,9 @@ _CUE_NAMES = frozenset({
     # pregnant?" must bring the caution (Thyroid Support v7, review round 3). A cue keeps
     # "thyroid support for women" an ordinary phrase.
     "thyroid-support",
+    # "can i take bone builder while pregnant?" got no caution (review of #2419,
+    # 2026-12-16; asked for in the 31 October caution spec).
+    "bone-builder",
 })
 # Pinned products whose name is an everyday biology word in any casing ("What does the
 # Microbiome do for immunity?"), so it counts only beside a product cue, capitalised or
@@ -2411,6 +2417,7 @@ _PREGNANCY_LINE_FORMER_VINPOCETINE = {
 # nerve pulse while pregnant?" keeps the any-case match it had (review round 1).
 _PREGNANCY_LINE_WITHIN = {
     "nerve-pulse": "Do not use if you are pregnant or breastfeeding.",
+    "bone-builder": "Do not use if you are pregnant or breastfeeding.",
 }
 
 
@@ -4140,9 +4147,16 @@ _CAUTION_SUBJECT_USE = (" can i ", " could i ", " should i ", " may i ", " ok to
                         " drink a", " drink my", " drink coffee", " drink tea")
 
 
+# "I am a 67 year old woman" is no question about a child. 18 stays, because some cautions
+# say "18 or under" (review of #2419, 2026-12-16).
+_ADULT_AGE = re.compile(r" (?:19|[2-9]\d) (?:(?:years?|yrs?) old|yo)(?= )")
+
+
 def _asks_subject(key: str, words, q: str) -> bool:
     """True when the padded question `q` uses one of the subject's words, outside the
     dose wording above."""
+    if key == "child":
+        q = _ADULT_AGE.sub("", q)
     for phrase in _CAUTION_SUBJECT_NOT.get(key, ()):
         q = q.replace(phrase, " ")
     content = _CAUTION_SUBJECT_CONTENT.get(key, ())

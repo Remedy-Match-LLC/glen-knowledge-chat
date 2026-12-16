@@ -93,3 +93,31 @@ def test_the_chat_gets_dental_regen_powders_caution():
 def test_liver_disease_gets_dental_regen_powders_do_not_use_reply(q):
     import app as appmod
     assert COMFREY + KETO in str(appmod._do_not_use_caution_reply(q))
+
+
+@pytest.mark.parametrize("q,slug", [
+    ("can i take bone builder while pregnant?", "bone-builder"),
+    ("i have liver disease, can i take dental regen powder", "dental-regen-powder"),
+])
+def test_a_lowercase_name_still_gets_the_do_not_use_reply(q, slug):
+    import app as appmod
+    assert WANT[slug] in str(appmod._do_not_use_caution_reply(q))
+
+
+def test_a_lowercase_dhea_drops_question_gets_its_caution():
+    import app as appmod
+    q = "can i take dhea sulfate in terrain restore while breastfeeding?"
+    assert appmod._caution_link_slugs(q) == ["dhea-sulfate-in-terrain-restore"]
+
+
+@pytest.mark.parametrize("q,child", [
+    ("I am a 67 year old woman with osteoporosis. How much Bone Builder should I take?", False),
+    ("I'm 72 yo. How much Bone Builder should I take?", False),
+    ("Can a 15 year old take Bone Builder?", True),
+    ("Can an 18 year old take Bone Builder?", True),
+    ("Can my 25 year old daughter take Bone Builder?", True),
+    ("I am 67 years old. Can my 9 year old take Bone Builder?", True),
+])
+def test_an_adults_own_age_is_not_a_child_question(q, child):
+    import app as appmod
+    assert ("child" in appmod._caution_subjects_asked(q)) is child
