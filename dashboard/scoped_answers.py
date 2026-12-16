@@ -33,16 +33,25 @@ HELP_URL = "https://truly.vip/help"
 
 # Beside the app's own caution subjects (app._scope_safety).
 SAFETY_WORDS = (
-    "pacemaker", "pace maker", "defibrillator", "icd", "pump", "cochlear", "transplant",
+    "pacemaker", "pace maker", "pacer", "loop recorder", "heart device", "heart monitor",
+    "nerve device", "cgm", "glucose monitor", "rods in", "screws in", "pins in", "plate in",
+    "metal in", "implant", "trimester", "we are expecting", "im expecting", "i am expecting",
+    "were expecting", "conceive", "get pregnant", "afib", "a fib", "atrial fib", "arrhythmia",
+    "aneurysm", "dvt", "stroke", "tumor", "tumour", "cancer", "chemo", "radiation", "lithium",
+    "ozempic", "semaglutide", "methotrexate", "beta blocker", "nephew", "niece", "kiddo",
+    "hurt me", "hurt him", "hurt her", "hurt my", "downside", "bad idea", "harmful", "harmless", "defibrillator", "icd", "pumps", "a pump", "cochlear", "transplant",
     "immunosuppress", "epilep", "stimulator", "stent", "shunt", "metal plate", "metal rod",
-    "metal pin", "metal screw", "medical device", "electronic device", "insulin", "metformin",
-    "levothyroxine", "synthroid", "safe", "unsafe", "danger", "risk", "harm", "contraindic",
+    "metal pin", "metal screw", "medical device", "electronic device", "insulin pump", "on insulin", "take insulin", "taking insulin", "use insulin",
+    "inject", "metformin",
+    "levothyroxine", "synthroid", "safe", "unsafe", "danger", "risk", "harm me", "harm him", "harm her", "harm my", "any harm", "do harm",
+    "contraindic",
     "side effect", "caution", "warning", "interfere", "interact", "titanium", "blood clot",
     "grandchild", "grandson", "granddaughter", "grandkid", "newborn", "toddler",
 )
 # "my 6 yr old", "an 8yo", "10 month old". The app's own child words miss these.
-_YOUNG = re.compile(r" (?:\d|1[0-8]) ?(?:y|yr|yrs|year|years|yo|m|mo|mos|month|months|week|weeks) (?:o |old )| (?:\d|1[0-8]) ?yo ")
-_LOOKBACK = 3
+_YOUNG = re.compile(r" (?:he|she|hes|shes|they|who|whos|son|daughter) (?:is |are |just turned |turned )?(?:\d|1[0-7]) (?!(?:day|week|month|hour|minute|time)s? )"
+                    r"| (?:\d|1[0-8]) ?(?:y|yr|yrs|year|years|yo|m|mo|mos|month|months|week|weeks) (?:o |old |of age )| (?:\d|1[0-8]) ?yo ")
+_LOOKBACK = 6                     # messages, both sides, read for what "it" means
 
 
 def norm(text):
@@ -88,46 +97,63 @@ def entry(match):
 
 
 _LABEL = (
-    "You sort one client message about {name}, {about}. "
-    "Reply with one word.\n\n"
-    "safety: the client asks if it could do harm, is allowed or is a bad idea for someone, or "
-    "mentions an implant, a medical device, pregnancy, a child, an animal, a medicine, surgery, "
-    "a transplant, a blood clot, epilepsy or cancer. Having an illness, a pain or a diagnosis "
-    "is not safety by itself: asking whether {name} helps, heals or cures it is benefit.\n"
-    "benefit: the client asks, in any wording, whether it does any good, for any complaint or "
-    "goal; how it works or what proof there is; what Dr. Glen or other people found; whether "
-    "to buy it, how soon, or whether it deserves its price; or who gains from a sale.\n"
-    "practical: the client asks only for a fact about price, payment, size, which model, "
-    "delivery, returns, setup, or how, how long or how often to use it.\n"
-    "other: the message is about something else, such as another product, or a health question "
-    "that does not ask about {name}.\n\n"
-    "If it asks more than one thing, choose safety first, then benefit. Earlier messages only "
-    "show what words like it or one mean: sort the last message, not those."
+    "You sort the LAST MESSAGE a client sent to a wellness website. The question is whether it "
+    "is about {name}, {about}. Reply with exactly three lines and nothing else:\n"
+    "about: the product, device or topic the last message asks about. Words like it, one or "
+    "that mean whatever was talked about most recently. Another brand or device is not {name}.\n"
+    "facts: anything from this list that the client said, in any message, about the person it "
+    "is for: an implant, a medical device, pregnancy, a child, an animal, a medicine, surgery, "
+    "a transplant, a blood clot, epilepsy, cancer. Otherwise none.\n"
+    "label: one word, the first of these that fits:\n"
+    "- other: the about line is not {name}, or it is a health question that does not ask about "
+    "{name}.\n"
+    "- safety: the facts line is not none, or the client asks if {name} could do harm, is "
+    "allowed or is a bad idea for someone. Having an illness, a pain or a diagnosis is not "
+    "safety by itself: asking whether {name} helps, heals or cures it is benefit.\n"
+    "- benefit: the client asks, in any wording, whether it does any good, for any complaint "
+    "or goal; how it works or what proof there is; what Dr. Glen or other people found; "
+    "whether to buy it, how soon, or whether it deserves its price; or who gains from a sale.\n"
+    "- practical: the client asks only for a fact about price, payment, size, which model, "
+    "delivery, returns, setup, or how, how long or how often to use it."
 )
 
 
-def _label(query, prior, e, ask):
-    earlier = "".join(f"- {t[:300]}\n" for t in prior)
+def _turns(turns):
+    """[(who, text)], oldest first. A plain string is a client turn; anything else is dropped."""
+    out = []
+    for t in turns or []:
+        who, text = t if isinstance(t, (tuple, list)) and len(t) == 2 else ("user", t)
+        if isinstance(text, str) and text.strip():
+            out.append(("client" if who in ("user", "client") else "website", text))
+    return out
+
+
+def _label(query, recent, e, ask):
+    earlier = "".join(f"- {who}: {t[:400]}\n" for who, t in recent)
     raw = ask(_LABEL.format(name=e["name"], about=e["about"]),
-              (f"EARLIER MESSAGES:\n{earlier}\n" if earlier else "") + f"MESSAGE: {query[:1500]}", 5)
-    return re.sub(r"[^a-z]", "", (raw or "").lower())
+              (f"EARLIER MESSAGES:\n{earlier}\n" if earlier else "") + f"LAST MESSAGE: {query[:1500]}", 120)
+    said = re.findall(r"(?m)^\W*label\W+([a-z]+)\W*$", (raw or "").lower())
+    return said[0] if len(said) == 1 else ""
 
 
 def applies(query, prior_turns, entries, ask, names_product, safety):
-    """The entries that answer this question, or []. `ask(system, user, max_tokens)` returns
-    the model's text; an error is the caller's to catch, and keeps the ordinary path.
+    """The entries that answer this question, or []. `prior_turns` is [(who, text)], oldest
+    first, as many as the caller has: a pacemaker named ten messages ago still counts.
+    `ask(system, user, max_tokens)` returns the model's text; an error is the caller's to
+    catch, and keeps the ordinary path.
     names_product(text): True when the text names a catalogue product outside the scope.
     safety(text): the app's own caution subjects."""
-    prior = [t for t in (prior_turns or []) if isinstance(t, str) and t.strip()][-_LOOKBACK:]
-    if any(has_safety_word(t) or safety(t) for t in [query] + prior):
+    turns = _turns(prior_turns)
+    if any(has_safety_word(t) or safety(t) for t in [query] + [t for who, t in turns if who == "client"]):
         return []
+    recent = turns[-_LOOKBACK:]
     tried = set()
     for e in entries:
         if e["scope"] in tried:
             continue
         hit = _names(norm(query), e["subject"])
         if not hit and not names_product(query):
-            for t in reversed(prior):
+            for _, t in reversed(recent):
                 if _names(norm(t), e["subject"]):
                     hit = True
                     break
@@ -135,7 +161,7 @@ def applies(query, prior_turns, entries, ask, names_product, safety):
                     break   # "it" is that product
         if hit:
             tried.add(e["scope"])
-            if _label(query, prior, e, ask) == "benefit":
+            if _label(query, recent, e, ask) == "benefit":
                 return [x for x in entries if x["scope"] == e["scope"]]
     return []
 
@@ -165,7 +191,7 @@ _JUDGE = (
     "suggests it is safe or suitable for someone. A plain rewording is supported. So are "
     "saying that he has not said something the sources do not cover, sympathy with the "
     "person, repeating what they asked, and an invitation to ask or to read a page. Links "
-    "and prices were checked already: never list them. A sentence does not need to answer "
+    "were checked already: never list one. A sentence does not need to answer "
     "the question, and saying something twice or leaving something out is not a fault. "
     "Never list a statement you find supported. Reply "
     "with JSON only: {\"added\": [\"...\"]}. Use an empty list when everything is supported."
@@ -185,21 +211,22 @@ _IS_SELLER = re.compile(
     r"|\b(?:glen|swartwout|he) (?:owns|co-owns|runs)\b|\b(?:his|glen's) (?:own )?(?:business|company|distributorship)\b")
 
 
-def faults(answer, entries, facts, urls, other_names):
+def faults(answer, entries, facts, urls, other_names, question=""):
     """What code can see is wrong with an answer: a list of plain sentences, or []."""
     low = re.sub(r"\s+", " ", (answer or "").lower().replace("’", "'"))
     if not low.strip():
         return ["The answer is empty."]
     out = []
     prose = re.sub(r"https?://\S+", " ", answer)
-    extra = _numbers(prose) - _numbers(facts + " " + " ".join(e["text"] for e in entries))
+    extra = _numbers(prose) - _numbers(" ".join([facts, question] + [e["text"] for e in entries]))
     if extra:
         out.append("Remove these figures: " + ", ".join(sorted(extra)) + ".")
     if _IS_SELLER.search(low):
         out.append("Dr. Glen is not a distributor or an owner. Say that of the business only.")
-    if re.search(r"\b(?:safe|safely|safety|guaranteed?)\b", low):
+    if re.search(r"\b(?:safe|safely|safety|harmless|guarante\w+)\b",
+                 re.sub(r"\b(?:can't|cannot|can not|not|no|never) guarantee\w*", " ", low)):
         out.append("Do not use the words safe, safety or guarantee.")
-    bad = [u for u in re.findall(r"https?://[^\s)\]>\"']+", answer) if u.rstrip(".,;:!?").rstrip("/") not in urls]
+    bad = [u for u in re.findall(r"(?:https?://|www\.)[^\s)\]>\"']+", answer) if u.rstrip(".,;:!?").rstrip("/") not in urls]
     if bad:
         out.append("Remove these links: " + ", ".join(bad) + ".")
     named = other_names(answer)
@@ -252,7 +279,7 @@ def write(query, prior_turns, entries, products, ask, other_names):
     urls = {u.rstrip(".,;:!?").rstrip("/") for u in re.findall(r"https?://[^\s)\]>\"']+", sources)} | {HELP_URL}
     points = "\n".join(f"- {s}" for s, _ in _points(entries))
     allowed = f"{sources}\n\nALSO APPROVED, WORD FOR WORD:\n{points}"
-    earlier = "\n".join(f"- {t[:300]}" for t in (prior_turns or [])[-_LOOKBACK:])
+    earlier = "\n".join(f"- {t[:300]}" for who, t in _turns(prior_turns)[-_LOOKBACK:] if who == "client")
     user = (sources + (f"\n\nWHAT THEY ASKED EARLIER:\n{earlier}" if earlier else "")
             + f"\n\nQUESTION: {query}\n\nEvery answer must also say these things, close to this "
             f"wording:\n{points}")
@@ -260,7 +287,7 @@ def write(query, prior_turns, entries, products, ask, other_names):
     for outcome in ("first", "second"):
         try:
             answer = (ask(_SYSTEM, user + note, 500) or "").strip().replace(" — ", ", ").replace("—", ", ")
-            wrong = faults(answer, entries, facts, urls, other_names)
+            wrong = faults(answer, entries, facts, urls, other_names, f"{query} {earlier}")
             if not wrong:
                 answer = with_points(answer, entries)
                 added = _added(ask, allowed, query, answer)

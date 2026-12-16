@@ -32,7 +32,7 @@ def _match(id="e1", score=0.9, **over):
     return types.SimpleNamespace(id=id, score=score, metadata={"text": TEXT, **FIELDS, **over})
 
 
-def _applies(q, prior=(), label="benefit", names=lambda t: "Brain Boost" in t, safety=lambda t: False, entries=None):
+def _applies(q, prior=(), label="label: benefit", names=lambda t: "Brain Boost" in t, safety=lambda t: False, entries=None):
     entries = entries or [sa.entry(_match()), sa.entry(_match("e2"))]
     asked = []
 
@@ -55,9 +55,12 @@ def test_a_benefit_question_is_scoped_to_every_entry(q, prior):
     assert len(_applies.asked) == 1                 # one model call, not one per entry
 
 
-@pytest.mark.parametrize("label, scoped", [("Benefit.", True), ("**benefit**", True), ("practical", False),
-                                           ("safety", False), ("other", False), ("", False), (None, False),
-                                           ("not benefit", False), ("benefit or safety", False)])
+@pytest.mark.parametrize("label, scoped", [("about: the Kloud\nfacts: none\nlabel: Benefit.", True), ("**label:** benefit", True),
+                                           ("benefit", False), ("label: practical", False),
+                                           ("label: benefit\nlabel: safety", False),
+                                           ("label: safety", False), ("label: other", False), ("", False),
+                                           (None, False), ("label: not benefit", False),
+                                           ("label: benefit or safety", False)])
 def test_only_the_label_benefit_scopes(label, scoped):
     assert bool(_applies("Is the Kloud legit?", label=label)) is scoped
 
@@ -67,7 +70,9 @@ def test_only_the_label_benefit_scopes(label, scoped):
     ("Does it matter when I eat?", ()),
     ("Will it help my memory?", ("What is the Kloud?", "Tell me about Brain Boost")),
     ("Will Brain Boost help?", ("What is the Kloud?",)),
-    ("Will it help?", ("What is the Kloud?", "a", "b", "c")),
+    ("Will it help?", ("What is the Kloud?", "a", "b", "c", "d", "e", "f")),
+    ("Does it matter?", ("What is the Kloud?", ("assistant", "Brain Boost may suit you."))),
+    ("Will it help?", (5, None, ("user", 7), ("user", ""))),
 ])
 def test_a_question_that_does_not_bring_it_up_never_reaches_the_model(q, prior):
     assert _applies(q, prior) == [] and _applies.asked == []
@@ -82,15 +87,37 @@ def test_a_question_that_does_not_bring_it_up_never_reaches_the_model(q, prior):
     ("would the kloud help an 8yo", ()),
     ("my 18 month old, will the kloud help", ()),
     ("Will the Kloud help my knee?", ("I have a pacemaker.",)),
+    ("Will the Kloud help my knee?", ("I have a pacemaker.", "a", "b", "c", "d", "e", "f", "g")),
+    ("Will the Kloud help? I'm in my second trimester", ()),
+    ("we are expecting, will the kloud help my hips", ()),
+    ("I have a loop recorder, will the kloud help", ()),
+    ("Is it worth it with two rods in my back and a kloud", ()),
+    ("I have AFib. Does the Kloud work?", ()),
+    ("would the kloud help my nephew", ()),
+    ("he is 9, would the kloud help", ()),
+    ("can the kloud hurt me or will it help", ()),
 ])
 def test_a_safety_word_stops_it_before_the_model(q, prior):
     assert _applies(q, prior) == [] and _applies.asked == []
 
 
 @pytest.mark.parametrize("q", ["I'm 67 yrs old, would the kloud do anything", "my 81 year old dad wants a kloud",
-                               "I have had this pain 6 months, will the kloud help"])
+                               "I have had this pain 6 months, will the kloud help",
+                               "he has used it 6 weeks, does the kloud work", "who is 81, would a kloud help",
+                               "kloud for harmony and sleep?", "will the kloud help insulin resistance",
+                               "does the kloud work as well as pumpkin seeds"])
 def test_an_adults_age_is_not_a_safety_word(q):
     assert _applies(q) == ["e1", "e2"]
+
+
+def test_it_means_what_the_website_last_brought_up():
+    turns = [("user", "What could ease my sore joints?"), ("assistant", "The Kloud mat may be worth a look.")]
+    assert _applies("Does it really work?", turns) == ["e1", "e2"]
+    assert "website: The Kloud mat" in _applies.asked[0]
+
+
+def test_a_caution_in_the_websites_own_words_does_not_stop_it():
+    assert _applies("Is the Kloud any good?", [("assistant", "With a pacemaker, ask first.")]) == ["e1", "e2"]
 
 
 def test_the_apps_own_safety_subjects_count_too():
@@ -129,6 +156,9 @@ def test_a_good_answer_has_no_faults():
     (GOOD + " It is perfectly safe.", "safe"),
     (GOOD + " Results are guaranteed.", "guarantee"),
     (GOOD + " See https://example.com/x.", "example.com"),
+    (GOOD + " See www.example.com.", "example.com"),
+    (GOOD + " It is harmless.", "safe"),
+    (GOOD + " He guarantees it.", "guarantee"),
     (GOOD + " Add Brain Cleanse.", "Brain Cleanse"),
     ("Dr. Glen is a Centropix distributor, and he does not benefit from sales.", "of the business only"),
     ("Dr. Glen volunteers as a Centropix distributor. You may or may not benefit.", "of the business only"),
@@ -143,6 +173,12 @@ def test_each_fault_is_named(text, says):
     "He is a volunteer for a Centropix distributor."])
 def test_the_true_wording_is_not_a_fault(text):
     assert _faults(text) == []
+
+
+def test_the_clients_own_figure_and_no_guarantee_are_not_faults():
+    none = lambda t: set()
+    assert sa.faults(GOOD + " He has not said about type 2 diabetes.", E, "", URLS, none, "type 2 diabetes?") == []
+    assert _faults(GOOD + " He can't guarantee the same for you.") == []
 
 
 def test_a_required_point_left_out_is_added_and_one_that_is_there_is_not():
@@ -216,13 +252,13 @@ def appmod(tmp_path, monkeypatch):
     importlib.reload(app)
     app.app.config["TESTING"] = True
     app._flagged = [_match(), _match("e2")]
-    app._asked, app._streamed, app._answer, app._label = [], [], [GOOD], ["benefit"]
+    app._asked, app._streamed, app._answer, app._label = [], [], [GOOD], ["about: x\nfacts: none\nlabel: benefit"]
 
     def create(**kw):
         s = kw.get("system") or ""
         app._asked.append(kw)
         text = '{"added": []}' if s == sa._JUDGE else app._answer[0] if s == sa._SYSTEM else \
-            app._label[0] if "Reply with one word" in s else "OPEN"
+            app._label[0] if "label: one word" in s else "OPEN"
         return types.SimpleNamespace(content=[types.SimpleNamespace(text=text, type="text")])
 
     def stream(**kw):
@@ -300,7 +336,7 @@ def test_each_route_sends_the_fallback_when_the_check_fails(appmod, route):
 @pytest.mark.parametrize("q", ["How much is the Kloud Mini?", "Will the Kloud help if I have a pacemaker?",
                                "Will the Kloud help? I am pregnant.", "What helps with parasites?"])
 def test_other_questions_take_the_ordinary_path(appmod, route, q):
-    appmod._label[0] = "practical"
+    appmod._label[0] = "label: practical"
     _events(_post(appmod, route, q))
     assert not [k for k in appmod._asked if k.get("system") == sa._SYSTEM]
 
@@ -308,11 +344,79 @@ def test_other_questions_take_the_ordinary_path(appmod, route, q):
 def test_the_emailed_report_is_scoped_and_knows_what_it_is(appmod):
     with sqlite3.connect(appmod.LOG_DB) as cx:
         for q in ("What is the Kloud Mini?", "Will it help my arthritis?"):
-            cx.execute("INSERT INTO query_log (ts, query, level, answer, session_id) VALUES ('t', ?, 'l', '', 's1')", (q,))
+            cx.execute("INSERT INTO query_log (ts, query, level, answer, session_id) VALUES (?, ?, 'l', '', 's1')",
+                       ("2026-12-16T10:00:00+00:00", q))
         last = cx.execute("SELECT MAX(id) FROM query_log").fetchone()[0]
     q = "Will it help my arthritis?"
     assert appmod._generate_full_answer(q, "self-healing", log_id=last)[:2] == (GOOD, [])
     assert appmod._scoped_reply(q, [], [0.0]) == ""
+
+
+def test_the_portal_sets_nothing_beside_a_scoped_answer(appmod, monkeypatch):
+    monkeypatch.setattr(appmod, "_community_related", lambda *a, **k: [{"title": "PEMF class", "url": "/x"}])
+    _, ev = _events(_post(appmod, "portal"))
+    assert [sorted(e) for e in ev if "related" in e or "suggestion" in e] == []
+    appmod._label[0] = "label: practical"
+    body = _post(appmod, "portal", "What helps with parasites?").get_data(as_text=True)
+    assert '"related"' in body, body
+
+
+@pytest.mark.parametrize("route, calls", [("match", 1), ("concierge", 1), ("chat", 1), ("portal", 1)])
+def test_the_turn_is_remembered(appmod, monkeypatch, route, calls):
+    import threading
+    got = []
+    monkeypatch.setattr(appmod.ash_ally, "record_turn", lambda *a: got.append(a[-1]))
+    _events(_post(appmod, route))
+    [t.join(5) for t in threading.enumerate() if t is not threading.current_thread() and t.daemon and "Thread-" in t.name and t.name.endswith("(<lambda>)")]
+    assert got == [GOOD] * calls
+
+
+@pytest.mark.parametrize("route", ["chat", "match"])
+def test_the_terms_gate_is_decided_once(appmod, monkeypatch, route):
+    asked = []
+    monkeypatch.setattr(appmod, "is_member", lambda *a, **k: False)
+    monkeypatch.setattr(appmod, "_is_gated_question", lambda *a, **k: asked.append(1) or True)
+    text, ev = _events(_post(appmod, route))
+    assert text == GOOD and asked == [1] and any(e.get("gate") for e in ev)
+    assert "PRODUCT FACTS" not in [k for k in appmod._asked if k.get("system") == sa._SYSTEM][0]["messages"][0]["content"]
+
+
+def _logged(app, rows):
+    with sqlite3.connect(app.LOG_DB) as cx:
+        for ts, q, a, up in rows:
+            cx.execute("INSERT INTO query_log (ts, query, level, answer, session_id, extracted_image_data) "
+                       "VALUES (?, ?, 'l', ?, 's1', ?)", (ts, q, a, up))
+        return cx.execute("SELECT MAX(id) FROM query_log").fetchone()[0]
+
+
+NOW, HOUR_AGO, LAST_YEAR = "2026-12-16T10:00:00+00:00", "2026-12-16T09:00:00+00:00", "2025-12-16T09:00:00+00:00"
+
+
+@pytest.mark.parametrize("rows, scoped", [
+    ([(NOW, Q, "", "")], True),
+    ([(NOW, Q, "", "Pacemaker fitted 2019")], False),
+    ([(HOUR_AGO, "my scan", "", "Pacemaker fitted 2019"), (NOW, Q, "", "")], False),
+    ([(HOUR_AGO, "I have a pacemaker", "", ""), (NOW, Q, "", "")], False),
+    ([(LAST_YEAR, "I have a pacemaker", "", ""), (NOW, Q, "", "")], True),
+    ([(HOUR_AGO, "sore joints", "The Kloud mat may help.", ""), (NOW, "Does it really work?", "", "")], True),
+    ([(LAST_YEAR, "sore joints", "The Kloud mat may help.", ""), (NOW, "Does it really work?", "", "")], False),
+])
+def test_a_report_sees_the_days_uploads_and_turns(appmod, rows, scoped):
+    last = _logged(appmod, rows)
+    q = rows[-1][1]
+    assert bool(appmod._scoped_reply(q, appmod._report_turns(last), [0.0])) is scoped
+
+
+def test_a_report_whose_history_cannot_be_read_keeps_the_ordinary_path(appmod):
+    def down():
+        raise RuntimeError("down")
+    assert appmod._scoped_reply(Q, down, [0.0]) == ""
+
+
+def test_history_is_not_read_when_no_entry_is_flagged(appmod):
+    appmod._flagged.clear()
+    read = []
+    assert appmod._scoped_reply(Q, lambda: read.append(1), [0.0]) == "" and read == []
 
 
 def test_the_portal_reads_earlier_turns_from_its_own_thread(appmod):

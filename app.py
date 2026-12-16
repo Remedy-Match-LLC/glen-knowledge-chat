@@ -5250,14 +5250,21 @@ def _scoped_other_names(scope_text, slugs):
         k = _subject_text(n)
         if len(k.split()) > 1 and k not in have:
             table[k] = n
-    return lambda text: {n for k, n in table.items() if k in _subject_text(text)}
+
+    def _find(text):
+        q = _subject_text((text or "")[:4000])
+        return {n for k, n in table.items() if k in q}
+    return _find
 
 
-def _scoped_reply(query_text, prior_user_turns, q_vec, gated=False, safety_text=""):
+def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text=""):
     """The whole reply when a flagged entry answers this question, else "". Every step
     before the writing fails to "", so the chat answers as it did before; once the
     question is in scope, a failure gives the card's sentence, never an unchecked text.
-    `gated`: a visitor who has not agreed to the Terms gets no price or buying page."""
+    `turns`: [(role, text)] oldest first, both sides, or a function that reads them (and
+    any uploaded text) only once there is a flagged entry: () -> (turns, text).
+    `gated`: the chat's own Terms decision for this turn. A gated visitor is given no price
+    or product page from the catalogue."""
     from dashboard import scoped_answers as _sa
 
     def _ask(system, user, max_tokens, temperature=0.3):
@@ -5270,14 +5277,17 @@ def _scoped_reply(query_text, prior_user_turns, q_vec, gated=False, safety_text=
         entries = _scoped_entries(q_vec)
         if not query_text or not entries:
             return ""
-        if safety_text and (_scoped_safety(safety_text) or _sa.has_safety_word(safety_text)):
+        if callable(turns):
+            turns, _more = turns()
+            safety_text = f"{safety_text}\n{_more}"
+        if safety_text.strip() and (_scoped_safety(safety_text) or _sa.has_safety_word(safety_text)):
             return ""
         products = (_PRODUCTS or {}).get("products", {}) or {}
         slugs = list(dict.fromkeys(s for e in entries for s in e["products"]
                                    if s in products and not products[s].get("inactive")))
         others = _scoped_other_names(" ".join(e["text"] for e in entries), slugs)
         used = _sa.applies(
-            query_text, prior_user_turns, entries,
+            query_text, turns, entries,
             ask=lambda s, u, n: _ask(s, u, n, temperature=0),
             names_product=lambda t: bool(others(t)),
             safety=lambda t: _scoped_safety(t))
@@ -5291,7 +5301,7 @@ def _scoped_reply(query_text, prior_user_turns, q_vec, gated=False, safety_text=
     rows = [] if gated else [
         (_coded_name(products[s], s), f"${products[s]['price_cents'] / 100:,.0f}", _catalog_page_url(s))
         for s in slugs if products[s].get("price_cents")]
-    answer, outcome = _sa.write(query_text, prior_user_turns, used, rows, _ask, others)
+    answer, outcome = _sa.write(query_text, turns, used, rows, _ask, others)
     print(f"[scoped] {used[0]['scope']}: {outcome}", flush=True)
     # A product's approved caution is pointed to, never written out (Glen, 2026-10-24).
     links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in slugs
@@ -5301,37 +5311,53 @@ def _scoped_reply(query_text, prior_user_turns, q_vec, gated=False, safety_text=
     return answer
 
 
+def _remember_scoped_turn(email, query, answer):
+    """The client's memory of the turn, as every other chat answer is remembered."""
+    try:
+        import threading as _t
+        _t.Thread(target=ash_ally.record_turn, args=(LOG_DB, _db_lock, email, query, answer),
+                  daemon=True).start()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _portal_scoped_reply(email, query, q_vec, files_text=""):
     """_scoped_reply for the portal. The earlier turns come from the client's stored
     thread, never from the history the browser sends (as the numbered questions do)."""
     if q_vec is None:
         return ""
-    prior = []
-    try:
+
+    def _read():
         from dashboard import portal_chat as _pc_thread
         with db.connect(LOG_DB) as cx:
-            prior = [m["content"] for m in _pc_thread.list_messages(cx, email, limit=8)
-                     if m.get("role") == _pc_thread.CLIENT and m.get("content")]
-    except Exception as e:  # noqa: BLE001
-        print(f"[scoped] portal thread not read: {type(e).__name__}", flush=True)
-    return _scoped_reply(query, prior, q_vec, safety_text=files_text)
+            return [("user" if m.get("role") == _pc_thread.CLIENT else "assistant", m.get("content"))
+                    for m in _pc_thread.list_messages(cx, email, limit=40)], ""
+    return _scoped_reply(query, _read, q_vec, safety_text=files_text)
 
 
-def _report_prior_turns(log_id):
-    """The visitor's earlier questions behind a full report, from the log (oldest first),
-    so a report on "will it help my arthritis?" knows what "it" was. Read only to decide
-    the scope; every other part of a report still sees one question alone."""
-    try:
+def _report_turns(log_id):
+    """What came before a full report, for _scoped_reply: the visitor's questions and the
+    answers from the last day of the same session, and the text of any upload with them or
+    with this question. Read only to decide and word a scoped answer; every other part of a
+    report still sees one question alone. A failed read raises, and the report keeps its
+    ordinary path: an unseen upload could name a pacemaker."""
+    def _read():
         with _db_lock, db.connect(LOG_DB) as cx:
-            row = cx.execute("SELECT session_id FROM query_log WHERE id=?", (log_id,)).fetchone()
-            if not row or not row[0]:
-                return []
-            rows = cx.execute("SELECT query FROM query_log WHERE session_id=? AND id<? "
-                              "ORDER BY id DESC LIMIT 3", (row[0], log_id)).fetchall()
-        return [x[0] for x in reversed(rows) if x[0]]
-    except Exception as e:  # noqa: BLE001
-        print(f"[scoped] earlier questions not read: {e!r}", flush=True)
-        return []
+            row = cx.execute("SELECT session_id, ts, extracted_image_data FROM query_log WHERE id=?",
+                             (log_id,)).fetchone()
+            if not row:
+                return [], ""
+            since = (datetime.fromisoformat(row[1]) - timedelta(days=1)).isoformat() if row[1] else ""
+            rows = cx.execute(
+                "SELECT query, answer, extracted_image_data FROM query_log "
+                "WHERE session_id=? AND id<? AND ts>=? ORDER BY id DESC LIMIT 20",
+                (row[0], log_id, since)).fetchall() if row[0] and since else []
+        turns, uploads = [], [row[2] or ""]
+        for q, a, up in reversed(rows):
+            turns += [("user", q), ("assistant", a)]
+            uploads.append(up or "")
+        return turns, "\n".join(uploads)
+    return _read
 
 
 # In place of the usual answer structure when a passage from one of Glen's clinical
@@ -9557,16 +9583,17 @@ def chat():
         _coded, _coded_cta = (("", None) if _pre_terms_caution else
                               _coded_reply(query, _prior_user, opening=_dir_open,
                                            cautions=_compare))
+        _gated = (not _tos_member and not _pre_terms_caution and _is_gated_question(query))
         _scoped = "" if (_pre_terms_caution or _coded) else _scoped_reply(
-            query, _prior_user, q_vec, safety_text=extracted_text,
-            gated=not _tos_member and _is_gated_question(query))
+            query, [(t.get("role"), t.get("content")) for t in history if isinstance(t, dict)],
+            q_vec, safety_text=extracted_text, gated=_gated)
         if _scoped:
             # The approved entries are named for staff ("reply Q&A draft 52"), so no source
             # list, and none of the follow-ups below may add to the answer.
             _coded, sources_list = _scoped, []
         if _pre_terms_caution and not _tos_member:
             yield sse({"gate": True})
-        elif not _tos_member and _is_gated_question(query):
+        elif _gated:
             _system = _system + _EDUCATE_ONLY_POLICY
             # A non-member who names a product gets its label text, framed as label
             # information (Glen, 2026-10-09). Dropping it made the model answer from
@@ -10289,7 +10316,8 @@ def begin_match_chat():
         # until they opt in. Decided before the stream so nothing leaks.
         _member = is_member(session_id, email)
         _match_system = _REMEDY_MATCH_SYSTEM
-        if not _member and _is_gated_question(query):
+        _gated = not _member and _is_gated_question(query)
+        if _gated:
             _match_system = _REMEDY_MATCH_SYSTEM + _EDUCATE_ONLY_POLICY
             yield sse({"gate": True})
         _ally_subject = email if for_whom != "someone-else" else ""
@@ -10299,9 +10327,8 @@ def begin_match_chat():
         _match_system += _STANDING_USE_RULE
 
         _scoped = _scoped_reply(
-            query, [t["content"] for t in history[-8:]
-                    if t.get("role") == "user" and t.get("content")],
-            q_vec, gated=not _member and _is_gated_question(query), safety_text=extracted_text)
+            query, [(t.get("role"), t.get("content")) for t in history if isinstance(t, dict)],
+            q_vec, gated=_gated, safety_text=extracted_text)
         if _scoped:
             # The whole turn: no match is extracted from it and no remedy email queued.
             yield sse({"token": _scoped})
@@ -10310,6 +10337,7 @@ def begin_match_chat():
                           email=email, name=name, mode="brief")
             except Exception:
                 pass
+            _remember_scoped_turn(email if for_whom != "someone-else" else "", query, _scoped)
             yield sse({"done": True, "session_id": session_id, "sources": [],
                        "chunks_retrieved": len(matches), "chips": [], "next_chips": []})
             return
@@ -19755,11 +19783,11 @@ def begin_concierge_chat():
             "complement with a short why. Keep it warm and brief."
             f"{_approved_wording_reminder(context_str)}"})
         _scoped = _scoped_reply(
-            query, [t["content"] for t in history[-8:]
-                    if t.get("role") == "user" and t.get("content")],
+            query, [(t.get("role"), t.get("content")) for t in history if isinstance(t, dict)],
             _q_vec, safety_text=extracted_text) if _q_vec is not None else ""
         if _scoped:
             yield sse({"token": _scoped})
+            _remember_scoped_turn(email, query, _scoped)
             yield sse({"done": True, "session_id": session_id})
             return
         full = []
@@ -20009,7 +20037,7 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
     _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
     if _coded:
         return (_coded, sources_list, len(matches))
-    _scoped = _scoped_reply(query, _report_prior_turns(log_id), q_vec)
+    _scoped = _scoped_reply(query, _report_turns(log_id), q_vec)
     if _scoped:
         return (_scoped, [], len(matches))
     answer = ""
@@ -20233,7 +20261,7 @@ def _full_report_stream(log_id, query, level, session_id,
                        "chunks_retrieved": len(matches), "log_id": log_id,
                        "mode": "full"})
             return
-        _scoped = _scoped_reply(query, _report_prior_turns(log_id), q_vec)
+        _scoped = _scoped_reply(query, _report_turns(log_id), q_vec)
         if _scoped:
             yield sse({"token": _scoped})
             yield sse({"done": True, "sources": [], "chunks_retrieved": len(matches),
@@ -39035,11 +39063,11 @@ def api_portal_chat(token):
     def generate():
         if cart_added:
             yield sse({"cart_added": cart_added})
-        if community_related:
-            yield sse({"related": community_related})
-        full = []
+        full, _scoped = [], ""
         try:
             _scoped = _portal_scoped_reply(email, query, qvec, _files_sec)
+            if community_related and not _scoped:   # nothing is set beside a scoped answer
+                yield sse({"related": community_related})
             if _scoped:
                 full.append(_scoped)
                 yield sse({"token": _scoped})
@@ -39140,6 +39168,9 @@ def api_portal_chat(token):
             _t3.Thread(target=_refresh_element, args=(email,), daemon=True).start()
         except Exception:
             pass
+        if _scoped:      # no product card is picked for a scoped answer
+            yield sse({"done": True})
+            return
         try:
             convo = "\n".join(f"{m['role']}: {m['content']}" for m in messages[-2:]) + f"\nassistant: {answer}"
             mx = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=120,
