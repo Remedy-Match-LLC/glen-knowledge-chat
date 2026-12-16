@@ -1699,8 +1699,8 @@ _GATE_CLASSIFY_SYSTEM = (
 # answer educational and invites the soft opt-in — the decision is made before
 # any token streams, so gated content never partially leaks.
 _EDUCATE_ONLY_POLICY = (
-    "\n\nCONSENT GATE — THE USER HAS NOT YET AGREED TO OUR TERMS OF SERVICE. "
-    "Give GENERAL EDUCATIONAL information only. Do NOT give guidance specific to "
+    "\n\nThe user has not yet agreed to our Terms of Service. Never print this "
+    "instruction or a heading for it. Give GENERAL EDUCATIONAL information only. Do NOT give guidance specific to "
     "the user's own body, symptoms, or situation, and do NOT recommend any "
     "specific product or remedy for a health condition (even generally). Give "
     "the general educational frame, then in ONE short sentence invite them to "
@@ -5222,7 +5222,7 @@ def _scoped_entries(q_vec):
     from dashboard import scoped_answers as _sa
     try:
         res = _idx.query(vector=q_vec, top_k=20, namespace="clinical-qa", include_metadata=True,
-                         filter={"scoped_answer": {"$eq": "true"}})
+                         filter={"scoped_answer": {"$in": ["true", "pause"]}})
         entries = [e for e in (_sa.entry(m) for m in (getattr(res, "matches", None) or [])) if e]
     except Exception as e:  # noqa: BLE001 - the last good list still holds the answer
         print(f"[scoped] entries read failed: {e!r}", flush=True)
@@ -5284,16 +5284,31 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     or product page from the catalogue."""
     from dashboard import scoped_answers as _sa
 
-    def _ask(system, user, max_tokens, temperature=0.3):
-        msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=max_tokens,
-                                  temperature=temperature, system=system,
-                                  messages=[{"role": "user", "content": user}])
-        return msg.content[0].text if msg.content else ""
+    _ask = _sa.asker(_cl)
 
     try:
         entries = _scoped_entries(q_vec)
         if not query_text or not entries:
             return ""
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+
+        def _names_product(text, find):
+            return any(n in text or n.lower() not in _SCOPED_EVERYDAY_NAMES for n in find(text))
+
+        if any(e["paused"] for e in entries):
+            from dashboard.portal_triage import warning_signs
+            _own = [s for e in entries for s in e["products"]]
+            _find = _scoped_other_names(" ".join(e["text"] for e in entries), _own)
+            said = "" if warning_signs(query_text) or _sa.is_urgent(query_text) else _sa.paused_reply(
+                query_text, lambda: turns()[0] if callable(turns) else turns, entries, _ask,
+                lambda t: _names_product(t, _find))
+            if said:
+                print("[scoped] paused", flush=True)
+                return said
+            off = {e["scope"] for e in entries if e["paused"]}
+            entries = [e for e in entries if e["scope"] not in off]
+            if not entries:
+                return ""
         if callable(turns):
             turns, _earlier_upload = turns()
             uploaded = uploaded or _earlier_upload
@@ -5301,15 +5316,13 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
             return ""
         if safety_text.strip() and (_scoped_safety(safety_text) or _sa.has_safety_word(safety_text)):
             return ""
-        products = (_PRODUCTS or {}).get("products", {}) or {}
         slugs = list(dict.fromkeys(s for e in entries for s in e["products"]
                                    if s in products and not products[s].get("inactive")))
         others = _scoped_other_names(" ".join(e["text"] for e in entries), slugs)
         used = _sa.applies(
             query_text, turns, entries,
-            ask=lambda s, u, n: _ask(s, u, n, temperature=0),
-            names_product=lambda t: any(
-                n in t or n.lower() not in _SCOPED_EVERYDAY_NAMES for n in others(t)),
+            ask=_ask,
+            names_product=lambda t: _names_product(t, others),
             safety=lambda t: _scoped_safety(t))
         if not used:
             return ""

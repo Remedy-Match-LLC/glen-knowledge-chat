@@ -58,9 +58,25 @@ def _entries(body):
     return out
 
 
+# The prompt's own headings, printed to visitors: "CONSENT GATE — USER HAS NOT PROVIDED..."
+# (2026-12-16), "[OPENING INSIGHT — NO LABEL]", "[CLEAR THE WAY — DIRECT PRODUCT ANSWER]".
+# Only capitals count, so a sentence after the heading on the same line is kept, and a
+# link ("[Brain Cleanse](...)") is never a heading.
+_CAPS = r"A-Z0-9 ,.'\u2019\u2013\u2014:;&/()+-"
+_GATE_HEADING = re.compile(rf"^[\s*_#>\[]*CONSENT GATE\b[{_CAPS}]*?[\]*_\s]*(?=[A-Z][a-z'\u2019]|[A-Z] [a-z]|$)")
+_BRACKET_HEADING = re.compile(rf"^[\s*_#>]*\[[A-Z][{_CAPS}]{{7,}}\][\s*_:]*$")
+_HEADING_START = re.compile(rf"[\s*_#>]*(?:\[(?:[A-Z][{_CAPS}]*(?:\][\s*_:]*)?)?)?|"
+                            r"[\s*_#>\[]*(?:C(?:O(?:N(?:S(?:E(?:N(?:T(?: (?:G(?:A(?:T(?:E.*)?)?)?)?)?)?)?)?)?)?)?)?", re.S)
+
+
 def scrub_line(line):
-    """One line of an answer, with rule entries removed if it is the Sources line.
-    Returns None when the whole line should go."""
+    """One line of an answer, without a heading of the prompt's own, and with rule entries
+    removed if it is the Sources line. Returns None when the whole line should go."""
+    if _BRACKET_HEADING.match(line):
+        return None
+    gate = _GATE_HEADING.match(line)
+    if gate:
+        return line[gate.end():] or None
     m = _LABEL.match(line)
     if not m:
         return line
@@ -89,8 +105,8 @@ def rewrite_text(text):
 
 
 def _may_be_label(partial):
-    """Could this unfinished line still turn out to be the Sources line?"""
-    return bool(_LABEL_START.fullmatch(partial)) or bool(_LABEL.match(partial))
+    """Could this unfinished line still turn out to be the Sources line or a heading?"""
+    return bool(_HEADING_START.fullmatch(partial)) or bool(_LABEL_START.fullmatch(partial)) or bool(_LABEL.match(partial))
 
 
 def rewrite_stream(deltas):

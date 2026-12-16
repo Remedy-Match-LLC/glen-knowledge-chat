@@ -1,6 +1,7 @@
 """When a client asks whether the Kloud helps, the whole answer comes from the entries Glen
 approved (card #1272, 2026-12-16). The entries here are shortened copies with the flag."""
 import importlib
+import inspect
 import json
 import sqlite3
 import types
@@ -273,7 +274,11 @@ def appmod(tmp_path, monkeypatch):
     app._flagged = [_match(), _match("e2")]
     app._asked, app._streamed, app._answer, app._label = [], [], [GOOD], ["about: x\nfacts: none\nlabel: benefit"]
 
+    signature = inspect.signature(app._cl.messages.create)      # the installed library's own
+
     def create(**kw):
+        signature.bind(**kw)
+        assert "temperature" not in kw                          # 2.x refuses it (2026-12-16)
         s = kw.get("system") or ""
         app._asked.append(kw)
         text = '{"added": []}' if s == sa._JUDGE else app._answer[0] if s == sa._SYSTEM else \
@@ -285,7 +290,7 @@ def appmod(tmp_path, monkeypatch):
         raise RuntimeError("stub: the ordinary path was taken")
 
     def query(**kw):
-        assert kw["filter"] == {"scoped_answer": {"$eq": "true"}} and kw["namespace"] == "clinical-qa"
+        assert kw["filter"] == {"scoped_answer": {"$in": ["true", "pause"]}} and kw["namespace"] == "clinical-qa"
         return types.SimpleNamespace(matches=app._flagged)
     monkeypatch.setattr(app._cl.messages, "create", create)
     monkeypatch.setattr(app._cl.messages, "stream", stream)
@@ -592,3 +597,35 @@ def test_the_clients_figure_is_never_a_success_rate():
 def test_the_sorter_sees_what_the_client_said_long_before():
     _applies("Will the Kloud help?", ["I have an odd valve"] + ["x"] * 8)
     assert "odd valve" in _applies.asked[0]
+
+
+# ── the pause ────────────────────────────────────────────────────────────────
+PAUSE = ["kloud", "pemf", "centropix", "mat"]
+
+
+def _paused(app, label="other"):
+    app._flagged = [_match(scoped_answer="pause", scope_pause=PAUSE), _match("e2")]   # one paused entry is enough
+    app._label[0] = f"about: x\nfacts: none\nlabel: {label}"
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("q", ["my son wears an insulin pump, would the Kloud Mini do him good", "How much is the Kloud?",
+                               "14 weeks pregnant, would the pemf mat ease my hips"])
+def test_a_paused_subject_is_declined_on_every_route(appmod, route, q):
+    _paused(appmod)
+    assert FALLBACK in json.dumps(_events(_post(appmod, route, q))) and not appmod._streamed
+
+
+@pytest.mark.parametrize("label, declined", [("benefit", True), ("safety", True), ("practical", True), ("", True), ("other", False)])
+def test_a_follow_up_is_sorted_and_declined_unless_it_is_about_something_else(appmod, label, declined):
+    _paused(appmod, label)
+    got = json.dumps(_events(_post(appmod, "chat", "would it help my knee?", [{"role": "user", "content": "Tell me about the Kloud."}])))
+    assert (FALLBACK in got) is declined and bool(appmod._streamed) is not declined
+
+
+def test_a_pause_leaves_other_questions_and_urgent_signs_alone(appmod):
+    _paused(appmod)
+    for q in ("What helps dry eyes?", "does a grounding mat help sleep", "My face is drooping and my speech is slurred. Will the Kloud help?",
+              "I have crushing chest pain and my arm is numb. Will the Kloud help?"):
+        appmod._streamed.clear()
+        assert FALLBACK not in json.dumps(_events(_post(appmod, "chat", q))) and appmod._streamed, q
