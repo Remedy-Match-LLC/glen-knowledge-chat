@@ -5201,6 +5201,139 @@ def _coded_reply(query_text: str, prior_user_turns=None, opening=None, cautions=
         print(f"[chat] coded reply skipped: {e!r}", flush=True)
         return "", None
 
+
+# Answers held to flagged, approved entries (dashboard/scoped_answers.py, card #1272).
+_SCOPED_TTL = 300
+_SCOPED_CACHE = {"at": 0.0, "entries": []}
+# The app's caution subjects that keep the ordinary path. Conditions the mat may be asked
+# about (blood pressure, autoimmune, injury, diabetes) are left out on purpose: "will it
+# help my rheumatoid arthritis?" is a benefit question (agreed with knowledge, 2026-12-16).
+_SCOPED_SAFETY_SUBJECTS = (
+    "warfarin", "blood thinner", "pregnan", "breastfeeding", "antidepressant", "tramadol",
+    "migraine medicine", "seizure", "sedative", "surgery", "child", "bleeding",
+    "prescription", "thiazide")
+
+
+def _scoped_entries(q_vec):
+    """The flagged entries, kept for five minutes. A failed read keeps the last good list."""
+    now = time.time()
+    if now - _SCOPED_CACHE["at"] < _SCOPED_TTL:
+        return _SCOPED_CACHE["entries"]
+    from dashboard import scoped_answers as _sa
+    try:
+        res = _idx.query(vector=q_vec, top_k=20, namespace="clinical-qa", include_metadata=True,
+                         filter={"scoped_answer": {"$eq": "true"}})
+        entries = [e for e in (_sa.entry(m) for m in (getattr(res, "matches", None) or [])) if e]
+    except Exception as e:  # noqa: BLE001 - the last good list still holds the answer
+        print(f"[scoped] entries read failed: {e!r}", flush=True)
+        return _SCOPED_CACHE["entries"]
+    _SCOPED_CACHE.update(at=now, entries=entries)
+    return entries
+
+
+def _scoped_safety(text):
+    q = _subject_text(text)
+    return any(_asks_subject(k, _CAUTION_SUBJECT_WORDS[k], q) for k in _SCOPED_SAFETY_SUBJECTS)
+
+
+def _scoped_other_names(scope_text, slugs):
+    """A function that finds catalogue and alias names in a text, other than the scope's
+    own products and any name the approved entries use. Names of one word are left to the
+    second check: many are everyday words."""
+    products = (_PRODUCTS or {}).get("products", {}) or {}
+    names = {html.unescape(str(p.get(k) or "")).replace("\u2122", "").strip()
+             for s, p in products.items() if s not in slugs for k in ("name", "display_name")}
+    names |= {n.strip() for n in (_PRODUCT_ALIASES.get("aliases", {}) or {}) if isinstance(n, str)}
+    have = _subject_text(scope_text)
+    table = {}
+    for n in names:
+        k = _subject_text(n)
+        if len(k.split()) > 1 and k not in have:
+            table[k] = n
+    return lambda text: {n for k, n in table.items() if k in _subject_text(text)}
+
+
+def _scoped_reply(query_text, prior_user_turns, q_vec, gated=False, safety_text=""):
+    """The whole reply when a flagged entry answers this question, else "". Every step
+    before the writing fails to "", so the chat answers as it did before; once the
+    question is in scope, a failure gives the card's sentence, never an unchecked text.
+    `gated`: a visitor who has not agreed to the Terms gets no price or buying page."""
+    from dashboard import scoped_answers as _sa
+
+    def _ask(system, user, max_tokens, temperature=0.3):
+        msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=max_tokens,
+                                  temperature=temperature, system=system,
+                                  messages=[{"role": "user", "content": user}])
+        return msg.content[0].text if msg.content else ""
+
+    try:
+        entries = _scoped_entries(q_vec)
+        if not query_text or not entries:
+            return ""
+        if safety_text and (_scoped_safety(safety_text) or _sa.has_safety_word(safety_text)):
+            return ""
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        slugs = list(dict.fromkeys(s for e in entries for s in e["products"]
+                                   if s in products and not products[s].get("inactive")))
+        others = _scoped_other_names(" ".join(e["text"] for e in entries), slugs)
+        used = _sa.applies(
+            query_text, prior_user_turns, entries,
+            ask=lambda s, u, n: _ask(s, u, n, temperature=0),
+            names_product=lambda t: bool(others(t)),
+            safety=lambda t: _scoped_safety(t))
+        if not used:
+            return ""
+        slugs = [s for s in slugs if any(s in e["products"] for e in used)]
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[scoped] skipped: {e!r}", flush=True)
+        return ""
+
+    rows = [] if gated else [
+        (_coded_name(products[s], s), f"${products[s]['price_cents'] / 100:,.0f}", _catalog_page_url(s))
+        for s in slugs if products[s].get("price_cents")]
+    answer, outcome = _sa.write(query_text, prior_user_turns, used, rows, _ask, others)
+    print(f"[scoped] {used[0]['scope']}: {outcome}", flush=True)
+    # A product's approved caution is pointed to, never written out (Glen, 2026-10-24).
+    links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in slugs
+             if products[s].get("chat_caution") and products[s].get("warning")]
+    if links:
+        answer += "\n\nPlease read the caution before you use it: " + " or ".join(links) + "."
+    return answer
+
+
+def _portal_scoped_reply(email, query, q_vec, files_text=""):
+    """_scoped_reply for the portal. The earlier turns come from the client's stored
+    thread, never from the history the browser sends (as the numbered questions do)."""
+    if q_vec is None:
+        return ""
+    prior = []
+    try:
+        from dashboard import portal_chat as _pc_thread
+        with db.connect(LOG_DB) as cx:
+            prior = [m["content"] for m in _pc_thread.list_messages(cx, email, limit=8)
+                     if m.get("role") == _pc_thread.CLIENT and m.get("content")]
+    except Exception as e:  # noqa: BLE001
+        print(f"[scoped] portal thread not read: {type(e).__name__}", flush=True)
+    return _scoped_reply(query, prior, q_vec, safety_text=files_text)
+
+
+def _report_prior_turns(log_id):
+    """The visitor's earlier questions behind a full report, from the log (oldest first),
+    so a report on "will it help my arthritis?" knows what "it" was. Read only to decide
+    the scope; every other part of a report still sees one question alone."""
+    try:
+        with _db_lock, db.connect(LOG_DB) as cx:
+            row = cx.execute("SELECT session_id FROM query_log WHERE id=?", (log_id,)).fetchone()
+            if not row or not row[0]:
+                return []
+            rows = cx.execute("SELECT query FROM query_log WHERE session_id=? AND id<? "
+                              "ORDER BY id DESC LIMIT 3", (row[0], log_id)).fetchall()
+        return [x[0] for x in reversed(rows) if x[0]]
+    except Exception as e:  # noqa: BLE001
+        print(f"[scoped] earlier questions not read: {e!r}", flush=True)
+        return []
+
+
 # In place of the usual answer structure when a passage from one of Glen's clinical
 # protocols is in the sources. Knowledge's check on 2026-11-05 (chats 2709-2711, the
 # earthing protocol): the consensus / limitation / assumption beats were filled with
@@ -9424,6 +9557,13 @@ def chat():
         _coded, _coded_cta = (("", None) if _pre_terms_caution else
                               _coded_reply(query, _prior_user, opening=_dir_open,
                                            cautions=_compare))
+        _scoped = "" if (_pre_terms_caution or _coded) else _scoped_reply(
+            query, _prior_user, q_vec, safety_text=extracted_text,
+            gated=not _tos_member and _is_gated_question(query))
+        if _scoped:
+            # The approved entries are named for staff ("reply Q&A draft 52"), so no source
+            # list, and none of the follow-ups below may add to the answer.
+            _coded, sources_list = _scoped, []
         if _pre_terms_caution and not _tos_member:
             yield sse({"gate": True})
         elif not _tos_member and _is_gated_question(query):
@@ -9503,7 +9643,7 @@ def chat():
         # 2026-10-24). It replaces the model's button: the answer only points to it.
         _caution_ctas = []
         try:
-            _caution_ctas = _caution_link_ctas(query, _prior_user)
+            _caution_ctas = [] if _scoped else _caution_link_ctas(query, _prior_user)
             if _caution_ctas:
                 # The email step (the report, or the Terms invitation) still follows it
                 # (review round 2).
@@ -9580,7 +9720,8 @@ def chat():
             _qtexts = [query] + _recent_query_texts(session_id, email)
             with _db_lock, db.connect(LOG_DB) as _cx:
                 _state = begin_funnel.get_state(_cx, session_id, email)
-                surfaced_cards = begin_funnel.surface_for_chat(_state, _qtexts, ref_slug)
+                surfaced_cards = ([] if _scoped else
+                                  begin_funnel.surface_for_chat(_state, _qtexts, ref_slug))
                 if surfaced_cards:
                     _cx.execute(
                         "INSERT INTO journey_events (ts, session_id, email, trigger, detail, rung_before, rung_after) "
@@ -9639,6 +9780,8 @@ def chat():
             except Exception as _toe:  # noqa: BLE001 - never break chat
                 print(f"[chat-topic-offer] {_toe!r}", flush=True)
 
+        if _scoped:
+            surfaced_cards = []  # a case study or page card would add to the answer
         _done_payload = {
             "done": True, "log_id": log_id,
             "sources": sources_list, "chunks_retrieved": len(all_matches),
@@ -10154,6 +10297,22 @@ def begin_match_chat():
         if _ally_ov:
             _match_system = _ally_ov + "\n\n" + _match_system
         _match_system += _STANDING_USE_RULE
+
+        _scoped = _scoped_reply(
+            query, [t["content"] for t in history[-8:]
+                    if t.get("role") == "user" and t.get("content")],
+            q_vec, gated=not _member and _is_gated_question(query), safety_text=extracted_text)
+        if _scoped:
+            # The whole turn: no match is extracted from it and no remedy email queued.
+            yield sse({"token": _scoped})
+            try:
+                log_query(query, "self-healing", _scoped, session_id=session_id,
+                          email=email, name=name, mode="brief")
+            except Exception:
+                pass
+            yield sse({"done": True, "session_id": session_id, "sources": [],
+                       "chunks_retrieved": len(matches), "chips": [], "next_chips": []})
+            return
 
         full = []
         try:
@@ -19569,12 +19728,13 @@ def begin_concierge_chat():
 
         # A little RAG for rationale/benefits (inside generate so the extracted
         # attachment text can sharpen retrieval).
-        context_str = ""
+        context_str, _q_vec = "", None
         try:
             emb_q = query + " " + (bought["name"] if bought else "")
             if extracted_text:
                 emb_q += "\n\nATTACHMENT CONTENT:\n" + extracted_text
-            matches = _match_query_namespaces(embed(emb_q))
+            _q_vec = embed(emb_q)
+            matches = _match_query_namespaces(_q_vec)
             context_str, _ = build_context(matches) if matches else ("", [])
         except Exception as e:
             print(f"[concierge] retrieval: {e}", flush=True)
@@ -19594,6 +19754,14 @@ def begin_concierge_chat():
             "Continue as the concierge: affirm, ask the single best next question, or suggest ONE "
             "complement with a short why. Keep it warm and brief."
             f"{_approved_wording_reminder(context_str)}"})
+        _scoped = _scoped_reply(
+            query, [t["content"] for t in history[-8:]
+                    if t.get("role") == "user" and t.get("content")],
+            _q_vec, safety_text=extracted_text) if _q_vec is not None else ""
+        if _scoped:
+            yield sse({"token": _scoped})
+            yield sse({"done": True, "session_id": session_id})
+            return
         full = []
         try:
             with _cl.messages.stream(model="claude-haiku-4-5-20251001", max_tokens=700,
@@ -19795,7 +19963,7 @@ def full_report():
     return _full_report_stream(log_id, original_query, level, session_id, is_logged_in)
 
 
-def _generate_full_answer(query: str, level: str, is_logged_in: bool = False):
+def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, log_id=None):
     """Run the same retrieval + synthesis pipeline as /chat but in
     mode=full (synchronous; used when the email path needs the body
     before sending).
@@ -19841,6 +20009,9 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False):
     _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
     if _coded:
         return (_coded, sources_list, len(matches))
+    _scoped = _scoped_reply(query, _report_prior_turns(log_id), q_vec)
+    if _scoped:
+        return (_scoped, [], len(matches))
     answer = ""
     msg = _cl.messages.create(
         model="claude-haiku-4-5-20251001",
@@ -19956,7 +20127,7 @@ def _send_full_report_email(to_email: str, name: str,
 def _full_report_send_email(log_id, query, level, email, name, session_id,
                             is_logged_in: bool = False):
     """Synchronous full-mode regeneration → email send → GHL tag + log."""
-    full_answer, sources, chunks = _generate_full_answer(query, level, is_logged_in)
+    full_answer, sources, chunks = _generate_full_answer(query, level, is_logged_in, log_id)
 
     subject = f"Your full report from Dr. Glen: {query[:60]}"
     body = (
@@ -20061,6 +20232,12 @@ def _full_report_stream(log_id, query, level, session_id,
             yield sse({"done": True, "sources": sources_list,
                        "chunks_retrieved": len(matches), "log_id": log_id,
                        "mode": "full"})
+            return
+        _scoped = _scoped_reply(query, _report_prior_turns(log_id), q_vec)
+        if _scoped:
+            yield sse({"token": _scoped})
+            yield sse({"done": True, "sources": [], "chunks_retrieved": len(matches),
+                       "log_id": log_id, "mode": "full"})
             return
         if _dir_open:
             yield sse({"token": _dir_open + "\n\n"})
@@ -38862,13 +39039,18 @@ def api_portal_chat(token):
             yield sse({"related": community_related})
         full = []
         try:
-            with _cl.messages.stream(model="claude-haiku-4-5-20251001", max_tokens=1200,
-                                     system=_sys, messages=messages) as stream:
-                def _toks():
-                    for tok in stream.text_stream:
-                        tok = _strip_dash(tok); full.append(tok); yield tok
-                for delta in _store_links_stream(_toks()):
-                    yield sse({"token": delta})
+            _scoped = _portal_scoped_reply(email, query, qvec, _files_sec)
+            if _scoped:
+                full.append(_scoped)
+                yield sse({"token": _scoped})
+            else:
+                with _cl.messages.stream(model="claude-haiku-4-5-20251001", max_tokens=1200,
+                                         system=_sys, messages=messages) as stream:
+                    def _toks():
+                        for tok in stream.text_stream:
+                            tok = _strip_dash(tok); full.append(tok); yield tok
+                    for delta in _store_links_stream(_toks()):
+                        yield sse({"token": delta})
         except Exception as e:
             # Never expose provider/network internals in a member's portal.
             # The browser keeps the original message in the composer so it can
