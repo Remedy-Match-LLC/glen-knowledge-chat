@@ -1,3 +1,7 @@
+import json
+from functools import lru_cache
+from pathlib import Path
+
 NARRATIVE_SECTIONS = ("intro", "description", "research")
 
 COMPLIANCE = (
@@ -21,6 +25,41 @@ SECTION_BRIEFS = {
                  "state it. Describe a mechanism only where those details state one; otherwise "
                  "stay with what it supports."),
 }
+
+@lru_cache(maxsize=1)
+def _catalog():
+    path = Path(__file__).resolve().parent.parent / "data" / "products.json"
+    return json.loads(path.read_text(encoding="utf-8"))["products"]
+
+
+def _warning_text(product):
+    """The product's own warning. A bundle has none, so it is the warnings of the parts it
+    lists, the same ones its page shows (app._bundle_caution_sections)."""
+    product = product or {}
+    out = [str(product.get("warning") or "").strip()]
+    for slug in product.get("caution_components") or []:
+        out.append(str((_catalog().get(slug) or {}).get("warning") or "").strip())
+    return "\n".join(w for w in out if w)
+
+
+def warning_block(product, shown_here=True):
+    """What an AI writer is told about the product's warning, or "". The writers never saw
+    it, so a formula not for use in pregnancy was sold as "for anyone" (2026-12-16).
+    `shown_here` is False for a text whose page does not show the warning itself: the writer
+    must then keep any caution its source states, never drop it."""
+    warning = _warning_text(product)
+    if not warning:
+        return ""
+    rule = ("Do not mention the warning, any caution, pregnancy, medicines or a doctor: the page "
+            "already shows the warning in full." if shown_here else
+            "If the page copy states a caution, keep it in its own words. Never soften one.")
+    return ("THE PRODUCT'S WARNING (a rule for you, not source material for the copy):\n" + warning +
+            "\n\nWrite nothing that conflicts with this warning. Never say or suggest the product "
+            "is for everyone, for anyone, for any age, or for a person or condition the warning "
+            "names. Never call it safe or gentle. Give no dose, length of use or combination that "
+            "differs from it. Write about what the product supports, never about who it is for or "
+            "who should avoid it. " + rule)
+
 
 def _ingredient_lines(product):
     # Only what the page shows: a 0 mg line is Glen's note, never a selling point.
@@ -51,6 +90,10 @@ def build_section_prompt(section, product):
     ings = _ingredient_lines(product)
     desc = (product.get("description") or "").strip()
     brief = SECTION_BRIEFS[section]
+    if warning_block(product):      # "who it is for" drew "for anyone seeking" beside a warning
+        brief = brief.replace("state it, and who it is for.", "state it.").replace(
+            "what the product is, what it is built from, what it supports",
+            "what the product is, what it is built from, and what it supports")
     # Infoceuticals are NES-style energetic/bioinformational remedies: encoded field
     # information carried in a liquid that supports the body's own energy field and natural
     # self-regulation. They are NOT nutritional supplements and have no ingredient list, so
@@ -76,6 +119,8 @@ def build_section_prompt(section, product):
         parts.append("This is an energetic-frequency Infoceutical: it has no ingredient list "
                      "and delivers no nutrients. Ground the copy in what this Infoceutical is "
                      "and what it supports energetically, using its name and any description above.")
+        if warning_block(product):
+            parts.append(warning_block(product))
         parts.append(f"Task: {brief}\n\nReturn only the copy itself, with no headings, "
                      "labels, or preamble.")
         return system, "\n\n".join(parts)
@@ -94,6 +139,8 @@ def build_section_prompt(section, product):
     if desc:
         parts.append(f"Product description:\n{desc}")
     parts.append("Ingredient stack:\n" + (ings or "(none: this product has no ingredient list)"))
+    if warning_block(product):
+        parts.append(warning_block(product))
     parts.append(f"Task: {brief}\n\nReturn only the copy itself, with no headings, labels, or preamble.")
     user = "\n\n".join(parts)
     return system, user
