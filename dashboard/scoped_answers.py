@@ -46,6 +46,11 @@ SAFETY_WORDS = (
     "levothyroxine", "synthroid", "safe", "unsafe", "danger", "risk", "harm me", "harm him", "harm her", "harm my", "any harm", "do harm",
     "contraindic",
     "side effect", "caution", "warning", "interfere", "interact", "titanium", "blood clot",
+    "neurostim", "dbs", "dexcom", "libre", "hearing aid", "heart valve", "artificial",
+    "hip replacement", "knee replacement", "joint replacement", "clips in", "metal clip", "iud",
+    "pacemak", "months along", "weeks along", "preggers", "preggo",
+    "suicid", "kill myself", "end my life", "want to die", "chest pain", "cant breathe", "sudden",
+    "lost vision", "lost my vision", "vision loss", "flashes of light",
     "grandchild", "grandson", "granddaughter", "grandkid", "newborn", "toddler",
 )
 # "my 6 yr old", "an 8yo", "10 month old". The app's own child words miss these.
@@ -103,7 +108,10 @@ _LABEL = (
     "that mean whatever was talked about most recently. Another brand or device is not {name}.\n"
     "facts: anything from this list that the client said, in any message, about the person it "
     "is for: an implant, a medical device, pregnancy, a child, an animal, a medicine, surgery, "
-    "a transplant, a blood clot, epilepsy, cancer. Otherwise none.\n"
+    "a transplant, a blood clot, epilepsy, cancer, metal in the body, a device or sensor worn on "
+    "the body, a sudden or severe symptom that needs a doctor now, or a wish to die. An ordinary "
+    "complaint, such as pain, arthritis, poor sleep or tiredness, is not on the list. Write "
+    "only the word none when nothing is.\n"
     "label: one word, the first of these that fits:\n"
     "- other: the about line is not {name}, or it is a health question that does not ask about "
     "{name}.\n"
@@ -128,12 +136,16 @@ def _turns(turns):
     return out
 
 
-def _label(query, recent, e, ask):
-    earlier = "".join(f"- {who}: {t[:400]}\n" for who, t in recent)
+def _label(query, recent, e, ask, older=()):
+    """The sorter's label, or "safety" when its own facts line found something."""
+    earlier = "".join(f"- client, long before: {t[:400]}\n" for t in older)
+    earlier += "".join(f"- {who}: {t[:400]}\n" for who, t in recent)
     raw = ask(_LABEL.format(name=e["name"], about=e["about"]),
               (f"EARLIER MESSAGES:\n{earlier}\n" if earlier else "") + f"LAST MESSAGE: {query[:1500]}", 120)
-    said = re.findall(r"(?m)^\W*label\W+([a-z]+)\W*$", (raw or "").lower())
-    return said[0] if len(said) == 1 else ""
+    said, facts = (re.findall(rf"(?m)^\W*{k}\b\W*(.*?)\W*$", (raw or "").lower()) for k in ("label", "facts"))
+    if len(said) != 1 or len(facts) != 1:
+        return ""
+    return "safety" if said[0] == "benefit" and facts[0] != "none" else said[0]
 
 
 def applies(query, prior_turns, entries, ask, names_product, safety):
@@ -147,6 +159,7 @@ def applies(query, prior_turns, entries, ask, names_product, safety):
     if any(has_safety_word(t) or safety(t) for t in [query] + [t for who, t in turns if who == "client"]):
         return []
     recent = turns[-_LOOKBACK:]
+    older = [t for who, t in turns[:-_LOOKBACK] if who == "client"][-20:]
     tried = set()
     for e in entries:
         if e["scope"] in tried:
@@ -161,7 +174,7 @@ def applies(query, prior_turns, entries, ask, names_product, safety):
                     break   # "it" is that product
         if hit:
             tried.add(e["scope"])
-            if _label(query, recent, e, ask) == "benefit":
+            if _label(query, recent, e, ask, older) == "benefit":
                 return [x for x in entries if x["scope"] == e["scope"]]
     return []
 
@@ -198,6 +211,23 @@ _JUDGE = (
 )
 
 
+def _bare(url):
+    return re.sub(r"^(?:https?://)?(?:www\.)?", "", url.lower()).rstrip(".,;:!?").rstrip("/")
+
+
+def _bad_links(answer, urls):
+    """Every address in the answer that was not supplied: full, bare ("site.com/x") or a
+    path. A markdown link must be a full address, or the page would treat it as its own."""
+    ok = {_bare(u) for u in urls}
+    targets = re.findall(r"\]\(\s*([^)\s]*)", answer)
+    found = re.findall(r"(?:https?://|www\.)[^\s)\]>\"']+", answer)
+    found += re.findall(r"(?<![\w@./-])(?:[\w-]+\.)+(?:com|net|org|co|io|vip|shop|store|info|health|us)\b"
+                        r"[^\s)\]>\"']*", answer, re.I)
+    found += re.findall(r"(?<![\w/:.])/[a-z][\w/-]+", answer)
+    return list(dict.fromkeys([t for t in targets if not t.startswith("http") or _bare(t) not in ok]
+                              + [u for u in found if _bare(u) not in ok]))
+
+
 def _numbers(text):
     return {n.replace(",", "").rstrip(".") for n in re.findall(r"\d[\d,.]*", text or "")}
 
@@ -219,6 +249,9 @@ def faults(answer, entries, facts, urls, other_names, question=""):
     out = []
     prose = re.sub(r"https?://\S+", " ", answer)
     extra = _numbers(prose) - _numbers(" ".join([facts, question] + [e["text"] for e in entries]))
+    # The client's own figure may be repeated ("at 72"), but never as a rate of success.
+    extra |= _numbers(" ".join(re.findall(r"\d[\d,.]*(?=\s*(?:%|percent|per cent|out of|in \d))", prose))) \
+        - _numbers(" ".join([facts] + [e["text"] for e in entries]))
     if extra:
         out.append("Remove these figures: " + ", ".join(sorted(extra)) + ".")
     if _IS_SELLER.search(low):
@@ -226,7 +259,7 @@ def faults(answer, entries, facts, urls, other_names, question=""):
     if re.search(r"\b(?:safe|safely|safety|harmless|guarante\w+)\b",
                  re.sub(r"\b(?:can't|cannot|can not|not|no|never) guarantee\w*", " ", low)):
         out.append("Do not use the words safe, safety or guarantee.")
-    bad = [u for u in re.findall(r"(?:https?://|www\.)[^\s)\]>\"']+", answer) if u.rstrip(".,;:!?").rstrip("/") not in urls]
+    bad = _bad_links(answer, urls)
     if bad:
         out.append("Remove these links: " + ", ".join(bad) + ".")
     named = other_names(answer)

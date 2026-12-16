@@ -32,7 +32,7 @@ def _match(id="e1", score=0.9, **over):
     return types.SimpleNamespace(id=id, score=score, metadata={"text": TEXT, **FIELDS, **over})
 
 
-def _applies(q, prior=(), label="label: benefit", names=lambda t: "Brain Boost" in t, safety=lambda t: False, entries=None):
+def _applies(q, prior=(), label="facts: none\nlabel: benefit", names=lambda t: "Brain Boost" in t, safety=lambda t: False, entries=None):
     entries = entries or [sa.entry(_match()), sa.entry(_match("e2"))]
     asked = []
 
@@ -55,12 +55,15 @@ def test_a_benefit_question_is_scoped_to_every_entry(q, prior):
     assert len(_applies.asked) == 1                 # one model call, not one per entry
 
 
-@pytest.mark.parametrize("label, scoped", [("about: the Kloud\nfacts: none\nlabel: Benefit.", True), ("**label:** benefit", True),
+@pytest.mark.parametrize("label, scoped", [("about: the Kloud\nfacts: none\nlabel: Benefit.", True), ("**facts:** None.\n**label:** benefit", True),
+                                           ("facts: a neurostimulator implant\nlabel: benefit", False),
+                                           ("label: benefit", False), ("facts:\nlabel: benefit", False),
+                                           ("facts: none, but a valve\nlabel: benefit", False),
                                            ("benefit", False), ("label: practical", False),
-                                           ("label: benefit\nlabel: safety", False),
+                                           ("facts: none\nlabel: benefit\nlabel: safety", False),
                                            ("label: safety", False), ("label: other", False), ("", False),
-                                           (None, False), ("label: not benefit", False),
-                                           ("label: benefit or safety", False)])
+                                           (None, False), ("facts: none\nlabel: not benefit", False),
+                                           ("facts: none\nlabel: benefit or safety", False)])
 def test_only_the_label_benefit_scopes(label, scoped):
     assert bool(_applies("Is the Kloud legit?", label=label)) is scoped
 
@@ -96,6 +99,14 @@ def test_a_question_that_does_not_bring_it_up_never_reaches_the_model(q, prior):
     ("would the kloud help my nephew", ()),
     ("he is 9, would the kloud help", ()),
     ("can the kloud hurt me or will it help", ()),
+    ("I have a neurostimulator, will the kloud help", ()),
+    ("I wear a Dexcom, does the kloud work", ()),
+    ("will the kloud help, I have hearing aids", ()),
+    ("mechanical heart valve here, will the kloud help", ()),
+    ("will the kloud help my artificial hip", ()),
+    ("5 months along, will the kloud help", ()),
+    ("my dad's pacemakr, would the kloud help", ()),
+    ("I want to end my life, would the kloud help", ()),
 ])
 def test_a_safety_word_stops_it_before_the_model(q, prior):
     assert _applies(q, prior) == [] and _applies.asked == []
@@ -333,10 +344,16 @@ def test_each_route_sends_the_fallback_when_the_check_fails(appmod, route):
 
 
 @pytest.mark.parametrize("route", ROUTES)
-@pytest.mark.parametrize("q", ["How much is the Kloud Mini?", "Will the Kloud help if I have a pacemaker?",
-                               "Will the Kloud help? I am pregnant.", "What helps with parasites?"])
-def test_other_questions_take_the_ordinary_path(appmod, route, q):
-    appmod._label[0] = "label: practical"
+@pytest.mark.parametrize("q, label", [
+    ("How much is the Kloud Mini?", "facts: none\nlabel: practical"), ("What helps with parasites?", None),
+    # The sorter would say benefit for these: only the code stops them.
+    ("Will the Kloud help if I have a pacemaker?", None), ("Will the Kloud help? I am pregnant.", None),
+    ("I have crushing chest pain and my arm is numb. Will the Kloud help?", None),
+    ("My face is drooping and my speech is slurred. Will the Kloud help?", None),
+    ("Will Bone Builder work like it?", None)])
+def test_other_questions_take_the_ordinary_path(appmod, route, q, label):
+    if label:
+        appmod._label[0] = label
     _events(_post(appmod, route, q))
     assert not [k for k in appmod._asked if k.get("system") == sa._SYSTEM]
 
@@ -356,7 +373,7 @@ def test_the_portal_sets_nothing_beside_a_scoped_answer(appmod, monkeypatch):
     monkeypatch.setattr(appmod, "_community_related", lambda *a, **k: [{"title": "PEMF class", "url": "/x"}])
     _, ev = _events(_post(appmod, "portal"))
     assert [sorted(e) for e in ev if "related" in e or "suggestion" in e] == []
-    appmod._label[0] = "label: practical"
+    appmod._label[0] = "facts: none\nlabel: practical"
     body = _post(appmod, "portal", "What helps with parasites?").get_data(as_text=True)
     assert '"related"' in body, body
 
@@ -405,6 +422,11 @@ def test_a_report_sees_the_days_uploads_and_turns(appmod, rows, scoped):
     last = _logged(appmod, rows)
     q = rows[-1][1]
     assert bool(appmod._scoped_reply(q, appmod._report_turns(last), [0.0])) is scoped
+
+
+def test_a_report_with_no_date_keeps_the_ordinary_path(appmod):
+    last = _logged(appmod, [("", Q, "", "")])
+    assert appmod._scoped_reply(Q, appmod._report_turns(last), [0.0]) == ""
 
 
 def test_a_report_whose_history_cannot_be_read_keeps_the_ordinary_path(appmod):
@@ -463,6 +485,58 @@ def test_a_gated_visitor_gets_no_price_rows(appmod):
     assert "$2,890" in user and "$3,590" in user and "/begin/product/kloud-pemf-maxi" in user
 
 
+@pytest.mark.parametrize("route", ["chat", "match", "concierge", "portal"])
+def test_any_upload_keeps_the_ordinary_path(appmod, monkeypatch, route):
+    """One that could not be read may name a pacemaker."""
+    monkeypatch.setattr(appmod, "_normalize_attachments", lambda i, d: ([{"type": "image"}], []))
+    monkeypatch.setattr(appmod, "extract_attachment_content", lambda *a: "[attachment-extraction-error: x]")
+    c, body = appmod.app.test_client(), {"query": Q, "level": "self-healing", "mode": "brief",
+                                               "images": ["x"], "images_consented": True}
+    if route == "portal":
+        _post(appmod, "portal").get_data()
+        appmod._asked.clear()
+        _events(c.post(f"/api/portal/{appmod._token}/chat", json={"query": Q, "files": [999]}))
+    else:
+        path = {"chat": "/chat", "match": "/begin/match/chat", "concierge": "/begin/concierge/chat"}[route]
+        _events(c.post(path, json=body))
+    assert appmod._asked or appmod._streamed
+    assert not [k for k in appmod._asked if k.get("system") == sa._SYSTEM]
+
+
+@pytest.mark.parametrize("route", ["chat", "match", "concierge"])
+@pytest.mark.parametrize("q, up, n, scoped", [("I have a pacemaker", "", 0, False), ("my scan", "some text", 0, False),
+                                              ("my scan", "", 1, False), ("hello", "", 0, True)])
+def test_the_open_chats_read_the_sessions_log(appmod, route, q, up, n, scoped):
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        cx.execute("INSERT INTO query_log (ts, query, level, answer, session_id, extracted_image_data, image_count) "
+                   "VALUES (?, ?, 'l', 'ok', 's9', ?, ?)",
+                   (appmod.datetime.now(appmod.timezone.utc).isoformat(), q, up, n))
+    path = {"chat": "/chat", "match": "/begin/match/chat", "concierge": "/begin/concierge/chat"}[route]
+    _events(appmod.app.test_client().post(path, json={"query": Q, "level": "self-healing", "mode": "brief",
+                                                      "session_id": "s9", "history": []}))
+    assert bool([k for k in appmod._asked if k.get("system") == sa._SYSTEM]) is scoped
+
+
+def test_a_file_sent_earlier_in_the_portal_keeps_the_ordinary_path(appmod):
+    from dashboard import portal_chat
+    assert _events(_post(appmod, "portal"))[0] == GOOD
+    with appmod.db.connect(appmod.LOG_DB) as cx:
+        portal_chat.record_exchange(cx, "route-test@example.invalid", "see this\n[Attached: card.jpg]", "Thanks.", client_name="T")
+    appmod._asked.clear()
+    _events(_post(appmod, "portal"))
+    assert not [k for k in appmod._asked if k.get("system") == sa._SYSTEM]
+
+
+def test_the_apps_own_checks_know_an_adults_age_and_an_everyday_name(appmod):
+    assert not appmod._scoped_safety("my 72 year old mother wants a kloud")
+    assert appmod._scoped_safety("my 7 year old wants a kloud")
+    kl = [("user", "What is the Kloud?")]
+    for q in ("Will it help my heart health?", "would it help my night vision"):
+        assert appmod._scoped_reply(q, kl, [0.0]) == GOOD, q
+    for q in ("Will Heart Health help?", "would bone builder help it"):
+        assert appmod._scoped_reply(q, kl, [0.0]) == "", q
+
+
 def test_a_safety_word_in_an_upload_keeps_the_ordinary_path(appmod):
     assert appmod._scoped_reply(Q, [], [0.0], safety_text="Medication list: warfarin 5 mg") == ""
     assert appmod._scoped_reply(Q, [], [0.0], safety_text="Pacemaker fitted 2019") == ""
@@ -476,3 +550,28 @@ def test_the_caution_is_pointed_to_once_the_products_carry_one(appmod):
     out = appmod._scoped_reply(Q, [], [0.0])
     assert out.startswith(GOOD) and "Please read the caution before you use it: [Kloud" in out
     assert "Check with your doctor first." not in out
+    appmod._answer[0] = "It heals 90% of people."
+    assert appmod._scoped_reply(Q, [], [0.0]) == FALLBACK
+
+
+@pytest.mark.parametrize("bad", ["[the Kloud page](myhealingoasis.com/kloud-sale)", "see kloudmats.com today",
+                                 "[here](/begin/product/whatever)", "See /begin/product/whatever", "[x](illtowell.com/kloud)",
+                                 "https://evil.example/x", "www.kloudmats.com"])
+def test_an_address_that_was_not_supplied_is_a_fault(bad):
+    assert sa._bad_links(f"He used it and/or liked it. {bad}", {"https://illtowell.com/kloud"})
+
+
+def test_a_supplied_address_is_not_a_fault():
+    assert sa._bad_links("Read [the page](https://illtowell.com/kloud). Also illtowell.com/kloud.", {"https://illtowell.com/kloud"}) == []
+
+
+def test_the_clients_figure_is_never_a_success_rate():
+    e = [sa.entry(_match())]
+    q = "I am 72. Does it help 90% of people?"
+    assert not sa.faults("At 72 you may wonder.", e, "", set(), lambda t: set(), q)
+    assert sa.faults("It helps 90% of people.", e, "", set(), lambda t: set(), q)
+
+
+def test_the_sorter_sees_what_the_client_said_long_before():
+    _applies("Will the Kloud help?", ["I have an odd valve"] + ["x"] * 8)
+    assert "odd valve" in _applies.asked[0]

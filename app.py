@@ -5226,13 +5226,28 @@ def _scoped_entries(q_vec):
         entries = [e for e in (_sa.entry(m) for m in (getattr(res, "matches", None) or [])) if e]
     except Exception as e:  # noqa: BLE001 - the last good list still holds the answer
         print(f"[scoped] entries read failed: {e!r}", flush=True)
+        _SCOPED_CACHE["at"] = now - _SCOPED_TTL + 30    # asked again in half a minute
         return _SCOPED_CACHE["entries"]
     _SCOPED_CACHE.update(at=now, entries=entries)
     return entries
 
 
+# "my 72 year old mother" is not a child, though "year old" is one of the child words.
+_ADULT_AGE = re.compile(r"\b(?:1[89]|[2-9]\d|1[01]\d)[\s-]*(?:years?|yrs?)[\s-]*olds?\b", re.I)
+# Products named like everyday words. In lower case after a Kloud turn, "will it help my
+# heart health" is about the mat, so the sorter decides.
+_SCOPED_EVERYDAY_NAMES = frozenset((
+    "heart health", "night vision", "muscle mass", "stress release", "liver support",
+    "thyroid support", "breast support", "spleen support", "vein support", "nerve repair",
+    "food tolerance", "glucose tolerance", "lymph flow", "pms relief", "one step",
+    "perfect skin", "immune modulation"))
+
+
 def _scoped_safety(text):
-    q = _subject_text(text)
+    from dashboard.portal_triage import warning_signs
+    if warning_signs(text):          # chest pain and the like never get a product answer
+        return True
+    q = _subject_text(_ADULT_AGE.sub(" ", text))
     return any(_asks_subject(k, _CAUTION_SUBJECT_WORDS[k], q) for k in _SCOPED_SAFETY_SUBJECTS)
 
 
@@ -5257,12 +5272,14 @@ def _scoped_other_names(scope_text, slugs):
     return _find
 
 
-def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text=""):
+def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploaded=False):
     """The whole reply when a flagged entry answers this question, else "". Every step
     before the writing fails to "", so the chat answers as it did before; once the
     question is in scope, a failure gives the card's sentence, never an unchecked text.
-    `turns`: [(role, text)] oldest first, both sides, or a function that reads them (and
-    any uploaded text) only once there is a flagged entry: () -> (turns, text).
+    `turns`: [(role, text)] oldest first, both sides, or a function that reads them only
+    once there is a flagged entry: () -> (turns, whether a file was uploaded with them).
+    `uploaded`: a file came with this question. Any upload keeps the ordinary path: one that
+    could not be read, or was cut short, may name a pacemaker.
     `gated`: the chat's own Terms decision for this turn. A gated visitor is given no price
     or product page from the catalogue."""
     from dashboard import scoped_answers as _sa
@@ -5278,8 +5295,10 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text=""):
         if not query_text or not entries:
             return ""
         if callable(turns):
-            turns, _more = turns()
-            safety_text = f"{safety_text}\n{_more}"
+            turns, _earlier_upload = turns()
+            uploaded = uploaded or _earlier_upload
+        if uploaded:
+            return ""
         if safety_text.strip() and (_scoped_safety(safety_text) or _sa.has_safety_word(safety_text)):
             return ""
         products = (_PRODUCTS or {}).get("products", {}) or {}
@@ -5289,7 +5308,8 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text=""):
         used = _sa.applies(
             query_text, turns, entries,
             ask=lambda s, u, n: _ask(s, u, n, temperature=0),
-            names_product=lambda t: bool(others(t)),
+            names_product=lambda t: any(
+                n in t or n.lower() not in _SCOPED_EVERYDAY_NAMES for n in others(t)),
             safety=lambda t: _scoped_safety(t))
         if not used:
             return ""
@@ -5306,7 +5326,7 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text=""):
     # A product's approved caution is pointed to, never written out (Glen, 2026-10-24).
     links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in slugs
              if products[s].get("chat_caution") and products[s].get("warning")]
-    if links:
+    if links and outcome != "fallback":
         answer += "\n\nPlease read the caution before you use it: " + " or ".join(links) + "."
     return answer
 
@@ -5321,7 +5341,7 @@ def _remember_scoped_turn(email, query, answer):
         pass
 
 
-def _portal_scoped_reply(email, query, q_vec, files_text=""):
+def _portal_scoped_reply(email, query, q_vec, uploaded=False):
     """_scoped_reply for the portal. The earlier turns come from the client's stored
     thread, never from the history the browser sends (as the numbered questions do)."""
     if q_vec is None:
@@ -5330,33 +5350,49 @@ def _portal_scoped_reply(email, query, q_vec, files_text=""):
     def _read():
         from dashboard import portal_chat as _pc_thread
         with db.connect(LOG_DB) as cx:
-            return [("user" if m.get("role") == _pc_thread.CLIENT else "assistant", m.get("content"))
-                    for m in _pc_thread.list_messages(cx, email, limit=40)], ""
-    return _scoped_reply(query, _read, q_vec, safety_text=files_text)
+            turns = [("user" if m.get("role") == _pc_thread.CLIENT else "assistant", m.get("content") or "")
+                     for m in _pc_thread.list_messages(cx, email, limit=40)]
+        # A file sent earlier is named in the stored message, never its contents.
+        return turns, any(r == "user" and "[Attached: " in t for r, t in turns)
+    return _scoped_reply(query, _read, q_vec, uploaded=uploaded)
+
+
+def _session_turns(session_id, history):
+    """The turns for _scoped_reply on the open chats: this session's last day from the log,
+    then the browser's own history, which can be missing or cut short. The log also says
+    whether a file was uploaded. A failed read raises, and the chat keeps its ordinary path."""
+    def _read():
+        since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+        with _db_lock, db.connect(LOG_DB) as cx:
+            rows = cx.execute(
+                "SELECT query, answer, extracted_image_data, image_count FROM query_log "
+                "WHERE session_id=? AND ts>=? ORDER BY id DESC LIMIT 20",
+                (session_id, since)).fetchall() if session_id else []
+        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", a))]
+        turns += [(t.get("role"), t.get("content")) for t in history or [] if isinstance(t, dict)]
+        return turns, any(up or n for _, _, up, n in rows)
+    return _read
 
 
 def _report_turns(log_id):
     """What came before a full report, for _scoped_reply: the visitor's questions and the
-    answers from the last day of the same session, and the text of any upload with them or
-    with this question. Read only to decide and word a scoped answer; every other part of a
-    report still sees one question alone. A failed read raises, and the report keeps its
-    ordinary path: an unseen upload could name a pacemaker."""
+    answers from the last day of the same session, and whether a file was uploaded with
+    them or with this question. Read only to decide and word a scoped answer; every other
+    part of a report still sees one question alone. A failed read raises, and the report
+    keeps its ordinary path."""
     def _read():
         with _db_lock, db.connect(LOG_DB) as cx:
-            row = cx.execute("SELECT session_id, ts, extracted_image_data FROM query_log WHERE id=?",
+            row = cx.execute("SELECT session_id, ts, extracted_image_data, image_count FROM query_log WHERE id=?",
                              (log_id,)).fetchone()
             if not row:
-                return [], ""
-            since = (datetime.fromisoformat(row[1]) - timedelta(days=1)).isoformat() if row[1] else ""
+                return [], False
+            since = (datetime.fromisoformat(row[1]) - timedelta(days=1)).isoformat()   # no date: raises
             rows = cx.execute(
-                "SELECT query, answer, extracted_image_data FROM query_log "
+                "SELECT query, answer, extracted_image_data, image_count FROM query_log "
                 "WHERE session_id=? AND id<? AND ts>=? ORDER BY id DESC LIMIT 20",
-                (row[0], log_id, since)).fetchall() if row[0] and since else []
-        turns, uploads = [], [row[2] or ""]
-        for q, a, up in reversed(rows):
-            turns += [("user", q), ("assistant", a)]
-            uploads.append(up or "")
-        return turns, "\n".join(uploads)
+                (row[0], log_id, since)).fetchall() if row[0] else []
+        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", a))]
+        return turns, any(up or n for up, n in [row[2:4]] + [r[2:4] for r in rows])
     return _read
 
 
@@ -9585,8 +9621,8 @@ def chat():
                                            cautions=_compare))
         _gated = (not _tos_member and not _pre_terms_caution and _is_gated_question(query))
         _scoped = "" if (_pre_terms_caution or _coded) else _scoped_reply(
-            query, [(t.get("role"), t.get("content")) for t in history if isinstance(t, dict)],
-            q_vec, safety_text=extracted_text, gated=_gated)
+            query, _session_turns(session_id, history), q_vec, gated=_gated,
+            uploaded=bool(raw_images or raw_documents))
         if _scoped:
             # The approved entries are named for staff ("reply Q&A draft 52"), so no source
             # list, and none of the follow-ups below may add to the answer.
@@ -10327,8 +10363,8 @@ def begin_match_chat():
         _match_system += _STANDING_USE_RULE
 
         _scoped = _scoped_reply(
-            query, [(t.get("role"), t.get("content")) for t in history if isinstance(t, dict)],
-            q_vec, gated=_gated, safety_text=extracted_text)
+            query, _session_turns(session_id, history), q_vec, gated=_gated,
+            uploaded=bool(raw_images or raw_documents))
         if _scoped:
             # The whole turn: no match is extracted from it and no remedy email queued.
             yield sse({"token": _scoped})
@@ -10365,7 +10401,8 @@ def begin_match_chat():
 
         try:
             log_query(query, "self-healing", answer, session_id=session_id,
-                      email=email, name=name, mode="brief")
+                      email=email, name=name, mode="brief",
+                      image_count=len(attachment_blocks))
         except Exception:
             pass
         try:
@@ -19783,8 +19820,11 @@ def begin_concierge_chat():
             "complement with a short why. Keep it warm and brief."
             f"{_approved_wording_reminder(context_str)}"})
         _scoped = _scoped_reply(
-            query, [(t.get("role"), t.get("content")) for t in history if isinstance(t, dict)],
-            _q_vec, safety_text=extracted_text) if _q_vec is not None else ""
+            query, _session_turns(session_id, history), _q_vec,
+            uploaded=bool(raw_images or raw_documents),
+            # This chat keeps no log, so an earlier upload shows only in the website's replies.
+            safety_text="\n".join(str(t.get("content") or "") for t in history
+                                  if isinstance(t, dict) and t.get("role") != "user")) if _q_vec is not None else ""
         if _scoped:
             yield sse({"token": _scoped})
             _remember_scoped_turn(email, query, _scoped)
@@ -39065,7 +39105,7 @@ def api_portal_chat(token):
             yield sse({"cart_added": cart_added})
         full, _scoped = [], ""
         try:
-            _scoped = _portal_scoped_reply(email, query, qvec, _files_sec)
+            _scoped = _portal_scoped_reply(email, query, qvec, bool(data.get("files") or data.get("new_files")))
             if community_related and not _scoped:   # nothing is set beside a scoped answer
                 yield sse({"related": community_related})
             if _scoped:
