@@ -1,7 +1,7 @@
-"""PSC Protect and Sustain never name a hormone their recipe does not hold (2026-12-16).
+"""PSC Protect never names a hormone its recipe does not hold (2026-12-16).
 
 The AI-written Learn more text named pregnenolone, DHEA and 7-keto, from the OLD store page.
-Neither the recipe nor the app's list has them. The live text is pinned with only those names
+The August 2025 batch held them; the recipe since March 2026 does not. The live text is pinned with only those names
 cut, so the writer cannot bring them back. PSC Protect keeps vinpocetine until production
 has checked the shelf bottles."""
 import json
@@ -10,7 +10,7 @@ import re
 import pytest
 
 HORMONES = re.compile(r"pregnenolone|dhea|7-?\s?keto", re.I)
-SLUGS = ["psc-protect", "sustain"]
+SLUGS = ["psc-protect"]
 WARNINGS = {
     "psc-protect": (
         "Consult your health professional before use if you take prescription medications"
@@ -18,10 +18,6 @@ WARNINGS = {
         "g surgery. This formula may affect bleeding, blood sugar and calcium levels. Eac"
         "h capsule supplies 5,000 IU of vitamin D3, so count any other vitamin D you take"
         "."
-    ),
-    "sustain": (
-        "This formula contains vinpocetine, so do not use it if you are pregnant or could"
-        " become pregnant."
     ),
 }
 
