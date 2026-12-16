@@ -38,8 +38,8 @@ _TITLED = {"ingredients", "e4l-protocols", "specific-formulations", "training", 
 _PROTOCOL = "clinical-protocol"
 # A title that is really an origin: a file, a folder path or a note tool. A slash or a
 # hyphen alone is ordinary: "Jaw/TMJ", "Louis-Claude Vincent".
-_ORIGIN = re.compile(r"\\|@|^[~/]|^\d\d |^[a-z0-9_.-]+/|\.[a-z]{2,5}$|"
-                     r"\b(?:[Oo]bsidian|[Aa]pple.?[Nn]otes|[Tt]extedit|claude)\b")
+_ORIGIN = re.compile(r"\\|@|^[~/]|^\d\d [^/]+/|^[a-z0-9_.-]+/|\.[A-Za-z]{2,5}$|"
+                     r"\b(?i:obsidian|apple.?notes|textedit)\b|\bclaude\b")
 _SLUG = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)+$")
 
 
