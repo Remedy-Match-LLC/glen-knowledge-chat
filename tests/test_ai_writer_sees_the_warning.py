@@ -50,6 +50,7 @@ def test_the_card_how_it_works_and_learn_more_get_it_too(monkeypatch, write, rep
 @pytest.mark.parametrize("end", [
     "\n\n## Sources\n\nNo research sources were provided for this product.",
     "\n\n---\n\n## Sources\n\n*No research sources were retrieved for this product.*\n",
+    "\n\n## Sources\n\nNo research sources have been provided for this product.",
     "\n\n## Sources\n\nNo clinical research sources were provided for this formula."])
 def test_the_writers_note_about_missing_sources_is_not_shown(end):
     assert pc._hide_replies({"markdown": "Copy." + end}) == {"markdown": "Copy."}
@@ -58,6 +59,7 @@ def test_the_writers_note_about_missing_sources_is_not_shown(end):
 @pytest.mark.parametrize("text", [
     "Copy.\n\n## Sources\n\n- [A study](https://pubmed.ncbi.nlm.nih.gov/1/)",
     "Copy.\n\n## Sources\n\nNo research sources were provided for zinc.\n\n- [A study](https://x.test/1)",
+    "Copy.\n\n## Sources\n\nNo research sources were provided for zinc. For magnesium: [A study](https://x.test/1).",
     "No research sources were provided to the panel, the paper says."])
 def test_real_sources_and_ordinary_text_stay(text):
     assert pc._hide_replies({"markdown": text}) == {"markdown": text}

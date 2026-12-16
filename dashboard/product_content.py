@@ -449,7 +449,7 @@ def _generate_how_it_works(product, page):
 # With no study to cite, the writer closed with "## Sources / No research sources were
 # provided for this product." That is its note to us. 23 pages showed it on 2026-12-16.
 _EMPTY_SOURCES = re.compile(
-    r"(?:\n+-{3,})?\n+#{1,4} *Sources[ \t]*\n+[*_(]*No (?:[a-z]+ ){0,2}research sources (?:were|are)\b[^\n]*\s*\Z", re.I)
+    r"(?:\n+-{3,})?\n+#{1,4} *Sources[ \t]*\n+[*_(]*No (?:[a-z]+ ){0,2}research sources (?:were|are|have been)\b(?:(?!http|\[)[^\n])*\s*\Z", re.I)
 
 
 def _hide_replies(content):
