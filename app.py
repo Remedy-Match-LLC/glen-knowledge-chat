@@ -2737,9 +2737,10 @@ def _named_product_spans(query_text: str, products: dict) -> dict:
             spans[slug] = m.span()
     # Nobody types "Kloud PEMF Mat (Mini)". "The Kloud" or "a PEMF mat" names one mat, so
     # its caution is given once (card #1294, 2026-12-16).
-    mat = _mat_caution.named(query_text)
-    if (mat and not {_mat_caution.MINI, _mat_caution.MAXI} & set(spans)
-            and (products.get(mat[0]) or {}).get("chat_caution") and not products[mat[0]].get("inactive")):
+    # Only when nothing else is named: a mat beside a product must not take the product's
+    # follow-ups or its reply. _closing_lines still gives the mat's caution.
+    mat = None if spans else _mat_caution.named(query_text)
+    if (mat and (products.get(mat[0]) or {}).get("chat_caution") and not products[mat[0]].get("inactive")):
         spans[mat[0]] = mat[1]
     # The longest name wins: "Stamina Plus" inside "Stamina Plus: Full B complex ..."
     return {s: sp for s, sp in spans.items()
@@ -3803,9 +3804,7 @@ _CAUTION_SUBJECT_WORDS = {
     "blood thinner": ("blood thinner", "anticoagulant", "warfarin", "coumadin", "jantoven",
                       "eliquis", "apixaban", "xarelto", "rivaroxaban", "pradaxa",
                       "dabigatran", "savaysa", "edoxaban", "plavix", "heparin"),
-    "pregnan": ("pregnan", "trimester", " weeks along", " months along", "expecting a baby",
-                " im expecting", " i m expecting", " i am expecting", " we re expecting",
-                " we are expecting"),
+    "pregnan": ("pregnan", "trimester", " weeks along", " months along", "expecting a baby"),
     # The Kloud caution, card #1294, 2026-12-16. Worn devices too: a pump is worn.
     "implanted device": (
         "pacemaker", "pace maker", "defibrillator", " icd ", "implant", "cochlear",
@@ -4272,7 +4271,7 @@ _CAUTION_SAFETY_WORDS = (" safe ", " safely ", " safety ", " side effect", " cau
 # the Terms a caution question replaces the whole answer (review round 1).
 _CAUTION_SAFETY_NOT = (" warning sign", " safe bet", " safe to order", " safe to buy",
                        " safe to pay", " safe to purchase", " safe to shop",
-                       " safe checkout", " safe payment")
+                       " safe checkout", " safe payment", " safe to ship")
 
 
 def _caution_link_slugs(query_text: str, prior_user_turns=None) -> list:
@@ -4974,9 +4973,9 @@ def _mat_caution_for(query_text, answer_text="", prior_user_turns=None, last_rep
         for phrase in _CAUTION_SAFETY_NOT:
             q = q.replace(phrase, " ")
         everything = " . ".join(said + [query_text])
-        if (any(w in q for w in _CAUTION_SAFETY_WORDS)
-                or any(_asks(k, everything) for k in _CAUTION_SUBJECT_WORDS)
-                or _mat_caution.degenerative(everything)):
+        if (any(w in q for w in _CAUTION_SAFETY_WORDS) or _mat_caution.asks_safety(q)
+                or _mat_caution.touched(everything)
+                or any(_asks(k, everything) for k in _CAUTION_SUBJECT_WORDS)):
             return dict(_verbatim_caution_paras(query_text, slugs=[mat[0]])).get(mat[0], "")
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] mat caution skipped: {e!r}", flush=True)
@@ -4994,11 +4993,8 @@ def _mat_caution_tail(query_text, answer_text, prior_user_turns=None, last_reply
 
 def _doctor_line(query, answer) -> str:
     """The doctor sentence for an answer (dashboard/doctor_line.py), else ""."""
-    def _own(text):
-        q = _subject_text(_ADULT_AGE.sub(" ", text))
-        return any(_asks_subject(k, _CAUTION_SUBJECT_WORDS[k], q) for k in ("child", "pregnan"))
     try:
-        return _doctor_line_mod.line(query, answer, _own)
+        return _doctor_line_mod.line(query, answer)
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] doctor line skipped: {e!r}", flush=True)
         return ""
@@ -5017,6 +5013,15 @@ def _closing_lines(query, answer, prior_user_turns=None, last_reply="") -> str:
     """What code adds after a client answer: the Kloud caution, then the doctor sentence."""
     tail = _mat_caution_tail(query, answer, prior_user_turns, last_reply)
     return tail + _doctor_line(query, (answer or "") + tail)
+
+
+def _with_closing_lines(result, message, history):
+    """A catalog chat's {reply, ...} with the closing lines on its reply (the client's and
+    the invoice's chats)."""
+    turns = [t for t in history or [] if isinstance(t, dict)] if isinstance(history, list) else []
+    reply = result.get("reply") or ""
+    said = [str(t.get("content") or "") for t in turns if t.get("role") == "user"]
+    return {**result, "reply": reply + _closing_lines(message, reply, said, _last_reply(turns))}
 
 
 def _compare_caution_tail(query_text: str, answer_text: str, prior_user_turns=None,
@@ -30281,6 +30286,7 @@ def api_client_chat(code):
     catalog = _build_ff_catalog()
     _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
     result = _chat.scoped_reply(message, history, catalog, overlay=_ally_ov)
+    result = _with_closing_lines(result, message, history)
     from dashboard.chat_cart import explicit_cart_items as _chat_cart_items
     cart_added = _chat_cart_items(message, catalog)
     try:
@@ -71222,7 +71228,9 @@ def api_invoice_chat(token):
     catalog = _build_ff_catalog()
     _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
     _msg = body.get("message") or ""
-    result = _chat.scoped_reply(_msg, body.get("history") or [], catalog, overlay=_ally_ov)
+    result = _with_closing_lines(
+        _chat.scoped_reply(_msg, body.get("history") or [], catalog, overlay=_ally_ov),
+        _msg, body.get("history"))
     try:
         import threading as _t
         _t.Thread(target=ash_ally.record_turn,

@@ -49,9 +49,14 @@ def test_the_kloud_page_carries_it_once():
 TOUCHED = ["I have a pacemaker, can I use the Kloud?", "is the kloud safe", "14 weeks pregnant, can I lie on a PEMF mat?",
            "my son wears an insulin pump, would the Kloud be ok for him", "Kloud mat after a kidney transplant?",
            "does the Kloud help Parkinson's?", "can I use the Kloud Maxi, I take blood pressure medicine",
-           "I had surgery last month, is the Kloud ok?", "im expecting, is pemf ok"]
+           "I had surgery last month, is the Kloud ok?", "im expecting, is pemf ok",
+           # Blind review, 2026-12-16.
+           "Can I use the Kloud with Eliquis?", "Kloud while on warfarin?", "Kloud and Zoloft", "I use insulin, is a Kloud ok",
+           "Is the Kloud dangerous?", "any risks with the Kloud", "who should not use the Kloud?", "Can the Kloud hurt me?",
+           "Kloud with titanium rods in my back", "I have MS, will the Kloud help", "Kloud for rheumatoid arthritis",
+           "Can I take Cinnamon Blue and use the Kloud? I have a pacemaker"]
 QUIET = ["Does the Kloud help knee pain?", "How much is the Kloud Mini?", "What helps dry eyes?", "I have a pacemaker, what helps dry eyes?",
-         "which yoga mat do you like"]
+         "which yoga mat do you like", "I'm expecting my Kloud to arrive Friday", "Is it safe to ship the Kloud to Hawaii?"]
 
 
 def test_which_questions_bring_it(appmod):
@@ -78,6 +83,9 @@ def test_one_mat_is_named_and_the_right_one(appmod):
     assert s("the Kloud Maxi") == {"kloud-pemf-maxi"}
     assert s("Kloud PEMF Mat (Maxi)") == {"kloud-pemf-maxi"}
     assert s("what is PEMF") == set()
+    # A product named beside it keeps its own replies and follow-ups (blind review).
+    assert s("I use a PEMF mat. What is Angiostasis?") == set()
+    assert "Angiostasis" in appmod._carried_query("How much should I take?", ["I use a PEMF mat. What is Angiostasis?"])
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -136,3 +144,17 @@ def test_a_scoped_answer_gains_the_caution_or_points_to_it(appmod):
 def test_the_caution_comes_before_the_doctor_sentence(appmod):
     out = appmod._closing_lines(TOUCHED[3], "Lie on it.")
     assert out.index(KLOUD) < out.index(SENTENCE) and out.count(SENTENCE) == 1
+
+
+@pytest.mark.parametrize("url", ["/api/client/ABC/chat", "/api/invoice/tok/chat"])
+def test_the_clients_and_the_invoices_chats_have_both(appmod, monkeypatch, url):
+    monkeypatch.setattr(appmod._pp, "practitioner_id_by_dispensary_code", lambda c: "p1")
+    monkeypatch.setattr(appmod, "is_member", lambda *a, **k: True)
+    monkeypatch.setattr(appmod, "_invoice_order_for_token", lambda t: {"email": "a@example.com"})
+    monkeypatch.setattr(appmod._chat, "scoped_reply",
+                        lambda *a, **k: {"reply": "Try it.", "suggested_slugs": []})
+    ask = lambda q, **k: appmod.app.test_client().post(url, json={"email": "a@example.com", "message": q, **k}).get_json()["reply"]
+    got = ask("I have a pacemaker, can I use the Kloud?")
+    assert got.startswith("Try it.") and got.count(KLOUD) == 1 and got.count(SENTENCE) == 1
+    assert ask("What helps dry eyes?") == "Try it."
+    assert ask("What helps dry eyes?", history="bad") == "Try it."
