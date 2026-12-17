@@ -120,7 +120,9 @@ def test_no_other_product_or_key_changes(name):
         # tests/test_dhea_sport_caution.py holds their text.
         dhea = {"endocrine-restore", "endocrine-restore-powder", "dental-regen-powder",
                 "dhea-sulfate-in-terrain-restore"}  # card #1249, 2026-12-16
-        assert added <= seven | dhea, added
+        # Cards #1292 and #1294, 2026-12-16 (tests/test_kloud_and_cinnamon_cautions.py).
+        mats = {"kloud-pemf-mini", "kloud-pemf-maxi", "cinnamon-blue-drops"}
+        assert added <= seven | dhea | mats, added
         for s in dhea:
             assert set(new[s]) == {"warning", "chat_caution", "ingredients_source"}, s
         for s in seven:
@@ -166,7 +168,8 @@ def test_no_other_product_or_key_changes(name):
                              "description", "directions", "copy_pinned", "content_since",
                              "enrichment_note", "note", "gk_stale", "gk_stale_reason"}
     from tests.test_dhea_sport_caution import WANT as _DHEA
-    for s in _DHEA:
+    from tests.test_kloud_and_cinnamon_cautions import WANT as _MATS  # cards #1292, #1294
+    for s in [*_DHEA, *_MATS]:
         later.setdefault(s, set()).update({"warning", "chat_caution"})
     for slug in old:
         if slug in later:

@@ -269,6 +269,8 @@ from dashboard.biofield_reveals import is_food_tolerance as _is_food_tolerance, 
 from dashboard.pure_powders import is_pure_powder as _not_promoted_powder
 from dashboard import practitioner_slugs as _ps_signup
 from dashboard import ash_ally
+from dashboard import doctor_line as _doctor_line_mod
+from dashboard import mat_caution as _mat_caution
 from dashboard import client_360
 from dashboard import recommendation_events
 from dashboard import auth_limits as _auth_limits
@@ -2317,7 +2319,7 @@ _CASE_FREE_NAMES = frozenset({
     "ocuheal-eye-drops", "ocuheal-plus-eye-drops", "lens-zyme", "curcu-guard",
     "iron-syntropy", "zinc-syntropy", "vitamin-a-syntropy", "vitamin-c-syntropy",
     "adrenal-syntropy", "sanctuary-c60", "phytolacca-americana-oil-roll-on",
-    "fibrosolve", "estro-clear",
+    "fibrosolve", "estro-clear", "cinnamon-blue", "cinnamon-blue-drops",
     # Caution-only (chat_caution), Sleep Syntropy spec 2026-10-15.
     "sleep-syntropy",
     # Its warning names Poison Control; any casing must bring it (2026-10-25).
@@ -2733,6 +2735,12 @@ def _named_product_spans(query_text: str, products: dict) -> dict:
             m = _former_name_match(query_text, slug, former, products)
         if m:
             spans[slug] = m.span()
+    # Nobody types "Kloud PEMF Mat (Mini)". "The Kloud" or "a PEMF mat" names one mat, so
+    # its caution is given once (card #1294, 2026-12-16).
+    mat = _mat_caution.named(query_text)
+    if (mat and not {_mat_caution.MINI, _mat_caution.MAXI} & set(spans)
+            and (products.get(mat[0]) or {}).get("chat_caution") and not products[mat[0]].get("inactive")):
+        spans[mat[0]] = mat[1]
     # The longest name wins: "Stamina Plus" inside "Stamina Plus: Full B complex ..."
     return {s: sp for s, sp in spans.items()
             if not any(o != s and o_sp[0] <= sp[0] and sp[1] <= o_sp[1] and o_sp != sp
@@ -3795,7 +3803,17 @@ _CAUTION_SUBJECT_WORDS = {
     "blood thinner": ("blood thinner", "anticoagulant", "warfarin", "coumadin", "jantoven",
                       "eliquis", "apixaban", "xarelto", "rivaroxaban", "pradaxa",
                       "dabigatran", "savaysa", "edoxaban", "plavix", "heparin"),
-    "pregnan": ("pregnan",),
+    "pregnan": ("pregnan", "trimester", " weeks along", " months along", "expecting a baby",
+                " im expecting", " i m expecting", " i am expecting", " we re expecting",
+                " we are expecting"),
+    # The Kloud caution, card #1294, 2026-12-16. Worn devices too: a pump is worn.
+    "implanted device": (
+        "pacemaker", "pace maker", "defibrillator", " icd ", "implant", "cochlear",
+        "insulin pump", "glucose monitor", " cgm ", "dexcom", "freestyle libre", "stimulator",
+        "neurostim", "loop recorder", "heart monitor", "heart device", "heart valve", " shunt",
+        " stent", "medical device", "metal plate", "metal rod", "metal pin", "metal screw"),
+    "transplant": ("transplant", "immunosuppress", "immune suppress", "tacrolimus",
+                   "cyclosporin", "anti rejection"),
     "breastfeeding": ("breastfeeding", "breast feeding", "nursing"),
     "thyroid": ("thyroid", "levothyroxine", "synthroid", "hashimoto"),
     "antidepressant": ("antidepressant", "ssri", "sertraline", "fluoxetine", "zoloft",
@@ -3839,7 +3857,9 @@ _CAUTION_SUBJECT_WORDS = {
     "prescription": ("prescription", "medicine", "medication", " meds ", " drugs ", " my drug", " a drug for", " pill ", " pills ",
                      "statin", "aspirin", "ibuprofen", "lisinopril", "metoprolol",
                      "amlodipine", "losartan", "omeprazole", "prednisone", "gabapentin",
-                     "chemo", "birth control", " hrt ", "hormone replacement", "ambien"),
+                     "chemo", "birth control", " hrt ", "hormone replacement", "ambien",
+                     " on insulin", " take insulin", " takes insulin", " taking insulin",
+                     " insulin pump", "metformin"),
     # Vitamin D Syntropy's caution names these, PSC Protect's calcium (2026-10-25,
     # review round 1). " renal" starts a word, so "adrenal" is no hit. Calcium needs a
     # level, so "a high calcium formula" stays an ingredient question, and a bare
@@ -4180,6 +4200,7 @@ def _asks_subject(key: str, words, q: str) -> bool:
 _CAUTION_SUBJECT_IN_CAUTION = {
     "blood thinner": ("anticoagulant", "antiplatelet"),
     "breastfeeding": ("nursing",),
+    "migraine medicine": ("triptan",),
     # Estro-Clear says "medications" and Brain Cleanse "medicine" (review round 3).
     "prescription": ("medication", "medicine", "medical treatment"),
 }
@@ -4627,6 +4648,8 @@ def _drop_caution_subject_snippets(matches, query_text: str, prior_user_turns=No
     try:
         if not matches:
             return matches
+        if _mat_caution_for(query_text, "", prior_user_turns):
+            matches = original = [m for m in matches if not _mat_caution.staff_talk(m.metadata)]
         # A snippet holding a linked caution's words would let the bot quote part of it
         # (review round 1, 2026-10-24). Matched on its opening words, whitespace-free.
         products = (_PRODUCTS or {}).get("products", {}) or {}
@@ -4924,6 +4947,67 @@ def _compare_answer_rules(query_text: str, prior_user_turns=None, cautions=None,
     except Exception as e:
         print(f"[chat] comparison rule skipped: {e!r}", flush=True)
         return ""
+
+
+def _mat_caution_for(query_text, answer_text="", prior_user_turns=None) -> str:
+    """The Kloud caution's paragraph when the question, or the answer about to be given,
+    brings the mat up and what the visitor said touches the caution (card #1294). The
+    visitor may have named the pacemaker, or the mat, in an earlier message. Else ""."""
+    try:
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        said = [t for t in (prior_user_turns or []) if isinstance(t, str)][-6:]
+        mat = _mat_caution.named(query_text) or _mat_caution.named(answer_text)
+        if not mat and (_mat_caution.mentioned(query_text) or _mat_caution.mentioned(answer_text)
+                        or (not _named_product_spans(query_text, products)
+                            and any(_mat_caution.mentioned(t) for t in said[-3:]))):
+            mat = (_mat_caution.MINI, None)
+        pr = products.get(mat[0]) or {} if mat else {}
+        caution = _subject_text(pr.get("warning") or "") if pr.get("chat_caution") else ""
+        if not caution.strip():
+            return ""
+
+        def _asks(key, text):
+            return (any(t in caution for t in (key,) + _CAUTION_SUBJECT_IN_CAUTION.get(key, ()))
+                    and _asks_subject(key, _CAUTION_SUBJECT_WORDS[key], _subject_text(text)))
+        q = _subject_text(query_text)
+        for phrase in _CAUTION_SAFETY_NOT:
+            q = q.replace(phrase, " ")
+        everything = " . ".join(said + [query_text])
+        if (any(w in q for w in _CAUTION_SAFETY_WORDS)
+                or any(_asks(k, query_text) for k in _CAUTION_SUBJECT_WORDS)
+                or any(_asks(k, everything) for k in _mat_caution.STANDING)
+                or _mat_caution.degenerative(everything)):
+            return dict(_verbatim_caution_paras(query_text, slugs=[mat[0]])).get(mat[0], "")
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[chat] mat caution skipped: {e!r}", flush=True)
+    return ""
+
+
+def _mat_caution_tail(query_text, answer_text, prior_user_turns=None) -> str:
+    """_mat_caution_for with a blank line before, or "" when the answer already holds it."""
+    para = _mat_caution_for(query_text, answer_text, prior_user_turns)
+    if not para or not (answer_text or "").strip():
+        return ""
+    warn = " ".join(para.split("\n\n", 1)[-1].split())
+    return "" if warn in " ".join(answer_text.split()) else "\n\n" + para
+
+
+def _doctor_line(query, answer) -> str:
+    """The doctor sentence for an answer (dashboard/doctor_line.py), else ""."""
+    def _own(text):
+        q = _subject_text(_ADULT_AGE.sub(" ", text))
+        return any(_asks_subject(k, _CAUTION_SUBJECT_WORDS[k], q) for k in ("child", "pregnan"))
+    try:
+        return _doctor_line_mod.line(query, answer, _own)
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[chat] doctor line skipped: {e!r}", flush=True)
+        return ""
+
+
+def _closing_lines(query, answer, prior_user_turns=None) -> str:
+    """What code adds after a client answer: the Kloud caution, then the doctor sentence."""
+    tail = _mat_caution_tail(query, answer, prior_user_turns)
+    return tail + _doctor_line(query, (answer or "") + tail)
 
 
 def _compare_caution_tail(query_text: str, answer_text: str, prior_user_turns=None,
@@ -5325,7 +5409,7 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     _ask = _sa.asker(_cl)
     paused = _paused_reply(query_text, turns, q_vec, seen)
     if paused:
-        return paused
+        return paused + _doctor_line(query_text, paused)
 
     try:
         entries = _scoped_entries(q_vec)
@@ -5370,9 +5454,12 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     # A product's approved caution is pointed to, never written out (Glen, 2026-10-24).
     links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in slugs
              if products[s].get("chat_caution") and products[s].get("warning")]
-    if links and outcome != "fallback":
+    if callable(turns):
+        turns = []
+    tail = _closing_lines(query_text, answer, [t for r, t in turns or [] if r == "user"])
+    if links and outcome != "fallback" and _PRE_TERMS_CAUTION_LEAD.split("{")[0] not in tail:
         answer += "\n\nPlease read the caution before you use it: " + " or ".join(links) + "."
-    return answer
+    return answer + tail
 
 
 def _remember_scoped_turn(email, query, answer):
@@ -9728,6 +9815,7 @@ def chat():
         # "yes, fix the comparison answer", 2026-11-26). A code-written reply has its own.
         _compare_tail = "" if (_pre_terms_caution or _coded) else _compare_caution_tail(
             query, "".join(full_answer), _prior_user, cautions=_compare)
+        _compare_tail += _closing_lines(query, "".join(full_answer) + _compare_tail, _prior_user)
         if _compare_tail:
             yield sse({"token": _compare_tail})
 
@@ -10440,7 +10528,10 @@ def begin_match_chat():
         except Exception:
             _clean, _chips = "".join(full), []
         _clean = _store_links_text(_clean)
-        answer = _clean
+        _tail = _closing_lines(query, _clean, _chat_prior_user_turns(history, session_id))
+        if _tail:
+            yield sse({"token": _tail})
+        answer = _clean + _tail
 
         try:
             log_query(query, "self-healing", answer, session_id=session_id,
@@ -19895,6 +19986,10 @@ def begin_concierge_chat():
         except Exception as e:
             yield sse({"error": f"Claude error: {e}"}); return
         answer = _store_links_text("".join(full))
+        _tail = _closing_lines(query, answer, _chat_prior_user_turns(history, session_id))
+        if _tail:
+            answer += _tail
+            yield sse({"token": _tail})
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,
@@ -20129,7 +20224,7 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
 
     _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
     if _coded:
-        return (_coded, sources_list, len(matches))
+        return (_coded + _closing_lines(query, _coded), sources_list, len(matches))
     _scoped = _scoped_reply(query, _report_turns(log_id), q_vec)
     if _scoped:
         return (_scoped, [], len(matches))
@@ -20145,6 +20240,7 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
     if _dir_open:
         answer = _dir_open + "\n\n" + answer
     answer += _compare_caution_tail(query, answer, _prior_user, cautions=_compare)
+    answer += _closing_lines(query, answer, _prior_user)
     return (answer, sources_list, len(matches))
 
 
@@ -20349,7 +20445,7 @@ def _full_report_stream(log_id, query, level, session_id,
 
         _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
         if _coded:
-            yield sse({"token": _coded})
+            yield sse({"token": _coded + _closing_lines(query, _coded)})
             yield sse({"done": True, "sources": sources_list,
                        "chunks_retrieved": len(matches), "log_id": log_id,
                        "mode": "full"})
@@ -20377,6 +20473,7 @@ def _full_report_stream(log_id, query, level, session_id,
             yield sse({"error": f"Claude error: {e}"})
             return
         _tail = _compare_caution_tail(query, "".join(_said), _prior_user, cautions=_compare)
+        _tail += _closing_lines(query, "".join(_said) + _tail, _prior_user)
         if _tail:
             yield sse({"token": _tail})
 
@@ -39185,6 +39282,11 @@ def api_portal_chat(token):
             print(f"[portal-concierge] response failed: {e!r}", flush=True)
             yield sse({"error": "assistant temporarily unavailable"}); return
         answer = _store_links_text("".join(full))  # the stored thread matches what was shown
+        _mtail = _closing_lines(query, answer, [
+            str(m.get("content") or "") for m in history if isinstance(m, dict) and m.get("role") == "user"])
+        if _mtail:
+            answer += _mtail
+            yield sse({"token": _mtail})
         # Tell the client it was passed on only when the warning item was stored
         # (before the stream). A client who disconnected first misses the line.
         if _warning_item_id:
@@ -48384,6 +48486,7 @@ def member_scan_analysis_chat():
             msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=500,
                                       system=system, messages=[{"role": "user", "content": q[:1500]}])
             answer = (msg.content[0].text or "").strip()
+        answer += _closing_lines(q, answer)
     except Exception as e:
         print(f"[scan-chat] llm failed: {e!r}", flush=True)
         return jsonify({"error": "unavailable"}), 503

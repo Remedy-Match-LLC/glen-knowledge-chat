@@ -271,6 +271,10 @@ def appmod(tmp_path, monkeypatch):
     import app
     importlib.reload(app)
     app.app.config["TESTING"] = True
+    # The mats carry a caution since card #1294. These tests read the scoped text alone;
+    # tests/test_kloud_and_cinnamon_cautions.py restores it and reads the two together.
+    for s in FIELDS["scope_products"]:
+        app._PRODUCTS["products"][s].pop("chat_caution", None)
     app._flagged = [_match(), _match("e2")]
     app._asked, app._streamed, app._answer, app._label = [], [], [GOOD], ["about: x\nfacts: none\nlabel: benefit"]
 
@@ -701,8 +705,8 @@ def test_a_pause_knows_what_was_just_bought_or_uploaded(appmod):
 
 def test_a_pause_covers_the_emailed_report_and_the_scan_chat(appmod):
     _paused(appmod)
-    assert appmod._generate_full_answer("Would the Kloud help my son?", "self-healing")[0] == FALLBACK
-    r = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": "Would the Kloud help my son?"})
+    assert appmod._generate_full_answer("Would the Kloud help my knee?", "self-healing")[0] == FALLBACK
+    r = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": "Would the Kloud help my knee?"})
     assert r.get_json()["answer"] == FALLBACK
 
 
