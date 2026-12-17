@@ -93,7 +93,8 @@ def apply_corrections(products, corr):
         # only other entry holding an empty one, b17-syntropy, holds the same in
         # products.json.
         for _pinned_field in ("how_it_works", "learn_markdown", "benefits",
-                              "directions_label", "hide_sections", "related_exclude"):
+                              "directions_label", "hide_sections", "related_exclude",
+                              "page_text"):
             if _pinned_field in c:
                 p[_pinned_field] = c[_pinned_field]
         # The chatbot's caution opt-in is a switch, so an explicit false is replayed too:
