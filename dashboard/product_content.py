@@ -488,10 +488,21 @@ def _sources_shown(content, sources):
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
+def learn_text_held(product):
+    """Infoceuticals show no Learn more text, saved or new (Glen, card #1286, 2026-12-16).
+    The AI wrote them as bottles of physical substances: MB4 "contains methylene blue". The
+    saved rows stay in the table. Glen's own text, pinned as research, shows."""
+    pin = (product or {}).get("copy_pinned")
+    return ("infoceutical" in str((product or {}).get("name") or "").lower()
+            and not (isinstance(pin, (list, tuple)) and "research" in pin))
+
+
 def get_or_generate(product, content_type, force=False):
     """Return cached content for (product, content_type), generating + caching on miss.
     content_type in {'card', 'how_it_works', 'learn_more'}. `product` is _get_product(slug)."""
     slug = product.get("slug")
+    if content_type == "learn_more" and learn_text_held(product):
+        return {"content": {"markdown": ""}, "sources": [], "generated_at": "", "cached": True}
     # `content_since` in products.json marks a reformulation: anything generated before
     # it describes the old formula. Spike Shield, 2026-10-03: the cached text named 28
     # old ingredients and "enteric" after the bottle changed to 6 in pullulan.

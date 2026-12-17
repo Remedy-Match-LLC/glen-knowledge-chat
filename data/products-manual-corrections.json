@@ -107,7 +107,7 @@
       "ingredients"
     ],
     "note": "December 2025 label (Stress_Release_1225_1.88x6in.ai). Glen confirmed CBD 10 mg, macamides 40 mg and salidrosides 6 mg on 2026-10-23. FileMaker 442 is stale on those three.",
-    "warning": "May cause drowsiness. If you take a prescription medication, especially a blood thinner, a sedative or a thyroid medication, consult your physician before use. Also consult your physician first if you have an autoimmune or thyroid condition. Do not use if you are about to have surgery. Avoid use in pregnancy or while breastfeeding.",
+    "warning": "May cause drowsiness. If you take a prescription medication, especially a blood thinner, a sedative or a thyroid medication, consult your physician before use. Also consult your physician first if you have an autoimmune or thyroid condition. Do not use if you are about to have surgery. Avoid use in pregnancy or while breastfeeding. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true
   },
   "tmg-syntropy-powder-trimethylglycine": {
@@ -344,6 +344,8 @@
     "note": "Label day 2026-09-14 (Glen): renamed from Vitamin P Polyphenols; formula and directions from the approved label."
   },
   "nous-energy": {
+    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "chat_caution": true,
     "ingredients": [
       {
         "name": "AHCC 50% (Lentinula edodes) (mycelium)",
@@ -3261,6 +3263,8 @@
     "learn_markdown": "Each Vitamin A Syntropy vegicap gives you 25,000 IU of vitamin A as retinyl acetate/palmitate, plus beta carotene from Dunaliella salina carotenoids. You're also getting vitamins B1, B2, B5 and B6, phosphatidyl choline from egg, vitamin C as zinc ascorbate and vitamin E as mixed tocopherols. The minerals are magnesium as threonate, manganese as glycinate, phosphorus as ATP, potassium as orotate, selenium as methylselenocysteine and zinc as ascorbate. Then aloe vera inner-leaf polysaccharides, humic and fulvic acids and cilantro juice powder work alongside a group of bioavailability factors. Take 1 capsule daily with food, or as guided.\n\nEach vegicap contains: Vitamin A (Retinyl Acetate/Palmitate) 25,000 IU; Beta Carotene (in Dunaliella salina carotenoids) 3 mg; Vitamin B1 (Benfotiamine) 1.5 mg; Vitamin B2 (Riboflavin 5-Phosphate) 1.7 mg; Vitamin B5 (Calcium Pantothenate) 10 mg; Vitamin B6 (Pyridoxal-5-Phosphate) 2 mg; Phosphatidyl Choline 30% (Gallus gallus domesticus) 34 mg; Vitamin C (Zinc Ascorbate) 28 mg; Vitamin E (Mixed Tocopherols) 30 IU; Magnesium (Magnesium Threonate) 4 mg; Manganese (Manganese Glycinate) 2 mg; Phosphorus (ATP: Adenosine Triphosphate) 7 mg; Potassium (Potassium Orotate) 3.5 mg; Selenium (Methylselenocysteine) 70 mcg; Zinc (Zinc Ascorbate) 5 mg; Polysaccharides (Aloe vera) (inner leaf) 10 mg; Humic Acid 1 mg; Fulvic Acid 1 mg; Cilantro Juice Powder (Coriandrum sativum) 250 mg; EGb 761 (Ginkgo biloba) 13 mg; Vitamin B3 (as Niacin) 8 mg; Moringa 100:1 (Moringa oleifera) 5 mg; Licorice Omnipotent (Glycyrrhiza glabra) 3 mg; Gingerol 40% (Zingiber officinale) 2 mg; Piperine (Piper nigrum) 1 mg; Vinpocetine (Vinca minor) 1 mg. Other ingredients: Chlorophyll Vegicaps, Healing Energy, Love and Prayer."
   },
   "spike-shield": {
+    "warning": "Consult your health professional before use if you take prescription medications, have gallbladder concerns, or are breastfeeding or planning surgery. This formula may affect bleeding, blood sugar and blood pressure. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "chat_caution": true,
     "ingredients": [
       {
         "name": "N-Acetyl-L-Cysteine (NAC)",
@@ -3729,7 +3733,7 @@
       "research",
       "directions"
     ],
-    "warning": "Amygdalin can release cyanide in the body. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting, confusion, chest tightness or unusual breathing, and call Poison Control, 1-800-222-1222. Call 911 for breathing difficulty, fainting, seizure, bluish lips or loss of consciousness. Do not combine with apricot kernels, bitter almonds, fruit pits, beta-glucosidase or high-dose vitamin C. Do not use it in pregnancy or while breastfeeding, or give it to children. Consult a physician and pharmacist before use with any medication or medical treatment. Keep out of reach of children.",
+    "warning": "Amygdalin can release cyanide in the body. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting, confusion, chest tightness or unusual breathing, and call Poison Control, 1-800-222-1222. Call 911 for breathing difficulty, fainting, seizure, bluish lips or loss of consciousness. Do not combine with apricot kernels, bitter almonds, fruit pits, beta-glucosidase or high-dose vitamin C. Do not use it in pregnancy or while breastfeeding, or give it to children. Consult a physician and pharmacist before use with any medication or medical treatment. Keep out of reach of children. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "bottle_type": "30 g"
   },
   "neuro-magnesium": {
@@ -3946,7 +3950,7 @@
     "description": "Vitreous Vitality is an Energetically Correct™ Functional Formulation designed to support the health and structural integrity of the vitreous body, the clear gel-like tissue that fills the back of your eye and helps it maintain its shape. This formulation works with your body's natural systems to promote resilience in the connective tissues of the eye while helping defend against everyday oxidative stress.\n\nThe formula brings together three complementary layers of support. Antioxidant botanicals including grape seed proanthocyanidins, trans-resveratrol, luteolin, crocin, and black goji help protect against free radical damage. Structural building blocks like high-molecular-weight hyaluronic acid, L-lysine, and rice ceramides provide the raw materials your body needs to maintain connective tissue integrity. Targeted minerals including zinc, manganese, chromium, and magnesium, along with taurine, work synergistically to support the tissues that keep your eye functioning optimally. The formula contains no fillers or preservatives, only what your eye health needs.\n\nVitreous Vitality is for anyone looking to proactively support their eye health and maintain clear vision as they age. Whether you want to support vitreous structure or give your eyes comprehensive nutritional support, this formulation provides clinically selected nutrients in the specific forms and amounts your body can use most effectively.",
     "intro": "Vitreous Vitality combines nutrients that support the structural and functional integrity of your eyes, from the retina to the lens to the vitreous fluid itself. Retinyl acetate, zinc carnosine and crocin work together to help maintain visual clarity and comfort, while magnesium threonate and taurine support the neural pathways that let you see and process what you're looking at. The formula also includes proteolytic enzymes and compounds like hyaluronic acid and rice ceramides that help maintain tissue hydration and flexibility, which matters because your eyes need fluidity and elasticity to function well. This is the kind of targeted, multi-system support your vision deserves as you age.",
     "directions": "1 capsule daily with food, or as guided.",
-    "warning": "Each capsule supplies 8,520 mcg RAE (28,400 IU) of preformed vitamin A. That is nearly 3 times the adult daily upper limit of 3,000 mcg RAE (10,000 IU). The limit counts preformed vitamin A from food and supplements together. The jar label says retinyl palmitate 2,500 IU and up to 3 capsules a day. That label is wrong for this batch. Follow this page instead. Take no more than 1 capsule a day, and only as guided by your health professional. Do not take it for longer than 6 months unless your health professional advises it. Do not add other sources of preformed vitamin A. These include multivitamins, cod liver oil, liver and other formulas that list vitamin A, including our own. Do not use with retinoid medicines such as isotretinoin or acitretin. Do not use with tetracycline antibiotics such as doxycycline or minocycline. Do not use if you are pregnant, may become pregnant or are breastfeeding. Do not give it to anyone under 18. Stop and seek advice if you notice headache, blurred vision, nausea, dizziness, bone or joint pain, or dry, peeling skin. Do not use if you have Stargardt disease or another ABCA4 retinal condition. Do not use if you are allergic to pineapple. Consult your health professional before use if you have liver or kidney disease or drink alcohol daily. Consult your health professional before long-term use if you have osteoporosis or low bone density. Also consult first if you take any medicine, especially blood-thinning or blood-sugar medicines. This includes aspirin and ibuprofen. Consult first too if you have a bleeding disorder, or before planned surgery. Keep out of reach of children.",
+    "warning": "Each capsule supplies 8,520 mcg RAE (28,400 IU) of preformed vitamin A. That is nearly 3 times the adult daily upper limit of 3,000 mcg RAE (10,000 IU). The limit counts preformed vitamin A from food and supplements together. The jar label says retinyl palmitate 2,500 IU and up to 3 capsules a day. That label is wrong for this batch. Follow this page instead. Take no more than 1 capsule a day, and only as guided by your health professional. Do not take it for longer than 6 months unless your health professional advises it. Do not add other sources of preformed vitamin A. These include multivitamins, cod liver oil, liver and other formulas that list vitamin A, including our own. Do not use with retinoid medicines such as isotretinoin or acitretin. Do not use with tetracycline antibiotics such as doxycycline or minocycline. Do not use if you are pregnant, may become pregnant or are breastfeeding. Do not give it to anyone under 18. Stop and seek advice if you notice headache, blurred vision, nausea, dizziness, bone or joint pain, or dry, peeling skin. Do not use if you have Stargardt disease or another ABCA4 retinal condition. Do not use if you are allergic to pineapple. Consult your health professional before use if you have liver or kidney disease or drink alcohol daily. Consult your health professional before long-term use if you have osteoporosis or low bone density. Also consult first if you take any medicine, especially blood-thinning or blood-sugar medicines. This includes aspirin and ibuprofen. Consult first too if you have a bleeding disorder, or before planned surgery. Keep out of reach of children. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true,
     "copy_pinned": [
       "directions",
@@ -4135,6 +4139,7 @@
     "note": "Glen 2026-10-28, formulation tab: \"yes\" to the store text and caution; marketing tab: \"No added fillers or excipients\". Glen 2026-10-28, platform tab: \"yes\" to writing it to the catalogue (formulation spec production/05 Formulations/crystalline-clarity/2026-10-28/app-spec.md). Batch CC-20261027-40 bottled 2026-10-28. Every field is here because apply_enrichment.main() would restore the old scraped description, which names selenium."
   },
   "bioavailability-blend": {
+    "ingredient_doses": {"Black pepper extract in Trikatu": "500 mcg", "Fulvic Acid Supernal Sublime": "500 mcg"},
     "ingredients_source": "fmp_new",
     "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true,
@@ -6037,5 +6042,20 @@
     "warning": "This formula contains methylene blue. Do not use it with antidepressants, triptans for migraine, dextromethorphan, St. John's wort, 5-HTP or other serotonin-raising products, unless your physician approves. Combining them can cause a serious reaction. Do not use it if you have G6PD deficiency, or if you may be pregnant or are breastfeeding. Consult your physician and pharmacist before use with any prescription medicine. Methylene blue turns urine blue or green, which is expected and harmless. Start at the lowest amount.",
     "chat_caution": true,
     "ingredients_source": "fmp_snap"
+  },
+  "spleen-support": {
+    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "chat_caution": true,
+    "ingredients_source": "production-sheet-2026-07-24"
+  },
+  "macular-wellness-crocin": {
+    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "chat_caution": true,
+    "ingredients_source": "db-formulations-2026-06-25"
+  },
+  "immune-intelligence-powder": {
+    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "chat_caution": true,
+    "ingredients_source": "fmp-bom-2026-05-23, corrected by Glen 2026-08-10 (32 species/34 strains; Bioavailability Blend removed)"
   }
 }
