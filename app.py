@@ -2398,7 +2398,9 @@ _ALWAYS_CUE_NAMES = frozenset({"microbiome"})
 _VINPOCETINE_EVERYDAY_NAMES = frozenset({
     "longevity", "heart-health", "muscle-mass", "sustain", "one-step", "rescue",
     "night-vision", "perfect-skin", "vein-support", "three-treasures", "thermogenesis",
-    "rise--shine", "mitochondrial-biogenesis", "vital-energy-be"})
+    "rise--shine", "mitochondrial-biogenesis", "vital-energy-be",
+    # "What Foods Give Spleen Support?" names nothing (card #1288 review, 2026-12-16).
+    "spleen-support"})
 _SENTENCE_START_CUE_NAMES = frozenset({"clarity", "moisturize"}) | _VINPOCETINE_EVERYDAY_NAMES
 # A name typed in any case counts for a product that carries the vinpocetine line when the
 # question asks about pregnancy or safety: "can i take heart health while pregnant?" got no
@@ -2459,7 +2461,23 @@ _YIELDS_TO_LONGER_NAMES = frozenset({"clarity", "stress-release", "vitality", "r
 # An occurrence of these names followed by the pattern names another product the client
 # shortens: "Is Rescue Remedy safe for my dog?" is the flower essence, whose catalog name is
 # longer than what they type, so _YIELDS_TO_LONGER_NAMES cannot see it (vinpocetine spec).
-_YIELDS_BEFORE = {"rescue": re.compile(r"^[\s/_\u2010-\u2015-]*remed", re.IGNORECASE)}
+_YIELDS_BEFORE = {"rescue": re.compile(r"^[\s/_\u2010-\u2015-]*remed", re.IGNORECASE),
+                  # "Is the Nous Energy book safe to read?" is the book, not the capsules.
+                  "nous-energy": re.compile(r"^[\s(/-]*book\b", re.IGNORECASE)}
+# "How does the spleen support my blood?" is the organ and a verb. Lowercase only, and not
+# when a product question follows ("does the spleen support contain vinpocetine?").
+_SPLEEN_VERB_BEFORE = re.compile(
+    r"\b(?:does|do|can|could|will|would|did|helps?)\s+(?:the|my|your|our|a)\s+$", re.IGNORECASE)
+_SPLEEN_PRODUCT_AFTER = re.compile(
+    r"^\s*(?:[?.!,]|$|(?:contain|have|has|hold|include|interact|cause|affect|harm|hurt|work|come|"
+    r"capsule|bottle|formula|product|supplement)s?\b)", re.IGNORECASE)
+
+
+def _is_spleen_verb(text, start, end):
+    """"spleen support" at this place is the organ doing something, not the product."""
+    return (text[start:end].endswith("support")
+            and bool(_SPLEEN_VERB_BEFORE.search(text[max(0, start - 30):start]))
+            and not _SPLEEN_PRODUCT_AFTER.match(text[end:end + 40]))
 # A name that another product's name holds after a word the catalog spells with a hyphen,
 # so _YIELDS_TO_LONGER_NAMES cannot see it: "Focus Neuro-Magnesium Powder" holds "Neuro
 # Magnesium" only when typed with a space.
@@ -2663,6 +2681,8 @@ def _named_product_spans(query_text: str, products: dict) -> dict:
         # Clarity (review of the Clarity pin, 2026-10-23). Checked per occurrence, so a later
         # standalone "Clarity" in the same question still counts (review round 2).
         def _own(mi, slug=slug):
+            if slug == "spleen-support" and _is_spleen_verb(query_text, *mi.span()):
+                return False
             if slug in _YIELDS_AFTER and _YIELDS_AFTER[slug].search(
                     query_text[max(0, mi.start() - 40):mi.start()]):
                 return False
@@ -15257,6 +15277,9 @@ def begin_product_page_data(slug):
                                 # failed to generate (review round 1, 2026-10-09).
                                 is_bundle=bool(p.get("bundle")) and "research" in _pin,
                                 has_research_text=bool((p.get("how_it_works") or "").strip()))
+    if _learn_held(p) and not str(how or "").strip():
+        # No Learn more link and no "How it works": the section would open to nothing.
+        sections = [s for s in sections if s["id"] != "research"]
     # A bundle has no ingredients, so "What's inside", where a caution renders, is gone.
     # Each component caution the bundle lists gets its own section before Order, titled
     # for its component (Brain Cleanse and Sleep Syntropy, formulation 2026-10-15).
@@ -15369,7 +15392,9 @@ def begin_product_page_data(slug):
         # scraped store text, and a blanket "pinned beats AI" would put that back on pages
         # where the draft reads better. Found 2026-09-24: the Reverse Aging Program's
         # approved description sat collapsed under an unreviewed AI intro.
-        _pinned = _pin
+        # An Infoceutical's research section gets no AI draft either, saved or new: it would
+        # replace "How it works" (card #1286, 2026-12-16).
+        _pinned = set(_pin) | ({"research"} if _learn_held(p) else set())
         try:
             with db.connect(LOG_DB) as _cx:
                 # Drafts written before `content_since` describe the old formula (Spike
@@ -15566,7 +15591,7 @@ def begin_product_page_gen(slug, section):
     if not p:
         return ("", 404)
     slug = p["slug"]  # never read or write a draft under a superseded slug
-    if section in _pinned_copy(p):
+    if section in _pinned_copy(p) or (section == "research" and _learn_held(p)):
         # A pinned section is never generated or served from the draft cache: the page
         # shows products.json text, and a direct request must not surface the old draft.
         return ("", 404)

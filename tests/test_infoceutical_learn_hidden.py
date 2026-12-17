@@ -57,3 +57,54 @@ def test_other_products_and_glens_own_text_still_show(monkeypatch, writer):
     assert c.get("/begin/learn/night").status_code == 200
     pc.get_or_generate({"slug": "night", "name": "Night Infoceutical", "copy_pinned": ["research"]}, "learn_more", force=True)
     assert writer == []
+
+
+def test_no_ai_draft_in_the_research_section(monkeypatch):
+    """The section writer is on in production: a draft replaced "How it works"."""
+    from dashboard import sales_pages as sp, sales_pages_actions as spa
+    monkeypatch.setattr(app, "_SALES_AI_COPY_ENABLED", True)
+    monkeypatch.setattr(sp, "get_section", lambda cx, slug, sec: "AI draft." if sec == "research" else None)
+    c = app.app.test_client()
+
+    def research(slug):
+        return next(s for s in c.get(f"/begin/product-page-data/{slug}").get_json()["sections"] if s["id"] == "research")
+    r = research("night")
+    assert "ai" not in r and r["body"]["how_it_works"] == "How it works."
+    assert c.get("/begin/product-page-gen/night/research").status_code == 404
+    assert research("bone-builder")["body"]["how_it_works"] == "AI draft."
+
+    asked = []
+
+    class Client:
+        class messages:
+            @staticmethod
+            def create(**k):
+                asked.append(k)
+                return type("M", (), {"content": [type("B", (), {"type": "text", "text": "x"})()]})()
+    for k, v in {"get_product": app._get_product, "client": Client, "product_card": None}.items():
+        monkeypatch.setitem(spa._DEPS, k, v)
+    assert set(spa.regenerate_copy("night")) == {"intro", "description"}
+    assert "research" in spa.regenerate_copy("bone-builder")
+
+
+def test_no_empty_research_section(monkeypatch):
+    monkeypatch.setattr(app, "_product_how", lambda p: "")
+    d = app.app.test_client().get("/begin/product-page-data/night").get_json()
+    if not (PRODUCTS["night"].get("how_it_works") or "").strip():
+        assert "research" not in [s["id"] for s in d["sections"]]
+
+
+@pytest.mark.parametrize("q,slug,named", [
+    ("Does the spleen support immunity in pregnancy?", "spleen-support", False),
+    ("I'm pregnant, how does the spleen support my blood?", "spleen-support", False),
+    ("What Foods Give Spleen Support?", "spleen-support", False),
+    ("can I take spleen support while pregnant?", "spleen-support", True),
+    ("Is Spleen Support safe in pregnancy?", "spleen-support", True),
+    ("is the spleen support safe while pregnant?", "spleen-support", True),
+    ("I'm pregnant. does the spleen support contain vinpocetine?", "spleen-support", True),
+    ("I am pregnant. Is the Nous Energy book safe to read?", "nous-energy", False),
+    ("Is Nous Energy safe in pregnancy?", "nous-energy", True),
+    ("can i take nous energy while pregnant?", "nous-energy", True),
+])
+def test_the_organ_and_the_book_are_not_the_products(q, slug, named):
+    assert (slug in app._named_product_spans(q, PRODUCTS)) is named
