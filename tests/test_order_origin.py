@@ -195,21 +195,27 @@ def test_a_payment_counted_on_another_order_and_a_test_order(env):  # noqa: F811
         # The same payment named for another amount is not proof it was moved.
         cx.execute("UPDATE orders SET status='cancelled', pay_status='paid', paid_cents=500, "
                    "stripe_payment_intent='pi_1' WHERE id=?", (near,))
-        cx.execute("UPDATE orders SET status='cancelled' WHERE id=?", (tour,))
-        cx.execute("INSERT INTO order_payments (order_id, kind, amount_cents, source, status, external_ref, created_at) "
-                   "VALUES (?,'payment',22291,'stripe','void','pi_1','2026-07-14')", (live,))
+        cx.execute("UPDATE orders SET status='cancelled', external_ref='tour-seed-1' WHERE id=?", (tour,))
+        cx.execute("INSERT INTO order_payments (order_id, kind, amount_cents, source, status, external_ref, paid_at, created_at) "
+                   "VALUES (?,'payment',22291,'stripe','void','pi_1','T1','2026-07-14')", (live,))
         cx.commit()
 
     def rows():
         got = appmod.app.test_client().get("/api/orders?include_cancelled=1").get_json()["data"]
         return {o["id"]: o for o in got}
+    def pay(oid, when, ref=None):
+        with sqlite3.connect(db) as cx:
+            cx.execute("INSERT INTO order_payments (order_id, kind, amount_cents, source, status, external_ref, paid_at, "
+                       "created_at) VALUES (?,'payment',22291,'stripe','active',?,?,'2026-07-14')", (oid, ref, when))
+            cx.commit()
     # Voided and never re-entered: the money is not on the other order.
     assert rows()[cancelled]["payment_applied_to"] is None
-    with sqlite3.connect(db) as cx:
-        cx.execute("INSERT INTO order_payments (order_id, kind, amount_cents, source, status, created_at) "
-                   "VALUES (?,'payment',22291,'stripe','active','2026-07-14')", (live,))
-        cx.commit()
+    pay(live, "T2")   # another payment that happens to be the same amount
+    assert rows()[cancelled]["payment_applied_to"] is None
+    pay(live, "T1")
     r = rows()
     assert r[cancelled]["payment_applied_to"] == live and r[near]["payment_applied_to"] is None
     assert r[tour]["test_order"] is True and r[cancelled]["test_order"] is False
     assert r[cancelled]["paid_cents"] == 22291   # the stored payment is never touched
+    pay(_post(appmod, "z@x.com")["order_id"], "T1", "pi_1")   # two possible orders: claim neither
+    assert rows()[cancelled]["payment_applied_to"] is None
