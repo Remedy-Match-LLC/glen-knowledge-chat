@@ -52,6 +52,25 @@ def touched(text):
                 or doctor_line.PREGNANT.search(doctor_line._PARCEL.sub(" ", norm(t))))
 
 
+# Another maker's machine, or a question about the shop: the ordinary answer stands.
+_OTHER_MAKER = re.compile(r"\bbemer\b|\bhaelo\b|\bohmni|\bomnium\b|\bimrs\b|pulse ?cent(?:er|re)|higher ?dose|\boska\b"
+                          r"|\bmagnawave\b|\bcuratron\b|\bflexpulse\b|\bsentient\b|\bswiss ?bionic", re.I)
+_SHOP = re.compile(r"\b(?:price|cost|how much (?:is|are|does)|ship(?:ping|s|ped)?|deliver\w*|refund|return|warrant\w*"
+                   r"|order|invoice|commission|affiliate|size|dimensions?)\b", re.I)
+
+
+def about_the_mat(text):
+    t = text or ""
+    return bool((named(t) or (_PEMF.search(t) and not _OTHER_MAKER.search(t))) and not _SHOP.search(t))
+
+
+def needs_doctor(text):
+    """A medicine, a device or a pregnancy: what the caution sends to a doctor. A chronic
+    disease is left out, so "does the Kloud help my Parkinson's?" keeps its answer."""
+    t = text or ""
+    return bool(_MEDICINE.search(t) or doctor_line.kinds(t) & {"device", "pregnancy"})
+
+
 def asks_safety(text):
     return bool(_SAFETY.search(text or ""))
 

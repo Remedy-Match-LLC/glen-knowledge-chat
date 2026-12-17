@@ -456,7 +456,8 @@ def test_a_report_whose_history_cannot_be_read_keeps_the_ordinary_path(appmod):
 def test_history_is_not_read_when_no_entry_is_flagged(appmod):
     appmod._flagged.clear()
     read = []
-    assert appmod._scoped_reply(Q, lambda: read.append(1), [0.0]) == "" and read == []
+    # A question about the mat does read it: a medicine may have been named before.
+    assert appmod._scoped_reply("What helps dry eyes?", lambda: read.append(1), [0.0]) == "" and read == []
 
 
 def test_the_portal_reads_earlier_turns_from_its_own_thread(appmod):
