@@ -354,8 +354,7 @@ def test_the_link_in_our_mail_stops_a_held_persons_service_mail_too(form, hold):
 
 
 def test_a_hold_stops_promotion_and_bulk_but_not_a_welcome(form, hold, monkeypatch):
-    from dashboard import inbox, sales_pages_actions
-    import inspect
+    from dashboard import inbox
     digest = hold(start=T0, end=T1).get_json()["now"]["digest"]
     hold(start=T0, end=T1, apply=2, digest=digest)
     monkeypatch.setattr(inbox, "_db_path", lambda: app.LOG_DB)
@@ -370,4 +369,3 @@ def test_a_hold_stops_promotion_and_bulk_but_not_a_welcome(form, hold, monkeypat
     monkeypatch.setattr(inbox, "_get_gmail_service", lambda: 1 / 0)
     monkeypatch.setattr(app, "_review_token_mint", lambda *a: "t")
     assert app._send_review_invite(POST["email"], "", "neuro-magnesium") is True      # skipped before Gmail
-    assert "promo=True" in inspect.getsource(sales_pages_actions)

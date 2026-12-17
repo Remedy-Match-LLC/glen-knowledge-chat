@@ -113,12 +113,12 @@ def test_approve_emails_viewers(monkeypatch, tmp_path):
     sent = []
     from dashboard import inbox as _inbox
     monkeypatch.setattr(_inbox, "send_email",
-                        lambda to, subject, body, from_name=None: sent.append(to))
+                        lambda to, subject, body, from_name=None, promo=False: sent.append((to, promo)))
     with sqlite3.connect(appmod.LOG_DB) as cx:
         sp.upsert_section(cx, slug, "intro", "draft copy")
         spv.record_viewer(cx, slug, "viewer@x.com", "Vi")
         res = d.dispatch_action(cx, "sales_pages.approve", {"slug": slug},
                                 Actor(role=OWNER, name="Glen"), source="panel")
         assert res["status"] == "done"
-        assert sent == ["viewer@x.com"]
+        assert sent == [("viewer@x.com", True)]
         assert spv.viewers_to_email(cx, slug) == []            # marked emailed
