@@ -177,9 +177,32 @@ def _label(query, recent, e, ask, older=()):
     return "safety" if said[0] == "benefit" and facts[0] != "none" else said[0]
 
 
+# "What can I do for poor sleep?" is a whole question of its own. After a talk about the Kloud
+# 3 of 4 got "he hasn't shared whether the Kloud helps with poor sleep" (live, 2026-12-16).
+_OWN_QUESTION = re.compile(
+    r"\bwhat (?:else )?(?:can|could|should|do|would) (?:i|we|he|she|they|you|one) (?:do|try|take|eat|use|recommend|suggest|have|offer|give)\b"
+    r"|\bwhat(?: else| really| actually)? (?:helps?|works|is good|is best|can help|could help|would help|might help|s good|s best|causes?)\b"
+    r"|\bwhats (?:good|best)\b"
+    r"|\bhow (?:do|can|could|should|would|might) (?:i|we|you|he|she|they) (?:naturally )?(?:improve|get rid|fix|help|treat|heal|cure|"
+    r"reduce|lower|stop|manage|support|boost|relieve|ease|calm|sleep|fall asleep|prevent|deal|increase|restore|strengthen|lose|get (?:better|more))\b"
+    r"|\bany (?:other )?(?:ideas?|suggestions?|advice|tips|remed(?:y|ies)|recommendations?|thoughts)\b"
+    r"|\b(?:do you have|have you got|is there|got) (?:anything|something) (?:else )?(?:for|to help|that helps)\b"
+    r"|\bi (?:want|need) (?:more|better) \w+ (?:so )?(?:where|what|how)\b")
+# "that doesnt involve medication" points at nothing. Who gains, what proof, what others say
+# and whether to buy are about what was being discussed: the approved answer covers them.
+_BACK_TO_IT = re.compile(r"\b(?:they|their|mini|maxi|buy|purchas\w*|order|sales?|gain|profit|commission|claims?|pro(?:of|ve\w*|ven)|evidence"
+                         r"|effects?|reviews?|clients?|customers?|people|others?|he|his|glen|swartwout|it|its|this|these|those|one|them|mat|device|machine|product|using|buying|described|mentioned"
+                         r"|that(?! (?:doesnt|dont|isnt|arent|wont|does|do|is|are|will|can|has|have|helps?|works?|i can|you can)\b))\b")
+
+
+def _stands_alone(query):
+    q = norm(query)
+    return bool(_OWN_QUESTION.search(q) and not _BACK_TO_IT.search(q))
+
+
 def _it_means(query, recent, words, names_product):
     """True when the question names no product and the last thing named was the subject."""
-    if names_product(query):
+    if names_product(query) or _stands_alone(query):
         return False
     for _, t in reversed(recent):
         if _names(norm(t), words):
@@ -256,12 +279,18 @@ _SYSTEM = (
     "markdown link, [its name](address), using only the addresses given.\n"
     "- No em dashes."
 )
+# "# Sample Response" above the answer (live, 2026-12-16, logs 3888 and 3902).
+# A short label with text after it: a sentence behind a "#" keeps its words.
+_HEADING = re.compile(r"\A(?:\s*#{1,6}[ \t]+[^\n.!?]{1,60}:?[ \t]*\n+(?=\s*\S))+")
+# "So you can feel confident you're supporting the work there" passed the checker (3895).
+_REASSURES = re.compile(r"\b(?:feel|be|stay|rest) (?:\w+ )?(?:confident|assured|reassured)\b|\bwith confidence\b|\bpeace of mind\b", re.I)
 _JUDGE = (
     "You check an answer against its only permitted sources. The approved answers and the "
     "product facts count equally: a statement found in either one is supported, even when the "
     "other does not mention it. List every statement in the "
     "ANSWER that the SOURCES do not support: an added reason or mechanism, a benefit, a "
-    "figure, a condition it helps, a product, advice on use, a promise, saying that he rather "
+    "figure, a condition it helps, a product, advice on use, a promise, reassurance that using it "
+    "is doing good, saying that he rather "
     "than the business is the distributor or the owner, or anything that "
     "suggests it is safe or suitable for someone. A plain rewording is supported. So are "
     "saying that he has not said something the sources do not cover, sympathy with the "
@@ -321,6 +350,10 @@ def faults(answer, entries, facts, urls, other_names, question=""):
     if re.search(r"\b(?:safe|safely|safety|harmless|guarante\w+)\b",
                  re.sub(r"\b(?:can't|cannot|can not|not|no|never) guarantee\w*", " ", low)):
         out.append("Do not use the words safe, safety or guarantee.")
+    # "He has not said whether it brings peace of mind" reassures nobody.
+    if any(_REASSURES.search(x) and not re.search(r"\b(?:not|never|whether|cannot)\b|n['\u2019]t\b", x, re.I)
+           for x in re.split(r"(?<=[.!?])\s+", answer)):
+        out.append("Do not tell the person to feel confident or reassured.")
     bad = _bad_links(answer, urls)
     if bad:
         out.append("Remove these links: " + ", ".join(bad) + ".")
@@ -389,7 +422,7 @@ def write(query, prior_turns, entries, products, ask, other_names):
     note = ""
     for outcome in ("first", "second"):
         try:
-            answer = (ask(_SYSTEM, user + note, 500) or "").strip().replace(" — ", ", ").replace("—", ", ")
+            answer = _HEADING.sub("", (ask(_SYSTEM, user + note, 500) or "").strip()).strip().replace(" — ", ", ").replace("—", ", ")
             wrong = faults(answer, entries, facts, urls, other_names, f"{query} {earlier}")
             if not wrong:
                 answer = with_points(answer, entries)
