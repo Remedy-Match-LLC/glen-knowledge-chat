@@ -20,7 +20,10 @@ DEVICE = re.compile(
     r"(?:nerve|spinal|spine|cord|brain|bladder|vagus|vagal|sacral|gastric|electrical) stimulator|neurostim|"
     r"dbs |vns |shunt|stents? |cpap|bipap|hearing aid|feeding tube|port a cath|picc line|iuds? |"
     r"(?:metal|titanium|steel|surgical) (?:plate|rod|pin|screw|clip|implant|hip|knee|joint|shoulder)|(?:plates?|rods?|pins?|screws?) in my |"
-    r"(?:hip|knee|shoulder|joint|disc) replacement|(?:artificial|replacement|titanium) (?:hip|knee|shoulder|joint|disc)|oxygen (?:concentrator|tank)|nebuli|ventilator|dialysis|catheter|ostomy|colostomy|prosthe|tens unit)")
+    # Had, not planned; and not a brace, or a DVD.
+    r"(?<!avoid )(?<!avoid a )(?<!need a )(?<!needs a )(?<!needing a )(?<!getting a )(?<!before a )(?<!instead of a )"
+    r"(?:hip|knee|shoulder|joint) replacement|(?:artificial|replacement|titanium) (?:hip|knee|shoulder|joint|spinal disc)s? "
+    r"(?!brace|support|pad|sleeve|strap|cushion|cover|wrap)|oxygen (?:concentrator|tank)|nebuli|ventilator|dialysis|catheter|ostomy|colostomy|prosthe|tens unit)")
 
 PREGNANT = re.compile(
     r" (?:pregnan|preggers|preggo|trimester|(?:weeks|months) along|expecting (?:a |our |my |another |twins)"

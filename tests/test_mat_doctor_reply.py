@@ -273,3 +273,30 @@ def test_the_outside_reviews_findings(monkeypatch):
     monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
     assert W in app._mat_doctor_reply("Would it help my knee? I take warfarin.",
                                       MAT + [("user", "do you have a photo"), ("assistant", "Here is the Kloud.")])
+
+
+@pytest.mark.parametrize("before,q", [
+    ("What does the Kloud do? I take warfarin and Bone Builder.", "is it safe for me?"),
+    ("I take Bone Builder and have a pacemaker", "is it safe for me?"),
+    ("I drink coffee and take warfarin", "is it safe for me?"),
+    ("do you ship to Canada", "can I use it with my pacemaker?"), ("can I talk to Rae", "can I use this with my pacemaker?")])
+def test_the_sorter_is_asked_when_a_product_sits_beside_a_medicine(monkeypatch, before, q):
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    assert W in app._mat_doctor_reply(q, MAT + [("user", before), ("assistant", "Yes.")])
+
+
+@pytest.mark.parametrize("q", ["I started warfarin 2 months ago and hit my head today, can I use the Kloud?",
+                               "I started warfarin last month and took too many today. can the Kloud help?",
+                               "I got my pacemaker two years ago and it is shocking me, can I use the Kloud?",
+                               "I'm on warfarin and vomiting blood, would the Kloud help?",
+                               "I want to avoid a knee replacement. Would the Kloud help?"])
+def test_an_old_date_does_not_hide_an_emergency(q):
+    assert app._mat_doctor_reply(q, MAT) == ""
+
+
+def test_a_replacement_is_a_device_only_in_the_body():
+    from dashboard import doctor_line as d
+    has = lambda t: bool(d.DEVICE.search(d.norm(t)))
+    assert all(map(has, ["I have a hip replacement", "my knee replacement", "I have an artificial hip", "I have a titanium knee."]))
+    assert not any(map(has, ["Do you have a replacement discount code?", "my dvd disc replacement never came",
+                             "Can I get a replacement knee brace?", "I want to avoid a knee replacement"]))

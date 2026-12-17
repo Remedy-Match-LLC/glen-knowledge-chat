@@ -5578,15 +5578,20 @@ def _other_product_at(text, products) -> int:
 
 def _mat_was_the_subject(said, last, products, names_only=False) -> bool:
     """What "it" means: the last thing the visitor named was the mat, not a product. When
-    they named neither, our own last reply decides. `names_only`: when our
-    last reply still spoke of the mat, words such as "photo" are left to the sorter."""
+    they named neither, our own last reply decides. `names_only` is for
+    asking the sorter: only another product or remedy ends the talk about the mat, and not
+    when the visitor lists it beside a medicine ("I take warfarin and Bone Builder")."""
     for text in reversed(said):
         other = _other_product_at(text, products)
+        if names_only and _mat_caution.needs_doctor(_mat_caution.stated(text)):
+            if _mat_caution.mentioned(text):
+                return True
+            continue
         if _mat_caution.mentioned(text):
             # "Forget the Kloud, tell me about Bone Builder": the later name is the subject.
             return (bool(_mat_caution.named(text)) or not _mat_caution.other_maker(text)) and other <= _mat_caution.last_mention(text)
-        if other >= 0 or (_mat_caution.something_else(text)
-                          and not (names_only and _mat_caution.mentioned(last))):
+        if other >= 0 or (_mat_caution.another_remedy(text) and not _mat_caution.mentioned(last)
+                          if names_only else _mat_caution.something_else(text)):
             return False
     return _mat_caution.mentioned(last)
 

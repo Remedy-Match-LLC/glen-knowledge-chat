@@ -74,7 +74,7 @@ _DOCTOR_SAID = re.compile(
     r"|(?:said|says|told me|thinks) (?!(?:not|no|never)\b)(?:(?!not\b|isn|don|shouldn|can t)\w+ ){0,6}(?:ok\w*|fine|yes|safe|all right))", re.I)
 # An emergency is not a question about a mat.
 _EMERGENCY = re.compile(r"bleeding (?:heavily|a lot|badly)|heavy bleeding|too many|overdos|hit my head|head injury|shocking me"
-                        r"|shocked me|passed out|faint(?:ed|ing)|can t breathe|cannot breathe|chest (?:hurts|pain|is tight|feels tight|tightness)|no movement|bleeding (?:a lot|heavily|badly|and (?:it )?wont stop)|(?:wont|cant|doesnt|won t|can t) stop (?:the )?bleeding|stopped moving|suicid", re.I)
+                        r"|shocked me|passed out|faint(?:ed|ing)|can t breathe|cannot breathe|chest (?:hurts|pain|is tight|feels tight|tightness)|no movement|bleeding (?:a lot|heavily|badly|and (?:it )?wont stop)|(?:wont|cant|doesnt|won t|can t) stop (?:the )?bleeding|stopped moving|suicid|(?:vomit\w*|throwing up|threw up|cough\w* up|pee\w*|poop\w*) blood", re.I)
 # Words that hold a medicine or a device and state none.
 _NOT_STATED = re.compile(
     r"\b(?:not|never|no longer|isn ?t|aren ?t) (?:currently )?(?:pregnant|on (?:any )?\w+|taking (?:any )?\w+)"
@@ -90,12 +90,14 @@ def stated(text):
 
 
 _MONEY = re.compile(r"\b(?:price|cost|how much (?:is|are|does)|shipping|refund|warrant\w*|invoice|commission|affiliate)\b", re.I)
-_LONG_AGO = re.compile(r"\b(?:last (?:year|month|summer|winter|spring|fall)|(?:years?|months?) ago|back in)\b", re.I)
+_LONG_AGO = re.compile(r"(?: (?!and\b|but\b|now\b|today\b)\w+){0,3} (?:last (?:year|month|summer|winter|spring|fall)|(?:years?|months?) ago|back in)\b", re.I)
 
 
 def is_emergency(text):
     t = re.sub(r"[\u2019'`-]", " ", text or "")
-    return bool(_EMERGENCY.search(t) and not _LONG_AGO.search(t))
+    # Only a date straight after the event makes it old: "I fainted last year", and not "I
+    # started warfarin 2 months ago and hit my head today".
+    return any(not _LONG_AGO.match(t, m.end()) for m in _EMERGENCY.finditer(t))
 
 
 def not_the_caution(text):
@@ -117,10 +119,11 @@ _USE_OF_IT = re.compile(r"\b(?:how (?:long|often|many times)|sessions?|settings?
 _ONLY_STATES = re.compile(r"^ *(?:oh |but |and |also |well |btw |just so you know )*(?:i|im|my \w+|she|he|we) ?(?:m |am |have|has|had|got|take|takes|wear|wears|use|uses|s |is |on )"
                           r"[^?]{0,60}$", re.I)
 # Something else is asked about, named without the mat.
-_ELSE = re.compile(
+_REMEDY = (
     r"\bvitamins?\b|turmeric|curcumin|fish oil|omega|magnesium|iodine|\bherbs?\b|\bteas?\b|coffee|prenatal|supplements?\b"
-    r"|\bdrops?\b|capsules?|powder|sauna|\btens\b|red light|\blaser\b|ionizer|\bwater\b|\bfoods?\b|\beat\b|\bdiet\b|massage|acupuncture"
-    r"|package|parcel|arriv|paypal|zelle|log ?in|password|account|phone|call you|talk to|discount|coupon|picture|photo"
+    r"|\bdrops?\b|capsules?|powder|sauna|\btens\b|red light|\blaser\b|ionizer|\bwater\b|\bfoods?\b|\beat\b|\bdiet\b|massage|acupuncture")
+_ELSE = re.compile(
+    _REMEDY + r"|package|parcel|arriv|paypal|zelle|log ?in|password|account|phone|call you|talk to|discount|coupon|picture|photo"
     r"|biofield|\bscan\b|dr ?\.? ?glen|\brae\b|\bdogs?\b|\bcats?\b|canada|where (?:can|do) i (?:buy|get)", re.I)
 _ASKS_WHAT_HELPS = re.compile(r"\bwhat(?:s| is| else| would| can| should| do)?\b[^.?!]{0,25}\b(?:helps?|good|take|recommend|use for|best)\b"
                               r"|\b(?:do you have|have you got|is there) (?:anything|something)\b", re.I)
@@ -134,6 +137,11 @@ def points_back(text):
     if _ELSE.search(t) or _THANKS.search(t):
         return False
     return bool(_POINTS_BACK.search(t) or _USE_OF_IT.search(t) or _ONLY_STATES.search(t))
+
+
+def another_remedy(text):
+    """A remedy is named, rather than the shop, a person or a photo."""
+    return bool(re.search(_REMEDY, text or "", re.I))
 
 
 def something_else(text):
