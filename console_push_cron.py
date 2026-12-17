@@ -665,6 +665,7 @@ def _additional_emails_of(contact):
 
 # What a v2 contact can stand in for when the v1 list is down. The hub's upsert is additive,
 # so a field left out (custom fields, birth date: their v2 shapes differ) is never blanked.
+# The island is then guessed from the city. No contact had the island field on 17 Dec 2026.
 _V2_STAND_IN = ('id', 'email', 'firstName', 'lastName', 'phone', 'city', 'state', 'country',
                 'source', 'tags', 'dnd', 'dateUpdated')
 
@@ -760,12 +761,12 @@ def _contact_name(c):
 
 
 def _contact_pages(batch_size, read):
-    """Pages of contacts from v1, or from the v2 read already in hand when v1 fails.
+    """Pages of contacts from v1, then whatever v1 left out, from the v2 read in hand.
 
     v1 answered 503 to everyone from 15 Dec 2026, and the opt-outs v2 had just read were
     thrown away every hour: 7 email opt-outs and 13 bounces were not blocked on 17 Dec.
-    If v1 fails part way, only the contacts it had not sent yet come from v2, whose read is
-    older. Yields None for a failure nothing could stand in for, or a partial stand-in."""
+    v2 was read first, so a contact v1 did send is never sent again from it. The caller
+    counts a v2 read that was not complete as an error, so a v1 failure needs no signal."""
     page, sent = 1, set()
     while True:
         try:
@@ -775,36 +776,32 @@ def _contact_pages(batch_size, read):
                 params={'locationId': LOCATION_ID, 'limit': batch_size, 'page': page},
                 timeout=15
             )
-            why = None if r.status_code == 200 else r.status_code
-            contacts = r.json()['contacts'] if why is None else []
-            if not contacts and page == 1 and read.get('contacts'):
-                why = why or 'v1 lists no contacts but v2 does'
+            if r.status_code != 200:
+                raise ValueError(r.status_code)
+            contacts = r.json()['contacts']
+            if not isinstance(contacts, list):
+                raise ValueError('no contact list')
         except Exception as e:
-            why = e
-        if why is not None:
-            print(f'  GHL contacts error: {why!r}')
-            stand_in = [c for c in read.get('contacts') or [] if c['id'] not in sent]
-            if stand_in:
-                print(f'  v1 is down — sending {len(stand_in)} contacts read from v2')
-                for i in range(0, len(stand_in), batch_size):
-                    yield stand_in[i:i + batch_size]
-            if not read.get('complete'):
-                yield None
-            return
-        if not contacts:
-            return
-        yield contacts
-        sent.update(c.get('id') for c in contacts)
+            print(f'  GHL contacts error: {e!r}')
+            break
+        if contacts:
+            yield contacts
+            sent.update(c.get('id') for c in contacts)
         if len(contacts) < batch_size:
-            return
+            break
         page += 1
+    rest = [c for c in read.get('contacts') or [] if c['id'] not in sent]
+    if rest:
+        print(f'  sending {len(rest)} contacts v1 did not list, read from v2')
+        for i in range(0, len(rest), batch_size):
+            yield rest[i:i + batch_size]
 
 
 def sync_people_from_ghl(batch_size=100):
     """Sync GHL contacts → Render people table.
 
-    Returns the number of errors: a missing key, opt-outs not fully read from v2, a failed
-    GHL page that a complete v2 read did not stand in for, or a people upsert
+    Returns the number of errors: a missing key, contacts and opt-outs not fully read from
+    v2, or a people upsert
     that did not return 200 with a JSON body. --people-only exits non-zero on any, so a
     run whose every upsert got a 502 is recorded as a failure, never as a success.
 
@@ -824,10 +821,6 @@ def sync_people_from_ghl(batch_size=100):
     # Opt-outs not read, or not all read, is an error even when every contact is sent.
     total_synced, errors = 0, 0 if read.get('complete') else 1
     for contacts in _contact_pages(batch_size, read):
-        if contacts is None:
-            errors += 1
-            break
-
         people = []
         for c in contacts:
             email = (c.get('email') or '').strip().lower()

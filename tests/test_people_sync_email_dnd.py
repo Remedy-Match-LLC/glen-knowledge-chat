@@ -238,3 +238,15 @@ def test_v1_working_never_uses_the_stand_in(ghl):
     ghl["v2"] = [(200, [{**FULL_C1, "email": "stand-in@example.com"}])]
     assert cron.sync_people_from_ghl() == 0
     assert [p["email"] for p in ghl["posted"]] == ["one@example.com", "two@example.com"]
+
+
+@pytest.mark.parametrize("page2", [{"contacts": []}, {"contacts": None}, {"contacts": "x"}, {}])
+def test_contacts_v1_leaves_out_come_from_v2(ghl, monkeypatch, page2):
+    ghl["total"] = 3
+    c3 = {**FULL_C1, "id": "c3", "email": "three@example.com", "additionalEmails": []}
+    ghl["v2"] = [(200, [FULL_C1, FULL_C2, c3])]
+    monkeypatch.setattr(cron.requests, "get", lambda *a, params, **k: _Resp(
+        200, {"contacts": V1_CONTACTS} if params["page"] == 1 else page2))
+    assert cron.sync_people_from_ghl(batch_size=2) == 0
+    assert [p["ghl_id"] for p in ghl["posted"]] == ["c1", "c2", "c3"]
+    assert _by_id(ghl["posted"])["c3"]["email_dnd"] == "active"
