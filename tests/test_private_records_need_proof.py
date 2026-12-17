@@ -102,3 +102,28 @@ def test_memory_email_comes_only_from_proof():
     src = (Path(app.__file__).parent / "app.py").read_text()
     sets = re.findall(r"_memory_email = ([^\n#]+)", src)
     assert len(sets) == 4 and {x.strip() for x in sets} == {"_proved_email()"}, sets
+
+
+@pytest.mark.parametrize("proved,expected", [("", ""), ("owner@example.com", "owner@example.com")])
+def test_client_chat_reads_and_writes_only_the_proved_memory(monkeypatch, proved, expected):
+    """Through the real route: a stranger typing someone's email reaches nobody's memory."""
+    seen = {"read": [], "write": []}
+    monkeypatch.setattr(app._pp, "practitioner_id_by_dispensary_code", lambda code: "p1")
+    monkeypatch.setattr(app, "is_member", lambda session_id, email: True)
+    monkeypatch.setattr(app, "_proved_email", lambda: proved)
+    monkeypatch.setattr(app.ash_ally, "ally_overlay", lambda db, e: seen["read"].append(e) or "")
+    monkeypatch.setattr(app.ash_ally, "record_turn", lambda db, lock, e, q, a: seen["write"].append(e))
+    monkeypatch.setattr(app._chat, "scoped_reply", lambda *a, **k: {"reply": "Hello.", "suggested_slugs": []})
+
+    class _Now:
+        def __init__(self, target, args, daemon):
+            self.go = lambda: target(*args)
+
+        def start(self):
+            self.go()
+    import threading
+    monkeypatch.setattr(threading, "Thread", _Now)
+    r = app.app.test_client().post("/api/client/ABC123/chat",
+                                   json={"email": "victim@example.com", "message": "hi", "history": []})
+    assert r.status_code == 200
+    assert seen["read"] == [expected] and seen["write"] == [expected]
