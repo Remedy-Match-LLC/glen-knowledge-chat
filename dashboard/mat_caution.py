@@ -74,7 +74,7 @@ _DOCTOR_SAID = re.compile(
     r"|(?:said|says|told me|thinks) (?!(?:not|no|never)\b)(?:(?!not\b|isn|don|shouldn|can t)\w+ ){0,6}(?:ok\w*|fine|yes|safe|all right))", re.I)
 # An emergency is not a question about a mat.
 _EMERGENCY = re.compile(r"bleeding (?:heavily|a lot|badly)|heavy bleeding|too many|overdos|hit my head|head injury|shocking me"
-                        r"|shocked me|passed out|faint(?:ed|ing)|can t breathe|cannot breathe|chest (?:hurts|pain|is tight|feels tight|tightness)|no movement|stopped moving|suicid", re.I)
+                        r"|shocked me|passed out|faint(?:ed|ing)|can t breathe|cannot breathe|chest (?:hurts|pain|is tight|feels tight|tightness)|no movement|bleeding (?:a lot|heavily|badly|and (?:it )?wont stop)|(?:wont|cant|doesnt|won t|can t) stop (?:the )?bleeding|stopped moving|suicid", re.I)
 # Words that hold a medicine or a device and state none.
 _NOT_STATED = re.compile(
     r"\b(?:not|never|no longer|isn ?t|aren ?t) (?:currently )?(?:pregnant|on (?:any )?\w+|taking (?:any )?\w+)"
@@ -90,7 +90,7 @@ def stated(text):
 
 
 _MONEY = re.compile(r"\b(?:price|cost|how much (?:is|are|does)|shipping|refund|warrant\w*|invoice|commission|affiliate)\b", re.I)
-_LONG_AGO = re.compile(r"\b(?:last (?:year|month|summer|winter|spring|fall)|(?:years?|months?) ago|used to|back in)\b", re.I)
+_LONG_AGO = re.compile(r"\b(?:last (?:year|month|summer|winter|spring|fall)|(?:years?|months?) ago|back in)\b", re.I)
 
 
 def is_emergency(text):
@@ -185,3 +185,64 @@ def staff_talk(meta):
     t = str((meta or {}).get("text") or "")
     return ((meta or {}).get("priority") != "authoritative" and mentioned(t)
             and bool(_STAFF_TALK.search(t)))
+
+
+# Word lists did well on the talks they were written from and got 49 of 75 new ones wrong
+# (blind review, 2026-12-16). So a small model reads the talk; the lists stand in when it
+# cannot be reached.
+JUDGE_SYSTEM = (
+    "You sort the LAST MESSAGE in a chat on a wellness website. The site sells remedies, and the "
+    "Kloud, a PEMF mat people lie on (also typed cloud, klowd, pemf, mini, maxi, the mat). Expect "
+    "typos. Fill in these five lines, each starting with its label, and write nothing else.\n"
+    "asks about: the thing the last message asks about, in a few words. Words like it, that, "
+    "this or one mean the thing talked about MOST RECENTLY: after a turn about another product or "
+    "a complaint, that is no longer the mat. When the last message names a thing itself, that is "
+    "the thing.\n"
+    "is it the mat: yes or no. No for another product, remedy, food, activity or machine, the "
+    "company, its people, an appointment, an account or an email.\n"
+    "urgent: yes if something is wrong with someone's body right now that needs a doctor today, "
+    "such as bleeding, a blow to the head, too much of a medicine, chest pain, trouble breathing, "
+    "numbness or a drooping face, a swollen hot leg, a pregnancy going wrong, or a heart device "
+    "misfiring. Having a condition, a device or an old event is no.\n"
+    "health: list what the client said, in ANY message, about the person who would use it: a "
+    "medicine they take now, a device or metal in or on the body, a pregnancy. Write none if there "
+    "is nothing. A medicine they came off, metal since taken out, and anything denied are none. "
+    "Vitamins and complaints are not listed.\n"
+    "wants: one word. cleared if the client says a doctor, midwife or cardiologist has agreed to "
+    "THIS PERSON USING THE MAT, in any message (a doctor's word about anything else does not "
+    "count, nor does a doctor having prescribed something or said to ask us). facts if it "
+    "asks only about price, stock, colour, size, material, cleaning, power use, delivery, where to "
+    "buy, how the technology works, or its benefits in general. use for anything else: whether it "
+    "is safe, right or good for a person or a complaint, side effects, how strong it is, who "
+    "should not use it, how, when, how long or on what setting to use it, sharing it, which model "
+    "to choose, or telling us a health fact.")
+_A_DOCTOR = re.compile(r"\b(?:doctor|doc|dr|gp|physician|midwife|ob|obgyn|surgeon|consultant|nurse|specialist)\b|olog(?:ist|y)\b", re.I)
+_A_YES = re.compile(r"\b(?:ok\w*|fine|good|go ahead|go for it|approv\w*|happy|safe|clear\w*|agree\w*|yes|no (?:problem|issue|objection)s?"
+                    r"|green light|thumbs up|sign(?:ed|s)? off|allow\w*|recommend\w*|all right|alright|i can|i could|can use)\b", re.I)
+_JUDGED = re.compile(r"^\W*(is it the mat|urgent|health|wants)\W*[:=]\W*(.+)$", re.M)
+
+
+def judge(query, turns, ask):
+    """True when the caution is the whole reply, False when it is not, None when the model
+    gave no usable answer. `turns`: [(role, text)] oldest first."""
+    talk = "\n".join(f"{'CLIENT' if r == 'user' else 'WEBSITE'}: {' '.join(str(t or '').split())[:500 if r == 'user' else 240]}"
+                     for r, t in list(turns or [])[-10:])
+    got = ask(JUDGE_SYSTEM, f"{talk}\n\nLAST MESSAGE: {' '.join(str(query or '').split())[:1500]}\n\n"
+              "Now the five lines, starting with \"asks about:\".", 120) or ""
+    said = {k: v.strip(" .*") for k, v in _JUDGED.findall(got.lower())}
+    if len(said) != 4 or not re.match(r"cleared|facts|use", said["wants"]):
+        return None
+    # "Cleared" needs a doctor and a yes in the client's own words. "I have a pacemaker" and
+    # "my doctor wants to record my heart" were both read as it.
+    mine = " ".join([str(query or "")] + [str(t or "") for r, t in turns or [] if r == "user"])
+    if said["wants"].startswith("cleared") and not (_A_DOCTOR.search(mine) and _A_YES.search(mine)):
+        said["wants"] = "use"
+    return (said["is it the mat"].startswith("yes") and said["urgent"].startswith("no")
+            and not re.match(r"none|no\b|nothing", said["health"]) and said["wants"].startswith("use"))
+
+
+def only_thanks(text):
+    """ "Thank you, that helps me": thanks, and nothing asked or told."""
+    t = text or ""
+    return bool(_THANKS.search(t) and "?" not in t and len(t.split()) <= 8 and not needs_doctor(stated(t))
+                and not re.search(r"\b(?:but|how|what|when|can|could|should|would|is it|do i)\b", t, re.I))

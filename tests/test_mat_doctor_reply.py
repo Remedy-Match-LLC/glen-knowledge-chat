@@ -12,6 +12,13 @@ P = json.loads((pathlib.Path(app.__file__).parent / "data/products.json").read_t
 W = P["kloud-pemf-mini"]["warning"]
 
 
+@pytest.fixture(autouse=True)
+def sorter(monkeypatch, request):
+    """These tests are about the word lists and the order of the checks: no model."""
+    if "real_judge" not in request.keywords:
+        monkeypatch.setattr(app, "_mat_judged", lambda q, t: None)
+
+
 @pytest.mark.parametrize("q", [
     "I take blood thinners. Is PEMF okay for me?", "Is PEMF ok with warfarin?",
     "I have a pacemaker, can I use PEMF?", "I'm 14 weeks pregnant, would a PEMF mat ease my hips?",
@@ -193,3 +200,61 @@ def test_the_mat_was_named_only_by_us(q):
                                "I'm pregnant. do you have anything for heartburn?"])
 def test_not_the_mat(q):
     assert app._mat_doctor_reply(q, MAT) == ""
+
+
+def _says(mat="yes", urgent="no", health="warfarin", wants="use"):
+    return lambda *a: f"asks about: x\nis it the mat: {mat}\nurgent: {urgent}\nhealth: {health}\nwants: {wants}"
+
+
+def test_the_sorters_five_lines():
+    from dashboard.mat_caution import judge
+    assert judge("q", [], _says()) is True
+    for kw in ({"mat": "no"}, {"urgent": "yes"}, {"health": "none"}, {"health": "None."}, {"wants": "facts"}):
+        assert judge("q", [], _says(**kw)) is False, kw
+    assert judge("my cardiologist is happy with it", [], _says(wants="cleared")) is False
+    assert judge("I have a pacemaker", [], _says(wants="cleared")) is True      # no doctor was named
+    assert judge("my doctor wants to record my heart", [], _says(wants="cleared")) is True   # and no yes
+    assert judge("how long?", [("user", "my hematologist said go ahead")], _says(wants="cleared")) is False
+    for bad in ("", "I cannot help with that.", "is it the mat: yes", "mat yes use"):
+        assert judge("q", [], lambda *a: bad) is None
+
+
+def test_the_sorter_decides_and_the_lists_stand_in(monkeypatch):
+    q = "im on antidepresants, is it alright"           # a typo no list holds
+    assert app._mat_doctor_reply(q, MAT) == ""
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    assert W in app._mat_doctor_reply(q, MAT)
+    assert app._mat_doctor_reply(q, []) == ""              # no mat in the talk: never asked
+    assert app._mat_doctor_reply("is it ok?", MAT + [("user", "Tell me about Bone Builder."), ("assistant", "x")]) == ""
+    assert app._mat_doctor_reply("im on warfarin and my chest hurts, would it help", MAT) == ""
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: False)
+    assert app._mat_doctor_reply("I take warfarin, is it ok?", MAT) == ""
+
+
+@pytest.mark.real_judge
+def test_a_sorter_that_fails_gives_none(monkeypatch):
+    monkeypatch.setattr(app._cl.messages, "create", lambda **k: 1 / 0)
+    monkeypatch.setattr(app._cl, "with_options", lambda **k: app._cl, raising=False)
+    assert app._mat_judged("q", []) is None
+    assert W in app._mat_doctor_reply("I take warfarin, is it ok?", MAT)
+
+
+def test_a_failed_read_of_the_history_still_answers_the_question():
+    def down():
+        raise RuntimeError("db")
+    assert W in app._mat_doctor_reply("I take warfarin. Is PEMF ok?", down)
+
+
+def test_thanks_and_heavy_bleeding_never_get_only_the_caution(monkeypatch):
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    ill = [("user", "I take warfarin")] + MAT
+    assert app._mat_doctor_reply("thank you, that helps me", ill) == ""
+    assert app._mat_doctor_reply("im on eliquis and bleeding a lot from my gums, would it help", MAT) == ""
+    assert app._mat_doctor_reply("i used to take warfarin, now eliquis, and im bleeding a lot from my gums", MAT) == ""
+    assert W in app._mat_doctor_reply("thanks, how do I start", ill)
+
+
+def test_the_sorter_outranks_the_doctor_words(monkeypatch):
+    """ "My doctor said I'm fine to exercise" is not a yes to the mat; only the sorter can tell."""
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    assert W in app._mat_doctor_reply("i have a pacemaker. my doctor said im fine to exercise, is the mat alright too", MAT)

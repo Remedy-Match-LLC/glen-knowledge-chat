@@ -5589,6 +5589,42 @@ def _mat_was_the_subject(said, last, products) -> bool:
     return _mat_caution.mentioned(last)
 
 
+def _mat_lists_say(query_text, said, last, products) -> bool:
+    """The word lists' answer to _mat_caution.judge's question, for when the model cannot
+    be reached. They know only the words they were given."""
+    def _needs(text):
+        text = _mat_caution.stated(text)
+        q = _subject_text(text)
+        return _mat_caution.needs_doctor(text) or any(
+            _asks_subject(k, _CAUTION_SUBJECT_WORDS[k], q) for k in _MAT_MEDICINE_WORDS)
+    about, needs_now = _mat_caution.about_the_mat(query_text), _needs(query_text)
+    # "What benefits does PEMF offer?" keeps its answer. "Would it help my back?" is about
+    # using it.
+    needs = needs_now or ((
+        _mat_caution.asks_ok(query_text) or _mat_caution.points_back(query_text) or (about and re.search(
+            r"\b(?:i|me|my|he|him|his|she|her|we|us|our)\b", query_text, re.I)))
+        and any(map(_needs, said[-3:])))
+    if not about:
+        # With the medicine in this message the caution is the rule, and something else asked
+        # about is the exception: "will my hip replacement heat up?".
+        about = ((not _mat_caution.asks_something_else(query_text) if needs_now
+                  else _mat_caution.points_back(query_text))
+                 and _other_product_at(query_text, products) < 0
+                 and _mat_was_the_subject(said[-3:], last, products))
+    return bool(about and needs and not _mat_caution.not_the_caution(query_text))
+
+
+def _mat_judged(query_text, turns):
+    """_mat_caution.judge on the live model, or None when it fails or is slow."""
+    from dashboard import scoped_answers as _sa
+    try:
+        client = _cl.with_options(timeout=8.0, max_retries=1) if hasattr(_cl, "with_options") else _cl
+        return _mat_caution.judge(query_text, turns, _sa.asker(client))
+    except Exception as e:  # noqa: BLE001 - the word lists stand in
+        print(f"[chat] mat sorter failed, word lists used: {e!r}", flush=True)
+        return None
+
+
 def _mat_doctor_reply(query_text, turns) -> str:
     """The Kloud caution as the whole reply when someone asks about the mat, or PEMF, and
     has said they take a medicine, have a device or are pregnant. Else "".
@@ -5599,51 +5635,42 @@ def _mat_doctor_reply(query_text, turns) -> str:
     already gets the caution alone (card #1294)."""
     from dashboard import scoped_answers as _sa
     from dashboard.portal_triage import warning_signs
-
-    def _needs(text):
-        text = _mat_caution.stated(text)
-        q = _subject_text(text)
-        return _mat_caution.needs_doctor(text) or any(
-            _asks_subject(k, _CAUTION_SUBJECT_WORDS[k], q) for k in _MAT_MEDICINE_WORDS)
     try:
-        if not query_text or warning_signs(query_text) or _sa.is_urgent(query_text):
+        if (not query_text or warning_signs(query_text) or _sa.is_urgent(query_text)
+                or _mat_caution.is_emergency(query_text)):
             return ""
-        about, needs = _mat_caution.about_the_mat(query_text), _needs(query_text)
-        asks_ok = _mat_caution.asks_ok(query_text)
-        if _mat_caution.not_the_caution(query_text) or not (
-                about or needs or asks_ok or _mat_caution.points_back(query_text)):
+        named = _mat_caution.mentioned(query_text)
+        if _mat_caution.other_maker(query_text) and not _mat_caution.named(query_text):
             return ""
-        got = list((turns()[0] if callable(turns) else turns) or [])
-        said = [str(t or "") for r, t in got if r == "user"][-3:]
-        last = _last_reply(got)
-        if any(map(_mat_caution.doctor_approved, said)):
+        # Only a talk about the mat goes further. A question naming it is read with what
+        # came before: the pacemaker may have come first.
+        try:
+            got = (turns()[0] if callable(turns) else turns) or []
+        except Exception as e:  # noqa: BLE001 - the question alone, and what the browser sent
+            print(f"[chat] mat reply: earlier turns not read: {e!r}", flush=True)
+            got = [(t.get("role"), t.get("content")) for t in getattr(turns, "history", None) or []
+                   if isinstance(t, dict)]
+        got = [(r, str(t or "")) for r, t in got]
+        said, last = [t for r, t in got if r == "user"][-6:], _last_reply(got)
+        if not (named or any(map(_mat_caution.mentioned, said)) or _mat_caution.mentioned(last)):
             return ""
-        needs_now = needs
-        if not needs:
-            # Said earlier, and this asks whether it is all right: "What benefits does PEMF
-            # offer?" keeps its answer. "Would it help my back?" is about using it.
-            needs = ((asks_ok or _mat_caution.points_back(query_text) or (about and re.search(
-                r"\b(?:i|me|my|he|him|his|she|her|we|us|our)\b", query_text, re.I)))
-                     and any(map(_needs, said)))
-        if not about:
-            # "would it help my knee? I take warfarin" after a message about the mat
-            # (live, 10 of 10 got the ordinary answer first, 2026-12-16). Not "I'm
-            # pregnant, what helps nausea?": nothing there points back.
-            products = (_PRODUCTS or {}).get("products", {}) or {}
-            # With the medicine in this message the caution is the rule, and something else
-            # asked about is the exception: "will my hip replacement heat up?".
-            about = ((not _mat_caution.asks_something_else(query_text) if needs_now
-                      else _mat_caution.points_back(query_text))
-                     and _other_product_at(query_text, products) < 0
-                     and _mat_was_the_subject(said, last, products))
-        if not (about and needs):
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        # "It" after another product is that product, whatever the sorter thinks.
+        if not named and not re.search(r"\bmat\b", query_text, re.I) and not _mat_was_the_subject(said, last, products):
             return ""
-        para = _mat_caution_for(query_text, "", said, last)
+        if _mat_caution.only_thanks(query_text):
+            return ""
+        verdict = _mat_judged(query_text, got)
+        if verdict is None:
+            verdict = (not any(map(_mat_caution.doctor_approved, said + [query_text]))
+                       and _mat_lists_say(query_text, said, last, products))
+        if not verdict:
+            return ""
+        slug = next((m[0] for m in map(_mat_caution.named, [query_text] + said[::-1]) if m), _mat_caution.MINI)
         # Asked again, it is given again: live (log 3693), the second question got "it's a
         # design question, how to use Kloud with warfarin".
-        if not para:
-            return ""
-        return para + _closing_lines(query_text, para, said, last)
+        para = dict(_verbatim_caution_paras(query_text, slugs=[slug])).get(slug, "")
+        return para + _closing_lines(query_text, para, said, last) if para else ""
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] mat doctor reply skipped: {e!r}", flush=True)
         return ""
