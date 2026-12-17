@@ -156,6 +156,7 @@ def test_the_clients_and_the_invoices_chats_have_both(appmod, monkeypatch, url):
                         lambda *a, **k: {"reply": "Try it.", "suggested_slugs": []})
     ask = lambda q, **k: appmod.app.test_client().post(url, json={"email": "a@example.com", "message": q, **k}).get_json()["reply"]
     got = ask("I have a pacemaker, can I use the Kloud?")
-    assert got.startswith("Try it.") and got.count(KLOUD) == 1 and got.count(SENTENCE) == 1
+    # The caution is the whole reply (2026-12-16): the chat had reassured before it.
+    assert "Try it." not in got and got.count(KLOUD) == 1 and got.count(SENTENCE) == 1
     assert ask("What helps dry eyes?") == "Try it."
     assert ask("What helps dry eyes?", history="bad") == "Try it."

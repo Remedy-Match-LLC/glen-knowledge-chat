@@ -5031,9 +5031,122 @@ def _last_reply(history) -> str:
     return ""
 
 
-def _closing_lines(query, answer, prior_user_turns=None, last_reply="") -> str:
-    """What code adds after a client answer: the Kloud caution, then the doctor sentence."""
+_PRODUCT_LINK_IN_ANSWER = re.compile(r"/begin/(?:product|buy)/([a-z0-9][a-z0-9-]*)", re.I)
+
+
+# Where an everyday name is only a word or a title: a sentence or line start, or a heading.
+_ANSWER_LINE_START = re.compile(r"(?:^|[.!?:]\s|\n)[\s\"'*_(\u201c-]*$|(?:^|\n)#+ [^\n]*$")
+# "Longevity: take one daily." names the product though it opens the line.
+_ANSWER_DOSE_AFTER = re.compile(
+    r"[^.!?\n]{0,45}\b(?:take|capsules?|caps|drops?|scoops?|dose|daily|a day|bedtime|supports?|helps?|formula|recommend\w*|choice|pick)\b", re.I)
+_ANSWER_RECOMMENDS = re.compile(r"\b(?:recommend|suggest|try|take)\s+[*_\[]*$", re.I)
+_ANSWER_SUGGESTS = re.compile(r"\b(?:try|add|consider|use|using|with|start|suggest|recommend)\w*\s+$", re.I)
+
+
+def _suggested_product_slugs(answer) -> list:
+    """The products an answer names, in the order it names them: by a product page link, or
+    by its catalog name. An everyday name ("Longevity") must be cased as in the catalog and
+    not open a sentence, a line or a heading, unless it is linked."""
+    products = (_PRODUCTS or {}).get("products", {}) or {}
+    # An old store link is read as the app page the visitor's link becomes.
+    text = html.unescape(_store_links_text(str(answer or ""))).replace("\u2122", "")
+    at = {}
+    for m in _PRODUCT_LINK_IN_ANSWER.finditer(text):
+        p = _get_product(m.group(1).lower())
+        if p:
+            at.setdefault(p.get("slug") or m.group(1).lower(), m.start())
+    low = " ".join(re.sub(r"[\s_-]+", " ", text.lower()).replace("&", "and").split())
+    former = _former_name_table(products)
+    for slug, p in products.items():
+        if (slug in at or p.get("inactive") or not (p.get("warning") or p.get("bundle"))
+                or slug in _COMMON_WORD_NAMES or slug in _ALWAYS_CUE_NAMES):
+            continue
+        for n in [p.get("name") or ""] + list(former.get(slug, [])):
+            n = html.unescape(str(n)).replace("\u2122", "").strip()
+            key = " ".join(re.sub(r"[\s_-]+", " ", n.lower()).replace("&", "and").split())
+            if not key or key not in low:
+                continue
+            everyday = slug in _SENTENCE_START_CUE_NAMES or " " not in key
+            pattern = (r"(?<![A-Za-z0-9+])" + r"[\s_-]+".join(
+                r"(?:&|and)" if w in ("&", "and", "And") else re.escape(w)
+                for w in re.split(r"[\s_-]+", n) if w) + r"(?![A-Za-z0-9+])")
+            m = None if not everyday else next(
+                (m for m in itertools.islice(re.finditer(pattern, text, re.IGNORECASE), 40)
+                 if _ANSWER_RECOMMENDS.search(text[max(0, m.start() - 20):m.start()])), None)
+            m = m or next((m for m in itertools.islice(
+                          re.finditer(pattern, text, 0 if everyday else re.IGNORECASE), 40)
+                      if not (slug in _SENTENCE_START_CUE_NAMES
+                              and not text[:m.start()].endswith(("**", "["))
+                              and not _ANSWER_DOSE_AFTER.match(text[m.end():m.end() + 60])
+                              and _ANSWER_LINE_START.search(
+                                  text[max(0, m.start() - 80):m.start()]))
+                      and (m.group(0) != m.group(0).lower() or slug not in _CUE_NAMES
+                           or _has_product_cue(text, *m.span())
+                           or _ANSWER_SUGGESTS.search(text[max(0, m.start() - 30):m.start()]))
+                      and not _inside_longer_catalog_name(text, slug, m.span(), products)), None)
+            if m:
+                at[slug] = m.start()
+                break
+    return sorted(at, key=at.get)
+
+
+def _with_bundle_parts(slugs, products) -> list:
+    """The slugs, each bundle followed by the products it holds: a bundle has no caution of
+    its own, and "Sleep Bundle" for a child holds two that say "Not for children"."""
+    out = []
+    for slug in slugs:
+        p = products.get(slug) or {}
+        for s in [slug] + [x.get("slug") if isinstance(x, dict) else x
+                           for x in p.get("bundle_component_slugs") or []] + list(p.get("caution_components") or []):
+            if s and s not in out:
+                out.append(s)
+    return out
+
+
+def _suggested_cautions_tail(query, answer, prior_user_turns=None, last_reply="", also=()) -> str:
+    """The page caution, word for word, of each product the answer suggests when the visitor
+    mentions a child, a pregnancy or a device that caution names. The chat named Brain
+    Cleanse for a boy with an insulin pump, and its caution says "Not for children" (live,
+    2026-12-16). Card #1297: "Products with their own approved caution show it as well."
+    What they said earlier counts ("which one should he take?"), and a caution our last
+    reply showed is not repeated. Nothing is taken out of the answer."""
+    try:
+        query = "\n".join([str(t) for t in (prior_user_turns or [])[-8:]] + [str(query or "")])
+        shown = " ".join(str(last_reply or "").split())
+        if not any(map(_doctor_line_mod.mentioned, query.split("\n"))) or not (
+                (answer or "").strip() or also):
+            return ""
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        have = " ".join(str(answer).split())
+        # A caution already in the answer names other products ("sleep aids other than
+        # Brain Cleanse"). That suggests nothing.
+        said = str(answer)  # its line breaks stay: they tell a title from a name
+        for p in products.values():
+            w = " ".join(str(p.get("warning") or "").split())
+            if len(w) > 40 and w in have:
+                said = re.sub(r"\s+".join(map(re.escape, w.split())), " ", said)
+        out = []
+        named = _suggested_product_slugs(said)
+        named += [x for x in also if x not in named]
+        for slug in _with_bundle_parts(named, products):
+            p = products.get(slug) or {}
+            warn = str(p.get("warning") or "").strip()
+            if (not warn or " ".join(warn.split()) in have or " ".join(warn.split()) in shown
+                    or not _doctor_line_mod.caution_touched(query, warn)):
+                continue
+            name = html.unescape(str(p.get("name") or slug)).strip()
+            out.append(_PRE_TERMS_CAUTION_LEAD.format(name=name) + "\n\n" + warn)
+        return "".join("\n\n" + para for para in out)
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[chat] suggested product cautions skipped: {e!r}", flush=True)
+        return ""
+
+
+def _closing_lines(query, answer, prior_user_turns=None, last_reply="", also=()) -> str:
+    """What code adds after a client answer: the Kloud caution, the cautions of products it
+    suggests, then the doctor sentence."""
     tail = _mat_caution_tail(query, answer, prior_user_turns, last_reply)
+    tail += _suggested_cautions_tail(query, (answer or "") + tail, prior_user_turns, last_reply, also)
     return tail + _doctor_line(query, (answer or "") + tail)
 
 
@@ -5053,7 +5166,13 @@ def _with_closing_lines(result, message, history):
     turns = [t for t in history or [] if isinstance(t, dict)] if isinstance(history, list) else []
     reply = result.get("reply") or ""
     said = [str(t.get("content") or "") for t in turns if t.get("role") == "user"]
-    return {**result, "reply": reply + _closing_lines(message, reply, said, _last_reply(turns))}
+    caution = _mat_doctor_reply(message, [(t.get("role"), t.get("content")) for t in turns])
+    if caution:
+        return {**result, "reply": caution}
+    return {**result, "reply": reply + _closing_lines(
+        message, reply, said, _last_reply(turns),
+        # The chat shows these as buttons, and its reply carries no links.
+        also=[s for s in result.get("suggested_slugs") or [] if isinstance(s, str)])}
 
 
 def _compare_caution_tail(query_text: str, answer_text: str, prior_user_turns=None,
@@ -5440,6 +5559,59 @@ def _paused_reply(query_text, turns, q_vec=None, seen=""):
         return ""
 
 
+_MAT_MEDICINE_WORDS = ("blood thinner", "warfarin", "prescription", "antidepressant",
+                       "migraine medicine", "implanted device", "pregnan", "transplant")
+
+
+def _mat_doctor_reply(query_text, turns) -> str:
+    """The Kloud caution as the whole reply when someone asks about the mat, or PEMF, and
+    has said they take a medicine, have a device or are pregnant. Else "".
+
+    Live, 2026-12-16, 3 of 4 answers to "I take blood thinners. Is PEMF okay for me?"
+    reassured first ("PEMF is safe to use while taking blood thinners") and the approved
+    caution came after. No source said it. Before the Terms a question naming the Kloud
+    already gets the caution alone (card #1294)."""
+    from dashboard import scoped_answers as _sa
+    from dashboard.portal_triage import warning_signs
+
+    def _needs(text):
+        text = _mat_caution.stated(text)
+        q = _subject_text(text)
+        return _mat_caution.needs_doctor(text) or any(
+            _asks_subject(k, _CAUTION_SUBJECT_WORDS[k], q) for k in _MAT_MEDICINE_WORDS)
+    try:
+        if not query_text or warning_signs(query_text) or _sa.is_urgent(query_text):
+            return ""
+        about, needs = _mat_caution.about_the_mat(query_text), _needs(query_text)
+        asks_ok = _mat_caution.asks_ok(query_text)
+        if _mat_caution.not_the_caution(query_text) or not (about or needs or asks_ok):
+            return ""
+        got = list((turns()[0] if callable(turns) else turns) or [])
+        said = [str(t or "") for r, t in got if r == "user"][-3:]
+        last = _last_reply(got)
+        if not needs:
+            # Said earlier, and this asks whether it is all right: "What benefits does PEMF
+            # offer?" keeps its answer.
+            needs = asks_ok and any(map(_needs, said))
+        if not about:
+            # "I take blood thinners, is it ok?" right after a message about the mat.
+            # Not "I'm pregnant, what helps nausea?".
+            about = (asks_ok and re.search(r"\b(?:it|this|that|one|mat)\b", query_text, re.I)
+                     and (any(map(_mat_caution.about_the_mat, said[-2:])) or _mat_caution.mentioned(last))
+                     and not _named_product_spans(query_text, (_PRODUCTS or {}).get("products", {}) or {}))
+        if not (about and needs):
+            return ""
+        para = _mat_caution_for(query_text, "", said)
+        # Asked again, it is given again: live (log 3693), the second question got "it's a
+        # design question, how to use Kloud with warfarin".
+        if not para:
+            return ""
+        return para + _closing_lines(query_text, para, said, last)
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[chat] mat doctor reply skipped: {e!r}", flush=True)
+        return ""
+
+
 def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploaded=False, seen=""):
     """The whole reply when a flagged entry answers this question, else "". Every step
     before the writing fails to "", so the chat answers as it did before; once the
@@ -5456,6 +5628,9 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     paused = _paused_reply(query_text, turns, q_vec, seen)
     if paused:
         return paused + _closing_lines(query_text, paused)
+    caution = _mat_doctor_reply(query_text, turns)
+    if caution:
+        return caution
 
     try:
         entries = _scoped_entries(q_vec)
@@ -20300,7 +20475,8 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
         messages=[{"role": "user", "content": user_msg}],
     )
     if msg.content:
-        answer = msg.content[0].text
+        from dashboard.rule_sources import untag
+        answer = untag(msg.content[0].text)
     if _dir_open:
         answer = _dir_open + "\n\n" + answer
     answer += _compare_caution_tail(query, answer, _prior_user, cautions=_compare)
@@ -48547,7 +48723,7 @@ def member_scan_analysis_chat():
         system = _ally_ov + "\n\n" + system
 
     try:
-        answer = _paused_reply(q, [])
+        answer = _paused_reply(q, []) or _mat_doctor_reply(q, [])
         if not answer:
             msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=500,
                                       system=system, messages=[{"role": "user", "content": q[:1500]}])

@@ -71,6 +71,40 @@ _HEADING_START = re.compile(rf"[\s*_#>]*(?:\[(?:[A-Z][{_CAPS}]*(?:\][\s*_:]*)?)?
                             r"[\s*_#>\[]*(?:C(?:O(?:N(?:S(?:E(?:N(?:T(?: (?:G(?:A(?:T(?:E.*)?)?)?)?)?)?)?)?)?)?)?)?", re.S)
 
 
+# The tag our own snippets carry, copied into an answer: "**[AUTHORITATIVE] Brain Cleanse**"
+# (live, 2026-12-16). It can stand anywhere in a line.
+_TAG = re.compile(r"\[AUTHORITATIVE\b[^\]\n]{0,80}\][ :]*")
+_TAG_WORD = "[AUTHORITATIVE"
+
+
+def untag(text):
+    return _TAG.sub("", text or "")
+
+
+def _untag_stream(deltas):
+    """The deltas without that tag. Text is held only from a "[" that may begin one."""
+    held, after_tag = "", False
+    for d in deltas:
+        held += d or ""
+        if after_tag:           # the space after a tag can come in the next delta
+            held = held.lstrip(" :")
+        if not held:
+            continue
+        after_tag = any(m.end() == len(held) for m in _TAG.finditer(held))
+        held = _TAG.sub("", held)
+        at = held.rfind("[")
+        rest = held[at:] if at >= 0 else ""
+        if rest and (_TAG_WORD.startswith(rest) or (rest.startswith(_TAG_WORD) and "]" not in rest
+                                                    and "\n" not in rest and len(rest) < 110)):
+            out, held = held[:at], rest
+        else:
+            out, held = held, ""
+        if out:
+            yield out
+    if held:
+        yield _TAG.sub("", held)
+
+
 def scrub_line(line):
     """One line of an answer, without a heading of the prompt's own, and with rule entries
     removed if it is the Sources line. Returns None when the whole line should go."""
@@ -95,6 +129,7 @@ def scrub_line(line):
 def rewrite_text(text):
     if not text:
         return text
+    text = _TAG.sub("", text)
     out = []
     # Split on "\n" only, exactly as rewrite_stream does (review round 2).
     for line in re.findall(r"[^\n]*\n|[^\n]+", text):
@@ -111,6 +146,7 @@ def _may_be_label(partial):
 
 def rewrite_stream(deltas):
     """Yield the deltas with the Sources line cleaned. Drains the input fully."""
+    deltas = _untag_stream(deltas)
     held = ""            # the current unfinished line, while it may be the Sources line
     passing = False      # the current line is known not to be the Sources line
     for d in deltas:

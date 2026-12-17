@@ -14,12 +14,12 @@ SENTENCE = "Please check with your doctor before using any product or device for
 # Worn, implanted, or run at home for a condition. Read on norm(text): words, no marks.
 DEVICE = re.compile(
     r" (?:pace ?maker|pacer |pacers |pace ?makers|defibrillator|icd |insulin pump|omnipod|"
-    r"(?:wear|wears|wearing|on|has|have|with|uses?|using) (?:a |an |my |his |her |the )?pumps? (?!up|iron)|"
+    r"(?:wear|wears|wearing|on|has|have|with|uses?|using|and) (?:a |an |my |his |her |the )?pumps? (?!up|iron)|"
     r"(?:glucose|heart|holter) (?:monitor|sensor)|cgm |dexcom|(?:freestyle )?libre |cochlear|(?<!dental )implant|"
     r"medical device|heart device|nerve device|loop recorder|(?:heart|artificial|mechanical) valve|"
     r"(?:nerve|spinal|spine|cord|brain|bladder|vagus|vagal|sacral|gastric|electrical) stimulator|neurostim|"
     r"dbs |vns |shunt|stents? |cpap|bipap|hearing aid|feeding tube|port a cath|picc line|iuds? |"
-    r"(?:metal|titanium|steel|surgical) (?:plate|rod|pin|screw|clip|implant)|(?:plates?|rods?|pins?|screws?) in my |"
+    r"(?:metal|titanium|steel|surgical) (?:plate|rod|pin|screw|clip|implant|hip|knee|joint|shoulder)|(?:plates?|rods?|pins?|screws?) in my |"
     r"oxygen (?:concentrator|tank)|nebuli|ventilator|dialysis|catheter|ostomy|colostomy|prosthe|tens unit)")
 
 PREGNANT = re.compile(
@@ -36,6 +36,7 @@ CHILD = re.compile(
     r" (?:child|children|kids?|kiddos?|toddlers?|infants?|bab(?:y|ies)|newborns?|teens?|teenagers?|teenage|"
     r"grand(?:child|children|kids?|sons?|daughters?|bab(?:y|ies))|nephews?|nieces?|little (?:girl|boy|one|guy)s?|"
     r"(?:step)?(?:sons?|daughters?)) "
+    r"| my (?:boys?|girls?) (?!friend)"
     rf"| (?:im|i am|shes|hes|she is|he is|who is|whos) {_UNDER} (?=(?:and|with|what|can|but|is|has|who|so)\b|$)"
     rf"| {_UNDER} ?(?:y|yr|yrs|year|years|yo|m|mo|mos|month|months|week|weeks) ?(?:o|old|of age) |"
     rf" {_UNDER} ?yo ")
@@ -49,9 +50,33 @@ _GROWN = re.compile(
     r"injury|scar|surgery|car|house|product|supplement|prescription|order|invoice|wound|problem|stain) ")
 
 
-def mentioned(text):
+def kinds(text):
+    """Which of "device", "pregnancy" and "child" the visitor mentions."""
     q = norm(text)
-    return bool(DEVICE.search(q) or PREGNANT.search(_PARCEL.sub(" ", q)) or CHILD.search(_GROWN.sub(" ", q)))
+    found = {"device": DEVICE.search(q), "pregnancy": PREGNANT.search(_PARCEL.sub(" ", q)),
+             "child": CHILD.search(_GROWN.sub(" ", q))}
+    return {k for k, m in found.items() if m}
+
+
+def mentioned(text):
+    return bool(kinds(text))
+
+
+# What a product's caution says about each. "Keep out of reach of children" is storage.
+_STORAGE = re.compile(r"keep out of (?:the )?reach of children", re.I)
+_IN_CAUTION = {"child": re.compile(r"child|under 18|adolescent|teen", re.I),
+               "pregnancy": re.compile(r"pregnan", re.I),
+               "device": re.compile(r"implant|pacemaker|defibrillator|medical device|insulin pump", re.I)}
+_INSULIN = re.compile(r" (?:insulin|omnipod|glucose|cgm |dexcom|(?:freestyle )?libre )")
+
+
+def caution_touched(query, warning):
+    """The product's caution names a child, a pregnancy or a device the visitor mentions."""
+    w = _STORAGE.sub(" ", warning or "")
+    # Each message on its own line: "grown" in one must not cancel a child in another.
+    said = [t for t in str(query or "").split("\n") if t.strip()]
+    return (any(_IN_CAUTION[k].search(w) for t in said for k in kinds(t))
+            or "blood sugar" in w.lower() and any(_INSULIN.search(norm(t)) and mentioned(t) for t in said))
 
 
 def line(query, answer):

@@ -67,11 +67,14 @@ def test_the_log_holds_what_the_visitor_saw(chat, monkeypatch):
 
 
 def test_the_emailed_report_and_the_scan_chat(chat, monkeypatch):
+    # Brain Cleanse is "Not for children", so its own caution comes first.
+    want = ANSWER + chat._closing_lines(HIT[0], ANSWER)
+    assert "Not for children" in want and want.endswith("\n\n" + SENTENCE)
     monkeypatch.setattr(chat._cl.messages, "create", lambda **kw: types.SimpleNamespace(
         content=[types.SimpleNamespace(text=ANSWER, type="text")]))
-    assert chat._generate_full_answer(HIT[0], "self-healing")[0] == ANSWER + "\n\n" + SENTENCE
+    assert chat._generate_full_answer(HIT[0], "self-healing")[0] == want
     r = chat.app.test_client().post("/member/scan-analysis/chat", json={"query": HIT[0]})
-    assert r.get_json()["answer"] == ANSWER + "\n\n" + SENTENCE
+    assert r.get_json()["answer"] == want
 
 
 def test_a_paused_subject_gets_it_too(appmod):
