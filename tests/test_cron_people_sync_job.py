@@ -291,7 +291,7 @@ def test_a_failed_people_upsert_counts_as_an_error(upsert, monkeypatch):
     import console_push_cron as c
     posted = []
     monkeypatch.setattr(c, "GHL_API_KEY", "fake-ghl")
-    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda: None)
+    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda read: read.update(complete=True))
     monkeypatch.setattr(c.requests, "get", lambda *a, **k: _Resp(200, {"contacts": [
         {"id": "c1", "email": "a@example.invalid", "tags": []}]}))
     monkeypatch.setattr(c.requests, "post", lambda *a, **k: posted.append(1) or upsert)
@@ -299,10 +299,30 @@ def test_a_failed_people_upsert_counts_as_an_error(upsert, monkeypatch):
     assert posted == [1]  # the upsert was actually reached
 
 
+def test_a_slow_upsert_is_an_error_and_the_next_batch_still_goes(monkeypatch):
+    import console_push_cron as c
+    posted = []
+
+    def post(url, json=None, **k):
+        posted.append([p["ghl_id"] for p in json])
+        if len(posted) == 1:
+            raise c.requests.exceptions.ReadTimeout("slow")
+        return _Resp(200, {"inserted": 1, "updated": 0})
+
+    monkeypatch.setattr(c, "GHL_API_KEY", "fake-ghl")
+    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda read: read.update(complete=True))
+    monkeypatch.setattr(c.requests, "get", lambda *a, params, **k: _Resp(200, {"contacts": [
+        {"id": f"c{params['page']}", "email": f"{params['page']}@example.invalid", "tags": []}]
+        if params["page"] < 3 else []}))
+    monkeypatch.setattr(c.requests, "post", post)
+    assert c.sync_people_from_ghl(batch_size=1) == 1
+    assert posted == [["c1"], ["c2"]]
+
+
 def test_a_good_people_upsert_counts_no_error(monkeypatch):
     import console_push_cron as c
     monkeypatch.setattr(c, "GHL_API_KEY", "fake-ghl")
-    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda: None)
+    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda read: read.update(complete=True))
     monkeypatch.setattr(c.requests, "get", lambda *a, **k: _Resp(200, {"contacts": [
         {"id": "c1", "email": "a@example.invalid", "tags": []}]}))
     monkeypatch.setattr(c.requests, "post", lambda *a, **k: _Resp(200, {"inserted": 1, "updated": 0}))

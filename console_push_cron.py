@@ -663,8 +663,18 @@ def _additional_emails_of(contact):
     return sorted(out)
 
 
-def fetch_email_dnd_v2():
+# What a v2 contact can stand in for when the v1 list is down. The hub's upsert is additive,
+# so a field left out (custom fields, birth date: their v2 shapes differ) is never blanked.
+# The island is then guessed from the city. No contact had the island field on 17 Dec 2026.
+_V2_STAND_IN = ('id', 'email', 'firstName', 'lastName', 'phone', 'city', 'state', 'country',
+                'source', 'tags', 'dnd', 'dateUpdated')
+
+
+def fetch_email_dnd_v2(read=None):
     """{contact_id: (status, message, additional_emails)} for every contact, or None.
+
+    `read`, a dict, is given the contacts themselves and whether the read was complete,
+    for _contact_pages to use if v1 fails. A failed read gives it nothing.
 
     None on ANY failure: no token, a non-200, a transport error, a bad body, or the
     page cap. A partial read is discarded too, so a failed run sends exactly the
@@ -686,6 +696,7 @@ def fetch_email_dnd_v2():
         'User-Agent': GHL_V2_UA,
     }
     out, primaries, after, total = {}, set(), None, None
+    seen = {}
 
     def _done():
         # An extra address that is ANOTHER contact's primary is left to that
@@ -700,6 +711,8 @@ def fetch_email_dnd_v2():
         if not complete:
             print(f'  GHL v2 read {len(out)} of {total} contacts — '
                   'additional emails not carried this run')
+        if read is not None:
+            read.update(contacts=list(seen.values()), complete=complete)
         return {cid: (st, msg, [a for a in extra if a not in primaries] if complete else [])
                 for cid, (st, msg, extra) in out.items()}
 
@@ -721,6 +734,7 @@ def fetch_email_dnd_v2():
             for c in page:
                 if c.get('id'):
                     out[c['id']] = (*_email_dnd_of(c), _additional_emails_of(c))
+                    seen[c['id']] = {k: c[k] for k in _V2_STAND_IN if c.get(k) is not None}
                 primary = str(c.get('email') or '').strip().lower()
                 if primary:
                     primaries.add(primary)
@@ -746,10 +760,48 @@ def _contact_name(c):
     return " ".join(p for p in parts if p)
 
 
+def _contact_pages(batch_size, read):
+    """Pages of contacts from v1, then whatever v1 left out, from the v2 read in hand.
+
+    v1 answered 503 to everyone from 15 Dec 2026, and the opt-outs v2 had just read were
+    thrown away every hour: 7 email opt-outs and 13 bounces were not blocked on 17 Dec.
+    v2 was read first, so a contact v1 did send is never sent again from it. The caller
+    counts a v2 read that was not complete as an error, so a v1 failure needs no signal."""
+    page, sent = 1, set()
+    while True:
+        try:
+            r = requests.get(
+                'https://rest.gohighlevel.com/v1/contacts/',
+                headers={'Authorization': f'Bearer {GHL_API_KEY}'},
+                params={'locationId': LOCATION_ID, 'limit': batch_size, 'page': page},
+                timeout=15
+            )
+            if r.status_code != 200:
+                raise ValueError(r.status_code)
+            contacts = r.json()['contacts']
+            if not isinstance(contacts, list):
+                raise ValueError('no contact list')
+        except Exception as e:
+            print(f'  GHL contacts error: {e!r}')
+            break
+        if contacts:
+            yield contacts
+            sent.update(c.get('id') for c in contacts)
+        if len(contacts) < batch_size:
+            break
+        page += 1
+    rest = [c for c in read.get('contacts') or [] if c['id'] not in sent]
+    if rest:
+        print(f'  sending {len(rest)} contacts v1 did not list, read from v2')
+        for i in range(0, len(rest), batch_size):
+            yield rest[i:i + batch_size]
+
+
 def sync_people_from_ghl(batch_size=100):
     """Sync GHL contacts → Render people table.
 
-    Returns the number of errors: a missing key, a failed GHL page, or a people upsert
+    Returns the number of errors: a missing key, contacts and opt-outs not fully read from
+    v2, or a people upsert
     that did not return 200 with a JSON body. --people-only exits non-zero on any, so a
     run whose every upsert got a 502 is recorded as a failure, never as a success.
 
@@ -764,28 +816,11 @@ def sync_people_from_ghl(batch_size=100):
         return 1
     print('\n[PEOPLE] Syncing from GHL...')
     # Read once per run, before paging v1. None means "carry nothing new".
-    email_dnd = fetch_email_dnd_v2()
-    page, total_synced, errors = 1, 0, 0
-    while True:
-        try:
-            r = requests.get(
-                'https://rest.gohighlevel.com/v1/contacts/',
-                headers={'Authorization': f'Bearer {GHL_API_KEY}'},
-                params={'locationId': LOCATION_ID, 'limit': batch_size, 'page': page},
-                timeout=15
-            )
-            if r.status_code != 200:
-                print(f'  GHL contacts error: {r.status_code}')
-                errors += 1
-                break
-            contacts = r.json().get('contacts', [])
-            if not contacts:
-                break
-        except Exception as e:
-            print(f'  GHL fetch error: {e}')
-            errors += 1
-            break
-
+    read = {}
+    email_dnd = fetch_email_dnd_v2(read)
+    # Opt-outs not read, or not all read, is an error even when every contact is sent.
+    total_synced, errors = 0, 0 if read.get('complete') else 1
+    for contacts in _contact_pages(batch_size, read):
         people = []
         for c in contacts:
             email = (c.get('email') or '').strip().lower()
@@ -864,22 +899,19 @@ def sync_people_from_ghl(batch_size=100):
             # (Phase 2), so a plain overwrite here would wipe them every run.
             # ghl_owned=1: the few tags GHL owns outright (its "email engage"
             # windows) leave the hub when GHL drops them (app._GHL_OWNED_TAGS).
-            r2 = requests.post(
-                f'{RENDER_BASE}/api/people?merge_tags=1&ghl_owned=1',
-                headers=HEADERS, json=people, timeout=20
-            )
+            # One slow batch must not lose the ones after it.
             try:
+                r2 = requests.post(
+                    f'{RENDER_BASE}/api/people?merge_tags=1&ghl_owned=1',
+                    headers=HEADERS, json=people, timeout=20
+                )
                 if r2.status_code != 200:
                     raise ValueError(r2.status_code)
                 d = r2.json()
                 total_synced += d.get('inserted', 0) + d.get('updated', 0)
-            except Exception:
-                print(f'  People upsert error: {r2.status_code}')
+            except Exception as e:
+                print(f'  People upsert error: {e!r}')
                 errors += 1
-
-        if len(contacts) < batch_size:
-            break
-        page += 1
 
     print(f'  {total_synced} people synced, {errors} error(s)')
     return errors
