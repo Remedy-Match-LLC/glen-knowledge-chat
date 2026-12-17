@@ -58,9 +58,25 @@ def _entries(body):
     return out
 
 
+# The prompt's own headings, printed to visitors: "CONSENT GATE \u2014 USER HAS NOT PROVIDED..."
+# (2026-12-16), "[OPENING INSIGHT \u2014 NO LABEL]", "[CLEAR THE WAY \u2014 DIRECT PRODUCT ANSWER]".
+# Named ones only: "[EPA, DHA, CLA]" is an answer. What follows on the line is kept.
+_CAPS = r"A-Z0-9 ,.'\u2019\u2013\u2014:;&/()+-"
+_GATE_HEADING = re.compile(r"^[\s*_#>\[]*CONSENT GATE\b[\s*_\]:.\u2013\u2014-]*"
+                           r"(?:(?i:(?:the )?user\b|no terms\b)[^.\n]*(?:\.|(?=\n)|$)[\s*_\]]*)?")
+_BRACKET_HEADING = re.compile(
+    rf"^[\s*_#>]*\[(?=[{_CAPS}]*(?:OPENING INSIGHT|CLEAR THE WAY|NO LABEL|PRODUCT ANSWER|CONSENT GATE))"
+    rf"[{_CAPS}]+\](?!\()[\s*_:]*")
+_HEADING_START = re.compile(rf"[\s*_#>]*(?:\[(?:[A-Z][{_CAPS}]*(?:\][\s*_:]*)?)?)?|"
+                            r"[\s*_#>\[]*(?:C(?:O(?:N(?:S(?:E(?:N(?:T(?: (?:G(?:A(?:T(?:E.*)?)?)?)?)?)?)?)?)?)?)?)?", re.S)
+
+
 def scrub_line(line):
-    """One line of an answer, with rule entries removed if it is the Sources line.
-    Returns None when the whole line should go."""
+    """One line of an answer, without a heading of the prompt's own, and with rule entries
+    removed if it is the Sources line. Returns None when the whole line should go."""
+    heading = _BRACKET_HEADING.match(line) or _GATE_HEADING.match(line)
+    if heading:
+        return line[heading.end():] or None
     m = _LABEL.match(line)
     if not m:
         return line
@@ -89,8 +105,8 @@ def rewrite_text(text):
 
 
 def _may_be_label(partial):
-    """Could this unfinished line still turn out to be the Sources line?"""
-    return bool(_LABEL_START.fullmatch(partial)) or bool(_LABEL.match(partial))
+    """Could this unfinished line still turn out to be the Sources line or a heading?"""
+    return bool(_HEADING_START.fullmatch(partial)) or bool(_LABEL_START.fullmatch(partial)) or bool(_LABEL.match(partial))
 
 
 def rewrite_stream(deltas):
@@ -117,7 +133,8 @@ def rewrite_stream(deltas):
                     yield kept
                 continue
             if held and not _may_be_label(held):
-                yield held
+                heading = _BRACKET_HEADING.match(held)      # text began after it
+                yield held[heading.end():] if heading else held
                 held, passing = "", True
             break
     if held:

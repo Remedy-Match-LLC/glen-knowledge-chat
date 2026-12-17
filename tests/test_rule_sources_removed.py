@@ -171,3 +171,23 @@ def test_a_bulleted_or_quoted_sources_line_is_cleaned(lead):
 def test_an_ordinary_bullet_streams_without_waiting_for_its_line():
     out = rs.rewrite_stream(iter(["- Drink ", "water daily"]))
     assert next(out) == "- Drink "
+
+
+@pytest.mark.parametrize("text, shown", [
+    ("CONSENT GATE \u2014 USER HAS NOT PROVIDED FIRST AND LAST NAME OR AGREED TO TERMS.\n\nI'd like to help.\n", "\nI'd like to help.\n"),
+    ("**CONSENT GATE \u2014 NO TERMS.** You can add your name.\n", "You can add your name.\n"),
+    ("[OPENING INSIGHT \u2014 NO LABEL]\nMagnesium helps.\n", "Magnesium helps.\n"),
+    ("[CLEAR THE WAY \u2014 DIRECT PRODUCT ANSWER]", ""),
+    ("CONSENT GATE \u2014 NO TERMS. 5-HTP helps sleep.\n", "5-HTP helps sleep.\n"),
+    ("CONSENT GATE. MSM and DMSO help.\n", "MSM and DMSO help.\n"),
+    ("**CONSENT GATE**: You can add your name.\n", "You can add your name.\n"),
+    ("CONSENT GATE \u2014 User has not agreed to terms.\n", ""),
+    ("[OPENING INSIGHT \u2014 NO LABEL] Magnesium helps.\n", "Magnesium helps.\n"),
+    ("[EPA, DHA, CLA]\n", None), ("[DO NOT USE]\n", None),
+    ("[Brain Cleanse](https://x.test/z) is one.\n", None), ("**HOW LONG WILL IT LAST?**\nA month.\n", None),
+    ("[E4L] scans.\n", None), ("CoQ10 helps.\nCONSENT matters.\n", None), ("EPA AND DHA\n", None),
+])
+def test_the_prompts_own_headings_never_reach_a_visitor(text, shown):
+    """Printed on the live chat: log 3615, 1724, 1817 (2026-12-16)."""
+    want = text if shown is None else shown
+    assert rs.rewrite_text(text) == want == "".join(rs.rewrite_stream(iter(text))) == "".join(rs.rewrite_stream(iter([text])))

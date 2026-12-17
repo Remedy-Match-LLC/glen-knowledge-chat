@@ -129,7 +129,7 @@ def test_chat_is_educate_only_and_upsell_for_anonymous(monkeypatch):
     assert body["access"] == "locked" and body["upsell"] is True
     # no personal facts; the educate-only consent gate is applied instead
     assert "THE MEMBER'S ANALYSIS FACTS" not in seen["system"]
-    assert "CONSENT GATE" in seen["system"]
+    assert "not yet agreed to our Terms" in seen["system"]
 
 
 def test_chat_requires_query(monkeypatch):

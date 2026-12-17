@@ -29,8 +29,9 @@ jobs:
     # with zero failed steps, which reads exactly like a real red. That cost a
     # wasted debugging cycle on 2026-09-02. The cap still fails a genuinely hung job,
     # just not a merely slow one. Raised again 2026-12-15: passing runs took up to
-    # 43 minutes, and two recent runs were cancelled at 45.
-    timeout-minutes: 60
+    # 43 minutes, and two recent runs were cancelled at 45. Raised again 2026-12-16: main took 51 minutes and
+    # a pull request was cancelled at 60.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 

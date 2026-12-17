@@ -8,7 +8,8 @@ gevent
 # patched socket does not take: every chatbot embedding call failed. Keep below it.
 truststore<0.10.5
 packaging
-anthropic
+# 2.x dropped create(temperature=...). Keep one major version, so a new one is a choice.
+anthropic>=2.22,<3
 openai
 pinecone
 google-auth

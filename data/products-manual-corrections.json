@@ -1126,6 +1126,8 @@
     "content_since": "2026-11-10T17:19:24+00:00"
   },
   "cinnamon-blue": {
+    "warning": "This formula contains methylene blue. Do not use it with antidepressants, triptans for migraine, dextromethorphan, St. John's wort, 5-HTP or other serotonin-raising products, unless your physician approves. Combining them can cause a serious reaction. Do not use it if you have G6PD deficiency, or if you may be pregnant or are breastfeeding. Consult your physician and pharmacist before use with any prescription medicine. Methylene blue turns urine blue or green, which is expected and harmless. Start at the lowest amount.",
+    "chat_caution": true,
     "ingredients": [
       {
         "name": "Methylene Blue",
@@ -6020,6 +6022,19 @@
   },
   "dhea-sulfate-in-terrain-restore": {
     "warning": "Contains DHEA, which is prohibited in sport. If you compete in drug-tested sport, do not use this product. If you are pregnant or breastfeeding, consult your health professional before use.",
+    "chat_caution": true,
+    "ingredients_source": "fmp_snap"
+  },
+  "kloud-pemf-mini": {
+    "warning": "Check with your doctor before using a Kloud mat if you are pregnant, or if you have a pacemaker, a defibrillator, or any other implanted device. Do the same if you have a chronic degenerative disease, recent surgery or an organ or cell transplant, or if you take prescription medicine.",
+    "chat_caution": true
+  },
+  "kloud-pemf-maxi": {
+    "warning": "Check with your doctor before using a Kloud mat if you are pregnant, or if you have a pacemaker, a defibrillator, or any other implanted device. Do the same if you have a chronic degenerative disease, recent surgery or an organ or cell transplant, or if you take prescription medicine.",
+    "chat_caution": true
+  },
+  "cinnamon-blue-drops": {
+    "warning": "This formula contains methylene blue. Do not use it with antidepressants, triptans for migraine, dextromethorphan, St. John's wort, 5-HTP or other serotonin-raising products, unless your physician approves. Combining them can cause a serious reaction. Do not use it if you have G6PD deficiency, or if you may be pregnant or are breastfeeding. Consult your physician and pharmacist before use with any prescription medicine. Methylene blue turns urine blue or green, which is expected and harmless. Start at the lowest amount.",
     "chat_caution": true,
     "ingredients_source": "fmp_snap"
   }

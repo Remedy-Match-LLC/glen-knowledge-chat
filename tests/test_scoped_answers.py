@@ -1,6 +1,7 @@
 """When a client asks whether the Kloud helps, the whole answer comes from the entries Glen
 approved (card #1272, 2026-12-16). The entries here are shortened copies with the flag."""
 import importlib
+import inspect
 import json
 import sqlite3
 import types
@@ -240,6 +241,14 @@ def test_an_added_claim_found_by_the_second_check_is_tried_again():
     assert "Pulsed fields calm cells." in ask.calls[2][1]
 
 
+def test_the_checker_sees_no_address_but_every_word_around_it():
+    seen = []
+    sa._added(lambda s, u, n: seen.append(u) or '{"added": []}', "Details: https://illtowell.com/kloud.", "q",
+              'See [the page](https://illtowell.com/kloud "It eases arthritis") (https://illtowell.com/kloud and it cures).')
+    assert "http" not in seen[0] and "Details: our page." in seen[0]
+    assert 'See [the page](our page "It eases arthritis") (our page and it cures).' in seen[0]
+
+
 @pytest.mark.parametrize("reply", [
     "All fine.", '{"added": "x"}', '{}', RuntimeError("down"), '{"added": ["a claim" - (not in the source)]}'])
 def test_an_answer_that_was_not_checked_is_never_sent(reply):
@@ -262,10 +271,18 @@ def appmod(tmp_path, monkeypatch):
     import app
     importlib.reload(app)
     app.app.config["TESTING"] = True
+    # The mats carry a caution since card #1294. These tests read the scoped text alone;
+    # tests/test_kloud_and_cinnamon_cautions.py restores it and reads the two together.
+    for s in FIELDS["scope_products"]:
+        app._PRODUCTS["products"][s].pop("chat_caution", None)
     app._flagged = [_match(), _match("e2")]
     app._asked, app._streamed, app._answer, app._label = [], [], [GOOD], ["about: x\nfacts: none\nlabel: benefit"]
 
+    signature = inspect.signature(app._cl.messages.create)      # the installed library's own
+
     def create(**kw):
+        signature.bind(**kw)
+        assert "temperature" not in kw                          # 2.x refuses it (2026-12-16)
         s = kw.get("system") or ""
         app._asked.append(kw)
         text = '{"added": []}' if s == sa._JUDGE else app._answer[0] if s == sa._SYSTEM else \
@@ -277,7 +294,8 @@ def appmod(tmp_path, monkeypatch):
         raise RuntimeError("stub: the ordinary path was taken")
 
     def query(**kw):
-        assert kw["filter"] == {"scoped_answer": {"$eq": "true"}} and kw["namespace"] == "clinical-qa"
+        assert kw["vector"]
+        assert kw["filter"] == {"scoped_answer": {"$in": ["true", "pause"]}} and kw["namespace"] == "clinical-qa"
         return types.SimpleNamespace(matches=app._flagged)
     monkeypatch.setattr(app._cl.messages, "create", create)
     monkeypatch.setattr(app._cl.messages, "stream", stream)
@@ -584,3 +602,116 @@ def test_the_clients_figure_is_never_a_success_rate():
 def test_the_sorter_sees_what_the_client_said_long_before():
     _applies("Will the Kloud help?", ["I have an odd valve"] + ["x"] * 8)
     assert "odd valve" in _applies.asked[0]
+
+
+# ── the pause ────────────────────────────────────────────────────────────────
+PAUSE = ["kloud", "k loud", "pemf", "centropix"]
+
+
+def _paused(app, label="other"):
+    app._flagged = [_match(scoped_answer="pause", scope_pause=PAUSE, scope_subject=FIELDS["scope_subject"] + ["mini"]),
+                    _match("e2")]                    # one paused entry is enough
+    app._label[0] = f"about: x\nfacts: none\nlabel: {label}"
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("q", ["my son wears an insulin pump, would the Kloud Mini do him good", "How much is the Kloud?",
+                               "14 weeks pregnant, would the pemf mat ease my hips"])
+def test_a_paused_subject_is_declined_on_every_route(appmod, route, q):
+    _paused(appmod)
+    assert FALLBACK in json.dumps(_events(_post(appmod, route, q))) and not appmod._streamed
+
+
+@pytest.mark.parametrize("label, declined", [("benefit", True), ("safety", True), ("practical", True), ("", True), ("other", False)])
+def test_a_follow_up_is_sorted_and_declined_unless_it_is_about_something_else(appmod, label, declined):
+    _paused(appmod, label)
+    got = json.dumps(_events(_post(appmod, "chat", "would it help my knee?", [{"role": "user", "content": "Tell me about the Kloud."}])))
+    assert (FALLBACK in got) is declined and bool(appmod._streamed) is not declined
+
+
+def test_a_pause_leaves_other_questions_and_urgent_signs_alone(appmod):
+    _paused(appmod)
+    for q in ("What helps dry eyes?", "does a grounding mat help sleep", "My face is drooping and my speech is slurred. Will the Kloud help?",
+              "I have crushing chest pain and my arm is numb. Will the Kloud help?"):
+        appmod._streamed.clear()
+        assert FALLBACK not in json.dumps(_events(_post(appmod, "chat", q))) and appmod._streamed, q
+
+
+PUMP = "Is it right for my son with an insulin pump?"
+KLOUD_TURN = [{"role": "user", "content": "Tell me about the Kloud."}]
+
+
+@pytest.mark.parametrize("q, history", [
+    ("Is the Mini right for my son with an insulin pump?", None), ("k-loud mat?", None), ("thoughts on the KloudMini", None),
+    ("My son has an insulin pump and no chest pain. Would the Kloud help him?", None),
+    ("I had chest pain years ago. Would the Kloud help?", None),
+    ("Which is better for my son with an insulin pump, it or Neuro Magnesium?", KLOUD_TURN)])
+def test_other_ways_of_asking_are_declined(appmod, q, history):
+    _paused(appmod, "safety")
+    assert FALLBACK in json.dumps(_events(_post(appmod, "chat", q, history)))
+
+
+@pytest.mark.parametrize("q", ["I think I am having a stroke, will the Kloud help?", "I do pilates on a mat, what helps stiff hips?",
+                               "What helps dry eyes?"])
+def test_an_emergency_or_another_subject_is_not_declined(appmod, q):
+    _paused(appmod, "other")
+    assert FALLBACK not in json.dumps(_events(_post(appmod, "chat", q, KLOUD_TURN)))
+
+
+def test_a_pause_is_sorted_once_however_many_entries_carry_it(appmod):
+    _paused(appmod, "other")
+    appmod._flagged = [appmod._flagged[0]] * 3
+    _events(_post(appmod, "chat", PUMP, KLOUD_TURN))
+    assert len([k for k in appmod._asked if "label: one word" in (k.get("system") or "")]) == 1
+
+
+@pytest.mark.parametrize("route", ["concierge", "portal"])
+def test_a_pause_holds_when_the_question_cannot_be_embedded(appmod, monkeypatch, route):
+    _paused(appmod)
+    def down(text):
+        raise RuntimeError("down")
+    monkeypatch.setattr(appmod, "embed", down)
+    assert FALLBACK in json.dumps(_events(_post(appmod, route, "Would the Kloud help my son?")))
+
+
+def test_a_pause_survives_one_failed_read_and_a_lost_history(appmod, monkeypatch):
+    _paused(appmod, "safety")
+    real, calls = appmod._idx.query, []
+
+    def flaky(**kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("down")
+        return real(**kw)
+    monkeypatch.setattr(appmod, "_idx", types.SimpleNamespace(query=flaky))
+
+    def lost(session_id, history):
+        def read():
+            raise RuntimeError("db down")
+        read.history = history
+        return read
+    monkeypatch.setattr(appmod, "_session_turns", lost)
+    assert FALLBACK in json.dumps(_events(_post(appmod, "chat", PUMP, KLOUD_TURN)))
+
+
+def test_a_pause_knows_what_was_just_bought_or_uploaded(appmod):
+    _paused(appmod, "safety")
+    c = appmod.app.test_client()
+    r = c.post("/begin/concierge/chat", json={"query": PUMP, "history": [], "bought_slug": "kloud-pemf-mini"})
+    assert FALLBACK in json.dumps(_events(r))
+    assert appmod._paused_reply(PUMP, [], seen="Photo of a Kloud PEMF mat box.") == FALLBACK
+    assert appmod._paused_reply(PUMP, []) == ""
+
+
+def test_a_pause_covers_the_emailed_report_and_the_scan_chat(appmod):
+    _paused(appmod)
+    assert appmod._generate_full_answer("Would the Kloud help my knee?", "self-healing")[0] == FALLBACK
+    r = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": "Would the Kloud help my knee?"})
+    assert r.get_json()["answer"] == FALLBACK
+
+
+def test_a_pause_covers_the_practitioner_assistant(appmod, monkeypatch):
+    _paused(appmod)
+    monkeypatch.setattr(appmod, "_practitioner_session_pid", lambda: 1)
+    r = appmod.app.test_client().post("/api/practitioner/assist", json={"query": "Would the Kloud help a child?"})
+    assert _events(r)[0] == FALLBACK and not appmod._streamed

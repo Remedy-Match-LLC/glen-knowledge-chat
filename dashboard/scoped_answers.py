@@ -53,6 +53,13 @@ SAFETY_WORDS = (
     "lost vision", "lost my vision", "vision loss", "flashes of light",
     "grandchild", "grandson", "granddaughter", "grandkid", "newborn", "toddler",
 )
+# These need help now, so a pause never answers them with the contact page alone.
+URGENT_WORDS = ("chest pain", "cant breathe", "can not breathe", "cannot breathe", "suicid", "kill myself",
+                "end my life", "want to die", "having a stroke", "having a heart attack", "overdos", "anaphyla",
+                "severe allergic", "sudden vision loss", "suddenly lost", "cant see")
+_URGENT_ANY = "|".join(URGENT_WORDS)
+_NOT_NOW = re.compile(rf" (?:no|not|never|without|dont have|didnt have|hasnt had) (?:\w+ ){{0,3}}?(?:{_URGENT_ANY})"
+                      rf"| (?:{_URGENT_ANY}) (?:\w+ ){{0,3}}?(?:years|months|weeks) ago")
 # "my 6 yr old", "an 8yo", "10 month old". The app's own child words miss these.
 _YOUNG = re.compile(r" (?:he|she|hes|shes|they|who|whos|son|daughter) (?:is |are |just turned |turned )?(?:\d|1[0-7]) (?!(?:day|week|month|hour|minute|time)s? )"
                     r"| (?:\d|1[0-8]) ?(?:y|yr|yrs|year|years|yo|m|mo|mos|month|months|week|weeks) (?:o |old |of age )| (?:\d|1[0-8]) ?yo ")
@@ -74,9 +81,18 @@ def _has(q, words):
     return any(" " + norm(w).strip() in q for w in words if norm(w).strip())
 
 
+_OTHER_MAT = re.compile(r" (?:grounding|earthing|yoga|bath|door|floor|exercise|gym|play|sleeping|acupressure) mats?(?= )")
+
+
 def _names(q, words):
-    """A subject word stands whole, or as a plural: "mat" is never "matter"."""
+    """A subject word stands whole, or as a plural: "mat" is never "matter", nor a yoga mat."""
+    q = _OTHER_MAT.sub(" ", q)
     return any(re.search(rf" {re.escape(norm(w).strip())}s? ", q) for w in words if norm(w).strip())
+
+
+def is_urgent(text):
+    """"No chest pain" and "chest pain years ago" are not urgent."""
+    return _has(_NOT_NOW.sub(" ", norm(text)), URGENT_WORDS)
 
 
 def has_safety_word(text):
@@ -84,16 +100,29 @@ def has_safety_word(text):
     return _has(q, SAFETY_WORDS) or bool(_YOUNG.search(q))
 
 
+def asker(client):
+    """ask(system, user, max_tokens) on a model client. The live chat and the trial script
+    share it. It sends no temperature: the library (2.22.0) and the service both refuse one,
+    and every scoped answer failed live on it (2026-12-16)."""
+    def ask(system, user, max_tokens):
+        msg = client.messages.create(model="claude-haiku-4-5-20251001", max_tokens=max_tokens,
+                                     system=system, messages=[{"role": "user", "content": user}])
+        return msg.content[0].text if msg.content else ""
+    return ask
+
+
 def entry(match):
-    """A flagged, authoritative match as a plain dict, or None."""
+    """A flagged, authoritative match as a plain dict, or None. The flag is "true", or
+    "pause": then the chat declines every question on the subject (paused_reply)."""
     m = getattr(match, "metadata", None) or {}
-    if str(m.get("scoped_answer") or "").strip().lower() != "true" or m.get("priority") != "authoritative":
+    flag = str(m.get("scoped_answer") or "").strip().lower()
+    if flag not in ("true", "pause") or m.get("priority") != "authoritative":
         return None
     e = {"id": getattr(match, "id", ""), "score": float(getattr(match, "score", 0) or 0),
          "text": str(m.get("text") or "").strip(),
          "scope": str(m.get("scope_id") or "").strip(), "name": str(m.get("scope_name") or "").strip(),
-         "about": str(m.get("scope_about") or "").strip()}
-    for k in ("subject", "points", "products"):
+         "about": str(m.get("scope_about") or "").strip(), "paused": flag == "pause"}
+    for k in ("subject", "points", "products", "pause"):
         e[k] = _list(m.get("scope_" + k))
     # An entry that is missing a part is ignored, never half applied.
     if not (e["text"] and e["scope"] and e["name"] and e["about"] and e["subject"] and e["points"]):
@@ -148,6 +177,45 @@ def _label(query, recent, e, ask, older=()):
     return "safety" if said[0] == "benefit" and facts[0] != "none" else said[0]
 
 
+def _it_means(query, recent, words, names_product):
+    """True when the question names no product and the last thing named was the subject."""
+    if names_product(query):
+        return False
+    for _, t in reversed(recent):
+        if _names(norm(t), words):
+            return True
+        if names_product(t):
+            return False    # "it" is that product
+    return False
+
+
+def paused_reply(query, read_turns, entries, ask):
+    """The card's sentence when a paused subject is asked about, else "". A question that
+    holds one of its own names (scope_pause) is declined with no model call. A looser word
+    ("mini", "mat"), or a chat where the subject came up, is sorted first. Only a clear
+    "other" goes through: a sorter that fails or cannot be read declines."""
+    done = set()
+    for e in entries:
+        if not e["paused"] or e["scope"] in done:
+            continue
+        done.add(e["scope"])
+        sentence = FALLBACK.format(name=e["name"])
+        if _has(norm(query), e["pause"]):
+            return sentence
+        recent = _turns(read_turns())[-_LOOKBACK:]
+        if not any(_names(norm(t), e["subject"]) or _has(norm(t), e["pause"])
+                   for t in [query] + [t for _, t in recent]):
+            continue
+        try:
+            label = _label(query, recent, e, ask)
+        except Exception as err:  # noqa: BLE001
+            print(f"[scoped] pause unsorted: {err!r}", flush=True)
+            label = ""
+        if label != "other":
+            return sentence
+    return ""
+
+
 def applies(query, prior_turns, entries, ask, names_product, safety):
     """The entries that answer this question, or []. `prior_turns` is [(who, text)], oldest
     first, as many as the caller has: a pacemaker named ten messages ago still counts.
@@ -164,15 +232,7 @@ def applies(query, prior_turns, entries, ask, names_product, safety):
     for e in entries:
         if e["scope"] in tried:
             continue
-        hit = _names(norm(query), e["subject"])
-        if not hit and not names_product(query):
-            for _, t in reversed(recent):
-                if _names(norm(t), e["subject"]):
-                    hit = True
-                    break
-                if names_product(t):
-                    break   # "it" is that product
-        if hit:
+        if _names(norm(query), e["subject"]) or _it_means(query, recent, e["subject"], names_product):
             tried.add(e["scope"])
             if _label(query, recent, e, ask, older) == "benefit":
                 return [x for x in entries if x["scope"] == e["scope"]]
@@ -197,7 +257,9 @@ _SYSTEM = (
     "- No em dashes."
 )
 _JUDGE = (
-    "You check an answer against its only permitted sources. List every statement in the "
+    "You check an answer against its only permitted sources. The approved answers and the "
+    "product facts count equally: a statement found in either one is supported, even when the "
+    "other does not mention it. List every statement in the "
     "ANSWER that the SOURCES do not support: an added reason or mechanism, a benefit, a "
     "figure, a condition it helps, a product, advice on use, a promise, saying that he rather "
     "than the business is the distributor or the owner, or anything that "
@@ -286,7 +348,15 @@ def with_points(answer, entries):
     return answer + ("\n\n" + " ".join(missing) if missing else "")
 
 
+def _no_links(text):
+    """The text with each web address replaced, and every word around it kept: code has
+    checked the addresses (_bad_links), and the model called an approved one unsupported
+    (blind test, 2026-12-16)."""
+    return re.sub(r"https?://[^\s)\]>\"']*[^\s)\]>\"'.,;:!?]", "our page", text)
+
+
 def _added(ask, sources, question, answer):
+    sources, answer = _no_links(sources), _no_links(answer)
     raw = ask(_JUDGE, f"SOURCES:\n{sources}\n\nQUESTION (not a source): {question}\n\nANSWER:\n{answer}", 400)
     m = re.search(r"\{.*\}", raw or "", re.S)
     if not m:

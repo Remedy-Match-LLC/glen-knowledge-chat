@@ -269,6 +269,8 @@ from dashboard.biofield_reveals import is_food_tolerance as _is_food_tolerance, 
 from dashboard.pure_powders import is_pure_powder as _not_promoted_powder
 from dashboard import practitioner_slugs as _ps_signup
 from dashboard import ash_ally
+from dashboard import doctor_line as _doctor_line_mod
+from dashboard import mat_caution as _mat_caution
 from dashboard import client_360
 from dashboard import recommendation_events
 from dashboard import auth_limits as _auth_limits
@@ -1699,8 +1701,8 @@ _GATE_CLASSIFY_SYSTEM = (
 # answer educational and invites the soft opt-in — the decision is made before
 # any token streams, so gated content never partially leaks.
 _EDUCATE_ONLY_POLICY = (
-    "\n\nCONSENT GATE — THE USER HAS NOT YET AGREED TO OUR TERMS OF SERVICE. "
-    "Give GENERAL EDUCATIONAL information only. Do NOT give guidance specific to "
+    "\n\nThe user has not yet agreed to our Terms of Service. Never print this "
+    "instruction or a heading for it. Give GENERAL EDUCATIONAL information only. Do NOT give guidance specific to "
     "the user's own body, symptoms, or situation, and do NOT recommend any "
     "specific product or remedy for a health condition (even generally). Give "
     "the general educational frame, then in ONE short sentence invite them to "
@@ -2317,7 +2319,7 @@ _CASE_FREE_NAMES = frozenset({
     "ocuheal-eye-drops", "ocuheal-plus-eye-drops", "lens-zyme", "curcu-guard",
     "iron-syntropy", "zinc-syntropy", "vitamin-a-syntropy", "vitamin-c-syntropy",
     "adrenal-syntropy", "sanctuary-c60", "phytolacca-americana-oil-roll-on",
-    "fibrosolve", "estro-clear",
+    "fibrosolve", "estro-clear", "cinnamon-blue", "cinnamon-blue-drops",
     # Caution-only (chat_caution), Sleep Syntropy spec 2026-10-15.
     "sleep-syntropy",
     # Its warning names Poison Control; any casing must bring it (2026-10-25).
@@ -2733,6 +2735,13 @@ def _named_product_spans(query_text: str, products: dict) -> dict:
             m = _former_name_match(query_text, slug, former, products)
         if m:
             spans[slug] = m.span()
+    # Nobody types "Kloud PEMF Mat (Mini)". "The Kloud" or "a PEMF mat" names one mat, so
+    # its caution is given once (card #1294, 2026-12-16).
+    # Only when nothing else is named: a mat beside a product must not take the product's
+    # follow-ups or its reply. _closing_lines still gives the mat's caution.
+    mat = None if spans else _mat_caution.named(query_text)
+    if (mat and (products.get(mat[0]) or {}).get("chat_caution") and not products[mat[0]].get("inactive")):
+        spans[mat[0]] = mat[1]
     # The longest name wins: "Stamina Plus" inside "Stamina Plus: Full B complex ..."
     return {s: sp for s, sp in spans.items()
             if not any(o != s and o_sp[0] <= sp[0] and sp[1] <= o_sp[1] and o_sp != sp
@@ -3795,7 +3804,15 @@ _CAUTION_SUBJECT_WORDS = {
     "blood thinner": ("blood thinner", "anticoagulant", "warfarin", "coumadin", "jantoven",
                       "eliquis", "apixaban", "xarelto", "rivaroxaban", "pradaxa",
                       "dabigatran", "savaysa", "edoxaban", "plavix", "heparin"),
-    "pregnan": ("pregnan",),
+    "pregnan": ("pregnan", "trimester", " weeks along", " months along", "expecting a baby"),
+    # The Kloud caution, card #1294, 2026-12-16. Worn devices too: a pump is worn.
+    "implanted device": (
+        "pacemaker", "pace maker", "defibrillator", " icd ", "implant", "cochlear",
+        "insulin pump", "omnipod", "glucose monitor", " cgm ", "dexcom", "freestyle libre", "stimulator",
+        "neurostim", "loop recorder", "heart monitor", "heart device", "heart valve", " shunt",
+        " stent", "medical device", "metal plate", "metal rod", "metal pin", "metal screw"),
+    "transplant": ("transplant", "immunosuppress", "immune suppress", "tacrolimus",
+                   "cyclosporin", "anti rejection"),
     "breastfeeding": ("breastfeeding", "breast feeding", "nursing"),
     "thyroid": ("thyroid", "levothyroxine", "synthroid", "hashimoto"),
     "antidepressant": ("antidepressant", "ssri", "sertraline", "fluoxetine", "zoloft",
@@ -4180,6 +4197,7 @@ def _asks_subject(key: str, words, q: str) -> bool:
 _CAUTION_SUBJECT_IN_CAUTION = {
     "blood thinner": ("anticoagulant", "antiplatelet"),
     "breastfeeding": ("nursing",),
+    "migraine medicine": ("triptan",),
     # Estro-Clear says "medications" and Brain Cleanse "medicine" (review round 3).
     "prescription": ("medication", "medicine", "medical treatment"),
 }
@@ -4251,7 +4269,7 @@ _CAUTION_SAFETY_WORDS = (" safe ", " safely ", " safety ", " side effect", " cau
 # the Terms a caution question replaces the whole answer (review round 1).
 _CAUTION_SAFETY_NOT = (" warning sign", " safe bet", " safe to order", " safe to buy",
                        " safe to pay", " safe to purchase", " safe to shop",
-                       " safe checkout", " safe payment")
+                       " safe checkout", " safe payment", " safe to ship")
 
 
 def _caution_link_slugs(query_text: str, prior_user_turns=None) -> list:
@@ -4627,6 +4645,8 @@ def _drop_caution_subject_snippets(matches, query_text: str, prior_user_turns=No
     try:
         if not matches:
             return matches
+        if _mat_caution_for(query_text, "", prior_user_turns):
+            matches = original = [m for m in matches if not _mat_caution.staff_talk(m.metadata)]
         # A snippet holding a linked caution's words would let the bot quote part of it
         # (review round 1, 2026-10-24). Matched on its opening words, whitespace-free.
         products = (_PRODUCTS or {}).get("products", {}) or {}
@@ -4926,6 +4946,92 @@ def _compare_answer_rules(query_text: str, prior_user_turns=None, cautions=None,
         return ""
 
 
+def _mat_caution_for(query_text, answer_text="", prior_user_turns=None, last_reply="") -> str:
+    """The Kloud caution's paragraph when the question, or the answer about to be given,
+    brings the mat up and what the visitor said touches the caution (card #1294). The
+    visitor may have named the pacemaker, or the mat, in an earlier message, or our own
+    last reply (`last_reply`) may have named the mat. Else ""."""
+    try:
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        said = [t for t in (prior_user_turns or []) if isinstance(t, str)][-6:]
+        mat = _mat_caution.named(query_text) or _mat_caution.named(answer_text)
+        if not mat and (any(_mat_caution.mentioned(t) for t in [query_text, answer_text, last_reply] + said[-1:])
+                        or (not _named_product_spans(query_text, products)
+                            and any(_mat_caution.mentioned(t) for t in said[-3:]))):
+            mat = (_mat_caution.MINI, None)
+        pr = products.get(mat[0]) or {} if mat else {}
+        caution = _subject_text(pr.get("warning") or "") if pr.get("chat_caution") else ""
+        if not caution.strip():
+            return ""
+
+        def _asks(key, text):
+            return (any(t in caution for t in (key,) + _CAUTION_SUBJECT_IN_CAUTION.get(key, ()))
+                    and _asks_subject(key, _CAUTION_SUBJECT_WORDS[key], _subject_text(text)))
+        q = _subject_text(" . ".join(said[-2:] + [query_text]))
+        for phrase in _CAUTION_SAFETY_NOT:
+            q = q.replace(phrase, " ")
+        everything = " . ".join(said + [query_text])
+        if (any(w in q for w in _CAUTION_SAFETY_WORDS) or _mat_caution.asks_safety(q)
+                or _mat_caution.touched(everything)
+                or any(_asks(k, everything) for k in _CAUTION_SUBJECT_WORDS)):
+            return dict(_verbatim_caution_paras(query_text, slugs=[mat[0]])).get(mat[0], "")
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[chat] mat caution skipped: {e!r}", flush=True)
+    return ""
+
+
+def _mat_caution_tail(query_text, answer_text, prior_user_turns=None, last_reply="") -> str:
+    """_mat_caution_for with a blank line before, or "" when the answer already holds it."""
+    para = _mat_caution_for(query_text, answer_text, prior_user_turns, last_reply)
+    if not para or not (answer_text or "").strip():
+        return ""
+    warn = " ".join(para.split("\n\n", 1)[-1].split())
+    return "" if warn in " ".join(answer_text.split()) else "\n\n" + para
+
+
+def _doctor_line(query, answer) -> str:
+    """The doctor sentence for an answer (dashboard/doctor_line.py), else ""."""
+    try:
+        return _doctor_line_mod.line(query, answer)
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[chat] doctor line skipped: {e!r}", flush=True)
+        return ""
+
+
+def _last_reply(history) -> str:
+    """Our own last message in the turns a browser sent, or in (role, text) pairs."""
+    for t in reversed(history or []):
+        role, text = (t.get("role"), t.get("content")) if isinstance(t, dict) else t
+        if role != "user":
+            return str(text or "")
+    return ""
+
+
+def _closing_lines(query, answer, prior_user_turns=None, last_reply="") -> str:
+    """What code adds after a client answer: the Kloud caution, then the doctor sentence."""
+    tail = _mat_caution_tail(query, answer, prior_user_turns, last_reply)
+    return tail + _doctor_line(query, (answer or "") + tail)
+
+
+def _report_closing_lines(query, answer, log_id) -> str:
+    """_closing_lines for a full report, with the turns of the chat it came from."""
+    try:
+        turns = _report_turns(log_id)()[0]
+    except Exception as e:  # noqa: BLE001 - a report still closes on its own question
+        print(f"[full-report] earlier turns not read: {e!r}", flush=True)
+        turns = []
+    return _closing_lines(query, answer, [t for r, t in turns if r == "user"], _last_reply(turns))
+
+
+def _with_closing_lines(result, message, history):
+    """A catalog chat's {reply, ...} with the closing lines on its reply (the client's and
+    the invoice's chats)."""
+    turns = [t for t in history or [] if isinstance(t, dict)] if isinstance(history, list) else []
+    reply = result.get("reply") or ""
+    said = [str(t.get("content") or "") for t in turns if t.get("role") == "user"]
+    return {**result, "reply": reply + _closing_lines(message, reply, said, _last_reply(turns))}
+
+
 def _compare_caution_tail(query_text: str, answer_text: str, prior_user_turns=None,
                           cautions=None) -> str:
     """The cautions code adds after an answer about two or more caution products, each
@@ -5220,9 +5326,16 @@ def _scoped_entries(q_vec):
     if now - _SCOPED_CACHE["at"] < _SCOPED_TTL:
         return _SCOPED_CACHE["entries"]
     from dashboard import scoped_answers as _sa
+
+    def _query():
+        # The filter picks the entries; there are a few at most. Any vector finds them all.
+        return _idx.query(vector=q_vec or [0.1] * 1536, top_k=50, namespace="clinical-qa",
+                          include_metadata=True, filter={"scoped_answer": {"$in": ["true", "pause"]}})
     try:
-        res = _idx.query(vector=q_vec, top_k=20, namespace="clinical-qa", include_metadata=True,
-                         filter={"scoped_answer": {"$eq": "true"}})
+        try:
+            res = _query()
+        except Exception:  # noqa: BLE001 - a second try, so one failure never opens a pause
+            res = _query()
         entries = [e for e in (_sa.entry(m) for m in (getattr(res, "matches", None) or [])) if e]
     except Exception as e:  # noqa: BLE001 - the last good list still holds the answer
         print(f"[scoped] entries read failed: {e!r}", flush=True)
@@ -5272,7 +5385,38 @@ def _scoped_other_names(scope_text, slugs):
     return _find
 
 
-def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploaded=False):
+def _paused_reply(query_text, turns, q_vec=None, seen=""):
+    """While a flagged subject is paused (scoped_answer "pause", card #1295), the one
+    sentence for any question about it, else "". Read before anything else can answer.
+    `turns` as in _scoped_reply; when they cannot be read, the browser's own are used.
+    `seen`: what else the question is about, such as an upload's text or the product
+    just bought."""
+    from dashboard import scoped_answers as _sa
+    from dashboard.portal_triage import warning_signs
+
+    def _read():
+        try:
+            got = turns()[0] if callable(turns) else turns
+        except Exception as e:  # noqa: BLE001
+            print(f"[scoped] pause history: {e!r}", flush=True)
+            got = [(t.get("role"), t.get("content")) for t in getattr(turns, "history", None) or []
+                   if isinstance(t, dict)]
+        return list(got or []) + ([("website", seen)] if seen else [])
+
+    try:
+        entries = [e for e in _scoped_entries(q_vec) if e["paused"]]
+        if not query_text or not entries or warning_signs(query_text) or _sa.is_urgent(query_text):
+            return ""
+        said = _sa.paused_reply(query_text, _read, entries, _sa.asker(_cl))
+        if said:
+            print("[scoped] paused", flush=True)
+        return said
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[scoped] pause skipped: {e!r}", flush=True)
+        return ""
+
+
+def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploaded=False, seen=""):
     """The whole reply when a flagged entry answers this question, else "". Every step
     before the writing fails to "", so the chat answers as it did before; once the
     question is in scope, a failure gives the card's sentence, never an unchecked text.
@@ -5284,15 +5428,23 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     or product page from the catalogue."""
     from dashboard import scoped_answers as _sa
 
-    def _ask(system, user, max_tokens, temperature=0.3):
-        msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=max_tokens,
-                                  temperature=temperature, system=system,
-                                  messages=[{"role": "user", "content": user}])
-        return msg.content[0].text if msg.content else ""
+    _ask = _sa.asker(_cl)
+    paused = _paused_reply(query_text, turns, q_vec, seen)
+    if paused:
+        return paused + _closing_lines(query_text, paused)
 
     try:
         entries = _scoped_entries(q_vec)
         if not query_text or not entries:
+            return ""
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+
+        def _names_product(text, find):
+            return any(n in text or n.lower() not in _SCOPED_EVERYDAY_NAMES for n in find(text))
+
+        off = {e["scope"] for e in entries if e["paused"]}
+        entries = [e for e in entries if e["scope"] not in off]
+        if not entries or q_vec is None:
             return ""
         if callable(turns):
             turns, _earlier_upload = turns()
@@ -5301,15 +5453,13 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
             return ""
         if safety_text.strip() and (_scoped_safety(safety_text) or _sa.has_safety_word(safety_text)):
             return ""
-        products = (_PRODUCTS or {}).get("products", {}) or {}
         slugs = list(dict.fromkeys(s for e in entries for s in e["products"]
                                    if s in products and not products[s].get("inactive")))
         others = _scoped_other_names(" ".join(e["text"] for e in entries), slugs)
         used = _sa.applies(
             query_text, turns, entries,
-            ask=lambda s, u, n: _ask(s, u, n, temperature=0),
-            names_product=lambda t: any(
-                n in t or n.lower() not in _SCOPED_EVERYDAY_NAMES for n in others(t)),
+            ask=_ask,
+            names_product=lambda t: _names_product(t, others),
             safety=lambda t: _scoped_safety(t))
         if not used:
             return ""
@@ -5326,9 +5476,13 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     # A product's approved caution is pointed to, never written out (Glen, 2026-10-24).
     links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in slugs
              if products[s].get("chat_caution") and products[s].get("warning")]
-    if links and outcome != "fallback":
+    if callable(turns):
+        turns = []
+    tail = _closing_lines(query_text, answer, [t for r, t in turns or [] if r == "user"],
+                          _last_reply(turns))
+    if links and outcome != "fallback" and _PRE_TERMS_CAUTION_LEAD.split("{")[0] not in tail:
         answer += "\n\nPlease read the caution before you use it: " + " or ".join(links) + "."
-    return answer
+    return answer + tail
 
 
 def _remember_scoped_turn(email, query, answer):
@@ -5344,9 +5498,6 @@ def _remember_scoped_turn(email, query, answer):
 def _portal_scoped_reply(email, query, q_vec, uploaded=False):
     """_scoped_reply for the portal. The earlier turns come from the client's stored
     thread, never from the history the browser sends (as the numbered questions do)."""
-    if q_vec is None:
-        return ""
-
     def _read():
         from dashboard import portal_chat as _pc_thread
         with db.connect(LOG_DB) as cx:
@@ -5371,6 +5522,7 @@ def _session_turns(session_id, history):
         turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", a))]
         turns += [(t.get("role"), t.get("content")) for t in history or [] if isinstance(t, dict)]
         return turns, any(up or n for _, _, up, n in rows)
+    _read.history = history      # for a pause, when the log cannot be read
     return _read
 
 
@@ -9623,7 +9775,7 @@ def chat():
         _gated = (not _tos_member and not _pre_terms_caution and _is_gated_question(query))
         _scoped = "" if (_pre_terms_caution or _coded) else _scoped_reply(
             query, _session_turns(session_id, history), q_vec, gated=_gated,
-            uploaded=bool(raw_images or raw_documents))
+            uploaded=bool(raw_images or raw_documents), seen=extracted_text)
         if _scoped:
             # The approved entries are named for staff ("reply Q&A draft 52"), so no source
             # list, and none of the follow-ups below may add to the answer.
@@ -9686,6 +9838,8 @@ def chat():
         # "yes, fix the comparison answer", 2026-11-26). A code-written reply has its own.
         _compare_tail = "" if (_pre_terms_caution or _coded) else _compare_caution_tail(
             query, "".join(full_answer), _prior_user, cautions=_compare)
+        _compare_tail += _closing_lines(query, "".join(full_answer) + _compare_tail, _prior_user,
+                                         _last_reply(history))
         if _compare_tail:
             yield sse({"token": _compare_tail})
 
@@ -10365,7 +10519,7 @@ def begin_match_chat():
 
         _scoped = _scoped_reply(
             query, _session_turns(session_id, history), q_vec, gated=_gated,
-            uploaded=bool(raw_images or raw_documents))
+            uploaded=bool(raw_images or raw_documents), seen=extracted_text)
         if _scoped:
             # The whole turn: no match is extracted from it and no remedy email queued.
             yield sse({"token": _scoped})
@@ -10398,7 +10552,11 @@ def begin_match_chat():
         except Exception:
             _clean, _chips = "".join(full), []
         _clean = _store_links_text(_clean)
-        answer = _clean
+        _tail = _closing_lines(query, _clean, _chat_prior_user_turns(history, session_id),
+                               _last_reply(history))
+        if _tail:
+            yield sse({"token": _tail})
+        answer = _clean + _tail
 
         try:
             log_query(query, "self-healing", answer, session_id=session_id,
@@ -19833,7 +19991,9 @@ def begin_concierge_chat():
             uploaded=bool(raw_images or raw_documents),
             # This chat logs only its uploads, so what they said is in the website's replies.
             safety_text="\n".join(str(t.get("content") or "") for t in history
-                                  if isinstance(t, dict) and t.get("role") != "user")) if _q_vec is not None else ""
+                                  if isinstance(t, dict) and t.get("role") != "user"),
+            seen="\n".join(x for x in (f"They just bought: {bought['name']}." if bought else "",
+                                       extracted_text) if x))
         if _scoped:
             yield sse({"token": _scoped})
             _remember_scoped_turn(email, query, _scoped)
@@ -19851,6 +20011,11 @@ def begin_concierge_chat():
         except Exception as e:
             yield sse({"error": f"Claude error: {e}"}); return
         answer = _store_links_text("".join(full))
+        _tail = _closing_lines(query, answer, _chat_prior_user_turns(history, session_id),
+                               _last_reply(history))
+        if _tail:
+            answer += _tail
+            yield sse({"token": _tail})
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,
@@ -20085,7 +20250,7 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
 
     _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
     if _coded:
-        return (_coded, sources_list, len(matches))
+        return (_coded + _report_closing_lines(query, _coded, log_id), sources_list, len(matches))
     _scoped = _scoped_reply(query, _report_turns(log_id), q_vec)
     if _scoped:
         return (_scoped, [], len(matches))
@@ -20101,6 +20266,7 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
     if _dir_open:
         answer = _dir_open + "\n\n" + answer
     answer += _compare_caution_tail(query, answer, _prior_user, cautions=_compare)
+    answer += _report_closing_lines(query, answer, log_id)
     return (answer, sources_list, len(matches))
 
 
@@ -20305,7 +20471,7 @@ def _full_report_stream(log_id, query, level, session_id,
 
         _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
         if _coded:
-            yield sse({"token": _coded})
+            yield sse({"token": _coded + _report_closing_lines(query, _coded, log_id)})
             yield sse({"done": True, "sources": sources_list,
                        "chunks_retrieved": len(matches), "log_id": log_id,
                        "mode": "full"})
@@ -20333,6 +20499,7 @@ def _full_report_stream(log_id, query, level, session_id,
             yield sse({"error": f"Claude error: {e}"})
             return
         _tail = _compare_caution_tail(query, "".join(_said), _prior_user, cautions=_compare)
+        _tail += _report_closing_lines(query, "".join(_said) + _tail, log_id)
         if _tail:
             yield sse({"token": _tail})
 
@@ -25850,6 +26017,12 @@ def api_practitioner_assist():
             q_vec = embed(query)
         except Exception as e:
             yield sse({"error": f"Embedding failed: {e}"}); return
+        _paused = _paused_reply(query, [(t.get("role"), t.get("content")) for t in history
+                                        if isinstance(t, dict)], q_vec)
+        if _paused:
+            yield sse({"token": _paused})
+            yield sse({"done": True, "sources": [], "chunks_retrieved": 0})
+            return
         matches = _match_query_namespaces(q_vec)
         context_str, sources_list = build_context(matches) if matches else ("", [])
         messages = []
@@ -30121,6 +30294,7 @@ def api_client_chat(code):
     catalog = _build_ff_catalog()
     _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
     result = _chat.scoped_reply(message, history, catalog, overlay=_ally_ov)
+    result = _with_closing_lines(result, message, history)
     from dashboard.chat_cart import explicit_cart_items as _chat_cart_items
     cart_added = _chat_cart_items(message, catalog)
     try:
@@ -39135,6 +39309,12 @@ def api_portal_chat(token):
             print(f"[portal-concierge] response failed: {e!r}", flush=True)
             yield sse({"error": "assistant temporarily unavailable"}); return
         answer = _store_links_text("".join(full))  # the stored thread matches what was shown
+        _mtail = _closing_lines(query, answer, [
+            str(m.get("content") or "") for m in history if isinstance(m, dict) and m.get("role") == "user"],
+            _last_reply(history))
+        if _mtail:
+            answer += _mtail
+            yield sse({"token": _mtail})
         # Tell the client it was passed on only when the warning item was stored
         # (before the stream). A client who disconnected first misses the line.
         if _warning_item_id:
@@ -48329,9 +48509,12 @@ def member_scan_analysis_chat():
         system = _ally_ov + "\n\n" + system
 
     try:
-        msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=500,
-                                  system=system, messages=[{"role": "user", "content": q[:1500]}])
-        answer = (msg.content[0].text or "").strip()
+        answer = _paused_reply(q, [])
+        if not answer:
+            msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=500,
+                                      system=system, messages=[{"role": "user", "content": q[:1500]}])
+            answer = (msg.content[0].text or "").strip()
+        answer += _closing_lines(q, answer)
     except Exception as e:
         print(f"[scan-chat] llm failed: {e!r}", flush=True)
         return jsonify({"error": "unavailable"}), 503
@@ -71053,7 +71236,9 @@ def api_invoice_chat(token):
     catalog = _build_ff_catalog()
     _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
     _msg = body.get("message") or ""
-    result = _chat.scoped_reply(_msg, body.get("history") or [], catalog, overlay=_ally_ov)
+    result = _with_closing_lines(
+        _chat.scoped_reply(_msg, body.get("history") or [], catalog, overlay=_ally_ov),
+        _msg, body.get("history"))
     try:
         import threading as _t
         _t.Thread(target=ash_ally.record_turn,
