@@ -188,7 +188,9 @@ _OWN_QUESTION = re.compile(
     r"|\bany (?:other )?(?:ideas?|suggestions?|advice|tips|remed(?:y|ies)|recommendations?|thoughts)\b"
     r"|\b(?:do you have|have you got|is there|got) (?:anything|something) (?:else )?(?:for|to|that)\b"
     r"|\bi (?:want|need) (?:more|better) \w+ (?:so )?(?:where|what|how)\b")
-_BACK_TO_IT = re.compile(r"\b(?:it|its|this|these|that|those|one|them|mat|device|machine)\b")
+# "that doesnt involve medication" points at nothing.
+_BACK_TO_IT = re.compile(r"\b(?:it|its|this|these|those|one|them|mat|device|machine|product|using|buying|described|mentioned"
+                         r"|that(?! (?:doesnt|dont|isnt|arent|wont|does|do|is|are|will|can|has|have|helps?|works?|i can|you can)\b))\b")
 
 
 def _stands_alone(query):

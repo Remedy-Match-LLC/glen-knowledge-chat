@@ -124,7 +124,7 @@ def test_an_adults_age_is_not_a_safety_word(q):
 
 @pytest.mark.parametrize("q", ["What can I do for poor sleep?", "What helps dry eyes?", "How do I improve my circulation?",
                                "my knee hurts, any ideas?", "what else helps with sleep", "do you have anything for headaches",
-                               "i want more energy, where do i start"])
+                               "i want more energy, where do i start", "What can I do for poor sleep that doesn't involve medication?"])
 def test_a_whole_question_of_its_own_is_not_about_the_kloud(q):
     """Live, 2026-12-16: "he hasn't shared whether the Kloud helps with poor sleep", 3 of 4."""
     assert _applies(q, ("What is the Kloud?",)) == [] and _applies.asked == []
@@ -132,7 +132,7 @@ def test_a_whole_question_of_its_own_is_not_about_the_kloud(q):
 
 @pytest.mark.parametrize("q", ["would it help my knee?", "will it help with sleep?", "is it good for arthritis?", "what about for sleep?",
                                "any proof?", "what can it do for poor sleep?", "what did Dr. Glen notice?", "What helps more, the Kloud or rest?",
-                               "does anyone feel better", "how do I know this works"])
+                               "does anyone feel better", "Any tips for using the product you just described?", "what can I do with that?", "how do I know this works"])
 def test_a_question_that_points_back_is(q):
     assert _applies(q, ("What is the Kloud?",)) == ["e1", "e2"]
 
