@@ -57,15 +57,15 @@ def touched(text):
 _OTHER_MAKER = re.compile(r"\bbemer\b|\bhaelo\b|\bohmni|\bomnium\b|\bimrs\b|pulse ?cent(?:er|re)|higher ?dose|\boska\b"
                           r"|\bmagnawave\b|\bcuratron\b|\bflexpulse\b|\bsentient\b|\bswiss ?bionic", re.I)
 _SHOP = re.compile(r"\b(?:price|cost|how much (?:is|are|does)|ship(?:ping|s|ped)?|deliver\w*|refund|return|warrant\w*"
-                   r"|order|invoice|commission|affiliate|size|dimensions?)\b", re.I)
+                   r"|(?<!in )order|invoice|commission|affiliate|size|dimensions?)\b", re.I)
 
 
 # "Is it okay for me?", "can he use it safely?": a question the caution answers.
 _ASKS_OK = re.compile(r"\b(?:safe\w*|ok|okay|all right|alright|fine|allowed|advis\w*|(?:can|could|should|may) (?:i|we|he|she|they)"
-                      r"|for me|with (?:that|those|them|it)|problem|interfere\w*|interact\w*|affect)\b", re.I)
+                      r"|for me|with (?:that|those|them|it)|problem|how (?:long|often|many times)|how (?:do|should|would) i|sessions?|interfere\w*|interact\w*|affect)\b", re.I)
 
 
-_USE_OK = re.compile(r"\bsafe\w*\b|\b(?:can|could|should|may) (?:i|we|he|she|they) (?:use|lie|lay|sleep|try)\b", re.I)
+_USE_OK = re.compile(r"\b(?:safe\w*|ok|okay)\b|\b(?:can|could|should|may) (?:i|we|he|she|they) (?:use|lie|lay|sleep|try)\b", re.I)
 # The doctor has answered. The caution still follows the answer.
 _DOCTOR_SAID = re.compile(r"\b(?:doctor|cardiologist|physician|midwife|ob|obgyn) (?:has |already )?(?:approved|cleared|ok\w*"
                           r"|agreed|said (?:it s |its |it is |it was |that s )?(?:ok\w*|fine|yes|safe))", re.I)

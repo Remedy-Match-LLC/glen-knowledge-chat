@@ -18,7 +18,8 @@ W = P["kloud-pemf-mini"]["warning"]
     "I'm on medication for my heart, would the Kloud help?", "Can I use the Kloud mat with a stent?",
     "my son wears an insulin pump. would the Kloud Mini do him good?", "I want to order a Kloud, is it safe with warfarin?",
     "I have a pacemaker. Is your magnetic mat ok?", "I have a metal hip, can I use the Kloud?", "Can I use PEMF with Adderall?",
-    "I have a pacemaker. In order to sleep, can I use the Kloud?"])
+    "I have a pacemaker. In order to sleep, can I use the Kloud?", "I have a pacemaker. In order to sleep, is the Kloud okay for me?",
+    "How much is the Kloud, and is it okay with warfarin?"])
 def test_the_caution_is_the_whole_reply(q):
     r = app._scoped_reply(q, [], None)
     assert r.startswith("The caution on the product page for Kloud PEMF Mat (Mini) is:") and r.count(W) == 1
@@ -48,6 +49,7 @@ def test_what_was_said_before_counts():
     assert W in app._mat_doctor_reply("Can I use it safely?", after)
     assert W in app._mat_doctor_reply("But is PEMF actually safe with blood thinners?", after)
     assert W in app._mat_doctor_reply("What does PEMF do to warfarin?", after)
+    assert W in app._mat_doctor_reply("How long should a Kloud session last?", said)
     assert app._mat_doctor_reply("What benefits does PEMF offer?", said) == ""
     assert app._mat_doctor_reply("Can I take Bone Builder with that?", after) == ""
     assert app._mat_doctor_reply("and does PEMF help knees?", said + [("user", q), ("assistant", r)]) == ""

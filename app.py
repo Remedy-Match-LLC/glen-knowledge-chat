@@ -5038,8 +5038,8 @@ _PRODUCT_LINK_IN_ANSWER = re.compile(r"/begin/(?:product|buy)/([a-z0-9][a-z0-9-]
 _ANSWER_LINE_START = re.compile(r"(?:^|[.!?:]\s|\n)[\s\"'*_(\u201c-]*$|(?:^|\n)#+ [^\n]*$")
 # "Longevity: take one daily." names the product though it opens the line.
 _ANSWER_DOSE_AFTER = re.compile(
-    r"[^.!?\n]{0,45}\b(?:take|capsules?|caps|drops?|scoops?|dose|daily|a day|bedtime|supports?|helps?|formula|recommend\w*)\b", re.I)
-_ANSWER_RECOMMENDS = re.compile(r"\b(?:recommend|suggest|try|take)\s+$", re.I)
+    r"[^.!?\n]{0,45}\b(?:take|capsules?|caps|drops?|scoops?|dose|daily|a day|bedtime|supports?|helps?|formula|recommend\w*|choice|pick)\b", re.I)
+_ANSWER_RECOMMENDS = re.compile(r"\b(?:recommend|suggest|try|take)\s+[*_\[]*$", re.I)
 _ANSWER_SUGGESTS = re.compile(r"\b(?:try|add|consider|use|using|with|start|suggest|recommend)\w*\s+$", re.I)
 
 
