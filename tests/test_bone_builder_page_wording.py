@@ -1,4 +1,5 @@
 """Bone Builder's five approved phrases (Glen, card #1275, 2026-12-17), fixed in place."""
+import hashlib
 import json
 import os
 import sqlite3
@@ -31,6 +32,20 @@ NEW = {
 OLD = ["throughout life", "anyone looking", "at any age", "sources like bamboo silica",
        "compounds that support healthy hormone balance", "plant sterols", "precursor compounds"]
 
+# The whole of each text, so no other word can move. On 2026-12-17 undoing the five edits
+# gave back the live page exactly, and Glen's description matched the record before this change.
+WHOLE = {
+    "intro": "68d0402056c980f051aaf6751acb3fb6fe6d65360615e37214b370208b2de807",
+    "description": "9bdff96f104870f37511f305910cb5231c08817cb0cfc7687c717da3f4be5167",
+    "research": "508ae0cda3d2cebd8a2519dbe5367bebcf0ab28860d6d9e685d1e250c17e0c8e",
+    "learn": "eed75bb5d48488c6e39c6af79d13c12ad3d4e0263cf296b66ceded555dae56c0",
+}
+GLENS_DESCRIPTION = "8fc1166c81a7496b20b3cf95e91005745653bf62e05bad7ea2e24c90ef5d170c"
+
+
+def _sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
 
 @pytest.fixture
 def page(monkeypatch, tmp_path):
@@ -60,6 +75,10 @@ def test_the_five_approved_phrases_are_served(page):
         assert old not in " ".join(text.values()), old
 
 
+def test_no_other_word_changed(page):
+    assert {k: _sha(v) for k, v in page[2].items()} == WHOLE
+
+
 def test_no_ai_draft_can_replace_them(page):
     c, secs, text = page
     assert DRAFT not in json.dumps(secs) + text["learn"]
@@ -68,21 +87,30 @@ def test_no_ai_draft_can_replace_them(page):
         assert c.get(f"/begin/product-page-gen/{SLUG}/{s}").status_code == 404
 
 
-def test_the_overview_keeps_its_paragraphs(page):
-    _, secs, text = page
-    assert secs["description"]["keep_breaks"] is True and "\n\n" in text["description"]
+def test_the_overview_is_laid_out_as_before(page):
+    assert "keep_breaks" not in page[1]["description"]
+
+
+def test_the_buy_page_keeps_its_own_text(page, monkeypatch):
+    """Blind review, 2026-12-17: pinning `research` had swapped the buy page's words too."""
+    monkeypatch.setattr(appmod, "_product_how", lambda p: "The buy page's own text.")
+    c = page[0]
+    assert c.get(f"/begin/product-data/{SLUG}").get_json()["how_it_works"] == "The buy page's own text."
+    secs = {s["id"]: s for s in c.get(f"/begin/product-page-data/{SLUG}").get_json()["sections"]}
+    assert _sha(secs["research"]["body"]["how_it_works"]) == WHOLE["research"]
 
 
 def test_the_chat_and_reports_keep_glens_own_description(page):
     p = PRODUCTS[SLUG]
-    assert p["description"].startswith("Bone Builder makes the minerals in your diet more effective.")
-    assert "intro" not in p and not {"intro", "description"} & set(p["copy_pinned"])
+    assert _sha(p["description"]) == GLENS_DESCRIPTION
+    assert p["copy_pinned"] == ["ingredients", "directions"]
+    assert not {"intro", "how_it_works", "learn_markdown"} & set(p)
     card = page[0].get(f"/begin/product-data/{SLUG}").get_json()
     assert card["description"] == p["description"]
 
 
 @pytest.mark.parametrize("bad", [None, "text", [], {"intro": ""}, {"intro": 5, "description": "  "},
-                                 {"research": "x"}])
+                                 {"other": "x"}])
 def test_a_malformed_page_text_is_ignored(bad):
     assert appmod._page_text({"page_text": bad}) == {}
 
@@ -97,8 +125,8 @@ def test_a_catalog_rebuild_restores_the_text():
     corr = json.load(open(os.path.join(ROOT, "data", "products-manual-corrections.json"),
                           encoding="utf-8"))[SLUG]
     p = json.loads(json.dumps(PRODUCTS[SLUG]))
-    for k in ("page_text", "how_it_works", "learn_markdown", "copy_pinned"):
+    for k in ("page_text", "copy_pinned"):
         p.pop(k)
     apply_corrections({SLUG: p}, {SLUG: corr})
-    for k in ("page_text", "how_it_works", "learn_markdown", "copy_pinned"):
+    for k in ("page_text", "copy_pinned"):
         assert p[k] == PRODUCTS[SLUG][k], k

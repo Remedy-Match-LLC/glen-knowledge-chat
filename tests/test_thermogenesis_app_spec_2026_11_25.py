@@ -169,7 +169,7 @@ def test_no_other_product_or_key_changes(name):
                              "description", "directions", "copy_pinned", "content_since",
                              "enrichment_note", "note", "gk_stale", "gk_stale_reason",
                              # Page words (card #1275), held by test_bone_builder_page_wording.py.
-                             "page_text", "how_it_works", "learn_markdown"}
+                             "page_text"}
     from tests.test_dhea_sport_caution import WANT as _DHEA
     from tests.test_kloud_and_cinnamon_cautions import WANT as _MATS  # cards #1292, #1294
     for s in [*_DHEA, *_MATS]:

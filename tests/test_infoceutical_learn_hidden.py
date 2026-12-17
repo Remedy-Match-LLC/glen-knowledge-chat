@@ -72,7 +72,7 @@ def test_no_ai_draft_in_the_research_section(monkeypatch):
     assert "ai" not in r and r["body"]["how_it_works"] == "How it works."
     assert c.get("/begin/product-page-gen/night/research").status_code == 404
     # An ordinary unpinned product still shows its draft. Bone Builder was this control until
-    # its research was pinned (card #1275, 2026-12-17).
+    # its page text was fixed (card #1275, 2026-12-17).
     assert not app._pinned_copy(PRODUCTS["pollen-power"])
     assert research("pollen-power")["body"]["how_it_works"] == "AI draft."
 

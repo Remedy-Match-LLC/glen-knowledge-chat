@@ -14660,16 +14660,17 @@ def _pinned_copy(p):
 
 
 def _page_text(p):
-    """Approved product-page words for "What this does" and "Overview" (`page_text`).
+    """Approved words for the product page's sections and the Learn more page (`page_text`:
+    intro, description, research, learn).
 
-    For a record whose own `description` is Glen's and feeds the chat, the Biofield
-    reports and the recommendation list, while the page was approved with longer text
-    (Bone Builder, card #1275, 2026-12-17). Page only. A section named here is served as
-    written and is never AI-drafted. Anything malformed is ignored."""
+    Page only, unlike `copy_pinned`, whose `description` also feeds the chat and the
+    Biofield reports, and whose `research` also replaces the buy page's "How it works"
+    (Bone Builder, card #1275, 2026-12-17). A section named here is served as written and
+    is never AI-drafted. Anything malformed is ignored."""
     pt = (p or {}).get("page_text")
     if not isinstance(pt, dict):
         return {}
-    return {k: pt[k] for k in ("intro", "description")
+    return {k: pt[k] for k in ("intro", "description", "research", "learn")
             if isinstance(pt.get(k), str) and pt[k].strip()}
 
 
@@ -15450,7 +15451,7 @@ def begin_product_page_data(slug):
     card = _product_card(p) if not (p.get("info_only") or p.get("no_generated_copy")) else {}
     _pin = _pinned_copy(p)
     _ptext = _page_text(p)
-    how = ("" if p.get("info_only") else
+    how = (_ptext["research"] if "research" in _ptext else "" if p.get("info_only") else
            (p.get("how_it_works") or "") if "research" in _pin else _product_how(p))
     from dashboard.ingredients import slugify as _slugify
     from dashboard import entity_refs as _er
@@ -15505,8 +15506,7 @@ def begin_product_page_data(slug):
          # An approved description keeps its paragraph breaks, as an approved intro does
          # (Glen, 2026-10-15). Unapproved ones carry scraped breaks and stay as they were,
          # and so does the fallback when a pinned product has no description (round 2).
-         **({"keep_breaks": True} if "description" in _ptext
-            or ("description" in _pin and p.get("description")) else {})},
+         **({"keep_breaks": True} if "description" in _pin and p.get("description") else {})},
         {"id": "video",       "title": "Watch",           "default_open": False, "body": {"videos": _vids}},
         # Label lines, served with the formula rather than inside the prose sections.
         # `directions` is deterministic on purpose, as the caution section below is: the cached AI draft
@@ -17761,7 +17761,9 @@ def begin_learn_data(slug):
     if not p:
         return jsonify({"error": "not found"}), 404
     markdown, sources = "", []
-    if "research" in _pinned_copy(p):
+    if "learn" in _page_text(p):
+        markdown = _page_text(p)["learn"]
+    elif "research" in _pinned_copy(p):
         # Pinned research: the learn page shows Glen's approved text, never the generated
         # research, which is built from the product's OLD store page. Found 2026-09-25:
         # Stamina Plus's learn page still said "all 20 known B complex vitamins".
