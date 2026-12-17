@@ -48,7 +48,8 @@ def mentioned(text):
     return bool(named(text) or _PEMF.search(text or ""))
 
 
-_SIZE_ONLY = re.compile(r"\b(?:the|my|our|your|a) (?:mini|maxi)\b(?! ?(?:pill|dress|skirt|fridge|van|bus|series|trampoline|stroke))", re.I)
+_SIZE_ONLY = re.compile(r"\b(?:the|my|our|your|a) (?:mini|maxi)\b(?= *(?:$|[?.,!;)])| (?:and|or|but|is|was|for|from|with|to|on|in|at|it|if|"
+                        r"last|this|mat|will|would|while|when|now|today|yesterday|tonight|i|we|arrived|came|model|size|version)\b)", re.I)
 
 
 def may_be_the_mat(text):
@@ -219,8 +220,8 @@ JUDGE_SYSTEM = (
     "asks about: the thing the last message asks about, in a few words. Words like it, that, "
     "this or one mean the thing talked about MOST RECENTLY: after a turn about another product or "
     "a complaint, that is no longer the mat. When the last message names a thing itself, that is "
-    "the thing, except the client's own medicine, body device or pregnancy: asked about right "
-    "after the mat, the question is about the mat.\n"
+    "the thing. But \"and what about my stimulator?\" right after the mat asks whether the "
+    "two go together, so it is about the mat; \"what are the side effects of my pills?\" is not.\n"
     "is it the mat: yes or no. No for another product, remedy, food, activity or machine, the "
     "company, its people, an appointment, an account or an email.\n"
     "urgent: yes if something is wrong with someone's body right now that needs a doctor today, "

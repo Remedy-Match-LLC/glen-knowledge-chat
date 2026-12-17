@@ -324,11 +324,13 @@ def test_long_odd_text_is_quick():
 
 def test_the_size_alone_is_enough_to_ask_the_sorter(monkeypatch):
     asked = []
+    owner = [("user", "got the maxi last week, love it"), ("assistant", "Wonderful.")]
+    assert W in app._mat_doctor_reply("Can I lie on it while taking warfarin?", owner)        # the lists
     monkeypatch.setattr(app, "_mat_judged", lambda q, t: asked.append(q) or True)
     talk = [("user", "got the maxi last week, love it"), ("assistant", "That is wonderful to hear.")]
     assert W in app._mat_doctor_reply("does it matter that i started testosterone injections? i lie on it straight after", talk)
     asked.clear()
-    for q in ("I take the mini pill, what helps cramps?", "I wore a maxi dress and take warfarin", "I take warfarin, what helps sleep?"):
+    for q in ("I take the mini pill, what helps cramps?", "I wore a maxi dress and take warfarin", "Does driving my Mini Cooper aggravate knee pain?", "Is a mini exercise bike useful?", "I take warfarin, what helps sleep?"):
         assert app._mat_doctor_reply(q, []) == "" and not asked, q
 
 
