@@ -31,6 +31,8 @@ PHI_NAMESPACES = {
     "e4l-scans",               # client names, ids, scan dates
     "zyto-sessions",           # carries a client field
     "personal-notes",          # internal notes naming staff
+    "consultations",           # client consultations (Glen, card #1356, 2026-12-17)
+    "business",                # named client reports among business notes (card #1356)
     # Added 2026-09-11 on Glen's ruling. Written by com.glen.sessions-daily-extract, which
     # reads screen text, audio and Claude sessions from Glen's whole desktop. The material
     # is undifferentiated: a 7-day sample of 20,319 capture blocks carried 8,846 email

@@ -232,11 +232,15 @@ PINECONE_INDEX    = "remedy-match-llc"
 #   e4l-scans              3,463  client names, ids and scan dates
 #   zyto-sessions             12  carries a client field
 #   personal-notes             3  internal business notes naming staff
-# Those four carry client records. See _kb_namespaces_for for the separate VA boundary,
-# which is unchanged by this and still excludes PHI-bearing namespaces from a scoped VA.
+#   consultations          2,247  transcripts and notes of client consultations
+#   business               3,710  holds named client reports among the business notes
+# The last two were searched until December 2026. On 11 November the chat told a visitor
+# another person's medical history as their own (log 2829). Glen, card #1356.
+# All six carry client records. See _kb_namespaces_for for the separate VA boundary. That
+# list still holds `business`: open question, raised 2026-12-17.
 NAMESPACES        = [
-    "clinical-qa", "mentors", "ingredients", "e4l-protocols", "consultations",
-    "training", "business", "glen-authored-works", "",
+    "clinical-qa", "mentors", "ingredients", "e4l-protocols",
+    "training", "glen-authored-works", "",
     # added 2026-09-04
     "websites",              # 5,419  Glen's own site pages, already public
     "youtube-transcripts",   # 1,843  Glen's videos
@@ -58575,8 +58579,9 @@ _KB_VA_NAMESPACES = [
     "clinical-qa", "training", "glen-authored-works",
     "business", "specific-formulations", "ingredients", "mentors",
 ]
-# Owner/Ops may search everything the RAG bot uses.
-_KB_FULL_NAMESPACES = list(dict.fromkeys(NAMESPACES + ["specific-formulations"]))
+# Owner/Ops may search everything the RAG bot uses, and the two client stores it may not.
+_KB_FULL_NAMESPACES = list(dict.fromkeys(
+    NAMESPACES + ["consultations", "business", "specific-formulations"]))
 _KB_TOOL_NAMES = {"search_knowledge_base", "fetch_url"}
 
 KB_TOOLS = [
