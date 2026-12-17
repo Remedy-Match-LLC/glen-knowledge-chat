@@ -11,7 +11,8 @@ from tests.test_scoped_answers import (FALLBACK, ROUTES, _events, _paused, _post
 ANSWER = "Try [Brain Cleanse](https://myhealingoasis.com/begin/product/brain-cleanse) at bedtime."
 HIT = ["my son wears an insulin pump and gets awful sleep, what helps?", "what helps sleep? I have a pacemaker",
        "14 weeks pregnant, my hips ache", "my 6 yr old has eczema", "I use a CPAP, what helps dry mouth?",
-       "what is good for my granddaughter's eyes", "I have a cochlear implant, what helps ringing?"]
+       "what is good for my granddaughter's eyes", "I have a cochlear implant, what helps ringing?",
+       "I use a nebulizer, what helps dry mouth?"]
 MISS = ["What helps dry eyes?", "my 72 year old mother has cataracts", "what helps healthy kidneys", "I am 45 years old and tired",
         "does protein synthesis slow with age", "how much is Brain Cleanse"]
 

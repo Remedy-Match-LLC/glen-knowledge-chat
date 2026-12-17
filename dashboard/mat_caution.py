@@ -15,8 +15,6 @@ _PEMF = re.compile(r"\bpemf\b|\bpulsed (?:electro)?magnetic\b", re.I)
 # answer and gain the caution.
 _DEGENERATIVE = re.compile(r"degenerat|parkinson|alzheimer|dementia|multiple sclerosis|\bals\b"
                            r"|huntington|osteoarthrit|muscular dystrophy|neuropath", re.I)
-# Carried from an earlier message: they stay true of the person asking.
-STANDING = ("implanted device", "transplant", "pregnan")
 _STAFF_TALK = re.compile(r"pace ?maker|defibrillat|cardiolog", re.I)
 
 

@@ -3809,7 +3809,7 @@ _CAUTION_SUBJECT_WORDS = {
     # The Kloud caution, card #1294, 2026-12-16. Worn devices too: a pump is worn.
     "implanted device": (
         "pacemaker", "pace maker", "defibrillator", " icd ", "implant", "cochlear",
-        "insulin pump", "glucose monitor", " cgm ", "dexcom", "freestyle libre", "stimulator",
+        "insulin pump", "omnipod", "glucose monitor", " cgm ", "dexcom", "freestyle libre", "stimulator",
         "neurostim", "loop recorder", "heart monitor", "heart device", "heart valve", " shunt",
         " stent", "medical device", "metal plate", "metal rod", "metal pin", "metal screw"),
     "transplant": ("transplant", "immunosuppress", "immune suppress", "tacrolimus",
@@ -4949,15 +4949,16 @@ def _compare_answer_rules(query_text: str, prior_user_turns=None, cautions=None,
         return ""
 
 
-def _mat_caution_for(query_text, answer_text="", prior_user_turns=None) -> str:
+def _mat_caution_for(query_text, answer_text="", prior_user_turns=None, last_reply="") -> str:
     """The Kloud caution's paragraph when the question, or the answer about to be given,
     brings the mat up and what the visitor said touches the caution (card #1294). The
-    visitor may have named the pacemaker, or the mat, in an earlier message. Else ""."""
+    visitor may have named the pacemaker, or the mat, in an earlier message, or our own
+    last reply (`last_reply`) may have named the mat. Else ""."""
     try:
         products = (_PRODUCTS or {}).get("products", {}) or {}
         said = [t for t in (prior_user_turns or []) if isinstance(t, str)][-6:]
         mat = _mat_caution.named(query_text) or _mat_caution.named(answer_text)
-        if not mat and (_mat_caution.mentioned(query_text) or _mat_caution.mentioned(answer_text)
+        if not mat and (any(_mat_caution.mentioned(t) for t in [query_text, answer_text, last_reply] + said[-1:])
                         or (not _named_product_spans(query_text, products)
                             and any(_mat_caution.mentioned(t) for t in said[-3:]))):
             mat = (_mat_caution.MINI, None)
@@ -4974,8 +4975,7 @@ def _mat_caution_for(query_text, answer_text="", prior_user_turns=None) -> str:
             q = q.replace(phrase, " ")
         everything = " . ".join(said + [query_text])
         if (any(w in q for w in _CAUTION_SAFETY_WORDS)
-                or any(_asks(k, query_text) for k in _CAUTION_SUBJECT_WORDS)
-                or any(_asks(k, everything) for k in _mat_caution.STANDING)
+                or any(_asks(k, everything) for k in _CAUTION_SUBJECT_WORDS)
                 or _mat_caution.degenerative(everything)):
             return dict(_verbatim_caution_paras(query_text, slugs=[mat[0]])).get(mat[0], "")
     except Exception as e:  # noqa: BLE001 - never break chat
@@ -4983,9 +4983,9 @@ def _mat_caution_for(query_text, answer_text="", prior_user_turns=None) -> str:
     return ""
 
 
-def _mat_caution_tail(query_text, answer_text, prior_user_turns=None) -> str:
+def _mat_caution_tail(query_text, answer_text, prior_user_turns=None, last_reply="") -> str:
     """_mat_caution_for with a blank line before, or "" when the answer already holds it."""
-    para = _mat_caution_for(query_text, answer_text, prior_user_turns)
+    para = _mat_caution_for(query_text, answer_text, prior_user_turns, last_reply)
     if not para or not (answer_text or "").strip():
         return ""
     warn = " ".join(para.split("\n\n", 1)[-1].split())
@@ -5004,9 +5004,18 @@ def _doctor_line(query, answer) -> str:
         return ""
 
 
-def _closing_lines(query, answer, prior_user_turns=None) -> str:
+def _last_reply(history) -> str:
+    """Our own last message in the turns a browser sent, or in (role, text) pairs."""
+    for t in reversed(history or []):
+        role, text = (t.get("role"), t.get("content")) if isinstance(t, dict) else t
+        if role != "user":
+            return str(text or "")
+    return ""
+
+
+def _closing_lines(query, answer, prior_user_turns=None, last_reply="") -> str:
     """What code adds after a client answer: the Kloud caution, then the doctor sentence."""
-    tail = _mat_caution_tail(query, answer, prior_user_turns)
+    tail = _mat_caution_tail(query, answer, prior_user_turns, last_reply)
     return tail + _doctor_line(query, (answer or "") + tail)
 
 
@@ -5409,7 +5418,7 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     _ask = _sa.asker(_cl)
     paused = _paused_reply(query_text, turns, q_vec, seen)
     if paused:
-        return paused + _doctor_line(query_text, paused)
+        return paused + _closing_lines(query_text, paused)
 
     try:
         entries = _scoped_entries(q_vec)
@@ -5456,7 +5465,8 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
              if products[s].get("chat_caution") and products[s].get("warning")]
     if callable(turns):
         turns = []
-    tail = _closing_lines(query_text, answer, [t for r, t in turns or [] if r == "user"])
+    tail = _closing_lines(query_text, answer, [t for r, t in turns or [] if r == "user"],
+                          _last_reply(turns))
     if links and outcome != "fallback" and _PRE_TERMS_CAUTION_LEAD.split("{")[0] not in tail:
         answer += "\n\nPlease read the caution before you use it: " + " or ".join(links) + "."
     return answer + tail
@@ -9815,7 +9825,8 @@ def chat():
         # "yes, fix the comparison answer", 2026-11-26). A code-written reply has its own.
         _compare_tail = "" if (_pre_terms_caution or _coded) else _compare_caution_tail(
             query, "".join(full_answer), _prior_user, cautions=_compare)
-        _compare_tail += _closing_lines(query, "".join(full_answer) + _compare_tail, _prior_user)
+        _compare_tail += _closing_lines(query, "".join(full_answer) + _compare_tail, _prior_user,
+                                         _last_reply(history))
         if _compare_tail:
             yield sse({"token": _compare_tail})
 
@@ -10528,7 +10539,8 @@ def begin_match_chat():
         except Exception:
             _clean, _chips = "".join(full), []
         _clean = _store_links_text(_clean)
-        _tail = _closing_lines(query, _clean, _chat_prior_user_turns(history, session_id))
+        _tail = _closing_lines(query, _clean, _chat_prior_user_turns(history, session_id),
+                               _last_reply(history))
         if _tail:
             yield sse({"token": _tail})
         answer = _clean + _tail
@@ -19986,7 +19998,8 @@ def begin_concierge_chat():
         except Exception as e:
             yield sse({"error": f"Claude error: {e}"}); return
         answer = _store_links_text("".join(full))
-        _tail = _closing_lines(query, answer, _chat_prior_user_turns(history, session_id))
+        _tail = _closing_lines(query, answer, _chat_prior_user_turns(history, session_id),
+                               _last_reply(history))
         if _tail:
             answer += _tail
             yield sse({"token": _tail})
@@ -20224,7 +20237,7 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
 
     _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
     if _coded:
-        return (_coded + _closing_lines(query, _coded), sources_list, len(matches))
+        return (_coded + _closing_lines(query, _coded, _prior_user), sources_list, len(matches))
     _scoped = _scoped_reply(query, _report_turns(log_id), q_vec)
     if _scoped:
         return (_scoped, [], len(matches))
@@ -20445,7 +20458,7 @@ def _full_report_stream(log_id, query, level, session_id,
 
         _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
         if _coded:
-            yield sse({"token": _coded + _closing_lines(query, _coded)})
+            yield sse({"token": _coded + _closing_lines(query, _coded, _prior_user)})
             yield sse({"done": True, "sources": sources_list,
                        "chunks_retrieved": len(matches), "log_id": log_id,
                        "mode": "full"})
@@ -39283,7 +39296,8 @@ def api_portal_chat(token):
             yield sse({"error": "assistant temporarily unavailable"}); return
         answer = _store_links_text("".join(full))  # the stored thread matches what was shown
         _mtail = _closing_lines(query, answer, [
-            str(m.get("content") or "") for m in history if isinstance(m, dict) and m.get("role") == "user"])
+            str(m.get("content") or "") for m in history if isinstance(m, dict) and m.get("role") == "user"],
+            _last_reply(history))
         if _mtail:
             answer += _mtail
             yield sse({"token": _mtail})

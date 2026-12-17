@@ -13,7 +13,8 @@ _DEVICES = ("pacemaker", "pace maker", "defibrillator", "icd ", "insulin pump", 
             "dexcom", "freestyle libre", "cochlear", "implant", "medical device", "heart device",
             "heart monitor", "loop recorder", "heart valve", "stimulator", "neurostim", "shunt", "stent ",
             "stents ", "cpap", "hearing aid", "feeding tube", "port a cath", "iud ", "metal plate", "metal rod",
-            "metal screw", "metal pin", "oxygen concentrator")
+            "metal screw", "metal pin", "oxygen concentrator", "omnipod", "nebuli", "ventilator",
+            "dialysis", "catheter", "ostomy ", "colostomy", "prosthe", "picc line", "tens unit", "vns ")
 _OTHER = ("grandchild", "grandson", "granddaughter", "grandkid", "newborn", "kiddo", "nephew", "niece",
           "trimester", "weeks along", "months along", "im expecting", "i am expecting", "expecting a baby")
 
