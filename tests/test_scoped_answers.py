@@ -122,6 +122,21 @@ def test_an_adults_age_is_not_a_safety_word(q):
     assert _applies(q) == ["e1", "e2"]
 
 
+@pytest.mark.parametrize("q", ["What can I do for poor sleep?", "What helps dry eyes?", "How do I improve my circulation?",
+                               "my knee hurts, any ideas?", "what else helps with sleep", "do you have anything for headaches",
+                               "i want more energy, where do i start"])
+def test_a_whole_question_of_its_own_is_not_about_the_kloud(q):
+    """Live, 2026-12-16: "he hasn't shared whether the Kloud helps with poor sleep", 3 of 4."""
+    assert _applies(q, ("What is the Kloud?",)) == [] and _applies.asked == []
+
+
+@pytest.mark.parametrize("q", ["would it help my knee?", "will it help with sleep?", "is it good for arthritis?", "what about for sleep?",
+                               "any proof?", "what can it do for poor sleep?", "what did Dr. Glen notice?", "What helps more, the Kloud or rest?",
+                               "does anyone feel better", "how do I know this works"])
+def test_a_question_that_points_back_is(q):
+    assert _applies(q, ("What is the Kloud?",)) == ["e1", "e2"]
+
+
 def test_it_means_what_the_website_last_brought_up():
     turns = [("user", "What could ease my sore joints?"), ("assistant", "The Kloud mat may be worth a look.")]
     assert _applies("Does it really work?", turns) == ["e1", "e2"]
@@ -227,6 +242,18 @@ def _write(ask):
 
 def test_a_good_first_answer_is_sent():
     assert _write(_ask([GOOD])) == (GOOD, "first")
+
+
+@pytest.mark.parametrize("head", ["# Sample Response\n\n", "# Answer\n", "## Answer\n# About\n\n"])
+def test_a_heading_above_the_answer_is_dropped(head):
+    assert _write(_ask([head + GOOD])) == (GOOD, "first")
+
+
+@pytest.mark.parametrize("line", ["So you can feel confident you're supporting the work there.", "You can rest assured it helps.", "Use it with confidence."])
+def test_reassurance_is_a_fault(line):
+    assert _faults(GOOD + " " + line) == ["Do not tell the person to feel confident or reassured."]
+    ask = _ask([GOOD + " " + line, GOOD])
+    assert _write(ask) == (GOOD, "second")
 
 
 def test_a_miss_is_tried_once_more_with_the_reason():
