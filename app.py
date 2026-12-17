@@ -248,6 +248,8 @@ NAMESPACES        = [
                              #        authorship note so the model cannot present them as
                              #        his clinical position.
 ]
+# Published already, so its words may be shown as they are (/atlas/ask).
+ATLAS_NAMESPACES  = ["websites", "youtube-transcripts", "rumble-transcripts"]
 TOP_K_PER_NS      = 8
 MAX_CONTEXT_CHARS = 18000
 FEEDBACK_SUBMIT_URL = os.environ.get("FEEDBACK_SUBMIT_URL", "https://Truly.VIP/Results")
@@ -65568,7 +65570,11 @@ def atlas_ask_route():
     def _answer(q, ids):
         try:
             vec = embed(q)
-            matches = query_all_namespaces(vec)[:6]
+            # This page is open to anyone and shows the stored text itself, so it reads only
+            # what Glen has published. It used to read every chat store, client consultations
+            # included (found 2026-12-17).
+            matches = sorted((m for ns in ATLAS_NAMESPACES for m in query_ns(vec, ns, 6)),
+                             key=lambda m: -(m.score or 0))[:6]
             ctx = "\n".join(m.metadata.get("text", "")[:400] for m in matches)
             labels = [c["label"] for c in concepts if c["id"] in ids]
             lead = ("This relates to " + ", ".join(labels) + ". ") if labels else ""
