@@ -115,6 +115,8 @@ def test_a_folded_cancelled_order_tells_its_money():
         ({**C, "payment_voided": True}, True, "Payment entered, then voided"),
         ({**C, "ledger_paid_cents": 0, "ledger_refund_cents": 8000, "money_refund_cents": 8000}, True,
          "Paid $80.00, refunded $160.00, check for a double entry"),
+        ({**C, "paid_cents": 8000, "test_order": True}, True, "Test order, marked paid $80.00"),
+        ({**C, "paid_cents": 8000, "payment_applied_to": 66}, True, "Paid $80.00, applied to order #66"),
         ({**C, "paid_cents": 2000}, True, "Paid $20.00, no refund recorded"),
         (C, False, "Cancelled, nothing owed"),
         ({**C, "pay_status": "paid", "paid_cents": 8000}, True, "Paid $80.00, no refund recorded"),
@@ -177,3 +179,37 @@ def test_the_board_sends_the_refund_and_the_cancel_time(env):  # noqa: F811
     assert [rows[i]["payment_voided"] for i in (a, b, c)] == [False, False, True]
     assert all(rows[i]["cancelled_read"] for i in (a, b, c))
     assert rows[a]["cancelled_at"] and rows[b]["cancelled_at"] is None
+
+
+def test_a_payment_counted_on_another_order_and_a_test_order(env):  # noqa: F811
+    """#69's card payment sits on #66, whose row naming it was voided and re-entered without the id."""
+    from dashboard import order_payments as P, events as E
+    appmod, db = env
+    cancelled, live, near, tour = (_post(appmod, e)["order_id"]
+                                   for e in ("a@x.com", "a@x.com", "n@x.com", "t@example.com"))
+    with sqlite3.connect(db) as cx:
+        P.ensure_table(cx)
+        E.init_event_tables(cx)
+        cx.execute("UPDATE orders SET status='cancelled', pay_status='paid', paid_cents=22291, "
+                   "stripe_payment_intent='pi_1' WHERE id=?", (cancelled,))
+        # The same payment named for another amount is not proof it was moved.
+        cx.execute("UPDATE orders SET status='cancelled', pay_status='paid', paid_cents=500, "
+                   "stripe_payment_intent='pi_1' WHERE id=?", (near,))
+        cx.execute("UPDATE orders SET status='cancelled' WHERE id=?", (tour,))
+        cx.execute("INSERT INTO order_payments (order_id, kind, amount_cents, source, status, external_ref, created_at) "
+                   "VALUES (?,'payment',22291,'stripe','void','pi_1','2026-07-14')", (live,))
+        cx.commit()
+
+    def rows():
+        got = appmod.app.test_client().get("/api/orders?include_cancelled=1").get_json()["data"]
+        return {o["id"]: o for o in got}
+    # Voided and never re-entered: the money is not on the other order.
+    assert rows()[cancelled]["payment_applied_to"] is None
+    with sqlite3.connect(db) as cx:
+        cx.execute("INSERT INTO order_payments (order_id, kind, amount_cents, source, status, created_at) "
+                   "VALUES (?,'payment',22291,'stripe','active','2026-07-14')", (live,))
+        cx.commit()
+    r = rows()
+    assert r[cancelled]["payment_applied_to"] == live and r[near]["payment_applied_to"] is None
+    assert r[tour]["test_order"] is True and r[cancelled]["test_order"] is False
+    assert r[cancelled]["paid_cents"] == 22291   # the stored payment is never touched

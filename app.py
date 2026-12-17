@@ -72748,6 +72748,15 @@ def bos_orders_create():
                         _voided = {int(r[0]) for r in _ecx.execute(
                             "SELECT order_id FROM order_payments WHERE kind='payment' GROUP BY order_id "
                             "HAVING SUM(CASE WHEN status='active' THEN 1 ELSE 0 END)=0").fetchall()}
+                        # A payment taken on this order and counted on another (#69's card payment
+                        # on #66): the other order's rows name this Stripe payment, a voided row
+                        # included, and it holds an active payment of the same amount.
+                        _moved = {(str(r[0]), int(r[1])): int(r[2]) for r in _ecx.execute(
+                            "SELECT m.external_ref, m.amount_cents, m.order_id FROM order_payments m "
+                            "JOIN order_payments a ON a.order_id=m.order_id AND a.kind='payment' "
+                            "AND a.status='active' AND a.amount_cents=m.amount_cents "
+                            "JOIN orders t ON t.id=m.order_id AND t.status<>'cancelled' "
+                            "WHERE m.kind='payment' AND COALESCE(m.external_ref,'')<>''").fetchall()}
                     finally:
                         _ecx.close()
                     for o in _gone:
@@ -72755,6 +72764,11 @@ def bos_orders_create():
                         o["money_refund_cents"] = (_sent.get(("id", str(o.get("id"))), 0)
                                                    + _sent.get(("ref", str(o.get("external_ref") or "-")), 0))
                         o["payment_voided"] = int(o.get("id")) in _voided
+                        o["payment_applied_to"] = _moved.get(
+                            (str(o.get("stripe_payment_intent") or ""), int(o.get("paid_cents") or 0)))
+                        # example.com can never be a customer's address; tour-seed- is the portal tour.
+                        o["test_order"] = (str(o.get("email") or "").strip().lower().endswith("@example.com")
+                                           or str(o.get("external_ref") or "").startswith("tour-seed-"))
                         o["cancelled_read"] = True
             except Exception as _e:
                 print(f"[orders] cancelled-order annotate skipped: {_e!r}", flush=True)

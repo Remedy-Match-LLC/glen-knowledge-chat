@@ -262,6 +262,8 @@
                                   + (refund > 0 ? ', refunded ' + usd(refund) : '')};
     if (refund > 0) return {money:true, text:(paid > 0 ? 'Paid ' + usd(paid) + how + ', refunded ' : 'Refunded ') + usd(refund)
                             + (paid > refund ? ', ' + usd(paid - refund) + ' not refunded' : paid > 0 && refund > paid ? ', check for a double entry' : '')};
+    if (paid > 0 && o.test_order) return {money:true, text:'Test order, marked paid ' + usd(paid) + how};
+    if (paid > 0 && o.payment_applied_to) return {money:true, text:'Paid ' + usd(paid) + how + ', applied to order #' + Number(o.payment_applied_to)};
     if (paid > 0) return {money:true, text:'Paid ' + usd(paid) + how + ', no refund recorded'};
     if (o.pay_status === 'claimed') return {money:true, text:'Client says they paid' + how + ', not confirmed'};
     if (o.pay_status === 'paid' && Number(o.total_cents) > 0) return {money:true, text:'Marked paid, amount not recorded'};
