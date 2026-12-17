@@ -34,7 +34,7 @@ def test_a_caution_already_given_is_not_repeated_and_its_other_names_suggest_not
 @pytest.mark.parametrize("q,a,slug,shown", [
     ("14 weeks pregnant, what helps sleep?", "Brain Cleanse at bedtime.", "brain-cleanse", True),
     ("What helps sleep?", "Brain Cleanse at bedtime.", "brain-cleanse", False),
-    ("I take warfarin, what helps sleep?", "Brain Cleanse at bedtime.", "brain-cleanse", False),
+    ("I take warfarin, what helps sleep?", "Brain Cleanse at bedtime.", "brain-cleanse", True),
     ("my son is 40 and sleeps badly", "Brain Cleanse at bedtime.", "brain-cleanse", False),
     ("I'm pregnant and tired", "Longevity comes from good habits.", "longevity", False),
     ("I'm pregnant and tired", "Try [it](/begin/buy/longevity).", "longevity", True),
@@ -87,9 +87,9 @@ def test_a_caution_that_names_the_pump():
 
 
 def test_the_buttons_of_a_catalog_chat_count():
-    r = app._with_closing_lines({"reply": "One at bedtime.", "suggested_slugs": ["brain-cleanse"]}, "my son is 9", [])
+    r = app._with_closing_lines({"reply": "One at bedtime.", "suggested_slugs": ["brain-cleanse"]}, "14 weeks pregnant", [])
     assert P["brain-cleanse"]["warning"] in r["reply"]
-    r = app._with_closing_lines({"reply": "", "suggested_slugs": ["brain-cleanse"]}, "my son is 9", [])
+    r = app._with_closing_lines({"reply": "", "suggested_slugs": ["brain-cleanse"]}, "14 weeks pregnant", [])
     assert P["brain-cleanse"]["warning"] in r["reply"]
 
 

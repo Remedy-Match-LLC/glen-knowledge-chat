@@ -270,6 +270,7 @@ from dashboard.pure_powders import is_pure_powder as _not_promoted_powder
 from dashboard import practitioner_slugs as _ps_signup
 from dashboard import ash_ally
 from dashboard import doctor_line as _doctor_line_mod
+from dashboard import caution_match as _caution_match
 from dashboard import mat_caution as _mat_caution
 from dashboard import client_360
 from dashboard import recommendation_events
@@ -418,7 +419,7 @@ _init_shortlink_cache()
 
 
 # ── Phase 4 — login (magic-link) infrastructure ─────────────────────────────
-import hashlib, hmac, secrets
+import collections, hashlib, hmac, secrets
 from dashboard.timeutil import format_ttl as _format_ttl
 
 # Emailed links below are single-use (consumed on first click), which bounds
@@ -5113,7 +5114,8 @@ def _with_bundle_parts(slugs, products) -> list:
 
 def _suggested_cautions_tail(query, answer, prior_user_turns=None, last_reply="", also=()) -> str:
     """The page caution, word for word, of each product the answer suggests when the visitor
-    mentions a child, a pregnancy or a device that caution names. The chat named Brain
+    mentions a child, a pregnancy or a device that caution names (card #1297), or a medicine,
+    a condition or breastfeeding it names (card #1312, 2026-12-17). The chat named Brain
     Cleanse for a boy with an insulin pump, and its caution says "Not for children" (live,
     2026-12-16). Card #1297: "Products with their own approved caution show it as well."
     What they said earlier counts ("which one should he take?"), and a caution our last
@@ -5121,7 +5123,8 @@ def _suggested_cautions_tail(query, answer, prior_user_turns=None, last_reply=""
     try:
         query = "\n".join([str(t) for t in (prior_user_turns or [])[-8:]] + [str(query or "")])
         shown = " ".join(str(last_reply or "").split())
-        if not any(map(_doctor_line_mod.mentioned, query.split("\n"))) or not (
+        subjects = _caution_match.said(query)
+        if not (subjects or any(map(_doctor_line_mod.mentioned, query.split("\n")))) or not (
                 (answer or "").strip() or also):
             return ""
         products = (_PRODUCTS or {}).get("products", {}) or {}
@@ -5140,7 +5143,7 @@ def _suggested_cautions_tail(query, answer, prior_user_turns=None, last_reply=""
             p = products.get(slug) or {}
             warn = str(p.get("warning") or "").strip()
             if (not warn or " ".join(warn.split()) in have or " ".join(warn.split()) in shown
-                    or not _doctor_line_mod.caution_touched(query, warn)):
+                    or not _caution_match.touched(query, warn, subjects)):
                 continue
             name = html.unescape(str(p.get("name") or slug)).strip()
             out.append(_PRE_TERMS_CAUTION_LEAD.format(name=name) + "\n\n" + warn)
@@ -5150,12 +5153,193 @@ def _suggested_cautions_tail(query, answer, prior_user_turns=None, last_reply=""
         return ""
 
 
+_WHOM_SEEN = collections.OrderedDict()       # one answer asks several times about one message
+
+
+def _about_a_child(query, earlier) -> bool:
+    """The question is about a child. Only when someone young is mentioned at all, the small
+    model reads who it is about; the word lists answer when it does not (card #1311)."""
+    if not _caution_match.may_be_young(query, *earlier):
+        return False
+    key = hashlib.sha256("\x00".join([*earlier, str(query or "")]).encode()).hexdigest()
+    verdict = _WHOM_SEEN.get(key)
+    if verdict is not None:
+        return verdict
+    try:
+        r = _cl.with_options(timeout=3, max_retries=0).messages.create(
+            model="claude-haiku-4-5-20251001", max_tokens=5,
+            system=_caution_match.WHOM_SYSTEM, messages=[
+                {"role": "user", "content": _caution_match.whom_question([*earlier, str(query or "")])}])
+        verdict = _caution_match.whom_from(r.content[0].text)
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[chat] who-is-it-about not answered: {type(e).__name__}", flush=True)
+    if verdict is None:
+        verdict = _caution_match.about_a_child(query, earlier)
+    _WHOM_SEEN[key] = verdict                # kept either way, so one answer never changes its mind
+    while len(_WHOM_SEEN) > 500:
+        try:
+            _WHOM_SEEN.popitem(last=False)
+        except KeyError:
+            break
+    return verdict
+
+
+def _not_for_children(query, prior_user_turns=None, offers=False) -> dict:
+    """{slug: [names]} of what the chat may not suggest, when the question is about a child:
+    each product whose own caution says it is not for children, and each bundle that holds
+    one (card #1311, 2026-12-17). A product the visitor asks about is left out of it: that
+    answer has to name it, and brings its caution. `offers` keeps it in: no button or
+    catalog offers it. Empty for any other question."""
+    try:
+        earlier = [str(t) for t in (prior_user_turns or [])[-8:]]
+        if not _about_a_child(query, earlier):
+            return {}
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        former = _former_name_table(products)
+        out = {}
+        for slug, p in products.items():
+            if not p.get("inactive") and any(
+                    _caution_match.not_for_children((products.get(x) or {}).get("warning"))
+                    for x in _with_bundle_parts([slug], products)):
+                names = [p.get("name") or slug, p.get("pinecone_title")] + list(p.get("aliases") or []) + list(former.get(slug, []))
+                out[slug] = list(dict.fromkeys(html.unescape(str(n)).replace("\u2122", "").strip() for n in names if n))
+        if offers:
+            return out
+        asked = set()
+        # "why not?" goes back to the last message that named one.
+        for t in [str(query or "")] + (earlier[::-1] if _caution_match.points_back(query) else []):
+            asked = {s for s in out if any(_caution_match.asked_about(t, n) for n in out[s])
+                     or s in {m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(t)}}
+            if asked:
+                break
+        return {s: n for s, n in out.items() if s not in _with_bundle_parts(asked, products)}
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[chat] not-for-children list skipped: {e!r}", flush=True)
+        return {}
+
+
+def _names_one_of(text, barred) -> bool:
+    """A text links or names one of the products."""
+    t = html.unescape(str(text or ""))
+    return bool({m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(t)} & set(barred)) or any(
+        _caution_match.names_product(t, n) for names in barred.values() for n in names)
+
+
+def _barred_pick(query, prior_user_turns, *values) -> bool:
+    """A product picked for a button, a card or an email is one a child may not be offered.
+    `values` are its slug, name and pages: the model says "Vitamin D" and the page it
+    resolves to is Vitamin D Syntropy's."""
+    barred = _not_for_children(query, prior_user_turns, offers=True)
+    return any(v and (str(v).lower() in barred or _names_one_of(v, barred) or _names_one_of(f"**{v}**", barred))
+               for v in values) if barred else False
+
+
+def _without_barred(text, barred, query) -> str:
+    """The answer with the barred products taken out, and the one sentence that says why."""
+    if _names_one_of(text, barred):
+        print("[chat] not-for-children product taken out of an answer", flush=True)
+        text = _caution_match.without(text, lambda t: _names_one_of(t, barred))
+    elif _caution_match.WHY in text or not _caution_match.asks_for_something(query, text):
+        return text
+    if _caution_match.WHY not in text:
+        # Before the follow-up marker lines, which the page reads and does not show.
+        at = text.index("\u27e6") if "\u27e6" in text else len(text)
+        # Nothing left to suggest: the reason alone is no answer.
+        why = _caution_match.WHY + ("" if text[:at].strip() else " " + _caution_match.ASK_MORE)
+        text = (text[:at].rstrip() + "\n\n" + why + "\n\n" + text[at:]).strip()
+    return text
+
+
+def _child_safe_answer(ask, barred, query, limit=None) -> str:
+    """The model's answer with none of the barred products in it: asked again once when it
+    names one, and then what still names one is taken out. `ask(extra, until)` returns the
+    whole text. `limit` is the seconds the page waits for a first word: too late to ask
+    again, the first answer is cleaned instead."""
+    started = time.monotonic()
+    text = ask(None, started + limit if limit else None)
+    spent = time.monotonic() - started
+    if _names_one_of(text, barred) and (limit is None or spent < limit / 2):
+        print("[chat] not-for-children product in a child answer: asked again", flush=True)
+        named = [n[0] for s, n in barred.items() if _names_one_of(text, {s: n})]
+        try:
+            again = ask([{"role": "assistant", "content": text.rstrip()},
+                         {"role": "user", "content": _caution_match.AGAIN.format(names=", ".join(named))}],
+                        started + limit if limit else None)
+        except Exception as e:  # noqa: BLE001 - the first answer is still there
+            print(f"[chat] second child answer failed: {e!r}", flush=True)
+            again = ""
+        text = again if again.strip() else text
+    return _without_barred(text, barred, query)
+
+
+def _client_tokens(query, prior_user_turns, limit=None, **call):
+    """The text of a client chat's model call as it streams. For a question about a child
+    the whole answer is read first, so a product that is not for children never reaches the
+    page."""
+    barred = _not_for_children(query, prior_user_turns)
+    if not barred:
+        with _cl.messages.stream(**call) as stream:
+            yield from stream.text_stream
+        return
+    call["system"] = call["system"] + _caution_match.child_rule(sorted(n[0] for n in barred.values()))
+
+    def ask(extra, until):
+        # The page gives up on silence, so a slow answer ends at its last whole sentence and
+        # a slow second answer is dropped for the first one.
+        got, wait = [], {"timeout": 4 if extra else 8} if until else {}
+        try:
+            with _cl.messages.stream(**{**call, **wait, "messages": call["messages"] + (extra or [])}) as stream:
+                for tok in stream.text_stream:
+                    got.append(tok)
+                    if until and time.monotonic() > until:
+                        break
+                else:
+                    return "".join(got)
+        except Exception:
+            if extra or not until or not got:
+                raise
+        return "" if extra else _caution_match.whole_sentences("".join(got))
+    yield _child_safe_answer(ask, barred, query, limit)
+
+
 def _closing_lines(query, answer, prior_user_turns=None, last_reply="", also=()) -> str:
     """What code adds after a client answer: the Kloud caution, the cautions of products it
     suggests, then the doctor sentence."""
     tail = _mat_caution_tail(query, answer, prior_user_turns, last_reply)
     tail += _suggested_cautions_tail(query, (answer or "") + tail, prior_user_turns, last_reply, also)
     return tail + _doctor_line(query, (answer or "") + tail)
+
+
+def _client_text(query, prior_user_turns, **call) -> str:
+    """_client_tokens for a route that does not stream."""
+    barred = _not_for_children(query, prior_user_turns)
+    if barred:
+        call["system"] = call["system"] + _caution_match.child_rule(sorted(n[0] for n in barred.values()))
+
+    def ask(extra, _until):
+        msg = _cl.messages.create(**{**call, "messages": call["messages"] + (extra or [])})
+        return (msg.content[0].text or "") if msg.content else ""
+    return _child_safe_answer(ask, barred, query) if barred else ask(None, None)
+
+
+def _report_said(log_id) -> list:
+    """What the visitor said in the chat a full report came from."""
+    try:
+        return [t for r, t in _report_turns(log_id)()[0] if r == "user"]
+    except Exception:  # noqa: BLE001 - a report still answers its own question
+        return []
+
+
+def _catalog_for(message, history, catalog, overlay=""):
+    """(catalog, overlay) for a chat that picks from a catalog: for a child, without the
+    products that are not for children (card #1311)."""
+    said = [str(t.get("content") or "") for t in history if isinstance(t, dict)
+            and t.get("role") == "user"] if isinstance(history, list) else []
+    barred = _not_for_children(message, said)       # one they asked about can be explained
+    if not barred:
+        return catalog, overlay
+    return [c for c in catalog if c.get("slug") not in barred], (
+        (overlay or "") + _caution_match.child_rule(sorted(n[0] for n in barred.values())))
 
 
 def _report_closing_lines(query, answer, log_id) -> str:
@@ -5177,6 +5361,11 @@ def _with_closing_lines(result, message, history):
     caution = _mat_doctor_reply(message, [(t.get("role"), t.get("content")) for t in turns])
     if caution:
         return {**result, "reply": caution}
+    barred = _not_for_children(message, said)
+    if barred:
+        reply = _without_barred(reply, barred, message)
+        result = {**result, "suggested_slugs": [s for s in result.get("suggested_slugs") or []
+                                                if s not in _not_for_children(message, said, offers=True)]}
     return {**result, "reply": reply + _closing_lines(
         message, reply, said, _last_reply(turns),
         # The chat shows these as buttons, and its reply carries no links.
@@ -10093,15 +10282,11 @@ def chat():
                 if _dir_open:
                     full_answer.append(_dir_open + "\n\n")
                     yield _dir_open + "\n\n"
-                with _cl.messages.stream(
-                    model="claude-haiku-4-5-20251001",
-                    max_tokens=max_tok,
-                    system=_system,
-                    messages=messages
-                ) as stream:
-                    for token in stream.text_stream:
-                        full_answer.append(token)
-                        yield token
+                for token in _client_tokens(
+                        query, _prior_user, model="claude-haiku-4-5-20251001",
+                        max_tokens=max_tok, system=_system, messages=messages):
+                    full_answer.append(token)
+                    yield token
 
             if _coded:
                 # Code-written text skips the link guard: the guard strips every
@@ -10282,6 +10467,8 @@ def chat():
 
         if _scoped:
             surfaced_cards = []  # a case study or page card would add to the answer
+        surfaced_cards = [c for c in surfaced_cards or [] if not isinstance(c, dict) or not _barred_pick(
+            query, _prior_user, *(v for v in c.values() if isinstance(v, str)))]
         _done_payload = {
             "done": True, "log_id": log_id,
             "sources": sources_list, "chunks_retrieved": len(all_matches),
@@ -10819,14 +11006,15 @@ def begin_match_chat():
         try:
             from dashboard.chat_cta import (stream_visible, parse_chips, CHIPS_SENTINEL,
                                             strip_leading_label, strip_leading_label_text)
-            with _cl.messages.stream(model="claude-haiku-4-5-20251001", max_tokens=900,
-                                     system=_match_system, messages=messages) as stream:
-                def _toks():
-                    for tok in stream.text_stream:
-                        t = _strip_dash(tok); full.append(t); yield t
-                for delta in _store_links_stream(
-                        stream_visible(strip_leading_label(_toks()), sentinel=CHIPS_SENTINEL)):
-                    yield sse({"token": delta})
+            _said_before = _chat_prior_user_turns(history, session_id)
+
+            def _toks():
+                for tok in _client_tokens(query, _said_before, limit=12,  # the page gives up at 20
+                                          model="claude-haiku-4-5-20251001", max_tokens=900, system=_match_system, messages=messages):
+                    t = _strip_dash(tok); full.append(t); yield t
+            for delta in _store_links_stream(
+                    stream_visible(strip_leading_label(_toks()), sentinel=CHIPS_SENTINEL)):
+                yield sse({"token": delta})
         except Exception as e:
             yield sse({"error": f"Claude error: {e}"}); return
         try:
@@ -10878,7 +11066,10 @@ def begin_match_chat():
                              "buy_url": (f"/begin/buy/{buy_slug}" if buy_slug else ""),
                              "search_url": "",
                              "product_url": _sales_page_url(canonical_name)}
+                if _barred_pick(query, _said_before, canonical_name, buy_slug, url, match_evt["product_url"]):
+                    match_evt = None
         except Exception as e:
+            match_evt = None
             print(f"[match] extract: {e!r}", flush=True)
         # Withhold the named product + Buy button until the visitor is a Member
         # (recommending a remedy for their condition requires ToS agreement).
@@ -20317,13 +20508,14 @@ def begin_concierge_chat():
             return
         full = []
         try:
-            with _cl.messages.stream(model="claude-haiku-4-5-20251001", max_tokens=700,
-                                     system=_sys_concierge, messages=messages) as stream:
-                def _toks():
-                    for tok in stream.text_stream:
-                        tok = _strip_dash(tok); full.append(tok); yield tok
-                for delta in _store_links_stream(_toks()):
-                    yield sse({"token": delta})
+            _said_before = _chat_prior_user_turns(history, session_id)
+
+            def _toks():
+                for tok in _client_tokens(query, _said_before, model="claude-haiku-4-5-20251001",
+                                          max_tokens=700, system=_sys_concierge, messages=messages):
+                    tok = _strip_dash(tok); full.append(tok); yield tok
+            for delta in _store_links_stream(_toks()):
+                yield sse({"token": delta})
         except Exception as e:
             yield sse({"error": f"Claude error: {e}"}); return
         answer = _store_links_text("".join(full))
@@ -20353,7 +20545,8 @@ def begin_concierge_chat():
             obj = json.loads(txt)
             if obj.get("suggest") and obj.get("name"):
                 c = _resolve_complement(obj["name"])
-                if c and (c["in_catalog"] or c["url"]):
+                if c and (c["in_catalog"] or c["url"]) and not _barred_pick(
+                        query, _said_before, c.get("slug"), c.get("name"), c.get("url"), obj["name"]):
                     yield sse({"suggestion": c})
         except Exception as e:
             print(f"[concierge] extract: {e!r}", flush=True)
@@ -20570,16 +20763,10 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
     _scoped = _scoped_reply(query, _report_turns(log_id), q_vec)
     if _scoped:
         return (_scoped, [], len(matches))
-    answer = ""
-    msg = _cl.messages.create(
-        model="claude-haiku-4-5-20251001",
-        max_tokens=4096,
-        system=get_system_prompt(level),
-        messages=[{"role": "user", "content": user_msg}],
-    )
-    if msg.content:
-        from dashboard.rule_sources import untag
-        answer = untag(msg.content[0].text)
+    from dashboard.rule_sources import untag
+    answer = untag(_client_text(query, _report_said(log_id), model="claude-haiku-4-5-20251001",
+                                max_tokens=4096, system=get_system_prompt(level),
+                                messages=[{"role": "user", "content": user_msg}]))
     if _dir_open:
         answer = _dir_open + "\n\n" + answer
     answer += _compare_caution_tail(query, answer, _prior_user, cautions=_compare)
@@ -20804,16 +20991,12 @@ def _full_report_stream(log_id, query, level, session_id,
         if _dir_open:
             yield sse({"token": _dir_open + "\n\n"})
         try:
-            with _cl.messages.stream(
-                model="claude-haiku-4-5-20251001",
-                max_tokens=4096,
-                system=get_system_prompt(level),
-                messages=[{"role": "user", "content": user_msg}],
-            ) as stream:
-                _said = []
-                for delta in _store_links_stream(stream.text_stream):
-                    _said.append(delta)
-                    yield sse({"token": delta})
+            _said = []
+            for delta in _store_links_stream(_client_tokens(
+                    query, _report_said(log_id), model="claude-haiku-4-5-20251001", max_tokens=4096,
+                    system=get_system_prompt(level), messages=[{"role": "user", "content": user_msg}])):
+                _said.append(delta)
+                yield sse({"token": delta})
         except Exception as e:
             yield sse({"error": f"Claude error: {e}"})
             return
@@ -30612,7 +30795,8 @@ def api_client_chat(code):
 
     catalog = _build_ff_catalog()
     _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
-    result = _chat.scoped_reply(message, history, catalog, overlay=_ally_ov)
+    _offered, _ally_ov = _catalog_for(message, history, catalog, _ally_ov)
+    result = _chat.scoped_reply(message, history, _offered, overlay=_ally_ov)
     result = _with_closing_lines(result, message, history)
     from dashboard.chat_cart import explicit_cart_items as _chat_cart_items
     cart_added = _chat_cart_items(message, catalog)
@@ -39686,6 +39870,8 @@ def api_portal_chat(token):
         if cart_added:
             yield sse({"cart_added": cart_added})
         full, _scoped = [], ""
+        _said_before = [str(m.get("content") or "") for m in history
+                        if isinstance(m, dict) and m.get("role") == "user"]
         try:
             _scoped = _portal_scoped_reply(email, query, qvec, bool(data.get("files") or data.get("new_files")))
             if community_related and not _scoped:   # nothing is set beside a scoped answer
@@ -39694,13 +39880,12 @@ def api_portal_chat(token):
                 full.append(_scoped)
                 yield sse({"token": _scoped})
             else:
-                with _cl.messages.stream(model="claude-haiku-4-5-20251001", max_tokens=1200,
-                                         system=_sys, messages=messages) as stream:
-                    def _toks():
-                        for tok in stream.text_stream:
-                            tok = _strip_dash(tok); full.append(tok); yield tok
-                    for delta in _store_links_stream(_toks()):
-                        yield sse({"token": delta})
+                def _toks():
+                    for tok in _client_tokens(query, _said_before, model="claude-haiku-4-5-20251001",
+                                              max_tokens=1200, system=_sys, messages=messages):
+                        tok = _strip_dash(tok); full.append(tok); yield tok
+                for delta in _store_links_stream(_toks()):
+                    yield sse({"token": delta})
         except Exception as e:
             # Never expose provider/network internals in a member's portal.
             # The browser keeps the original message in the composer so it can
@@ -39811,7 +39996,8 @@ def api_portal_chat(token):
             obj = json.loads(txt)
             if obj.get("suggest") and obj.get("name"):
                 c = _resolve_complement(obj["name"])
-                if c and (c["in_catalog"] or c["url"]):
+                if c and (c["in_catalog"] or c["url"]) and not _barred_pick(
+                        query, _said_before, c.get("slug"), c.get("name"), c.get("url"), obj["name"]):
                     yield sse({"suggestion": c})
         except Exception as e:
             print(f"[portal-concierge] extract: {e!r}", flush=True)
@@ -48921,9 +49107,10 @@ def member_scan_analysis_chat():
     try:
         answer = _paused_reply(q, []) or _mat_doctor_reply(q, [])
         if not answer:
-            msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=500,
-                                      system=system, messages=[{"role": "user", "content": q[:1500]}])
-            answer = (msg.content[0].text or "").strip()
+            answer = _client_text(q, [], model="claude-haiku-4-5-20251001", max_tokens=500,
+                                  system=system, messages=[{"role": "user", "content": q[:1500]}]).strip()
+            if not answer:
+                raise ValueError("empty answer")
         answer += _closing_lines(q, answer)
     except Exception as e:
         print(f"[scan-chat] llm failed: {e!r}", flush=True)
@@ -71649,8 +71836,9 @@ def api_invoice_chat(token):
     catalog = _build_ff_catalog()
     _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
     _msg = body.get("message") or ""
+    _offered, _ally_ov = _catalog_for(_msg, body.get("history") or [], catalog, _ally_ov)
     result = _with_closing_lines(
-        _chat.scoped_reply(_msg, body.get("history") or [], catalog, overlay=_ally_ov),
+        _chat.scoped_reply(_msg, body.get("history") or [], _offered, overlay=_ally_ov),
         _msg, body.get("history"))
     try:
         import threading as _t

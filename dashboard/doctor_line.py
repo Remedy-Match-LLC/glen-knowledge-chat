@@ -41,17 +41,21 @@ CHILD = re.compile(
     r" (?:child|children|kids?|kiddos?|toddlers?|infants?|bab(?:y|ies)|newborns?|teens?|teenagers?|teenage|"
     r"grand(?:child|children|kids?|sons?|daughters?|bab(?:y|ies))|nephews?|nieces?|little (?:girl|boy|one|guy)s?|"
     r"(?:step)?(?:sons?|daughters?)) "
-    r"| my (?:boys?|girls?) (?!friend)"
+    r"| (?:my|our|a|his|her|their) (?:little |baby |younger )(?:brothers?|sisters?) | keikis? | (?:my|our|a|his|her|their) (?:\w+ )?(?:\w+ graders?|kindergart\w+|preschoolers?|firstborn|preemie) "
+    r"| (?:my|our|his|her) (?:daugh?ter|dauther|daugher|daugter|granson|gran(?:d)?daugter|todler|toddlar)s? | teething "
+    r"| my (?:boys?|girls?) (?!friend)| my (?:twins|triplets|youngest) "
     rf"| (?:im|i am|shes|hes|she is|he is|who is|whos) {_UNDER} (?=(?:and|with|what|can|but|is|has|who|so)\b|$)"
-    rf"| {_UNDER} ?(?:y|yr|yrs|year|years|yo|m|mo|mos|month|months|week|weeks) ?(?:o|old|of age) |"
-    rf" {_UNDER} ?yo ")
+    rf"| {_UNDER} ?(?:y|yr|yrs|year|years|yo|m|mo|mos|month|months|week|weeks) ?(?:o|olds?|of age) |"
+    rf" {_UNDER} ?yo | (?:1[89]|[23]\d) ?(?:months?|mos?) ?(?:olds?|of age) "
+    r"| (?:sons?|daughters?|baby|boy|girl|he|she|grandson|granddaughter) (?:is |s )?(?:only |just |now )?(?:1[89]|[23]\d) months ")
 _GROWN = re.compile(
     r" (?:baby|low dose) aspirin | (?:no|without|never had|dont have) (?:any )?(?:kids|children) "
     r"| (?:kids|children|sons?|daughters?) (?:is |are |have |has )?(?:all )?(?:grown|adults?|moved out) "
-    r"| (?:sons?|daughters?|nephews?|nieces?|grandsons?|granddaughters?) (?:who )?(?:is |are |turned |just turned |whos )?(?:1[89]|[2-9]\d) (?:years? old )?"
+    r"| (?:sons?|daughters?|nephews?|nieces?|grandsons?|granddaughters?) (?:who )?(?:is |are |turned |just turned |whos )?(?:1[89]|[2-9]\d) (?!months?|mos?|weeks?|wks?|days?)(?:years? old )?"
     r"| (?:1[89]|[2-9]\d) ?(?:yr|year|years)s? old (?:sons?|daughters?|nephews?|nieces?|grandsons?|granddaughters?) "
-    r"| my (?:sons?|daughters?|kids|children) (?:bought|gave|told|sent|recommended|suggested|found|ordered|said) "
-    rf"| {_UNDER} (?:yr|year|month|week)s? old (?:\w+ )?(?:dogs?|cats?|pups?|puppy|kittens?|horses?|bottles?|jars?|pets?|"
+    r"| my (?:sons?|daughters?|kids|children) (?:bought|gave|told|sent|recommended|suggested|found|ordered|said) (?!(?:(?:to )?(?:me|us) )?(?:that )?(?:he|she|they|his|her|their) )"
+    r"| (?:dogs?|cats?|pupp(?:y|ies)|kittens?|horses?|bottles?|jars?|pets?|injury|scar|surgery|car|house|wound|problem|stain) (?:is |are )?\d\d? (?:month|year|week)s? old "
+    rf"| \d\d? (?:yr|year|month|week)s? old (?:\w+ )?(?:dogs?|cats?|pups?|puppy|kittens?|horses?|bottles?|jars?|pets?|"
     r"injury|scar|surgery|car|house|product|supplement|prescription|order|invoice|wound|problem|stain) ")
 
 

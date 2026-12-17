@@ -16,7 +16,7 @@ HIT = ["my son wears an insulin pump and gets awful sleep, what helps?", "what h
        "what helps my little girl sleep", "my sons have hay fever", "my twins are 4, are vitamins ok for the kids",
        "my grandbaby has a rash", "I'm 16 and have acne", "I have a pacer", "I wear a pump for diabetes", "we are expecting twins",
        "can an 8yo take this", "is it ok for children?", "what helps my teenager focus", "my 10 month old is teething",
-       "I have a spinal cord stimulator", "he is 5 and has a cough", "My son uses vitamin C, what else helps his cold?", "I'm expecting a baby"]
+       "I have a spinal cord stimulator", "he is 5 and has a cough", "My son uses vitamin C, what else helps his cold?", "I'm expecting a baby", "what helps my 8 year old's eczema?"]
 MISS = ["What helps dry eyes?", "my 72 year old mother has cataracts", "what helps healthy kidneys", "I am 45 years old and tired",
         "does protein synthesis slow with age", "how much is Brain Cleanse", "I am expecting a package today, where is it?",
         "is baby aspirin ok", "my son is 40 and has dry eyes", "no kids, what helps sleep", "my 6 year old dog limps",
@@ -49,14 +49,44 @@ def test_who_gets_the_sentence(appmod):
 
 @pytest.mark.parametrize("route", ROUTES)
 def test_every_route_keeps_the_suggestion_and_ends_with_the_sentence(chat, route):
-    text, _ = _events(_post(chat, route, HIT[0]))
+    text, _ = _events(_post(chat, route, HIT[1]))
     assert ANSWER in text and text.count(SENTENCE) == 1 and text.index(SENTENCE) > text.index(ANSWER)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_no_route_suggests_a_not_for_children_product_for_a_child(chat, route):
+    """Card #1311, 2026-12-17. The model here insists on Brain Cleanse both times."""
+    from dashboard.caution_match import WHY
+    text, _ = _events(_post(chat, route, HIT[0]))
+    assert "Brain Cleanse" not in text and "brain-cleanse" not in text
+    assert text.count(WHY) == 1 and text.rstrip().endswith(SENTENCE)
 
 
 @pytest.mark.parametrize("route", ROUTES)
 def test_no_route_adds_it_to_another_question(chat, route):
     text, _ = _events(_post(chat, route, MISS[0]))
     assert ANSWER in text and SENTENCE not in text
+
+
+@pytest.mark.parametrize("route", ROUTES[:4])
+def test_a_child_named_earlier_still_counts(chat, route):
+    said = [{"role": "user", "content": "my 6 year old sleeps badly"}, {"role": "assistant", "content": "Tell me more."}]
+    text, _ = _events(_post(chat, route, "what would help at bedtime?", said))
+    assert "Brain Cleanse" not in text
+
+
+@pytest.mark.parametrize("route,event", [("match", "match"), ("concierge", "suggestion"), ("portal", "suggestion")])
+def test_no_button_offers_one_for_a_child(chat, monkeypatch, route, event):
+    """The model picks "Vitamin D" and the page it resolves to is one for adults only."""
+    pick = '{"matched": true, "suggest": true, "name": "Vitamin D Syntropy", "kind": "x", "why": "y"}'
+    monkeypatch.setattr(chat._cl.messages, "create", lambda **kw: types.SimpleNamespace(
+        content=[types.SimpleNamespace(text=pick, type="text")]))
+    monkeypatch.setattr(chat, "is_member", lambda *a, **k: True)
+    monkeypatch.setattr(chat, "_resolve_complement", lambda n: {
+        "slug": "vitamin-d-syntropy", "name": "Vitamin D", "in_catalog": True, "url": ""})
+    sent = lambda q: [e[event] for e in _events(_post(chat, route, q))[1] if e.get(event)]
+    assert sent("what helps dry eyes?")
+    assert not sent("my son sleeps badly, what helps?")
 
 
 def test_the_log_holds_what_the_visitor_saw(chat, monkeypatch):
@@ -67,14 +97,17 @@ def test_the_log_holds_what_the_visitor_saw(chat, monkeypatch):
 
 
 def test_the_emailed_report_and_the_scan_chat(chat, monkeypatch):
-    # Brain Cleanse is "Not for children", so its own caution comes first.
-    want = ANSWER + chat._closing_lines(HIT[0], ANSWER)
-    assert "Not for children" in want and want.endswith("\n\n" + SENTENCE)
+    # Brain Cleanse's own caution names pregnancy, so it comes first.
+    want = ANSWER + chat._closing_lines(HIT[2], ANSWER)
+    assert "Avoid in pregnancy" in want and want.endswith("\n\n" + SENTENCE)
     monkeypatch.setattr(chat._cl.messages, "create", lambda **kw: types.SimpleNamespace(
         content=[types.SimpleNamespace(text=ANSWER, type="text")]))
-    assert chat._generate_full_answer(HIT[0], "self-healing")[0] == want
-    r = chat.app.test_client().post("/member/scan-analysis/chat", json={"query": HIT[0]})
+    assert chat._generate_full_answer(HIT[2], "self-healing")[0] == want
+    r = chat.app.test_client().post("/member/scan-analysis/chat", json={"query": HIT[2]})
     assert r.get_json()["answer"] == want
+    for said in (chat._generate_full_answer(HIT[0], "self-healing")[0],
+                 chat.app.test_client().post("/member/scan-analysis/chat", json={"query": HIT[0]}).get_json()["answer"]):
+        assert "Brain Cleanse" not in said and said.endswith(SENTENCE)
 
 
 def test_a_paused_subject_gets_it_too(appmod):
