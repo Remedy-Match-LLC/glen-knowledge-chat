@@ -340,3 +340,34 @@ def test_a_held_person_still_gets_their_invoice(form, hold, monkeypatch):
         cx.execute("INSERT INTO people VALUES (?, '[\"consent:unsubscribed\"]')", (POST["email"],))
         cx.commit()
         assert es.blocks_service_mail(cx, POST["email"])
+
+
+def test_the_link_in_our_mail_stops_a_held_persons_service_mail_too(form, hold):
+    digest = hold(start=T0, end=T1).get_json()["now"]["digest"]
+    hold(start=T0, end=T1, apply=2, digest=digest)
+    app.app.test_client().post(links(POST["email"])[1])
+    with db.connect(app.LOG_DB) as cx:
+        assert es.suppression_reason(cx, POST["email"]) == "optout" and es.blocks_service_mail(cx, POST["email"])
+        es.add_optout(cx, "dead@example.invalid", "x")
+        assert es.suppression_reason(cx, "dead@example.invalid") == "hard"
+    assert hold(undo=True).get_json()["lifted"] == 1                  # the other one
+
+
+def test_a_hold_stops_promotion_and_bulk_but_not_a_welcome(form, hold, monkeypatch):
+    from dashboard import inbox, sales_pages_actions
+    import inspect
+    digest = hold(start=T0, end=T1).get_json()["now"]["digest"]
+    hold(start=T0, end=T1, apply=2, digest=digest)
+    monkeypatch.setattr(inbox, "_db_path", lambda: app.LOG_DB)
+    monkeypatch.setattr(inbox, "_is_undeliverable", lambda e: False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.setattr(ses_mail, "deliver", lambda *a, **k: ("ses", "m-1"))
+    stopped = {"skipped": "suppressed"}
+    assert inbox.send_email(POST["email"], "s", "b", promo=True) == stopped
+    assert inbox.send_bulk(POST["email"], "s", "b", unsubscribe_scope=un.GLOBAL) == stopped
+    assert inbox.send_bulk(POST["email"], "s", "b") != stopped
+    assert app._send_full_report_email(POST["email"], "", "s", "b", promo=True) == ("suppressed", None)
+    monkeypatch.setattr(inbox, "_get_gmail_service", lambda: 1 / 0)
+    monkeypatch.setattr(app, "_review_token_mint", lambda *a: "t")
+    assert app._send_review_invite(POST["email"], "", "neuro-magnesium") is True      # skipped before Gmail
+    assert "promo=True" in inspect.getsource(sales_pages_actions)

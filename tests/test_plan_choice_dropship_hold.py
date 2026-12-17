@@ -28,7 +28,7 @@ def _setup(monkeypatch, tmp_db, *, switch=False):
     monkeypatch.setattr(_co, "choosable_cohorts", lambda cx: [{"key": "k"}])
     monkeypatch.setattr(_co, "member_cohorts", lambda cx, em: [])
     sent = []
-    monkeypatch.setattr(app, "_send_full_report_email", lambda em, *a: sent.append(em))
+    monkeypatch.setattr(app, "_send_full_report_email", lambda em, *a, **k: sent.append(em))
     monkeypatch.setattr(app, "_mint_plan_choice_token", lambda em: "tok")
     with sqlite3.connect(tmp_db) as cx:
         _orders.init_orders_table(cx)
@@ -98,7 +98,7 @@ def test_the_hold_is_read_again_before_each_send(monkeypatch, tmp_db):
     from dashboard import practitioner_settings as _ps
     app, sent = _setup(monkeypatch, tmp_db, switch=True)
     monkeypatch.setattr(app, "_plan_choice_pending", lambda: [OWN, OTHER])
-    def send_then_switch_off(em, *a):
+    def send_then_switch_off(em, *a, **k):
         sent.append(em)
         with sqlite3.connect(tmp_db) as cx:
             _ps.set_client_review_emails(cx, "p1", False)

@@ -289,11 +289,13 @@ def add_optout(cx, email, source):
     """Record a recipient-initiated opt-out. Distinct from a bounce: the address is
     valid, the person asked us to stop. Stored here so every sender that already
     calls is_suppressed honors it with no further change. Never downgrades an
-    existing hard bounce — a dead address stays dead."""
+    existing hard bounce — a dead address stays dead. A held sign-up becomes a real opt-out."""
     if not email:
         return
     cx.execute("""INSERT INTO email_suppression(email,bounce_type,reason,source)
         VALUES(lower(?),'optout','recipient unsubscribed',?)
-        ON CONFLICT(email) DO UPDATE SET source=excluded.source""",
+        ON CONFLICT(email) DO UPDATE SET source=excluded.source, bounce_type=
+            CASE WHEN email_suppression.bounce_type='held' THEN 'optout'
+                 ELSE email_suppression.bounce_type END""",
         (email.strip().lower(), source))
     cx.commit()

@@ -10517,7 +10517,7 @@ def _want_remedy_confirm(cx, email):
     try:
         from dashboard import email_suppression as _es, remedy_match_email as _rme
         _es.init_table(cx)
-        if _es.blocks_service_mail(cx, (email or "").strip().lower()):
+        if _es.is_suppressed(cx, (email or "").strip().lower()):
             return
         _rme.request_confirm(cx, email)
     except Exception as e:
@@ -16950,7 +16950,7 @@ def _send_review_invite(email: str, name: str, slug: str) -> bool:
             f"In wellness,\nDr. Glen & Rae"
         )
         _inbox.send_email(
-            email, subject, _strip_dash(body), from_name="Dr. Glen Swartwout"
+            email, subject, _strip_dash(body), from_name="Dr. Glen Swartwout", promo=True
         )
         return True
     except Exception as _e:
@@ -16988,7 +16988,7 @@ def _send_review_invites(email: str, name: str, slugs) -> bool:
             "\n\nIn wellness,\nDr. Glen & Rae"
         )
         _inbox.send_email(
-            email, subject, _strip_dash(body), from_name="Dr. Glen Swartwout"
+            email, subject, _strip_dash(body), from_name="Dr. Glen Swartwout", promo=True
         )
         return True
     except Exception as _e:
@@ -20591,7 +20591,7 @@ def _send_full_report_email(to_email: str, name: str,
                             subject: str, body: str, *,
                             respect_suppression: bool = True,
                             log_body: bool = True,
-                            bulk: bool = False):
+                            bulk: bool = False, promo: bool = False):
     """Send the full report — tries Gmail API → SMTP → GHL/Mailgun → console log.
     Returns (sent_via, error_or_none).
 
@@ -20612,8 +20612,9 @@ def _send_full_report_email(to_email: str, name: str,
         try:
             with db.connect(str(LOG_DB)) as _cx:
                 _es.init_table(_cx)
-                # bulk is the free-book and other form mail, which a hold does stop.
-                if (_es.is_suppressed if bulk else _es.blocks_service_mail)(_cx, to_email):
+                # bulk is the free-book and other form mail, and promo is mail we thought of:
+                # a hold stops both.
+                if (_es.is_suppressed if bulk or promo else _es.blocks_service_mail)(_cx, to_email):
                     print(f"[suppressed] skip full-report to {to_email}", flush=True)
                     return ("suppressed", None)
         except Exception as _e:  # noqa: BLE001 — never block a send on a check failure
@@ -70517,7 +70518,7 @@ def api_console_plan_choice_send():
                         "staying on your healing path more affordable. Take a moment to pick how "
                         "you'd like to earn your savings going forward:\n\n" + link +
                         "\n\nMahalo,\nDr. Glen Swartwout")
-            _send_full_report_email(em, "", "Choose how you'd like to earn your savings", body_txt)
+            _send_full_report_email(em, "", "Choose how you'd like to earn your savings", body_txt, promo=True)
             sent.append(em)
         except Exception as _e:
             print(f"[plan-choice] send to {em} failed: {_e!r}", flush=True)

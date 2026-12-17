@@ -62,7 +62,8 @@ def _exec_approve(params, ctx):
         strip = _DEPS.get("strip_dash") or (lambda s: s)
         pname = ((get_product(slug) or {}).get("name", slug) if get_product else slug)
         base = _DEPS.get("base_url", "")
-        _spv.notify_on_approve(ctx["cx"], slug, pname, base, send=_inbox.send_email, strip=strip)
+        _spv.notify_on_approve(ctx["cx"], slug, pname, base, strip=strip,
+                              send=lambda *a, **k: _inbox.send_email(*a, promo=True, **k))
     except Exception as e:  # noqa: BLE001 - notifying viewers must never fail the approve
         print(f"[sales-pages] viewer notify skipped: {e}", flush=True)
     return {"slug": slug, "state": "approved"}
