@@ -250,3 +250,33 @@ def test_contacts_v1_leaves_out_come_from_v2(ghl, monkeypatch, page2):
     assert cron.sync_people_from_ghl(batch_size=2) == 0
     assert [p["ghl_id"] for p in ghl["posted"]] == ["c1", "c2", "c3"]
     assert _by_id(ghl["posted"])["c3"]["email_dnd"] == "active"
+
+
+def test_a_429_is_waited_out_and_the_opt_outs_still_land(ghl, monkeypatch):
+    waits = []
+    monkeypatch.setattr(cron.time, "sleep", waits.append)
+    ghl["v1_status"], ghl["total"] = {1: 503}, 2
+    ghl["v2"] = [(429, []), (429, []), (200, [FULL_C1, FULL_C2])]
+    assert cron.sync_people_from_ghl() == 0
+    assert _by_id(ghl["posted"])["c1"]["email_dnd"] == "active"
+    assert waits[:2] == [11, 11]
+
+
+def test_a_429_that_never_clears_gives_up_and_reports_an_error(ghl):
+    ghl["v1_status"] = {1: 503}
+    ghl["v2"] = [(429, [])] * 9
+    assert cron.sync_people_from_ghl() > 0
+    assert len(ghl["v2_calls"]) == 4 and ghl["posted"] == []
+
+
+def test_a_429_on_a_later_page_retries_that_page_and_the_waits_are_shared(ghl, monkeypatch):
+    monkeypatch.setattr(cron, "GHL_V2_PAGE", 1)
+    slept = []
+    monkeypatch.setattr(cron.time, "sleep", slept.append)
+    ghl["v1_status"], ghl["total"] = {1: 503}, 2
+    ghl["v2"] = [(429, []), (200, [FULL_C1]), (429, []), (429, []), (200, [FULL_C2]), (200, [])]
+    assert cron.sync_people_from_ghl() == 0
+    assert [c["body"].get("searchAfter") for c in ghl["v2_calls"]] == [
+        None, None, [1, "c1"], [1, "c1"], [1, "c1"], [2, "c2"]]
+    assert [w for w in slept if w > 1] == [11, 11, 22]
+    assert [p["ghl_id"] for p in ghl["posted"]] == ["c1", "c2"]
