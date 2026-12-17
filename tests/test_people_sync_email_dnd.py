@@ -50,6 +50,7 @@ def ghl(monkeypatch):
     """Fake v1 list, v2 search and the Render upsert. `v2` is a queue of responses:
     (status, contacts) tuples or exceptions, consumed one per search call."""
     state = {"v2": [], "v2_calls": [], "posted": [],
+             "v1_status": {}, "total": None,
              "secrets": {"GHL_PIT": "pit-fake", "GHL_LOCATION_ID": "loc-fake"}}
     monkeypatch.setattr(cron, "GHL_API_KEY", "v1-fake")
     monkeypatch.setattr(cron, "_get_secret", lambda name: state["secrets"].get(name, ""))
@@ -57,6 +58,11 @@ def ghl(monkeypatch):
 
     def fake_get(url, headers=None, params=None, timeout=None):
         assert url == "https://rest.gohighlevel.com/v1/contacts/"
+        failure = state["v1_status"].get(params["page"])
+        if isinstance(failure, Exception):
+            raise failure
+        if failure:
+            return _Resp(failure, {})
         return _Resp(200, {"contacts": V1_CONTACTS if params["page"] == 1 else []})
 
     def fake_post(url, headers=None, json=None, timeout=None):
@@ -66,7 +72,10 @@ def ghl(monkeypatch):
             if isinstance(nxt, Exception):
                 raise nxt
             status, contacts = nxt
-            return _Resp(status, {"contacts": contacts} if status == 200 else {"message": "no"})
+            body = {"contacts": contacts}
+            if state["total"] is not None:
+                body["total"] = state["total"]
+            return _Resp(status, body if status == 200 else {"message": "no"})
         if url.startswith(cron.RENDER_BASE + "/api/people"):
             state["posted"].extend(json)
             return _Resp(200, {"inserted": len(json), "updated": 0})
@@ -143,3 +152,53 @@ def test_no_token_means_no_v2_call_and_the_old_payload(ghl):
     before = _baseline(ghl)
     assert ghl["v2_calls"] == []
     assert all("email_dnd" not in p for p in before)
+
+
+# v1 down (503 to everyone from 15 Dec 2026): the v2 read stands in, so opt-outs still land.
+
+FULL_C1 = {**V2_C1, "email": "One@example.com", "firstName": "One", "tags": ["email bounced"],
+           "dnd": False, "dateUpdated": "2026-12-16T00:00:00Z", "dateOfBirth": 12345,
+           "customFields": [{"id": "Hu7x2xN60nOG3fMT0uZY", "value": ["x"]}],
+           "additionalEmails": [{"email": "old@example.com"}]}
+FULL_C2 = {**V2_C2, "email": "two@example.com", "firstName": "Two", "tags": [], "dnd": True}
+
+
+@pytest.mark.parametrize("failure", [503, 500, RuntimeError("reset")])
+def test_v1_down_still_carries_opt_outs_and_bounces(ghl, failure):
+    ghl["v1_status"], ghl["total"] = {1: failure}, 2
+    ghl["v2"] = [(200, [FULL_C1, FULL_C2])]
+    assert cron.sync_people_from_ghl() == 0
+    people = _by_id(ghl["posted"])
+    assert people["c1"]["email"] == "one@example.com"
+    assert people["c1"]["email_dnd"] == "active" and people["c1"]["email_dnd_message"] == EMAIL_SERVICE
+    assert people["c1"]["tags"] == ["email bounced"]
+    assert people["c1"]["additional_emails"] == ["old@example.com"]
+    assert people["c2"]["dnd"] is True
+    assert set(people["c2"]) == BEFORE_KEYS
+
+
+def test_v1_failing_part_way_sends_every_contact(ghl, monkeypatch):
+    ghl["v1_status"], ghl["total"] = {2: 503}, 2
+    ghl["v2"] = [(200, [FULL_C1, FULL_C2])]
+    assert cron.sync_people_from_ghl(batch_size=2) == 0
+    assert [p["ghl_id"] for p in ghl["posted"]] == ["c1", "c2", "c1", "c2"]
+
+
+def test_v1_down_and_a_short_v2_read_sends_what_it_has_and_reports_an_error(ghl):
+    ghl["v1_status"], ghl["total"] = {1: 503}, 3
+    ghl["v2"] = [(200, [FULL_C1, FULL_C2])]
+    assert cron.sync_people_from_ghl() == 1
+    assert set(_by_id(ghl["posted"])) == {"c1", "c2"}
+
+
+def test_both_routes_down_posts_nothing_and_reports_an_error(ghl):
+    ghl["v1_status"] = {1: 503}
+    ghl["v2"] = [(500, [])]
+    assert cron.sync_people_from_ghl() == 1 and ghl["posted"] == []
+
+
+def test_v1_working_never_uses_the_stand_in(ghl):
+    ghl["total"] = 1
+    ghl["v2"] = [(200, [{**FULL_C1, "email": "stand-in@example.com"}])]
+    assert cron.sync_people_from_ghl() == 0
+    assert [p["email"] for p in ghl["posted"]] == ["one@example.com", "two@example.com"]

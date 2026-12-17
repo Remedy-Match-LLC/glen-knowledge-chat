@@ -291,7 +291,7 @@ def test_a_failed_people_upsert_counts_as_an_error(upsert, monkeypatch):
     import console_push_cron as c
     posted = []
     monkeypatch.setattr(c, "GHL_API_KEY", "fake-ghl")
-    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda: None)
+    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda read=None: None)
     monkeypatch.setattr(c.requests, "get", lambda *a, **k: _Resp(200, {"contacts": [
         {"id": "c1", "email": "a@example.invalid", "tags": []}]}))
     monkeypatch.setattr(c.requests, "post", lambda *a, **k: posted.append(1) or upsert)
@@ -302,7 +302,7 @@ def test_a_failed_people_upsert_counts_as_an_error(upsert, monkeypatch):
 def test_a_good_people_upsert_counts_no_error(monkeypatch):
     import console_push_cron as c
     monkeypatch.setattr(c, "GHL_API_KEY", "fake-ghl")
-    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda: None)
+    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda read=None: None)
     monkeypatch.setattr(c.requests, "get", lambda *a, **k: _Resp(200, {"contacts": [
         {"id": "c1", "email": "a@example.invalid", "tags": []}]}))
     monkeypatch.setattr(c.requests, "post", lambda *a, **k: _Resp(200, {"inserted": 1, "updated": 0}))

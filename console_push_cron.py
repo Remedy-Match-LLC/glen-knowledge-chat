@@ -663,8 +663,17 @@ def _additional_emails_of(contact):
     return sorted(out)
 
 
-def fetch_email_dnd_v2():
+# What a v2 contact can stand in for when the v1 list is down. The hub's upsert is additive,
+# so a field left out (custom fields, birth date: their v2 shapes differ) is never blanked.
+_V2_STAND_IN = ('id', 'email', 'firstName', 'lastName', 'phone', 'city', 'state', 'country',
+                'source', 'tags', 'dnd', 'dateUpdated')
+
+
+def fetch_email_dnd_v2(read=None):
     """{contact_id: (status, message, additional_emails)} for every contact, or None.
+
+    `read`, a dict, is given the contacts themselves and whether the read was complete,
+    for _contact_pages to use if v1 fails. A failed read gives it nothing.
 
     None on ANY failure: no token, a non-200, a transport error, a bad body, or the
     page cap. A partial read is discarded too, so a failed run sends exactly the
@@ -686,6 +695,7 @@ def fetch_email_dnd_v2():
         'User-Agent': GHL_V2_UA,
     }
     out, primaries, after, total = {}, set(), None, None
+    seen = {}
 
     def _done():
         # An extra address that is ANOTHER contact's primary is left to that
@@ -700,6 +710,8 @@ def fetch_email_dnd_v2():
         if not complete:
             print(f'  GHL v2 read {len(out)} of {total} contacts — '
                   'additional emails not carried this run')
+        if read is not None:
+            read.update(contacts=list(seen.values()), complete=complete)
         return {cid: (st, msg, [a for a in extra if a not in primaries] if complete else [])
                 for cid, (st, msg, extra) in out.items()}
 
@@ -721,6 +733,7 @@ def fetch_email_dnd_v2():
             for c in page:
                 if c.get('id'):
                     out[c['id']] = (*_email_dnd_of(c), _additional_emails_of(c))
+                    seen[c['id']] = {k: c[k] for k in _V2_STAND_IN if c.get(k) is not None}
                 primary = str(c.get('email') or '').strip().lower()
                 if primary:
                     primaries.add(primary)
@@ -746,10 +759,48 @@ def _contact_name(c):
     return " ".join(p for p in parts if p)
 
 
+def _contact_pages(batch_size, read):
+    """Pages of contacts from v1, or from the v2 read already in hand when v1 fails.
+
+    v1 answered 503 to everyone from 15 Dec 2026, and the opt-outs v2 had just read were
+    thrown away every hour: 7 email opt-outs and 13 bounces were not blocked on 17 Dec.
+    Yields None for a failure nothing could stand in for, or a stand-in that was partial."""
+    page = 1
+    while True:
+        try:
+            r = requests.get(
+                'https://rest.gohighlevel.com/v1/contacts/',
+                headers={'Authorization': f'Bearer {GHL_API_KEY}'},
+                params={'locationId': LOCATION_ID, 'limit': batch_size, 'page': page},
+                timeout=15
+            )
+            why = None if r.status_code == 200 else r.status_code
+            contacts = r.json().get('contacts', []) if why is None else []
+        except Exception as e:
+            why = e
+        if why is not None:
+            print(f'  GHL contacts error: {why}')
+            stand_in = read.get('contacts') or []
+            if stand_in:
+                print(f'  v1 is down — sending the {len(stand_in)} contacts read from v2')
+                for i in range(0, len(stand_in), batch_size):
+                    yield stand_in[i:i + batch_size]
+            if not (stand_in and read.get('complete')):
+                yield None
+            return
+        if not contacts:
+            return
+        yield contacts
+        if len(contacts) < batch_size:
+            return
+        page += 1
+
+
 def sync_people_from_ghl(batch_size=100):
     """Sync GHL contacts → Render people table.
 
-    Returns the number of errors: a missing key, a failed GHL page, or a people upsert
+    Returns the number of errors: a missing key, a failed GHL page that a complete v2 read
+    did not stand in for, or a people upsert
     that did not return 200 with a JSON body. --people-only exits non-zero on any, so a
     run whose every upsert got a 502 is recorded as a failure, never as a success.
 
@@ -764,25 +815,11 @@ def sync_people_from_ghl(batch_size=100):
         return 1
     print('\n[PEOPLE] Syncing from GHL...')
     # Read once per run, before paging v1. None means "carry nothing new".
-    email_dnd = fetch_email_dnd_v2()
-    page, total_synced, errors = 1, 0, 0
-    while True:
-        try:
-            r = requests.get(
-                'https://rest.gohighlevel.com/v1/contacts/',
-                headers={'Authorization': f'Bearer {GHL_API_KEY}'},
-                params={'locationId': LOCATION_ID, 'limit': batch_size, 'page': page},
-                timeout=15
-            )
-            if r.status_code != 200:
-                print(f'  GHL contacts error: {r.status_code}')
-                errors += 1
-                break
-            contacts = r.json().get('contacts', [])
-            if not contacts:
-                break
-        except Exception as e:
-            print(f'  GHL fetch error: {e}')
+    read = {}
+    email_dnd = fetch_email_dnd_v2(read)
+    total_synced, errors = 0, 0
+    for contacts in _contact_pages(batch_size, read):
+        if contacts is None:
             errors += 1
             break
 
@@ -876,10 +913,6 @@ def sync_people_from_ghl(batch_size=100):
             except Exception:
                 print(f'  People upsert error: {r2.status_code}')
                 errors += 1
-
-        if len(contacts) < batch_size:
-            break
-        page += 1
 
     print(f'  {total_synced} people synced, {errors} error(s)')
     return errors
