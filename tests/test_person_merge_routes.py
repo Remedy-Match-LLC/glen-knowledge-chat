@@ -164,6 +164,33 @@ def test_a_failed_gohighlevel_mark_is_retried_by_the_hourly_job(client, monkeypa
     assert len(calls) == 1
 
 
+def test_the_hourly_job_takes_the_lock_only_when_there_is_something_to_move(client, monkeypatch):
+    c, appmod, _ = client
+    c.post("/api/console/people/merge", json={"survivor_id": 2, "merged_id": 1, "mail_old": "stop"},
+           headers=OWNER)
+    real, taken = appmod._db_lock, []
+
+    class Lock:
+        def __enter__(self):
+            taken.append(1)
+            return real.__enter__()
+
+        def __exit__(self, *a):
+            return real.__exit__(*a)
+
+    monkeypatch.setattr(appmod, "_db_lock", Lock())
+    monkeypatch.setattr(appmod, "_person_merge_mark_ghl", lambda *a: None)
+    appmod._run_person_merge_sweep()
+    assert taken == []
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        cx.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, email TEXT)")
+        cx.execute("INSERT INTO orders (id, email) VALUES (9001, ?)", (AOL,))
+    appmod._run_person_merge_sweep()
+    assert taken == [1]
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        assert cx.execute("SELECT email FROM orders WHERE id=9001").fetchone()[0] == GMAIL
+
+
 def test_email_unsubscribe_and_bounce_tags_stay_with_the_old_address(client):
     """Glen, 2026-09-27: they describe the address, and the old address stops getting
     mail anyway. The survivor's own tags are untouched."""

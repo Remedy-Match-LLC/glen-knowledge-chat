@@ -404,6 +404,32 @@ def test_an_affiliate_clash_blocks(cx):
     assert "affiliate_signups" in pm.preview(cx, 2, 1)["blocked"]
 
 
+def test_waiting_finds_exactly_what_the_sweep_would_act_on(cx):
+    """Every kind of late record the tests above sweep, one at a time, then nothing."""
+    _apply(cx)
+    cx.commit()
+    assert pm.waiting(cx) == (set(), set())
+    cx.execute("CREATE TABLE practitioners (id INTEGER PRIMARY KEY, email TEXT)")
+    cx.commit()
+    cx.execute("PRAGMA foreign_keys=OFF")
+    for sql, args, want in (
+            ("INSERT INTO orders VALUES (13, ' Mel@AOL.com', NULL, 9.0)", (), ({AOL}, set())),
+            ("INSERT INTO client_portals VALUES (52, 'h2', ?, 'Mel', '{}', 't', '2026-01-01')", (AOL,), ({AOL}, set())),
+            ("INSERT INTO practitioners VALUES (1, ?)", (AOL,), ({AOL}, set())),
+            ("INSERT INTO orders VALUES (14, 'x@x.com', 1, 1.0)", (), (set(), {"1"})),
+            ("INSERT INTO portal_card_state VALUES ('1', 'c')", (), (set(), {"1"}))):
+        cx.execute(sql, args)
+        assert pm.waiting(cx) == want, sql
+        found = pm.waiting(cx)
+        full = pm.sweep(cx)                       # what searching everything does
+        after = _dump(cx, DATA_TABLES)
+        cx.rollback()
+        cx.execute(sql, args)
+        assert pm.sweep(cx, only=found) == full, sql
+        assert _dump(cx, DATA_TABLES) == after, sql
+        cx.rollback()
+
+
 def test_sweep_after_a_chain_logs_person_numbers_against_the_last_merge(cx):
     _apply(cx)
     cx.execute("INSERT INTO people VALUES (3, 'mel@proton.me', 'Mel', '[]')")
@@ -455,8 +481,13 @@ def test_postgres_refusal_does_not_poison_the_sweep_and_other_schemas_are_not_th
         c.execute("INSERT INTO subs VALUES (1, ?, 'active')", (GMAIL,))
         c.execute("INSERT INTO subs VALUES (2, ?, 'active')", (AOL,))
         c.execute("INSERT INTO orders VALUES (17, ?, NULL, 1.0)", (AOL,))
-        got = pm.sweep(c)
+        assert pm.waiting(c) == ({AOL}, set())     # integer and text person columns both read
+        c.execute("INSERT INTO portal_card_state VALUES ('1', 'late')")
+        found = pm.waiting(c)
+        assert found == ({AOL}, {"1"})
+        got = pm.sweep(c, only=found)
         c.commit()
+        assert pm.waiting(c) == ({AOL}, set())     # the refused row stays, and stays reported
         assert "subs" in [b["table"] for b in got["blocked"]]
         assert c.execute("SELECT email FROM orders WHERE id=17").fetchone()[0] == GMAIL
     finally:
