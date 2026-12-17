@@ -5576,12 +5576,12 @@ def _other_product_at(text, products) -> int:
     return max(at or [-1])
 
 
-def _mat_was_the_subject(said, last, products, names_only=False) -> bool:
+def _mat_was_the_subject(said, last, products, names_only=False, seen=None) -> bool:
     """What "it" means: the last thing the visitor named was the mat, not a product. When
     they named neither, our own last reply decides. `names_only` is for
     asking the sorter: only another product or remedy ends the talk about the mat, and not
     when the visitor lists it beside a medicine ("I take warfarin and Bone Builder")."""
-    seen = _mat_caution.may_be_the_mat if names_only else _mat_caution.mentioned
+    seen = seen or _mat_caution.may_be_the_mat
     for text in reversed(said):
         other = _other_product_at(text, products)
         if names_only and _mat_caution.needs_doctor(_mat_caution.stated(text)):
@@ -5618,7 +5618,8 @@ def _mat_lists_say(query_text, said, last, products) -> bool:
         about = ((not _mat_caution.asks_something_else(query_text) if needs_now
                   else _mat_caution.points_back(query_text))
                  and _other_product_at(query_text, products) < 0
-                 and _mat_was_the_subject(said[-3:], last, products, names_only=True))
+                 and _mat_was_the_subject(said[-3:], last, products, names_only=True,
+                                          seen=_mat_caution.size_is_the_mat))
     return bool(about and needs and not _mat_caution.not_the_caution(query_text))
 
 

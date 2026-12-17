@@ -342,3 +342,18 @@ def test_a_tight_chest_is_an_emergency_however_it_is_said():
 def test_the_sorter_is_told_who_makes_the_mat():
     from dashboard.mat_caution import JUDGE_SYSTEM
     assert "Centropix" in JUDGE_SYSTEM
+
+
+@pytest.mark.parametrize("before,q", [("I drive a mini to work and my back hurts", "I take warfarin, is ginger ok?"),
+                                      ("I was on the mini for two years", "I'm pregnant, is it ok to fly?")])
+def test_another_mini_is_not_the_mat_to_the_word_lists(before, q):
+    assert app._mat_doctor_reply(q, [("user", before), ("assistant", "I see.")]) == ""
+
+
+def test_a_chest_that_is_not_tight_keeps_the_caution(monkeypatch):
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    for q in ("I have a pacemaker and my chest never felt tight. Can I use the Kloud?",
+              "I have a pacemaker and my chest strap feels tight, can I use the Kloud?", "I have a pacemaker, is the mini safe for me?"):
+        assert W in app._mat_doctor_reply(q, []), q
+    for q in ("chest feels really tight", "my chest is very tight", "I have a tight chest", "chest has been feeling tight"):
+        assert app._mat_doctor_reply("I take warfarin, " + q + ", would it help", MAT) == "", q
