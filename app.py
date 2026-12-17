@@ -273,6 +273,7 @@ from dashboard import practitioner_slugs as _ps_signup
 from dashboard import ash_ally
 from dashboard import doctor_line as _doctor_line_mod
 from dashboard import caution_match as _caution_match
+from dashboard import no_vouching as _no_vouching
 from dashboard import mat_caution as _mat_caution
 from dashboard import client_360
 from dashboard import recommendation_events
@@ -5288,7 +5289,17 @@ def _child_safe_answer(ask, barred, query, limit=None) -> str:
 def _client_tokens(query, prior_user_turns, limit=None, **call):
     """The text of a client chat's model call as it streams. For a question about a child
     the whole answer is read first, so a product that is not for children never reaches the
-    page."""
+    page. For a visitor who named a medicine, a condition, a pregnancy or the like, a sentence
+    that calls something safe for them is taken out before it is shown (dashboard/no_vouching.py)."""
+    if _no_vouching.applies(query, prior_user_turns or []):
+        call["system"] = call["system"] + _no_vouching.RULE
+        yield from _no_vouching.stream(_client_tokens_raw(query, prior_user_turns, limit, **call))
+    else:
+        yield from _client_tokens_raw(query, prior_user_turns, limit, **call)
+
+
+def _client_tokens_raw(query, prior_user_turns, limit=None, **call):
+    """_client_tokens before anything is taken out for vouching."""
     barred = _not_for_children(query, prior_user_turns)
     if not barred:
         with _cl.messages.stream(**call) as stream:
@@ -5325,6 +5336,9 @@ def _closing_lines(query, answer, prior_user_turns=None, last_reply="", also=())
 
 def _client_text(query, prior_user_turns, **call) -> str:
     """_client_tokens for a route that does not stream."""
+    careful = _no_vouching.applies(query, prior_user_turns or [])
+    if careful:
+        call["system"] = call["system"] + _no_vouching.RULE
     barred = _not_for_children(query, prior_user_turns)
     if barred:
         call["system"] = call["system"] + _caution_match.child_rule(sorted(n[0] for n in barred.values()))
@@ -5332,7 +5346,8 @@ def _client_text(query, prior_user_turns, **call) -> str:
     def ask(extra, _until):
         msg = _cl.messages.create(**{**call, "messages": call["messages"] + (extra or [])})
         return (msg.content[0].text or "") if msg.content else ""
-    return _child_safe_answer(ask, barred, query) if barred else ask(None, None)
+    text = _child_safe_answer(ask, barred, query) if barred else ask(None, None)
+    return _no_vouching.clean(text) if careful else text
 
 
 def _report_said(log_id) -> list:
@@ -5348,6 +5363,8 @@ def _catalog_for(message, history, catalog, overlay=""):
     products that are not for children (card #1311)."""
     said = [str(t.get("content") or "") for t in history if isinstance(t, dict)
             and t.get("role") == "user"] if isinstance(history, list) else []
+    if _no_vouching.applies(message, said):
+        overlay = (overlay or "") + _no_vouching.RULE
     barred = _not_for_children(message, said)       # one they asked about can be explained
     if not barred:
         return catalog, overlay
@@ -5379,6 +5396,8 @@ def _with_closing_lines(result, message, history):
         reply = _without_barred(reply, barred, message)
         result = {**result, "suggested_slugs": [s for s in result.get("suggested_slugs") or []
                                                 if s not in _not_for_children(message, said, offers=True)]}
+    if _no_vouching.applies(message, said):
+        reply = _no_vouching.clean(reply)
     return {**result, "reply": reply + _closing_lines(
         message, reply, said, _last_reply(turns),
         # The chat shows these as buttons, and its reply carries no links.

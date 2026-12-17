@@ -277,7 +277,7 @@ def test_a_good_child_answer_is_asked_once_with_the_rule(monkeypatch):
     out, calls = run(monkeypatch, KID, GOOD)
     assert out == [GOOD] and len(calls) == 1
     out, _ = run(monkeypatch, "my son sleeps badly. What helps?", GOOD)
-    assert out == [GOOD + "\n\n" + cm.WHY]        # code says why when the model did not
+    assert "".join(out) == GOOD + "\n\n" + cm.WHY        # code says why when the model did not
     assert "Brain Cleanse" in calls[0]["system"] and cm.WHY in calls[0]["system"]
 
 
