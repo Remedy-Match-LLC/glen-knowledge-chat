@@ -281,7 +281,7 @@ def about_a_child(query, earlier=()):
 _MAYBE_YOUNG = re.compile(
     rf" (?:step|god|grand)?{_KID[:-1]}|kiddos?|twins|triplets|youngest|oldest|eldest|middle schooler|schoolers?|preschooler|students?|minors?|adolescents?|youths?|"
     rf"pediatric|paediatric|tots?|little ones?|juniors?|\w*graders?|\w+ grade|kinderg\w*|preschool\w*|little (?:brothers?|sisters?|man|lady)|keikis?|"
-    rf"(?:under|below|over) (?:\d|1[0-8])|daug\w{{1,6}}s?|daught\w*|gran[sd]\w{{2,8}}|chil[de]\w{{0,4}}|hij[oa]s?|ni[nñ][oa]s?|bebe|{_WORD_AGE} (?:year|yr|month|week|day)s?|(?:\d|1[0-7]) ?(?:y|yo|yr|yrs|year|years)(?: ?olds?)?|\d\d? ?(?:m|mo|mos|month|months|wk|wks|week|weeks|day|days)(?: ?olds?)?|"
+    rf"(?:under|below|over) (?:\d|1[0-8])|daug\w{{1,6}}s?|daught\w*|gran[sd]\w{{2,8}}|chil[de]\w{{0,4}}|hij[oa]s?|ni [oa]s?|ni[nñ][oa]s?|high school\w*|school age\w*|firstborn|preemies?|teething|dauther|toddlar|todler|bebe|{_WORD_AGE} (?:year|yr|month|week|day)s?|(?:\d|1[0-7]) ?(?:y|yo|yr|yrs|year|years)(?: ?olds?)?|\d\d? ?(?:m|mo|mos|month|months|wk|wks|week|weeks|day|days)(?: ?olds?)?|"
     rf"(?:im|i am|is|hes|shes|he|she|are|aged?|turned|turns|turning|just|only) (?:(?:only|just|about|almost|nearly) )?(?:(?:\d|1[0-7])|{_WORD_AGE})) ")
 
 

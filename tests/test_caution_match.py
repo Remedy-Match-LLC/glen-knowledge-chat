@@ -468,3 +468,14 @@ def test_a_toddler_in_months_gets_the_child_caution():
     for q in ("My 18 month old won't sleep", "my son is 20 months old", "my daughter is 24 months"):
         assert "child" in doctor_line.kinds(q), q
     assert "child" not in doctor_line.kinds("I have had floaters for 18 months")
+    for q in ("Is Brain Cleanse ok for my 5th grader?", "my little brother can't sleep", "my keiki has a cough",
+              "my daugher can't sleep", "what helps with teething?", "my kindergartener is anxious"):
+        assert "child" in doctor_line.kinds(q), q
+    for q in ("My injury is 18 months old", "my dog is 18 months old", "I have an 18 month old dog", "my 30 year old house",
+              "my brother can't sleep", "my sister has glaucoma"):
+        assert "child" not in doctor_line.kinds(q), q
+
+
+def test_more_ways_to_mention_a_child_are_asked_about():
+    for q in ("I'm in high school and can't sleep", "mi niño no duerme", "mi hija no duerme", "my firstborn is anxious"):
+        assert cm.may_be_young(q), q
