@@ -635,6 +635,7 @@ GHL_V2_UA = 'RemedyMatch/1.0 (+https://illtowell.com)'
 GHL_V2_PAGE = 100
 GHL_V2_MAX_PAGES = 200      # 20,000 contacts, a runaway stop well above the ~4,300
 GHL_V2_PAUSE_SECS = 0.2     # ~5 req/s, far under GHL's 100 per 10 s burst limit
+GHL_V2_429_WAITS = (11, 11, 22)  # seconds; the limit's window is 10
 
 
 def _email_dnd_of(contact):
@@ -721,8 +722,14 @@ def fetch_email_dnd_v2(read=None):
             body = {'locationId': location, 'pageLimit': GHL_V2_PAGE}
             if after:
                 body['searchAfter'] = after
-            r = requests.post(f'{GHL_V2_BASE}/contacts/search', headers=headers,
-                              json=body, timeout=30)
+            # GHL allows 100 calls in 10 seconds across everything we run. One 429 used to
+            # lose the whole hour's opt-outs (17 Dec 2026, beside a long export).
+            for wait in GHL_V2_429_WAITS + (None,):
+                r = requests.post(f'{GHL_V2_BASE}/contacts/search', headers=headers,
+                                  json=body, timeout=30)
+                if r.status_code != 429 or wait is None:
+                    break
+                time.sleep(wait)
             if r.status_code != 200:
                 print(f'  GHL v2 contact search error: {r.status_code} — '
                       'email DND not carried this run')
