@@ -430,6 +430,59 @@ def test_waiting_finds_exactly_what_the_sweep_would_act_on(cx):
         cx.rollback()
 
 
+def test_waiting_reads_past_its_first_400_values(cx):
+    _apply(cx)
+    for i in range(450):
+        cx.execute("INSERT INTO email_aliases (alias_email, canonical_email, merge_id) VALUES (?,?,1)",
+                   (f"a{i:03}@x.com", GMAIL))
+    cx.execute("INSERT INTO orders VALUES (13, 'a449@x.com', NULL, 9.0)")
+    assert pm.waiting(cx)[0] == {"a449@x.com"}
+
+
+def test_sweep_with_only_leaves_the_rest_alone(cx):
+    _apply(cx)
+    cx.execute("INSERT INTO orders VALUES (13, ?, NULL, 9.0)", (AOL,))
+    assert pm.sweep(cx, only=(set(), {"1"}))["moved"] == 0
+    assert pm.sweep(cx, only=({AOL}, set()))["moved"] == 1
+
+
+@pytest.mark.skipif(not _pg_ok(), reason="PG_DSN for a test database not set")
+def test_looking_does_not_stop_a_table_being_altered(monkeypatch):
+    """Ordinary requests repeat ALTER TABLE, which an open read of that table would block."""
+    monkeypatch.setenv("DB_BACKEND", "postgres")
+    c, req = db.connect("/data/pm_engine_test.db"), db.connect("/data/pm_engine_test.db")
+    try:
+        for t in DATA_TABLES + MERGE_TABLES:
+            c.execute(f'DROP TABLE IF EXISTS "{t}" CASCADE')
+        for d in DDL:
+            c.execute(d)
+        pa.init_tables(c)
+        _seed(c)
+        c.commit()
+        _apply(c)
+        c.commit()
+        tried = []
+
+        def after():
+            c.commit()
+            req.execute("SET LOCAL lock_timeout='300ms'")
+            for t in ("orders", "people", "email_aliases", "person_merges"):
+                req.execute(f"ALTER TABLE {t} ADD COLUMN IF NOT EXISTS late_col TEXT")
+            req.commit()
+            tried.append(1)
+
+        pm.waiting(c, after_each=after)
+        assert len(tried) > 5
+    finally:
+        c.rollback()
+        req.rollback()
+        for t in DATA_TABLES + MERGE_TABLES:
+            c.execute(f'DROP TABLE IF EXISTS "{t}" CASCADE')
+        c.commit()
+        c.close()
+        req.close()
+
+
 def test_sweep_after_a_chain_logs_person_numbers_against_the_last_merge(cx):
     _apply(cx)
     cx.execute("INSERT INTO people VALUES (3, 'mel@proton.me', 'Mel', '[]')")

@@ -55899,7 +55899,7 @@ def _run_person_merge_sweep():
         # Look first without the lock. Searching every table under it froze every save in the
         # app for a minute an hour (17 Dec 2026).
         with db.connect(LOG_DB) as cx:
-            found = _pm.waiting(cx)
+            found = _pm.waiting(cx, after_each=cx.commit)
         got = {"moved": 0, "blocked": []}
         if any(found):
             with _db_lock, db.connect(LOG_DB) as cx:

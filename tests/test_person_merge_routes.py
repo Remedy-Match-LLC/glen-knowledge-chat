@@ -164,6 +164,19 @@ def test_a_failed_gohighlevel_mark_is_retried_by_the_hourly_job(client, monkeypa
     assert len(calls) == 1
 
 
+def appmod_sweep(monkeypatch):
+    """Records the `only` each sweep is given, and still runs it."""
+    from dashboard import person_merge as pm
+    real, sinks = pm.sweep, []
+
+    def spy(cx, only=None):
+        sinks[0].append(only)
+        return real(cx, only=only)
+
+    monkeypatch.setattr(pm, "sweep", spy)
+    return sinks
+
+
 def test_the_hourly_job_takes_the_lock_only_when_there_is_something_to_move(client, monkeypatch):
     c, appmod, _ = client
     c.post("/api/console/people/merge", json={"survivor_id": 2, "merged_id": 1, "mail_old": "stop"},
@@ -180,7 +193,19 @@ def test_the_hourly_job_takes_the_lock_only_when_there_is_something_to_move(clie
 
     monkeypatch.setattr(appmod, "_db_lock", Lock())
     monkeypatch.setattr(appmod, "_person_merge_mark_ghl", lambda *a: None)
+    from dashboard import person_merge as pm
+    look, open_reads = pm.waiting, []
+
+    def waiting(cx, after_each=None):
+        cx.execute("CREATE TEMP TABLE probe (x)")      # a write, so it shows whether it ended
+        cx.execute("INSERT INTO probe VALUES (1)")
+        after_each()
+        open_reads.append(cx.in_transaction)
+        return look(cx, after_each=after_each)
+
+    monkeypatch.setattr(pm, "waiting", waiting)
     appmod._run_person_merge_sweep()
+    assert open_reads == [False]                       # each table is let go before the next
     assert taken == []
     with sqlite3.connect(appmod.LOG_DB) as cx:
         cx.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, email TEXT)")
@@ -189,6 +214,16 @@ def test_the_hourly_job_takes_the_lock_only_when_there_is_something_to_move(clie
     assert taken == [1]
     with sqlite3.connect(appmod.LOG_DB) as cx:
         assert cx.execute("SELECT email FROM orders WHERE id=9001").fetchone()[0] == GMAIL
+        # Filed by person number only, under the number that was merged away.
+        cx.execute("CREATE TABLE IF NOT EXISTS portal_card_state (person_id TEXT NOT NULL, "
+                   "card TEXT, PRIMARY KEY (person_id, card))")
+        cx.execute("INSERT INTO portal_card_state (person_id, card) VALUES ('1', 'late')")
+    seen, sweep = [], appmod_sweep(monkeypatch)
+    sweep.append(seen)
+    appmod._run_person_merge_sweep()
+    assert taken == [1, 1] and seen == [(set(), {"1"})]
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        assert cx.execute("SELECT person_id FROM portal_card_state WHERE card='late'").fetchone()[0] == "2"
 
 
 def test_email_unsubscribe_and_bounce_tags_stay_with_the_old_address(client):

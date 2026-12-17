@@ -803,10 +803,13 @@ def _held(cx, t, values):
     return out
 
 
-def waiting(cx):
+def waiting(cx, after_each=None):
     """(addresses, person numbers) the sweep has anything to do for. Reads only, so the hourly
     job calls it without the app's lock: on 17 Dec 2026 the sweep held that lock for a minute
-    an hour with nothing to move, and every save in the app waited for it."""
+    an hour with nothing to move, and every save in the app waited for it.
+    `after_each` runs after each table. The job passes the commit: on Postgres an open read
+    keeps a shared lock on every table it has touched, and the ALTER TABLE that ordinary
+    requests repeat would fail against it after 5 seconds."""
     emails = [a for a, _ in pa.all_aliases(cx)]
     people = [m["merged_person_id"] for m in _rows(
         cx, "SELECT merged_person_id FROM person_merges WHERE undone_at IS NULL")]
@@ -819,6 +822,8 @@ def waiting(cx):
                 got_people |= _held(cx, t, people)
         elif t.table not in skip and not (t.table == "people" and t.schema == own):
             got_emails |= _held(cx, t, emails)
+        if after_each:
+            after_each()
     return got_emails, got_people
 
 
