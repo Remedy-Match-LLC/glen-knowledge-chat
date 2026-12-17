@@ -72702,6 +72702,7 @@ def bos_orders_create():
                         "WHERE status='active' GROUP BY order_id, kind").fetchall():
                     _led.setdefault(int(e[0]), {"payment": 0, "refund": 0})[e[1]] = int(e[2] or 0)
                 for o in rows:
+                    o["ledger_read"] = True   # absent: the read failed, so payments are unknown
                     led = _led.get(int(o.get("id")))
                     if led:
                         paid = led["payment"] - led["refund"]
@@ -72714,25 +72715,41 @@ def bos_orders_create():
                         o["ledger_balance_cents"] = int(o.get("total_cents") or 0) - paid
             except Exception as _e:
                 print(f"[orders] ledger balance annotate skipped: {_e!r}", flush=True)
-            # When the Cancel button was pressed, from the action log (Glen, 2026-12-17). An
-            # order cancelled by the system has no such entry, and the card then says nothing.
-            # Own connection, so a failure cannot abort the board's transaction.
+            # For cancelled orders, what the payment table cannot say (Glen, 2026-12-17): when
+            # the Cancel button was pressed, a refund sent from the Money page (which writes no
+            # payment row), and a payment entered and then voided (which leaves the order marked
+            # paid). Own connection, so a failure cannot abort the board's transaction. Absent
+            # cancelled_read: this failed, and the card says the payments are unknown.
             try:
-                if any(o.get("status") == "cancelled" for o in rows):
+                _gone = [o for o in rows if o.get("status") == "cancelled"]
+                if _gone:
                     _ecx = db.connect(LOG_DB)
                     try:
-                        _at = {}
-                        for _ts, _pj in _ecx.execute(
-                                "SELECT ts, params_json FROM events WHERE action_key='orders.cancel' "
-                                "AND status='done' ORDER BY id").fetchall():
-                            _at[str((json.loads(_pj or "{}") or {}).get("order_id"))] = _ts
+                        _at, _sent = {}, {}
+                        for _k, _ts, _pj in _ecx.execute(
+                                "SELECT action_key, ts, params_json FROM events WHERE status='done' AND "
+                                "((module='orders' AND action_key='orders.cancel') OR "
+                                "(module='money' AND action_key='finance.refund_order')) "
+                                "ORDER BY id").fetchall():
+                            _p = json.loads(_pj or "{}") or {}
+                            if _k == "orders.cancel":
+                                _at[str(_p.get("order_id"))] = _ts
+                            else:   # the Money page names the order by id or by its reference
+                                _key = str(_p.get("order_id") or _p.get("invoice_id"))
+                                _sent[_key] = _sent.get(_key, 0) + int(round(float(_p.get("amount") or 0) * 100))
+                        _voided = {int(r[0]) for r in _ecx.execute(
+                            "SELECT order_id FROM order_payments WHERE kind='payment' GROUP BY order_id "
+                            "HAVING SUM(CASE WHEN status='active' THEN 1 ELSE 0 END)=0").fetchall()}
                     finally:
                         _ecx.close()
-                    for o in rows:
-                        if o.get("status") == "cancelled":
-                            o["cancelled_at"] = _at.get(str(o.get("id")))
+                    for o in _gone:
+                        o["cancelled_at"] = _at.get(str(o.get("id")))
+                        o["money_refund_cents"] = (_sent.get(str(o.get("id")), 0)
+                                                   + _sent.get(str(o.get("external_ref") or "-"), 0))
+                        o["payment_voided"] = int(o.get("id")) in _voided
+                        o["cancelled_read"] = True
             except Exception as _e:
-                print(f"[orders] cancel-time annotate skipped: {_e!r}", flush=True)
+                print(f"[orders] cancelled-order annotate skipped: {_e!r}", flush=True)
             # Reward-gift attach (Phase 2 Slice 2 Task 4): show a member's earned-but-
             # unfulfilled reward gift on the pack board for their next order, across ALL
             # order sources, so Rae can pack it. Gated — off by default, no payload change.

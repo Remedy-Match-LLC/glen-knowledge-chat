@@ -94,7 +94,7 @@ def test_what_the_board_shows():
         ({**P, "external_ref": "FFINV-a@x.com-2026"}, "From portal, matches"),
         ({**P, "external_ref": "SPINV-a@x.com-dry-eye"}, "From portal, support program"),
         (P, "Origin not recorded"),
-        ({**P, "status": "done"}, "In-house (phone/email)"),
+        ({**P, "status": "done"}, "Origin not recorded"),
         ({"source": "reorder", "status": "new"}, "Order"),
     ]
     assert _js(["srcLabel", "originLabel", "whereLabel"],
@@ -103,8 +103,16 @@ def test_what_the_board_shows():
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
 def test_a_folded_cancelled_order_tells_its_money():
-    C = {"source": "in-house", "status": "cancelled", "total_cents": 8000, "pay_status": "unpaid"}
+    C = {"source": "in-house", "status": "cancelled", "total_cents": 8000, "pay_status": "unpaid", "ledger_read": True, "cancelled_read": True}
     cases = [
+        ({**C, "ledger_read": None}, True, "Payments could not be read, reload to check"),
+        ({**C, "cancelled_read": None}, True, "Payments could not be read, reload to check"),
+        ({**C, "pay_status": "paid", "paid_cents": 8000, "pay_method": "card", "money_refund_cents": 8000}, True,
+         "Paid $80.00 (card), refunded $80.00"),
+        # A void leaves the order marked paid, with no active payment row.
+        ({**C, "pay_status": "paid", "paid_cents": 8000, "ledger_paid_cents": 8000, "payment_voided": True}, True,
+         "Payment entered, then voided"),
+        ({**C, "paid_cents": 2000}, True, "Paid $20.00, no refund recorded"),
         (C, False, "Cancelled, nothing owed"),
         ({**C, "pay_status": "paid", "paid_cents": 8000}, True, "Paid $80.00, no refund recorded"),
         ({**C, "ledger_paid_cents": 8000, "ledger_refund_cents": 0}, True, "Paid $80.00, no refund recorded"),
@@ -124,7 +132,7 @@ def test_a_folded_cancelled_order_tells_its_money():
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
 def test_the_folded_line():
     o = {"id": 288, "source": "in-house", "status": "cancelled", "total_cents": 8000, "pay_status": "paid",
-         "paid_cents": 8000, "created_at": "2026-11-05T20:00:00Z", "cancelled_at": "2026-12-14T20:04:00Z",
+         "paid_cents": 8000, "ledger_read": True, "cancelled_read": True, "created_at": "2026-11-05T20:00:00Z", "cancelled_at": "2026-12-14T20:04:00Z",
          "items": [{"qty": 2}, {"qty": 1}]}
     html = _js(["isStoreOrder", "cancelledMoney", "lineQty", "esc", "dateStr", "numberHitHtml", "cancelledHead"],
                f"cancelledHead({json.dumps(o)}, '<b>Ann')")
@@ -136,19 +144,29 @@ def test_the_folded_line():
 def test_the_board_sends_the_refund_and_the_cancel_time(env):  # noqa: F811
     from dashboard import events as E, order_payments as P, orders as O
     appmod, db = env
-    a, b = (_post(appmod, e)["order_id"] for e in ("a@x.com", "b@x.com"))
+    a, b, c = (_post(appmod, e)["order_id"] for e in ("a@x.com", "b@x.com", "c@x.com"))
+    ref_b = _row(db, b)["external_ref"]
     with sqlite3.connect(db) as cx:
         cx.row_factory = sqlite3.Row
         P.ensure_table(cx)
         for kind, cents in (("payment", 8000), ("refund", 5000)):
             cx.execute("INSERT INTO order_payments (order_id, kind, amount_cents, source, status, created_at) "
                        "VALUES (?,?,?,'manual','active','2026-12-01')", (a, kind, cents))
+        cx.execute("INSERT INTO order_payments (order_id, kind, amount_cents, source, status, created_at) "
+                   "VALUES (?,'payment',8000,'manual','void','2026-12-01')", (c,))
         E.init_event_tables(cx)
-        for oid in (a, b):
+        for params in ({"order_id": str(b), "amount": "50.00"}, {"invoice_id": ref_b, "amount": 19.99}):
+            E.append_event(cx, actor="owner", source="panel", action_key="finance.refund_order", module="money",
+                           risk_tier="money", params=params, result=None, status="done")
+        for oid in (a, b, c):
             O.set_order_status(cx, oid, "cancelled")
         E.append_event(cx, actor="owner", source="panel", action_key="orders.cancel", module="orders",
                        risk_tier="low", params={"order_id": a}, result=None, status="done")
         cx.commit()
     rows = {o["id"]: o for o in appmod.app.test_client().get("/api/orders?include_cancelled=1").get_json()["data"]}
     assert (rows[a]["ledger_paid_cents"], rows[a]["ledger_refund_cents"]) == (3000, 5000)
+    assert rows[a]["ledger_read"] is True and rows[b]["ledger_read"] is True
+    assert [rows[i]["money_refund_cents"] for i in (a, b, c)] == [0, 6999, 0]
+    assert [rows[i]["payment_voided"] for i in (a, b, c)] == [False, False, True]
+    assert all(rows[i]["cancelled_read"] for i in (a, b, c))
     assert rows[a]["cancelled_at"] and rows[b]["cancelled_at"] is None
