@@ -14659,6 +14659,21 @@ def _pinned_copy(p):
     return {x for x in cp if isinstance(x, str)} if isinstance(cp, (list, tuple)) else set()
 
 
+def _page_text(p):
+    """Approved words for the product page's sections and the Learn more page (`page_text`:
+    intro, description, research, learn).
+
+    Page only, unlike `copy_pinned`, whose `description` also feeds the chat and the
+    Biofield reports, and whose `research` also replaces the buy page's "How it works"
+    (Bone Builder, card #1275, 2026-12-17). A section named here is served as written and
+    is never AI-drafted. Anything malformed is ignored."""
+    pt = (p or {}).get("page_text")
+    if not isinstance(pt, dict):
+        return {}
+    return {k: pt[k] for k in ("intro", "description", "research", "learn")
+            if isinstance(pt.get(k), str) and pt[k].strip()}
+
+
 def _hidden_sections(p):
     """Section ids a record hides until their copy is rewritten (`hide_sections`; Dental
     Powder v12, Glen 2026-11-29). Only a list counts, and only its string members, so a
@@ -15435,7 +15450,8 @@ def begin_product_page_data(slug):
     # generated text (CDS, "a water purifier only", Glen 2026-10-25).
     card = _product_card(p) if not (p.get("info_only") or p.get("no_generated_copy")) else {}
     _pin = _pinned_copy(p)
-    how = ("" if p.get("info_only") else
+    _ptext = _page_text(p)
+    how = (_ptext["research"] if "research" in _ptext else "" if p.get("info_only") else
            (p.get("how_it_works") or "") if "research" in _pin else _product_how(p))
     from dashboard.ingredients import slugify as _slugify
     from dashboard import entity_refs as _er
@@ -15468,6 +15484,7 @@ def begin_product_page_data(slug):
     intro = p.get("intro") or (card.get("description", "") or "").split(". ")[0]
     if "intro" not in _pinned_copy(p):
         intro = " ".join(intro.split())
+    intro = _ptext.get("intro") or intro
     # Formulation-only surfaces (ingredient list, the formula comparison table + its Miron
     # rotator/story, the Miron educational video) are misleading on a device/book/service
     # SKU that has no ingredient list, so they are withheld below (see product_page_sections).
@@ -15485,7 +15502,7 @@ def begin_product_page_data(slug):
     sections = [
         {"id": "intro",       "title": "What this does",  "default_open": True,  "body": intro},
         {"id": "description", "title": "Overview",        "default_open": False,
-         "body": p.get("description") or card.get("description", ""),
+         "body": _ptext.get("description") or p.get("description") or card.get("description", ""),
          # An approved description keeps its paragraph breaks, as an approved intro does
          # (Glen, 2026-10-15). Unapproved ones carry scraped breaks and stay as they were,
          # and so does the fallback when a pinned product has no description (round 2).
@@ -15645,7 +15662,7 @@ def begin_product_page_data(slug):
         # approved description sat collapsed under an unreviewed AI intro.
         # An Infoceutical's research section gets no AI draft either, saved or new: it would
         # replace "How it works" (card #1286, 2026-12-16).
-        _pinned = set(_pin) | ({"research"} if _learn_held(p) else set())
+        _pinned = set(_pin) | set(_ptext) | ({"research"} if _learn_held(p) else set())
         try:
             with db.connect(LOG_DB) as _cx:
                 # Drafts written before `content_since` describe the old formula (Spike
@@ -15842,7 +15859,8 @@ def begin_product_page_gen(slug, section):
     if not p:
         return ("", 404)
     slug = p["slug"]  # never read or write a draft under a superseded slug
-    if section in _pinned_copy(p) or (section == "research" and _learn_held(p)):
+    if (section in _pinned_copy(p) or section in _page_text(p)
+            or (section == "research" and _learn_held(p))):
         # A pinned section is never generated or served from the draft cache: the page
         # shows products.json text, and a direct request must not surface the old draft.
         return ("", 404)
@@ -17743,7 +17761,9 @@ def begin_learn_data(slug):
     if not p:
         return jsonify({"error": "not found"}), 404
     markdown, sources = "", []
-    if "research" in _pinned_copy(p):
+    if "learn" in _page_text(p):
+        markdown = _page_text(p)["learn"]
+    elif "research" in _pinned_copy(p):
         # Pinned research: the learn page shows Glen's approved text, never the generated
         # research, which is built from the product's OLD store page. Found 2026-09-25:
         # Stamina Plus's learn page still said "all 20 known B complex vitamins".
