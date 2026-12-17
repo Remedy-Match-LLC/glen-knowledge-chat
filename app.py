@@ -2427,6 +2427,10 @@ _PREGNANCY_LINE_WITHIN = {
 def _carries_pregnancy_line(slug, product):
     """The product's caution carries a pregnancy line that a lowercase question must reach."""
     warning = (product or {}).get("warning") or ""
+    if slug == "stress-release":
+        # "Safe ways to get stress release" names no product. Its own naming rule stands
+        # since the line joined its caution (card #1288, 2026-12-16).
+        return False
     if _VINPOCETINE_LINE in warning:
         return True
     line = _PREGNANCY_LINE_FORMER_VINPOCETINE.get(slug)

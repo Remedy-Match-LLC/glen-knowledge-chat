@@ -121,7 +121,8 @@ def test_no_other_product_or_key_changes(name):
         dhea = {"endocrine-restore", "endocrine-restore-powder", "dental-regen-powder",
                 "dhea-sulfate-in-terrain-restore"}  # card #1249, 2026-12-16
         # Cards #1292 and #1294, 2026-12-16 (tests/test_kloud_and_cinnamon_cautions.py).
-        mats = {"kloud-pemf-mini", "kloud-pemf-maxi", "cinnamon-blue-drops"}
+        mats = {"kloud-pemf-mini", "kloud-pemf-maxi", "cinnamon-blue-drops",
+                "spleen-support", "macular-wellness-crocin", "immune-intelligence-powder"}  # card #1288
         assert added <= seven | dhea | mats, added
         for s in dhea:
             assert set(new[s]) == {"warning", "chat_caution", "ingredients_source"}, s
@@ -171,6 +172,11 @@ def test_no_other_product_or_key_changes(name):
     from tests.test_kloud_and_cinnamon_cautions import WANT as _MATS  # cards #1292, #1294
     for s in [*_DHEA, *_MATS]:
         later.setdefault(s, set()).update({"warning", "chat_caution"})
+    # Card #1288, 2026-12-16, held by tests/test_vinpocetine_pregnancy_caution.py.
+    for s in ("spleen-support", "nous-energy", "macular-wellness-crocin", "immune-intelligence-powder",
+              "spike-shield", "vitreous-vitality", "stress-release", "b17-max"):
+        later.setdefault(s, set()).update({"warning", "chat_caution"})
+    later["bioavailability-blend"] = {"ingredients"}   # two amounts, held just below that test
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])

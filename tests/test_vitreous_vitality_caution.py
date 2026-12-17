@@ -45,7 +45,9 @@ CAUTION = (
     "Also consult first if you take any medicine, especially blood-thinning or blood-sugar medicines. "
     "This includes aspirin and ibuprofen. "
     "Consult first too if you have a bleeding disorder, or before planned surgery. "
-    "Keep out of reach of children.")
+    "Keep out of reach of children."
+           # Card #1288, 2026-12-16.
+           " This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.")
 DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 
 

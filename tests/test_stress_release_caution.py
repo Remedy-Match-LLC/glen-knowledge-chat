@@ -17,7 +17,9 @@ WARNING = ("May cause drowsiness. If you take a prescription medication, especia
            "thinner, a sedative or a thyroid medication, consult your physician before use. "
            "Also consult your physician first if you have an autoimmune or thyroid condition. "
            "Do not use if you are about to have surgery. Avoid use in pregnancy or while "
-           "breastfeeding.")
+           "breastfeeding."
+           # Card #1288, 2026-12-16.
+           " This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.")
 LINE = f"Caution: {WARNING}"
 
 

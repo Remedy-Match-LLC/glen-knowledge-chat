@@ -4139,7 +4139,6 @@
     "note": "Glen 2026-10-28, formulation tab: \"yes\" to the store text and caution; marketing tab: \"No added fillers or excipients\". Glen 2026-10-28, platform tab: \"yes\" to writing it to the catalogue (formulation spec production/05 Formulations/crystalline-clarity/2026-10-28/app-spec.md). Batch CC-20261027-40 bottled 2026-10-28. Every field is here because apply_enrichment.main() would restore the old scraped description, which names selenium."
   },
   "bioavailability-blend": {
-    "ingredient_doses": {"Black pepper extract in Trikatu": "500 mcg", "Fulvic Acid Supernal Sublime": "500 mcg"},
     "ingredients_source": "fmp_new",
     "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true,
@@ -6046,12 +6045,12 @@
   "spleen-support": {
     "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true,
-    "ingredients_source": "production-sheet-2026-07-24"
+    "ingredients_source": "fmp_new"
   },
   "macular-wellness-crocin": {
     "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true,
-    "ingredients_source": "db-formulations-2026-06-25"
+    "ingredients_source": "fmp_new"
   },
   "immune-intelligence-powder": {
     "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",

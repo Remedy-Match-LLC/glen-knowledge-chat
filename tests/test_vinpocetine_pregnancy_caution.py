@@ -368,3 +368,11 @@ def test_nerve_pulse_carries_no_vinpocetine_line():
         assert "vinpocetine" not in p["warning"].lower(), f
         assert p["warning"].startswith("St. John's wort interacts with many medicines."), f
         assert "Lion's Mane" not in p["description"] and "ALCAR" not in p["description"], f
+
+
+def test_the_blends_pepper_and_fulvic_are_the_recipes_half_milligram():
+    """The page said 5 mg of each. FileMaker 879 and the enrichment file say 0.5 (production,
+    2026-12-16). A serving, 1/15 of the 500 mg scoop, could not hold the old list."""
+    doses = {i["name"]: i["dose"] for i in _products()["bioavailability-blend"]["ingredients"]}
+    assert doses["Black pepper extract in Trikatu"] == doses["Fulvic Acid Supernal Sublime"] == "500 mcg"
+    assert doses["Niacin"] == "5 mg"
