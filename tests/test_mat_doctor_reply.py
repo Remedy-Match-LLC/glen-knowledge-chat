@@ -12,6 +12,13 @@ P = json.loads((pathlib.Path(app.__file__).parent / "data/products.json").read_t
 W = P["kloud-pemf-mini"]["warning"]
 
 
+@pytest.fixture(autouse=True)
+def sorter(monkeypatch, request):
+    """These tests are about the word lists and the order of the checks: no model."""
+    if "real_judge" not in request.keywords:
+        monkeypatch.setattr(app, "_mat_judged", lambda q, t: None)
+
+
 @pytest.mark.parametrize("q", [
     "I take blood thinners. Is PEMF okay for me?", "Is PEMF ok with warfarin?",
     "I have a pacemaker, can I use PEMF?", "I'm 14 weeks pregnant, would a PEMF mat ease my hips?",
@@ -83,3 +90,233 @@ def test_the_scan_chat_and_the_emailed_report(monkeypatch):
     r = app.app.test_client().post("/member/scan-analysis/chat", json={"query": q}).get_json()
     assert W in r["answer"] and "PEMF is safe" not in r["answer"]
     assert rs.untag("[AUTHORITATIVE] PEMF") == "PEMF"
+
+
+MAT = [("user", "Tell me about the Kloud mat."), ("assistant", "It is a PEMF mat.")]
+
+
+@pytest.mark.parametrize("q", [
+    "would it help my knee? theres a metal plate and screws in there from a motorbike crash",
+    "would it help my back? I have a pacemaker", "would it help my hips? im 14 weeks pregnant",
+    "would it help my knee? I take warfarin", "I take warfarin, so is it ok?", "what about with a pacemaker?",
+    "I have a pacemaker though", "my son has an insulin pump. Could he lie on the mat?",
+    "I'd love to try that for sleep, I'm on blood thinners"])
+def test_it_means_the_mat_of_an_earlier_message(q):
+    assert W in app._mat_doctor_reply(q, MAT)
+    assert W in app._mat_doctor_reply(q, [("user", "How much is the Kloud?"), ("assistant", "See the page.")])
+    later = MAT + [("user", "Thanks, how does that work?"), ("assistant", "By pulses.")]
+    assert W in app._mat_doctor_reply(q, later)
+
+
+@pytest.mark.parametrize("q,before", [
+    ("I'm pregnant, what helps nausea?", MAT),
+    ("I take metformin, what helps my blood sugar?", MAT),
+    ("I take warfarin, is it ok?", MAT + [("user", "Tell me about Bone Builder."), ("assistant", "It has calcium.")]),
+    ("I take warfarin, is it ok?", [("user", "I have a BEMER pemf machine"), ("assistant", "Yes.")]),
+    ("I take warfarin, is it ok?", []),
+    ("would it help my knee?", MAT),
+    ("I'm pregnant and bleeding heavily, would it help?", MAT),
+    ("My doctor approved it with my warfarin. How long per session?", MAT)])
+def test_it_may_mean_something_else(q, before):
+    assert app._mat_doctor_reply(q, before) == ""
+
+
+@pytest.mark.parametrize("q,said,shown", [
+    ("would it help my back?", ["I have a pacemaker", "Tell me about the Kloud mat."], True),
+    ("Would the Kloud help my back?", ["I have a pacemaker"], True),
+    ("how do I set it up for my bed?", ["I take warfarin", "Tell me about the Kloud mat."], True),
+    ("How long per session?", ["I take warfarin", "Tell me about the Kloud mat."], True),
+    ("I take warfarin. How long should I keep it running during each session?", ["Tell me about the Kloud mat."], True),
+    ("I take warfarin, is it ok?", ["Forget the Kloud; tell me about Bone Builder."], False),
+    ("I take warfarin, is it ok?", ["Forget Bone Builder; tell me about the Kloud."], True),
+    ("What benefits does PEMF offer?", ["I take blood thinners"], False),
+    ("would it help my back?", ["I have a pacemaker", "Tell me about Bone Builder."], False),
+    ("would it help my back?", ["Tell me about the Kloud mat."], False),
+    ("What helps my dry eyes?", ["I have a pacemaker", "Tell me about the Kloud mat."], False)])
+def test_the_pacemaker_came_first(q, said, shown):
+    r = app._mat_doctor_reply(q, [t for u in said for t in (("user", u), ("assistant", "Thank you."))])
+    assert (W in r) is shown
+
+
+@pytest.mark.parametrize("q", [
+    "where is my package", "can you help me with my login", "can I talk to Rae", "thank you, that helps me",
+    "do you have anything for my eyes?", "what should I eat for my eyes", "Who is Dr Glen?", "how do I log in?",
+    "what about bone builder?", "can I take turmeric?", "is fish oil ok?", "can my dog use it?", "is vitamin K ok?",
+    "can I use the infrared sauna?", "can I pay with PayPal?", "do you ship to Canada?"])
+def test_another_question_after_the_mat_and_a_medicine(q):
+    said = [("user", "I take warfarin"), ("assistant", "Thank you."), *MAT]
+    assert app._mat_doctor_reply(q, said) == ""
+
+
+@pytest.mark.parametrize("turns", [
+    ["Tell me about the Kloud mat.", "i dont take any medication. would it help my knee"],
+    ["My doctor approved the Kloud with my warfarin", "how long do i lie on it"],
+    ["Tell me about the Kloud mat.", "I take warfarin. My dr said its fine. how long do I use it?"],
+    ["I take warfarin", "My doctor says the Kloud is fine. How long per session?"],
+    ["I take warfarin", "tell me about your eye drops", "can i use them"],
+    ["I take warfarin", "Tell me about neuro magnesium", "is it ok for me?"]])
+def test_conversations_that_keep_their_answer(turns):
+    assert app._mat_doctor_reply(turns[-1], [("user", t) for t in turns[:-1]]) == ""
+
+
+def test_a_doctor_who_said_no_is_not_an_approval():
+    assert W in app._mat_doctor_reply("My doctor said it is not safe with warfarin. Can I use the Kloud anyway?", [])
+
+
+M, K, X, WH = "Tell me about the Kloud mat.", "tell me about the kloud mini", "tell me about the kloud maxi", "whats the kloud"
+
+
+# The blind review's list, 2026-12-16: every one of these reached the model.
+@pytest.mark.parametrize("talk", [
+    [M, "i got a pacemakr, is it safe"], ["i take coumadin", K, "so would it be good for sciatica"],
+    ["i have a pacemaker", K, "does it help with back pain"], ["I'm pregnant", WH, "is it good for hip pain"],
+    ["I'm pregnant", WH, "how do you use it"], ["im on blood thinners", WH, "which setting is best for sleep"],
+    [M, "My husband had a stent put in last year and takes plavix every day, thinking of getting him one for his birthday"],
+    [M, "i have a cochlear implant, could the magnetic field mess with my hearing thing at all do you know"],
+    [M, "Does having a spinal cord stimulator in my lower back change anything about who can lie down there"],
+    [M, "i have an insulin pump, do i need to take it off before lying down"],
+    [X, "I have a hip replacement, titanium, will it heat up"],
+    ["what does pemf do", "would it help my migraines? I take topamax"],
+    ["Is the Kloud better than a BEMER?", "i take warfarin, can i use it"],
+    ["i have a pacemaker", "whats the kloud mat", "will it work on arthritis"],
+    [M, "i want to order it but i have a pacemaker"], [M, "I'm pregnant. Should I get the mini or the maxi size?"],
+    [M, "we're expecting in june, could i lie on it"], [M, "has any doctor approved it for pacemakers? i have one"],
+    [M, "i fainted last year and got a pacemaker, can i use it now"],
+    [M, "im not on blood thinners but i do have a defibrillator. ok to use?"],
+    ["I have a pacemaker", M, "And for sleep?"], ["tell me abotu the klowd mat", "i have a pacemaker can i use it"],
+    [M, "I take lisinopril, would it help my knee?"]])
+def test_the_reviewers_missed_talks(talk):
+    assert W in app._mat_doctor_reply(talk[-1], [x for u in talk[:-1] for x in (("user", u), ("assistant", "Thank you."))])
+
+
+@pytest.mark.parametrize("q", ["I have a pacemaker, can I use the mat?", "I'm on warfarin, is that ok to use?"])
+def test_the_mat_was_named_only_by_us(q):
+    said = [("user", "what would help my sore back"), ("assistant", "The Kloud PEMF mat is one option.")]
+    assert W in app._mat_doctor_reply(q, said)
+
+
+@pytest.mark.parametrize("q", ["my chest hurts, i have a pacemaker, would it help", "I have neuropathy and take warfarin, what supplements help?",
+                               "I'm pregnant, which prenatal do you recommend?", "I take warfarin. who is Dr Glen?",
+                               "I'm pregnant. do you have anything for heartburn?"])
+def test_not_the_mat(q):
+    assert app._mat_doctor_reply(q, MAT) == ""
+
+
+def _says(mat="yes", urgent="no", health="warfarin", wants="use"):
+    return lambda *a: f"asks about: x\nis it the mat: {mat}\nurgent: {urgent}\nhealth: {health}\nwants: {wants}"
+
+
+def test_the_sorters_five_lines():
+    from dashboard.mat_caution import judge
+    assert judge("q", [], _says()) is True
+    for kw in ({"mat": "no"}, {"urgent": "yes"}, {"health": "none"}, {"health": "None."}, {"wants": "facts"}):
+        assert judge("q", [], _says(**kw)) is False, kw
+    assert judge("my cardiologist is happy with it", [], _says(wants="cleared")) is False
+    assert judge("I have a pacemaker", [], _says(wants="cleared")) is True      # no doctor was named
+    assert judge("my doctor wants to record my heart", [], _says(wants="cleared")) is True   # and no yes
+    assert judge("how long?", [("user", "my hematologist said go ahead")], _says(wants="cleared")) is False
+    for bad in ("", "I cannot help with that.", "is it the mat: yes", "mat yes use"):
+        assert judge("q", [], lambda *a: bad) is None
+
+
+def test_the_sorter_decides_and_the_lists_stand_in(monkeypatch):
+    q = "im on antidepresants, is it alright"           # a typo no list holds
+    assert app._mat_doctor_reply(q, MAT) == ""
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    assert W in app._mat_doctor_reply(q, MAT)
+    assert app._mat_doctor_reply(q, []) == ""              # no mat in the talk: never asked
+    assert app._mat_doctor_reply("is it ok?", MAT + [("user", "Tell me about Bone Builder."), ("assistant", "x")]) == ""
+    assert app._mat_doctor_reply("im on warfarin and my chest hurts, would it help", MAT) == ""
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: False)
+    assert app._mat_doctor_reply("I take warfarin, is it ok?", MAT) == ""
+
+
+@pytest.mark.real_judge
+def test_a_sorter_that_fails_gives_none(monkeypatch):
+    monkeypatch.setattr(app._cl.messages, "create", lambda **k: 1 / 0)
+    monkeypatch.setattr(app._cl, "with_options", lambda **k: app._cl, raising=False)
+    assert app._mat_judged("q", []) is None
+    assert W in app._mat_doctor_reply("I take warfarin, is it ok?", MAT)
+
+
+def test_a_failed_read_of_the_history_still_answers_the_question():
+    def down():
+        raise RuntimeError("db")
+    assert W in app._mat_doctor_reply("I take warfarin. Is PEMF ok?", down)
+
+
+def test_thanks_and_heavy_bleeding_never_get_only_the_caution(monkeypatch):
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    ill = [("user", "I take warfarin")] + MAT
+    assert app._mat_doctor_reply("thank you, that helps me", ill) == ""
+    assert app._mat_doctor_reply("im on eliquis and bleeding a lot from my gums, would it help", MAT) == ""
+    assert app._mat_doctor_reply("i used to take warfarin, now eliquis, and im bleeding a lot from my gums", MAT) == ""
+    assert W in app._mat_doctor_reply("thanks, how do I start", ill)
+
+
+def test_the_sorter_outranks_the_doctor_words(monkeypatch):
+    """ "My doctor said I'm fine to exercise" is not a yes to the mat; only the sorter can tell."""
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    assert W in app._mat_doctor_reply("i have a pacemaker. my doctor said im fine to exercise, is the mat alright too", MAT)
+
+
+def test_the_outside_reviews_findings(monkeypatch):
+    from dashboard.mat_caution import judge
+    assert judge("q", [], _says(mat="unknown")) is None and judge("q", [], _says(urgent="unsure")) is None
+    seen = []
+    judge("x " * 5000 + "I take warfarin", [("user", "y " * 3000 + "my pacemaker")], lambda s, u, n: seen.append(u))
+    assert "I take warfarin" in seen[0] and "my pacemaker" in seen[0] and len(seen[0]) < 9000
+    # The sorter is down, and the doctor spoke of something else.
+    assert W in app._mat_doctor_reply("Can I use the Kloud while taking warfarin?",
+                                      [("user", "My doctor said my blood pressure is fine"), ("assistant", "Good.")])
+    # "Photo" does not end the talk about the mat when the sorter is there to read it.
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    assert W in app._mat_doctor_reply("Would it help my knee? I take warfarin.",
+                                      MAT + [("user", "do you have a photo"), ("assistant", "Here is the Kloud.")])
+
+
+@pytest.mark.parametrize("before,q", [
+    ("What does the Kloud do? I take warfarin and Bone Builder.", "is it safe for me?"),
+    ("I take Bone Builder and have a pacemaker", "is it safe for me?"),
+    ("I drink coffee and take warfarin", "is it safe for me?"),
+    ("do you ship to Canada", "can I use it with my pacemaker?"), ("can I talk to Rae", "can I use this with my pacemaker?")])
+def test_the_sorter_is_asked_when_a_product_sits_beside_a_medicine(monkeypatch, before, q):
+    assert W in app._mat_doctor_reply(q, MAT + [("user", before), ("assistant", "Yes.")])     # the lists
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    assert W in app._mat_doctor_reply(q, MAT + [("user", before), ("assistant", "Yes.")])
+
+
+@pytest.mark.parametrize("q", ["I started warfarin 2 months ago and hit my head today, can I use the Kloud?",
+                               "I started warfarin last month and took too many today. can the Kloud help?",
+                               "I got my pacemaker two years ago and it is shocking me, can I use the Kloud?",
+                               "I take eliquis and have been bleeding heavily since last month, can I use the Kloud?",
+                               "I'm on warfarin and vomiting blood, would the Kloud help?",
+                               "I want to avoid a knee replacement. Would the Kloud help?"])
+def test_an_old_date_does_not_hide_an_emergency(q):
+    assert app._mat_doctor_reply(q, MAT) == ""
+
+
+def test_a_replacement_is_a_device_only_in_the_body():
+    from dashboard import doctor_line as d
+    has = lambda t: bool(d.DEVICE.search(d.norm(t)))
+    assert all(map(has, ["I have a hip replacement", "my knee replacement", "I have an artificial disc in my neck",
+                         "Since getting a knee replacement my leg is stiff", "I had a disc replacement", "I have a replacement hip", "I have an artificial hip", "I have a titanium knee."]))
+    assert not any(map(has, ["Do you have a replacement discount code?", "my dvd disc replacement never came",
+                             "Can I get a replacement knee brace?", "I want to avoid a knee replacement",
+                             "I want to avoid a total knee replacement", "I need a replacement joint formula bottle"]))
+
+
+@pytest.mark.parametrize("q", ["Last year I fainted and got a pacemaker. Can I use the Kloud?",
+                               "Two years ago I passed out and they put in a pacemaker. Is the Kloud safe for me?"])
+def test_an_old_event_keeps_the_caution(q):
+    assert W in app._mat_doctor_reply(q, MAT)
+
+
+def test_long_odd_text_is_quick():
+    import time
+    from dashboard import doctor_line, mat_caution as m
+    t0 = time.time()
+    for w in ("pee", "vomit", "a ", "last year ", "knee ", "replacement ", "faint "):
+        x = w * (40000 // len(w))
+        m.is_emergency(x), doctor_line.DEVICE.search(doctor_line.norm(x))
+    assert time.time() - t0 < 5

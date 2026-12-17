@@ -453,11 +453,13 @@ def test_a_report_whose_history_cannot_be_read_keeps_the_ordinary_path(appmod):
     assert appmod._scoped_reply(Q, down, [0.0]) == ""
 
 
-def test_history_is_not_read_when_no_entry_is_flagged(appmod):
+def test_no_model_is_asked_when_nothing_is_flagged_and_no_mat_is_in_the_talk(appmod):
+    """The earlier turns are read for the mat's caution (2026-12-16), and nothing more."""
     appmod._flagged.clear()
-    read = []
-    # A question about the mat does read it: a medicine may have been named before.
-    assert appmod._scoped_reply("What helps dry eyes?", lambda: read.append(1), [0.0]) == "" and read == []
+    before = len(appmod._asked)
+    turns = [("user", "What helps sleep?"), ("assistant", "Rest.")]
+    assert appmod._scoped_reply("What helps dry eyes?", lambda: (turns, False), [0.0]) == ""
+    assert len(appmod._asked) == before
 
 
 def test_the_portal_reads_earlier_turns_from_its_own_thread(appmod):

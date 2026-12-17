@@ -13,13 +13,18 @@ SENTENCE = "Please check with your doctor before using any product or device for
 
 # Worn, implanted, or run at home for a condition. Read on norm(text): words, no marks.
 DEVICE = re.compile(
-    r" (?:pace ?maker|pacer |pacers |pace ?makers|defibrillator|icd |insulin pump|omnipod|"
+    r" (?:pace ?maker|pace ?ma?ke?r|pacer |pacers |pace ?makers|defibrillator|icd |insulin pump|omnipod|"
     r"(?:wear|wears|wearing|on|has|have|with|uses?|using|and) (?:a |an |my |his |her |the )?pumps? (?!up|iron)|"
     r"(?:glucose|heart|holter) (?:monitor|sensor)|cgm |dexcom|(?:freestyle )?libre |cochlear|(?<!dental )implant|"
     r"medical device|heart device|nerve device|loop recorder|(?:heart|artificial|mechanical) valve|"
     r"(?:nerve|spinal|spine|cord|brain|bladder|vagus|vagal|sacral|gastric|electrical) stimulator|neurostim|"
     r"dbs |vns |shunt|stents? |cpap|bipap|hearing aid|feeding tube|port a cath|picc line|iuds? |"
     r"(?:metal|titanium|steel|surgical) (?:plate|rod|pin|screw|clip|implant|hip|knee|joint|shoulder)|(?:plates?|rods?|pins?|screws?) in my |"
+    # Had, not planned; and not a brace, a bottle, or a DVD.
+    r"(?<!avoid )(?<!avoid a )(?<!avoid a total )(?<!need a )(?<!need a total )(?<!needs a )(?<!instead of a )"
+    r"(?:(?:hip|knee|shoulder|joint)|(?<!dvd )(?<!cd )disc) replacement|"
+    r"(?:artificial|titanium) (?:hip|knee|shoulder|joint|disc)s? (?!brace|support|pad|sleeve|strap|cushion|cover|wrap)|"
+    r"(?:have|has|had|got|with|my|his|her|two) (?:a |an )?replacement (?:hip|knee|shoulder)s? (?!brace|support|pad|sleeve|strap|cushion|cover|wrap)|"
     r"oxygen (?:concentrator|tank)|nebuli|ventilator|dialysis|catheter|ostomy|colostomy|prosthe|tens unit)")
 
 PREGNANT = re.compile(
