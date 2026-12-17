@@ -235,7 +235,7 @@ def test_the_ghl_sync_sends_the_flag(monkeypatch):
     import console_push_cron as c
     urls = []
     monkeypatch.setattr(c, "GHL_API_KEY", "fake-ghl")
-    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda read=None: None)
+    monkeypatch.setattr(c, "fetch_email_dnd_v2", lambda read: read.update(complete=True))
     monkeypatch.setattr(c.requests, "get", lambda *a, **k: _Resp(200, {"contacts": [
         {"id": "c1", "email": "a@example.invalid", "tags": [W0]}]}))
     monkeypatch.setattr(c.requests, "post",

@@ -764,8 +764,9 @@ def _contact_pages(batch_size, read):
 
     v1 answered 503 to everyone from 15 Dec 2026, and the opt-outs v2 had just read were
     thrown away every hour: 7 email opt-outs and 13 bounces were not blocked on 17 Dec.
-    Yields None for a failure nothing could stand in for, or a stand-in that was partial."""
-    page = 1
+    If v1 fails part way, only the contacts it had not sent yet come from v2, whose read is
+    older. Yields None for a failure nothing could stand in for, or a partial stand-in."""
+    page, sent = 1, set()
     while True:
         try:
             r = requests.get(
@@ -775,22 +776,25 @@ def _contact_pages(batch_size, read):
                 timeout=15
             )
             why = None if r.status_code == 200 else r.status_code
-            contacts = r.json().get('contacts', []) if why is None else []
+            contacts = r.json()['contacts'] if why is None else []
+            if not contacts and page == 1 and read.get('contacts'):
+                why = why or 'v1 lists no contacts but v2 does'
         except Exception as e:
             why = e
         if why is not None:
-            print(f'  GHL contacts error: {why}')
-            stand_in = read.get('contacts') or []
+            print(f'  GHL contacts error: {why!r}')
+            stand_in = [c for c in read.get('contacts') or [] if c['id'] not in sent]
             if stand_in:
-                print(f'  v1 is down — sending the {len(stand_in)} contacts read from v2')
+                print(f'  v1 is down — sending {len(stand_in)} contacts read from v2')
                 for i in range(0, len(stand_in), batch_size):
                     yield stand_in[i:i + batch_size]
-            if not (stand_in and read.get('complete')):
+            if not read.get('complete'):
                 yield None
             return
         if not contacts:
             return
         yield contacts
+        sent.update(c.get('id') for c in contacts)
         if len(contacts) < batch_size:
             return
         page += 1
@@ -799,8 +803,8 @@ def _contact_pages(batch_size, read):
 def sync_people_from_ghl(batch_size=100):
     """Sync GHL contacts → Render people table.
 
-    Returns the number of errors: a missing key, a failed GHL page that a complete v2 read
-    did not stand in for, or a people upsert
+    Returns the number of errors: a missing key, opt-outs not fully read from v2, a failed
+    GHL page that a complete v2 read did not stand in for, or a people upsert
     that did not return 200 with a JSON body. --people-only exits non-zero on any, so a
     run whose every upsert got a 502 is recorded as a failure, never as a success.
 
@@ -817,7 +821,8 @@ def sync_people_from_ghl(batch_size=100):
     # Read once per run, before paging v1. None means "carry nothing new".
     read = {}
     email_dnd = fetch_email_dnd_v2(read)
-    total_synced, errors = 0, 0
+    # Opt-outs not read, or not all read, is an error even when every contact is sent.
+    total_synced, errors = 0, 0 if read.get('complete') else 1
     for contacts in _contact_pages(batch_size, read):
         if contacts is None:
             errors += 1
@@ -901,17 +906,18 @@ def sync_people_from_ghl(batch_size=100):
             # (Phase 2), so a plain overwrite here would wipe them every run.
             # ghl_owned=1: the few tags GHL owns outright (its "email engage"
             # windows) leave the hub when GHL drops them (app._GHL_OWNED_TAGS).
-            r2 = requests.post(
-                f'{RENDER_BASE}/api/people?merge_tags=1&ghl_owned=1',
-                headers=HEADERS, json=people, timeout=20
-            )
+            # One slow batch must not lose the ones after it.
             try:
+                r2 = requests.post(
+                    f'{RENDER_BASE}/api/people?merge_tags=1&ghl_owned=1',
+                    headers=HEADERS, json=people, timeout=20
+                )
                 if r2.status_code != 200:
                     raise ValueError(r2.status_code)
                 d = r2.json()
                 total_synced += d.get('inserted', 0) + d.get('updated', 0)
-            except Exception:
-                print(f'  People upsert error: {r2.status_code}')
+            except Exception as e:
+                print(f'  People upsert error: {e!r}')
                 errors += 1
 
     print(f'  {total_synced} people synced, {errors} error(s)')

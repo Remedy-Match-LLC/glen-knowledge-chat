@@ -177,24 +177,60 @@ def test_v1_down_still_carries_opt_outs_and_bounces(ghl, failure):
     assert set(people["c2"]) == BEFORE_KEYS
 
 
-def test_v1_failing_part_way_sends_every_contact(ghl, monkeypatch):
-    ghl["v1_status"], ghl["total"] = {2: 503}, 2
-    ghl["v2"] = [(200, [FULL_C1, FULL_C2])]
+def test_v1_failing_part_way_sends_the_rest_from_v2_and_never_the_older_copy(ghl):
+    ghl["v1_status"], ghl["total"] = {2: 503}, 3
+    c3 = {**FULL_C2, "id": "c3", "email": "three@example.com"}
+    ghl["v2"] = [(200, [{**FULL_C1, "email": "older@example.com"}, FULL_C2, c3])]
     assert cron.sync_people_from_ghl(batch_size=2) == 0
-    assert [p["ghl_id"] for p in ghl["posted"]] == ["c1", "c2", "c1", "c2"]
+    assert [(p["ghl_id"], p["email"]) for p in ghl["posted"]] == [
+        ("c1", "one@example.com"), ("c2", "two@example.com"), ("c3", "three@example.com")]
+
+
+def test_the_stand_in_sends_every_page_and_batch_with_its_values(ghl, monkeypatch):
+    monkeypatch.setattr(cron, "GHL_V2_PAGE", 2)
+    ghl["v1_status"], ghl["total"] = {1: 503}, 3
+    c3 = {"id": "c3", "email": "three@example.com", "firstName": "Third", "lastName": "Person",
+          "phone": "+15550100", "city": "Hilo", "state": "HI", "country": "US",
+          "source": "web", "tags": ["email bounced"], "dnd": True, "searchAfter": [3, "c3"],
+          "dateUpdated": "2026-12-16T01:02:03Z", "dndSettings": {}}
+    ghl["v2"] = [(200, [FULL_C1, FULL_C2]), (200, [c3])]
+    assert cron.sync_people_from_ghl(batch_size=2) == 0
+    assert [p["ghl_id"] for p in ghl["posted"]] == ["c1", "c2", "c3"]
+    assert _by_id(ghl["posted"])["c3"] == {
+        "email": "three@example.com", "first_name": "Third", "last_name": "Person",
+        "name": "Third Person", "phone": "+15550100", "dob": "", "city": "Hilo", "state": "HI",
+        "country": "US", "island": "Hawaii", "source": "web", "ghl_id": "c3",
+        "tags": ["email bounced"], "dnd": True, "organizations": [],
+        "last_contact_date": "2026-12-16"}
+
+
+@pytest.mark.parametrize("body", [{}, {"error": "x"}, {"contacts": []}, {"contacts": None}])
+def test_v1_answering_200_without_contacts_uses_the_stand_in(ghl, monkeypatch, body):
+    ghl["total"] = 2
+    ghl["v2"] = [(200, [FULL_C1, FULL_C2])]
+    monkeypatch.setattr(cron.requests, "get", lambda *a, **k: _Resp(200, body))
+    assert cron.sync_people_from_ghl() == 0
+    assert set(_by_id(ghl["posted"])) == {"c1", "c2"}
 
 
 def test_v1_down_and_a_short_v2_read_sends_what_it_has_and_reports_an_error(ghl):
     ghl["v1_status"], ghl["total"] = {1: 503}, 3
     ghl["v2"] = [(200, [FULL_C1, FULL_C2])]
-    assert cron.sync_people_from_ghl() == 1
+    assert cron.sync_people_from_ghl() > 0
     assert set(_by_id(ghl["posted"])) == {"c1", "c2"}
 
 
 def test_both_routes_down_posts_nothing_and_reports_an_error(ghl):
     ghl["v1_status"] = {1: 503}
     ghl["v2"] = [(500, [])]
-    assert cron.sync_people_from_ghl() == 1 and ghl["posted"] == []
+    assert cron.sync_people_from_ghl() > 0 and ghl["posted"] == []
+
+
+@pytest.mark.parametrize("v2,total", [([(500, [])], 2), ([(200, [FULL_C1])], 2)])
+def test_opt_outs_not_fully_read_is_an_error_even_when_v1_works(ghl, v2, total):
+    ghl["total"], ghl["v2"] = total, v2
+    assert cron.sync_people_from_ghl() == 1
+    assert set(_by_id(ghl["posted"])) == {"c1", "c2"}
 
 
 def test_v1_working_never_uses_the_stand_in(ghl):
