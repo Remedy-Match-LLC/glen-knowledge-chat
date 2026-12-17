@@ -6989,6 +6989,12 @@ def surface_case_study_cards(q_vec, max_cards=1, threshold=0.80):
         if (m.score or 0) < threshold:
             continue
         md = m.metadata or {}
+        # A card shows a client's story and name word for word. Glen's rule: no testimonial
+        # unless consented, approved and compliance-clean. None of the 173 had a record of
+        # that on 2026-12-17, so a card shows only once its own passage carries one
+        # (card #1358). Nothing is deleted.
+        if str(md.get("consent") or "").strip().lower() != "yes":
+            continue
         cond = (md.get("condition") or "general")
         if cond in ("general", "case-studies") or cond in seen:
             continue
