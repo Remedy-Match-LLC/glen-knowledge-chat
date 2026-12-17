@@ -12,7 +12,7 @@ from dashboard.scoped_answers import norm
 MINI, MAXI = "kloud-pemf-mini", "kloud-pemf-maxi"
 _NAME = re.compile(r"\bkloud\w*|\bcentropix\b|\bcloud (?:pemf|mat|mini|maxi)\b"
                    r"|\bpemf mats?\b", re.I)
-_PEMF = re.compile(r"\bpemf\b|\bpulsed (?:electro)?magnetic\b", re.I)
+_PEMF = re.compile(r"\bpemf\b|\bpulsed (?:electro)?magnetic\b|\bmagnet(?:ic)? (?:field |therapy |healing )?mats?\b|\byour mats?\b", re.I)
 # The caution says "a chronic degenerative disease". Not a caution subject in app.py: those
 # also stop a scoped answer, and "does the Kloud help my Parkinson's?" should keep its
 # answer and gain the caution.
@@ -25,7 +25,8 @@ _MEDICINE = re.compile(
     r"|antidepress|\bssris?\b|zoloft|sertraline|prozac|fluoxetine|lexapro|cymbalta|wellbutrin|xanax|ativan"
     r"|levothyrox|synthroid|lithium\b(?! batter)|methotrexate|ozempic|wegovy|mounjaro|semaglutide|tirzepatide"
     r"|\b(?:on|take|takes|taking|use|uses|using|inject\w*) insulin|metformin|beta.?blocker|atenolol|propranolol"
-    r"|diuretic|digoxin|steroids?\b|humira|biologic|opioid|tramadol|oxycodone|seizure med|keppra|timolol|latanoprost", re.I)
+    r"|diuretic|digoxin|steroids?\b|humira|biologic|opioid|tramadol|oxycodone|seizure med|keppra|levetiracetam|lamictal|lamotrigine|adderall|ritalin|amiodarone|lantus|humalog|novolog"
+    r"|insulin shots?|benzodiaz|klonopin|entresto|multaq|flecainide|timolol|latanoprost", re.I)
 _SAFETY = re.compile(r"\b(?:dangerous|danger|harm(?:ful|s|less)?|risks?|risky|unsafe|hurt (?:me|him|her|you|my|us)"
                      r"|who (?:should|shouldn t|should not|can t|cannot|must not)\b|precautions?|contraindic\w*|bad for)\b", re.I)
 _STAFF_TALK = re.compile(r"pace ?maker|defibrillat|cardiolog", re.I)
@@ -59,9 +60,47 @@ _SHOP = re.compile(r"\b(?:price|cost|how much (?:is|are|does)|ship(?:ping|s|ped)
                    r"|order|invoice|commission|affiliate|size|dimensions?)\b", re.I)
 
 
+# "Is it okay for me?", "can he use it safely?": a question the caution answers.
+_ASKS_OK = re.compile(r"\b(?:safe\w*|ok|okay|all right|alright|fine|allowed|advis\w*|(?:can|could|should|may) (?:i|we|he|she|they)"
+                      r"|for me|with (?:that|those|them|it)|problem|interfere\w*|interact\w*|affect)\b", re.I)
+
+
+_USE_OK = re.compile(r"\bsafe\w*\b|\b(?:can|could|should|may) (?:i|we|he|she|they) (?:use|lie|lay|sleep|try)\b", re.I)
+# The doctor has answered. The caution still follows the answer.
+_DOCTOR_SAID = re.compile(r"\b(?:doctor|cardiologist|physician|midwife|ob|obgyn) (?:has |already )?(?:approved|cleared|ok\w*"
+                          r"|agreed|said (?:it s |its |it is |it was |that s )?(?:ok\w*|fine|yes|safe))", re.I)
+# An emergency is not a question about a mat.
+_EMERGENCY = re.compile(r"bleeding (?:heavily|a lot|badly)|heavy bleeding|too many|overdos|hit my head|head injury|shocking me"
+                        r"|shocked me|passed out|faint(?:ed|ing)|can t breathe|cannot breathe|no movement|stopped moving|suicid", re.I)
+# Words that hold a medicine or a device and state none.
+_NOT_STATED = re.compile(
+    r"\b(?:not|never|no longer|isn t|aren t) (?:currently )?(?:pregnant|on (?:any )?\w+|taking (?:any )?\w+)"
+    r"|\b(?:don t|do not|doesn t|does not|didn t) (?:have|take|use|wear) (?:a |an |any )?(?:\w+ )?\w+"
+    r"|\b(?:no|without) (?:any )?(?:pacemakers?|implants?|devices?|medicines?|medications?|meds|prescriptions?|drugs)"
+    r"|\b(?:is|are|as) (?:\w+ ){0,4}medical devices?|\bneed an? (?:prescription|doctor s)|\b(?:better than|instead of|vs|versus|or) (?:\w+ )?(?:drugs|pills|medicines?|medications?)"
+    r"|\b(?:dental|tooth|breast|hair) implants?", re.I)
+
+
+def stated(text):
+    """The text without those words, for reading what the visitor takes or has."""
+    return _NOT_STATED.sub(" ", re.sub(r"[\u2019'`-]", " ", text or ""))
+
+
+def not_the_caution(text):
+    """About the shop, another maker's machine, an emergency, or already cleared by a doctor."""
+    t = text or ""
+    plain = re.sub(r"[\u2019'`-]", " ", t)
+    return bool((_SHOP.search(t) and not _USE_OK.search(t)) or _OTHER_MAKER.search(t)
+                or _EMERGENCY.search(plain) or _DOCTOR_SAID.search(plain))
+
+
 def about_the_mat(text):
     t = text or ""
-    return bool((named(t) or (_PEMF.search(t) and not _OTHER_MAKER.search(t))) and not _SHOP.search(t))
+    return bool((named(t) or _PEMF.search(t)) and not not_the_caution(t))
+
+
+def asks_ok(text):
+    return bool(_ASKS_OK.search(text or "")) or asks_safety(text)
 
 
 def needs_doctor(text):

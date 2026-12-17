@@ -77,6 +77,10 @@ _TAG = re.compile(r"\[AUTHORITATIVE\b[^\]\n]{0,80}\][ :]*")
 _TAG_WORD = "[AUTHORITATIVE"
 
 
+def untag(text):
+    return _TAG.sub("", text or "")
+
+
 def _untag_stream(deltas):
     """The deltas without that tag. Text is held only from a "[" that may begin one."""
     held, after_tag = "", False

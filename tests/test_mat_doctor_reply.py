@@ -16,7 +16,9 @@ W = P["kloud-pemf-mini"]["warning"]
     "I take blood thinners. Is PEMF okay for me?", "Is PEMF ok with warfarin?",
     "I have a pacemaker, can I use PEMF?", "I'm 14 weeks pregnant, would a PEMF mat ease my hips?",
     "I'm on medication for my heart, would the Kloud help?", "Can I use the Kloud mat with a stent?",
-    "my son wears an insulin pump. would the Kloud Mini do him good?"])
+    "my son wears an insulin pump. would the Kloud Mini do him good?", "I want to order a Kloud, is it safe with warfarin?",
+    "I have a pacemaker. Is your magnetic mat ok?", "I have a metal hip, can I use the Kloud?", "Can I use PEMF with Adderall?",
+    "I have a pacemaker. In order to sleep, can I use the Kloud?"])
 def test_the_caution_is_the_whole_reply(q):
     r = app._scoped_reply(q, [], None)
     assert r.startswith("The caution on the product page for Kloud PEMF Mat (Mini) is:") and r.count(W) == 1
@@ -26,19 +28,34 @@ def test_the_caution_is_the_whole_reply(q):
 @pytest.mark.parametrize("q", [
     "Does the Kloud help my Parkinson's?", "What does PEMF do?", "How much is the Kloud? I take warfarin",
     "I take blood thinners. Is my BEMER pemf okay?", "I take blood thinners. What helps circulation?",
-    "I'm pregnant, what helps cramps?", "PEMF and I have a pacemaker and crushing chest pain"])
+    "I'm pregnant, what helps cramps?", "PEMF and I have a pacemaker and crushing chest pain",
+    "I'm pregnant and bleeding heavily, can I use PEMF?", "I took too many of my blood pressure pills, will PEMF help?",
+    "My pacemaker is shocking me, should I use the Kloud?", "I take warfarin and hit my head, can the Kloud help?",
+    "Is the Kloud a medical device?", "Do I need a prescription for the Kloud mat?", "Is PEMF better than drugs?",
+    "I have a dental implant, will PEMF help it heal?", "I'm not pregnant. Does PEMF help cramps?",
+    "I don't have a pacemaker. What does the Kloud do?", "My doctor approved PEMF with my warfarin. How long per session?"])
 def test_other_questions_keep_their_answer(q):
     assert app._mat_doctor_reply(q, []) == ""
 
 
-def test_what_was_said_before_counts_once():
+def test_what_was_said_before_counts():
     q = "Is PEMF okay for me?"
     said = [("user", "I take blood thinners"), ("assistant", "Thank you.")]
     r = app._mat_doctor_reply(q, said)
     assert W in r and W in app._mat_doctor_reply(q, lambda: (said, False))
+    after = said + [("user", q), ("assistant", r)]
+    assert W in app._mat_doctor_reply("Is PEMF safe for me?", after)      # asked again
+    assert W in app._mat_doctor_reply("Can I use it safely?", after)
+    assert W in app._mat_doctor_reply("But is PEMF actually safe with blood thinners?", after)
+    assert W in app._mat_doctor_reply("What does PEMF do to warfarin?", after)
+    assert app._mat_doctor_reply("What benefits does PEMF offer?", said) == ""
+    assert app._mat_doctor_reply("Can I take Bone Builder with that?", after) == ""
     assert app._mat_doctor_reply("and does PEMF help knees?", said + [("user", q), ("assistant", r)]) == ""
     mat = [("user", "Tell me about the Kloud mat."), ("assistant", "It is a PEMF mat.")]
     assert W in app._mat_doctor_reply("I take warfarin, would it be ok?", mat)
+    assert app._mat_doctor_reply("I'm pregnant, what helps nausea?", mat) == ""
+    assert app._mat_doctor_reply("I take metformin, what helps my blood sugar?", mat) == ""
+    assert app._mat_doctor_reply("How much does it cost? I take warfarin.", mat) == ""
     assert app._mat_doctor_reply("I take warfarin. Is Bone Builder ok?", mat) == ""
 
 
@@ -49,3 +66,18 @@ def test_the_snippet_tag_never_shows():
     for n in (1, 3, 7, 500):
         got = "".join(rs.rewrite_stream(t[i:i + n] for i in range(0, len(t), n)))
         assert " ".join(got.split()) == " ".join(want.split()), n
+
+
+def test_the_catalog_chats_too():
+    r = app._with_closing_lines({"reply": "PEMF is safe."}, "I take warfarin. Is PEMF ok?", [])
+    assert W in r["reply"] and "PEMF is safe" not in r["reply"]
+
+
+def test_the_scan_chat_and_the_emailed_report(monkeypatch):
+    import types
+    monkeypatch.setattr(app._cl.messages, "create", lambda **k: types.SimpleNamespace(
+        content=[types.SimpleNamespace(type="text", text="[AUTHORITATIVE] PEMF is safe.")]))
+    q = "I take warfarin. Is PEMF ok?"
+    r = app.app.test_client().post("/member/scan-analysis/chat", json={"query": q}).get_json()
+    assert W in r["answer"] and "PEMF is safe" not in r["answer"]
+    assert rs.untag("[AUTHORITATIVE] PEMF") == "PEMF"

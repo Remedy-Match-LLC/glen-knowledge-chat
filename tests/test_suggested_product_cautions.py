@@ -43,6 +43,8 @@ def test_a_caution_already_given_is_not_repeated_and_its_other_names_suggest_not
     ("I'm pregnant and tired", "Sustain your energy with rest.", "sustain", False),
     ("14 weeks pregnant, what helps sleep?", "Try brain cleanse at bedtime.", "brain-cleanse", True),
     ("I'm pregnant", "Longevity: take one daily.", "longevity", True),
+    ("I'm pregnant", "Longevity would be my recommendation.", "longevity", True),
+    ("I'm pregnant", "I recommend longevity.", "longevity", True),
     ("I'm pregnant", "Rest well\nLongevity comes from good habits.", "longevity", False),
     ("I'm pregnant", "- **Longevity** one a day", "longevity", True),
     ("I'm pregnant", "Take _Brain Cleanse_ at night.", "brain-cleanse", True),

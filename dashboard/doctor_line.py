@@ -19,7 +19,7 @@ DEVICE = re.compile(
     r"medical device|heart device|nerve device|loop recorder|(?:heart|artificial|mechanical) valve|"
     r"(?:nerve|spinal|spine|cord|brain|bladder|vagus|vagal|sacral|gastric|electrical) stimulator|neurostim|"
     r"dbs |vns |shunt|stents? |cpap|bipap|hearing aid|feeding tube|port a cath|picc line|iuds? |"
-    r"(?:metal|titanium|steel|surgical) (?:plate|rod|pin|screw|clip|implant)|(?:plates?|rods?|pins?|screws?) in my |"
+    r"(?:metal|titanium|steel|surgical) (?:plate|rod|pin|screw|clip|implant|hip|knee|joint|shoulder)|(?:plates?|rods?|pins?|screws?) in my |"
     r"oxygen (?:concentrator|tank)|nebuli|ventilator|dialysis|catheter|ostomy|colostomy|prosthe|tens unit)")
 
 PREGNANT = re.compile(

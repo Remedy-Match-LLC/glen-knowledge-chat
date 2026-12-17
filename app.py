@@ -5038,7 +5038,8 @@ _PRODUCT_LINK_IN_ANSWER = re.compile(r"/begin/(?:product|buy)/([a-z0-9][a-z0-9-]
 _ANSWER_LINE_START = re.compile(r"(?:^|[.!?:]\s|\n)[\s\"'*_(\u201c-]*$|(?:^|\n)#+ [^\n]*$")
 # "Longevity: take one daily." names the product though it opens the line.
 _ANSWER_DOSE_AFTER = re.compile(
-    r"[^.!?\n]{0,45}\b(?:take|capsules?|caps|drops?|scoops?|dose|daily|a day|bedtime|supports?|helps?|formula)\b", re.I)
+    r"[^.!?\n]{0,45}\b(?:take|capsules?|caps|drops?|scoops?|dose|daily|a day|bedtime|supports?|helps?|formula|recommend\w*)\b", re.I)
+_ANSWER_RECOMMENDS = re.compile(r"\b(?:recommend|suggest|try|take)\s+$", re.I)
 _ANSWER_SUGGESTS = re.compile(r"\b(?:try|add|consider|use|using|with|start|suggest|recommend)\w*\s+$", re.I)
 
 
@@ -5069,7 +5070,10 @@ def _suggested_product_slugs(answer) -> list:
             pattern = (r"(?<![A-Za-z0-9+])" + r"[\s_-]+".join(
                 r"(?:&|and)" if w in ("&", "and", "And") else re.escape(w)
                 for w in re.split(r"[\s_-]+", n) if w) + r"(?![A-Za-z0-9+])")
-            m = next((m for m in itertools.islice(
+            m = None if not everyday else next(
+                (m for m in itertools.islice(re.finditer(pattern, text, re.IGNORECASE), 40)
+                 if _ANSWER_RECOMMENDS.search(text[max(0, m.start() - 20):m.start()])), None)
+            m = m or next((m for m in itertools.islice(
                           re.finditer(pattern, text, 0 if everyday else re.IGNORECASE), 40)
                       if not (slug in _SENTENCE_START_CUE_NAMES
                               and not text[:m.start()].endswith(("**", "["))
@@ -5162,6 +5166,9 @@ def _with_closing_lines(result, message, history):
     turns = [t for t in history or [] if isinstance(t, dict)] if isinstance(history, list) else []
     reply = result.get("reply") or ""
     said = [str(t.get("content") or "") for t in turns if t.get("role") == "user"]
+    caution = _mat_doctor_reply(message, [(t.get("role"), t.get("content")) for t in turns])
+    if caution:
+        return {**result, "reply": caution}
     return {**result, "reply": reply + _closing_lines(
         message, reply, said, _last_reply(turns),
         # The chat shows these as buttons, and its reply carries no links.
@@ -5568,6 +5575,7 @@ def _mat_doctor_reply(query_text, turns) -> str:
     from dashboard.portal_triage import warning_signs
 
     def _needs(text):
+        text = _mat_caution.stated(text)
         q = _subject_text(text)
         return _mat_caution.needs_doctor(text) or any(
             _asks_subject(k, _CAUTION_SUBJECT_WORDS[k], q) for k in _MAT_MEDICINE_WORDS)
@@ -5575,24 +5583,28 @@ def _mat_doctor_reply(query_text, turns) -> str:
         if not query_text or warning_signs(query_text) or _sa.is_urgent(query_text):
             return ""
         about, needs = _mat_caution.about_the_mat(query_text), _needs(query_text)
-        if not about and not needs:
+        asks_ok = _mat_caution.asks_ok(query_text)
+        if _mat_caution.not_the_caution(query_text) or not (about or needs or asks_ok):
             return ""
-        said, last = [], ""
-        if not (about and needs):
-            got = list((turns()[0] if callable(turns) else turns) or [])
-            said = [str(t or "") for r, t in got if r == "user"][-3:]
-            last = _last_reply(got)
-            if about:
-                needs = any(map(_needs, said))
-            else:
-                # "I take blood thinners, is it ok?" right after a message about the mat.
-                about = (bool(said) and _mat_caution.about_the_mat(said[-1])
-                         and not _named_product_spans(query_text, (_PRODUCTS or {}).get("products", {}) or {}))
+        got = list((turns()[0] if callable(turns) else turns) or [])
+        said = [str(t or "") for r, t in got if r == "user"][-3:]
+        last = _last_reply(got)
+        if not needs:
+            # Said earlier, and this asks whether it is all right: "What benefits does PEMF
+            # offer?" keeps its answer.
+            needs = asks_ok and any(map(_needs, said))
+        if not about:
+            # "I take blood thinners, is it ok?" right after a message about the mat.
+            # Not "I'm pregnant, what helps nausea?".
+            about = (asks_ok and re.search(r"\b(?:it|this|that|one|mat)\b", query_text, re.I)
+                     and (any(map(_mat_caution.about_the_mat, said[-2:])) or _mat_caution.mentioned(last))
+                     and not _named_product_spans(query_text, (_PRODUCTS or {}).get("products", {}) or {}))
         if not (about and needs):
             return ""
         para = _mat_caution_for(query_text, "", said)
-        # Said once already: the next question gets its ordinary answer.
-        if not para or " ".join(para.split("\n\n", 1)[-1].split()) in " ".join(last.split()):
+        # Asked again, it is given again: live (log 3693), the second question got "it's a
+        # design question, how to use Kloud with warfarin".
+        if not para:
             return ""
         return para + _closing_lines(query_text, para, said, last)
     except Exception as e:  # noqa: BLE001 - never break chat
@@ -20463,7 +20475,8 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
         messages=[{"role": "user", "content": user_msg}],
     )
     if msg.content:
-        answer = msg.content[0].text
+        from dashboard.rule_sources import untag
+        answer = untag(msg.content[0].text)
     if _dir_open:
         answer = _dir_open + "\n\n" + answer
     answer += _compare_caution_tail(query, answer, _prior_user, cautions=_compare)
@@ -48710,7 +48723,7 @@ def member_scan_analysis_chat():
         system = _ally_ov + "\n\n" + system
 
     try:
-        answer = _paused_reply(q, [])
+        answer = _paused_reply(q, []) or _mat_doctor_reply(q, [])
         if not answer:
             msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=500,
                                       system=system, messages=[{"role": "user", "content": q[:1500]}])
