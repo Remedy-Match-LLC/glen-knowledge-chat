@@ -712,7 +712,7 @@ def default_create_order(customer, lines, replace_open=False, invoice_note=None,
         # bottle, so an analysis-only invoice still ships $0. Mark the order pickup
         # from the console when the client actually collects in person.
         body = {"customer": {"name": customer.get("name") or "", "email": customer.get("email") or ""},
-                "lines": lines, "replace_open": bool(replace_open)}
+                "lines": lines, "replace_open": bool(replace_open), "created_via": "biofield-intake"}
         # KEEP_NOTE on an update leaves the stored invoice note as it is (a pet's raise
         # joining its owner's invoice must not replace the owner's note).
         if not (invoice_note is KEEP_NOTE and update_order_id):

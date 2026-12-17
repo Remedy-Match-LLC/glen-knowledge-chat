@@ -39,6 +39,8 @@
   .source-head .n { color:var(--muted); font-size:10px; }
   .card { background:var(--surface2); border:1px solid var(--border); border-radius:9px;
           padding:11px 12px; margin-bottom:10px; }
+  .col.wide { grid-column:1 / -1; }
+  .card.folded { padding:7px 12px; margin-bottom:6px; }
   .card .who { font-weight:600; font-size:14px; }
   .card .meta { color:var(--muted); font-size:12px; margin-top:3px; line-height:1.5; }
   .card .src { display:inline-block; font-size:10px; letter-spacing:.05em; text-transform:uppercase;
@@ -244,6 +246,41 @@
     return ' &middot; <span class="led-bal '+(o.ledger_balance_cents>0?'owed':'settled')+'">'+paid
       +' &middot; Bal $'+(o.ledger_balance_cents/100).toFixed(2)+'</span>';
   }
+  // A cancelled order's money, in words (Glen, 2026-12-17: "definitely show a payment even
+  // when folded"). Paid and refunded are told apart: the net figure alone reads $0.00 for
+  // an order that was paid and refunded.
+  function cancelledMoney(o){
+    var usd = function(c){ return '$' + (c/100).toFixed(2); };
+    var refund = Number(o.ledger_refund_cents) || 0;
+    var paid = o.ledger_paid_cents != null ? (Number(o.ledger_paid_cents)||0) + refund
+             : (o.pay_status === 'paid' ? (Number(o.paid_cents)||0) : 0);
+    if (refund > 0) return {money:true, text:'Paid ' + usd(paid) + ', refunded ' + usd(refund)
+                            + (paid > refund ? ', ' + usd(paid - refund) + ' not refunded' : '')};
+    if (paid > 0) return {money:true, text:'Paid ' + usd(paid) + ', no refund recorded'};
+    if (o.pay_status === 'claimed') return {money:true, text:'Client says they paid' + (o.pay_method ? ' (' + o.pay_method + ')' : '') + ', not confirmed'};
+    if (o.pay_status === 'paid' && Number(o.total_cents) > 0) return {money:true, text:'Marked paid, amount not recorded'};
+    if (isStoreOrder(o)) return {money:false, text:'Store order, no payment recorded here'};
+    return {money:false, text:'Cancelled, nothing owed'};
+  }
+  // The folded line for a cancelled order. Everything else is in the body, one click away.
+  function cancelledHead(o, name){
+    var n = (o.items||[]).reduce(function(t, i){ return t + lineQty(i); }, 0);
+    var m = cancelledMoney(o), opc = Number(o.overpay_credit_cents||0);
+    var parts = ['<span class="onum">#' + Number(o.id) + '</span>', esc(dateStr(o.created_at)),
+                 n + ' item' + (n===1?'':'s'), '$' + ((Number(o.total_cents)||0)/100).toFixed(2)];
+    if (o.cancelled_at) {
+      parts.push('Cancelled ' + esc(dateStr(o.cancelled_at)));
+      if (m.text === 'Cancelled, nothing owed') m = {money:false, text:'Nothing owed'};
+    }
+    if (o.tracking_number) parts.push('Has a tracking number');
+    return '<div class="card-head" onclick="toggleCard(this)">'
+      + '<div class="who">' + esc(name)
+      + (m.money ? ' <span class="pay-badge claimed">' + esc(m.text) + '</span>' : '')
+      + (opc>0 ? ' <span class="pay-badge credit">Credit $' + (opc/100).toFixed(2) + ' (overpaid shipping)</span>' : '')
+      + '<span class="chev">&#9656;</span></div>'
+      + numberHitHtml(o)
+      + '<div class="meta">' + parts.join(' &middot; ') + (m.money ? '' : ' &middot; ' + esc(m.text)) + '</div></div>';
+  }
   // Lane: [statusKey, label, optionalPredicate]. Predicate overrides status match.
   //
   // A storefront order arrives as status=new / unpaid, the same shape as an
@@ -416,7 +453,10 @@
     var giftLines = (o.reward_gifts||[]).map(function(g){
       return '<div class="meta reward-gift">&#127873; Include: '+esc(g.gift_label||g.gift_sku||'')+'</div>';
     }).join('');
+    var folded = o.status === 'cancelled';
+    if (folded) head = cancelledHead(o, displayName);
     var body = '<div class="card-body">'
+      + (folded ? '<div class="meta">' + (o.external_ref ? esc(o.external_ref) + ' &middot; ' : '') + esc(whereLabel(o)) + '</div>' : '')
       + '<div class="acts">'+acts+'</div>'
       + (items?'<div class="meta prods">'+items+'</div>':'')
       + dropShipDetailsHtml(o)
@@ -426,7 +466,7 @@
       + fulfillHtml(o)
       + packingPhotosHtml(o)
       + '</div>';
-    return '<div class="card" data-oid="'+o.id+'">'+head+body+'</div>';
+    return '<div class="card'+(folded?' folded':'')+'" data-oid="'+o.id+'">'+head+body+'</div>';
   }
   // ── Packing photos (Glen, 2026-09-25) ───────────────────────────────────────
   // Photos load only when asked, through the signed-in routes, as blob URLs: an <img>
@@ -519,11 +559,25 @@
   function toggleCard(head){ if(head && head.parentNode) head.parentNode.classList.toggle('open'); }
   // Date the order was placed, e.g. "Jun 28, 2026".
   function dateStr(iso){ try { return new Date(iso).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}); } catch(e){ return ''; } }
+  // Which screen raised an in-house order (Glen, 2026-12-17). The two portal ones are known
+  // by their reference too, so older ones say so. The rest were not marked before this.
+  function originLabel(o){
+    if (((o && o.source) || '') !== 'in-house') return '';
+    var ref = String(o.external_ref || '');
+    var via = o.created_via || (ref.indexOf('FFINV-') === 0 ? 'portal-ff' : ref.indexOf('SPINV-') === 0 ? 'portal-support' : '');
+    var known = {'order-entry':'order entry', 'biofield-reveal':'Biofield reveal', 'biofield-intake':'Biofield intake',
+                 'portal-ff':'portal, matches', 'portal-support':'portal, support program'}[via];
+    if (known) return 'From ' + known;
+    return (o.status === 'proposed' || o.status === 'confirmed') ? 'Origin not recorded' : '';
+  }
   // Friendly "where/how placed" label from the order source (+ pickup), plain text (esc'd by caller).
   function whereLabel(o){
     var m={'in-house':'In-house (phone/email)','portal-reorder':'Portal order','reorder':'Order','dropship':'Drop ship',
            'funnel':o.source_label||'illtowell.com','biofield_trial':'Biofield trial','biofield':'Biofield'};
     var lbl = m[(o.source||'')] || srcLabel(o.source) || o.source || '—';
+    var from = originLabel(o);
+    // The origin replaces "In-house (phone/email)", which is wrong for a portal order.
+    if (from) lbl = from;
     if (o.channel==='pickup') lbl += ' · Pickup';
     return lbl;
   }
@@ -851,7 +905,7 @@
     searchLanes(LANES, q).forEach(function(l){
       var pred = l[2] || function(o){ return o.status===l[0]; };
       var inLane = orders.filter(pred);
-      var col = document.createElement('div'); col.className='col';
+      var col = document.createElement('div'); col.className = 'col' + (l[0]==='cancelled' ? ' wide' : '');
       col.innerHTML = '<h2>'+l[1]+' <span class="n">'+inLane.length+'</span></h2>'
         + groupedCardsHtml(inLane);
       board.appendChild(col);

@@ -37908,7 +37908,7 @@ def api_portal_ff_add_to_invoice(token):
         _bos_orders.upsert_order(
             cx, source="in-house", external_ref=ext, status="proposed",
             email=email, name=(portal.get("name") or ""),
-            items=items, total_cents=total, channel="ff-invoice",
+            items=items, total_cents=total, channel="ff-invoice", created_via="portal-ff",
             invoice_note="FF matches — pending Rae invoicing")
         cx.commit()
         return jsonify({"ok": True, "order_ref": ext})
@@ -38811,7 +38811,7 @@ def api_portal_support_program_add_to_invoice(token):
         _bos_orders.upsert_order(
             cx, source="in-house", external_ref=ext, status="proposed",
             email=email, name=(portal.get("name") or ""),
-            items=items, total_cents=total, channel="support-program",
+            items=items, total_cents=total, channel="support-program", created_via="portal-support",
             invoice_note=f"{sp['label']} support program — pending Rae invoicing")
         cx.commit()
         return jsonify({"ok": True, "order_ref": ext})
@@ -68534,7 +68534,7 @@ def _for_note(member_name, note):
 
 def _bill_lines_to_caregiver(*, member_email, member_name, caregiver_email, lines_in,
                              member_order=None, remember=True, pickup=None,
-                             require_pickup=None):
+                             require_pickup=None, created_via=None):
     """Put a member's lines on the caregiver's open invoice, or on a new one.
 
     lines_in are editor lines for the MEMBER. Raises ValueError when the caregiver may
@@ -68627,6 +68627,7 @@ def _bill_lines_to_caregiver(*, member_email, member_name, caregiver_email, line
                            headers={"X-Console-Key": CONSOLE_SECRET or ""},
                            json={"customer": {"email": carer, "name": cname},
                                  "lines": member_lines, "_caregiver_route": False,
+                                 "created_via": created_via or (member_order or {}).get("created_via"),
                                  **({"pickup": bool(pickup)} if pickup is not None else {})})
         body = resp.get_json(silent=True) or {}
         if resp.status_code != 200 or not body.get("ok"):
@@ -69193,7 +69194,8 @@ def api_orders_manual():
                     member_email=_mem, member_name=customer.get("name"),
                     caregiver_email=_carer, lines_in=lines_in, member_order=_prior,
                     # The operator's pickup tick travels with the lines (2026-11-09).
-                    pickup=(bool(body.get("pickup")) if "pickup" in body else None))
+                    pickup=(bool(body.get("pickup")) if "pickup" in body else None),
+                    created_via=body.get("created_via"))
             except (ValueError, CheckoutError) as e:
                 return jsonify({"ok": False, "error": str(e)}), 400
             return jsonify({**res, "billed_to_caregiver": True,
@@ -69430,7 +69432,8 @@ def api_orders_manual():
             points_redeemed_cents=points_redeemed_cents,
             ship_credit_applied_cents=_sc_apply,
             invoice_note=((body.get("invoice_note") or "").strip() or None),
-            shipping_hand_set=bool(priced.get("shipping_hand_set")))
+            shipping_hand_set=bool(priced.get("shipping_hand_set")),
+            created_via=body.get("created_via"))
         _harvest_line_note_snippets(cx, items_rec)
         if _supply_months is not None and oid:
             _bos_orders.set_order_supply_months(cx, oid, _supply_months)
@@ -72702,6 +72705,7 @@ def bos_orders_create():
                     led = _led.get(int(o.get("id")))
                     if led:
                         paid = led["payment"] - led["refund"]
+                        o["ledger_refund_cents"] = led["refund"]
                         o["ledger_paid_cents"] = paid
                         o["ledger_balance_cents"] = int(o.get("total_cents") or 0) - paid
                     elif int(o.get("paid_cents") or 0) > 0 and o.get("pay_status") == "paid":
@@ -72710,6 +72714,25 @@ def bos_orders_create():
                         o["ledger_balance_cents"] = int(o.get("total_cents") or 0) - paid
             except Exception as _e:
                 print(f"[orders] ledger balance annotate skipped: {_e!r}", flush=True)
+            # When the Cancel button was pressed, from the action log (Glen, 2026-12-17). An
+            # order cancelled by the system has no such entry, and the card then says nothing.
+            # Own connection, so a failure cannot abort the board's transaction.
+            try:
+                if any(o.get("status") == "cancelled" for o in rows):
+                    _ecx = db.connect(LOG_DB)
+                    try:
+                        _at = {}
+                        for _ts, _pj in _ecx.execute(
+                                "SELECT ts, params_json FROM events WHERE action_key='orders.cancel' "
+                                "AND status='done' ORDER BY id").fetchall():
+                            _at[str((json.loads(_pj or "{}") or {}).get("order_id"))] = _ts
+                    finally:
+                        _ecx.close()
+                    for o in rows:
+                        if o.get("status") == "cancelled":
+                            o["cancelled_at"] = _at.get(str(o.get("id")))
+            except Exception as _e:
+                print(f"[orders] cancel-time annotate skipped: {_e!r}", flush=True)
             # Reward-gift attach (Phase 2 Slice 2 Task 4): show a member's earned-but-
             # unfulfilled reward gift on the pack board for their next order, across ALL
             # order sources, so Rae can pack it. Gated — off by default, no payload change.

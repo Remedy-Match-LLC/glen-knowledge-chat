@@ -658,9 +658,9 @@ const nodes = {};
 const mk = () => ({value:"", textContent:"", innerHTML:"", className:"", checked:false,
                    style:{display:""}, classList:{add(){}, remove(){}}});
 const $ = (id) => (nodes[id] = nodes[id] || mk());
-const HEADERS = {}, KEY = "k", CUSTOMER_DRAFT_KEY = "d";
+const HEADERS = {}, KEY = "k", CUSTOMER_DRAFT_NAME = "d";
 let LAST_ORDER = null, INV_STATUS = null, INV_PAY = null, INV_SENT_AT = null, INV_ORDER = null;
-let LINES = [{slug:"mix"}], SUBMIT_TOKEN = "t", SHIP_TYPED = false, PAY_ROWS = {};
+let LINES = [{slug:"mix"}], SUBMIT_ID = "t", SHIP_TYPED = false, PAY_ROWS = {};
 let REPLY = null; const toasts = [];
 const sessionStorage = {removeItem(){}}; const window = {scrollTo(){}};
 function toast(m){ toasts.push(m); } function alert(){}
