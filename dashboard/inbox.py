@@ -639,7 +639,7 @@ def send_email(to_email: str, subject: str, body: str, from_name: Optional[str] 
     try:
         with db.connect(_db_path()) as _cx:
             _es.init_table(_cx)
-            if _es.is_suppressed(_cx, to_email):
+            if _es.blocks_service_mail(_cx, to_email):
                 print(f"[suppressed] skip send to {to_email}", flush=True)
                 return {"skipped": "suppressed"}
     except Exception as _e:  # noqa: BLE001 — never block a send on a check failure

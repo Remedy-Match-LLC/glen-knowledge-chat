@@ -1119,7 +1119,7 @@ def _member_join_welcome(cx, email, source=None):
             return  # $1 biofield trial is not a member join (per spec)
         try:
             from dashboard import email_suppression as _es
-            if _es.is_suppressed(cx, em):
+            if _es.blocks_service_mail(cx, em):
                 print(f"[welcome] suppressed, skip {em}", flush=True)
                 return
         except Exception as _se:
@@ -1153,7 +1153,7 @@ def _send_portal_welcome(email, name, token):
         from dashboard import email_suppression as _es
         with _db_lock, db.connect(LOG_DB) as cx:
             _es.init_table(cx)
-            if _es.is_suppressed(cx, em):
+            if _es.blocks_service_mail(cx, em):
                 return
             # Dedicated once-guard for the order-time PORTAL TOKEN link. Kept
             # SEPARATE from the membership-join /portal/login welcome guard so a
@@ -1374,7 +1374,7 @@ def _send_reveal_link(rid):
         # never email / mint a token for a suppressed (hard-bounced) address.
         from dashboard import email_suppression as _es
         _es.init_table(cx)
-        if _es.is_suppressed(cx, email):
+        if _es.blocks_service_mail(cx, email):
             print(f"[suppressed] skip reveal link to {email}", flush=True)
             return False
         tok = secrets.token_urlsafe(32)
@@ -10517,7 +10517,7 @@ def _want_remedy_confirm(cx, email):
     try:
         from dashboard import email_suppression as _es, remedy_match_email as _rme
         _es.init_table(cx)
-        if _es.is_suppressed(cx, (email or "").strip().lower()):
+        if _es.blocks_service_mail(cx, (email or "").strip().lower()):
             return
         _rme.request_confirm(cx, email)
     except Exception as e:
@@ -20612,7 +20612,8 @@ def _send_full_report_email(to_email: str, name: str,
         try:
             with db.connect(str(LOG_DB)) as _cx:
                 _es.init_table(_cx)
-                if _es.is_suppressed(_cx, to_email):
+                # bulk is the free-book and other form mail, which a hold does stop.
+                if (_es.is_suppressed if bulk else _es.blocks_service_mail)(_cx, to_email):
                     print(f"[suppressed] skip full-report to {to_email}", flush=True)
                     return ("suppressed", None)
         except Exception as _e:  # noqa: BLE001 — never block a send on a check failure
@@ -23866,7 +23867,7 @@ def _send_new_scan_email(email, scan_date, scan_id, token, *,
             try:
                 from dashboard import email_suppression as _es
                 with db.connect(LOG_DB) as _cxsup:
-                    if _es.is_suppressed(_cxsup, to):
+                    if _es.blocks_service_mail(_cxsup, to):
                         continue
             except Exception as _se:
                 print(f"[new-scan-email] suppression check failed: {type(_se).__name__}", flush=True)
@@ -34560,7 +34561,7 @@ def _ebook_form_refusal(data, email, site):
         request.headers.get("X-Forwarded-For", ""), request.remote_addr or "",
         request.headers.get("CF-Connecting-IP", ""))
     passed = None
-    if str(data.get(_eb.TRAP_FIELD) or "").strip():
+    if str(data.get(_eb.TRAP_FIELD) or ""):
         outcome, refused = "trap", ("human_check", 403)
     elif not _EBOOK_LIMITER.note(ip, email)[0]:
         outcome, refused = "limit", ("try_later", 503)
@@ -48775,7 +48776,7 @@ def api_e4l_reveal_draft():
                 from dashboard import email_suppression as _es
                 with db.connect(LOG_DB) as _scx:
                     _es.init_table(_scx)
-                    _suppressed = _es.is_suppressed(_scx, email)
+                    _suppressed = _es.blocks_service_mail(_scx, email)
                 if _suppressed:
                     print(f"[suppressed] skip reveal-ready email to {email}", flush=True)
                 else:
@@ -72512,7 +72513,7 @@ def api_console_test_portal_welcome():
         suppressed = False
         try:
             from dashboard import email_suppression as _es
-            suppressed = bool(_es.is_suppressed(cx, email))
+            suppressed = bool(_es.blocks_service_mail(cx, email))
         except Exception:
             pass
         already = bool(cx.execute("SELECT 1 FROM portal_welcome_sent WHERE email=?", (email,)).fetchone())

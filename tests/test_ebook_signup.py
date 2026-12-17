@@ -124,6 +124,7 @@ def test_the_sent_message_has_one_footer_and_the_one_click_headers():
     subject, body = eb.message("r@example.invalid", BOOK, "", "https://x/portal/t")
     m = ses_mail.build_message("r@example.invalid", subject, body, unsubscribe_scope=un.GLOBAL, own_footer=True)
     assert m["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click" and "/email/unsubscribe?" in m["List-Unsubscribe"]
+    assert un.unsubscribe_url("r@example.invalid", un.GLOBAL) in m["List-Unsubscribe"]
     text = m.get_content()
     assert text.count(un.POSTAL) == 1 and "signed up at Remedy Match" not in text
     assert "signed up at Remedy Match" in ses_mail.build_message(
@@ -294,5 +295,48 @@ def test_the_limit_is_per_visitor_and_cloudflare_gets_the_token(form, monkeypatc
 
 def test_erasing_a_client_keeps_their_opt_out():
     from dashboard import client_erasure
-    import inspect
-    assert '"email_scope_optouts"' in inspect.getsource(client_erasure)
+    assert "email_scope_optouts" in client_erasure.PROTECTED
+
+
+@pytest.mark.parametrize("trap", ["x", "  "])
+def test_a_filled_trap_is_refused_even_while_the_check_only_logs(form, trap, monkeypatch):
+    monkeypatch.setattr(eb, "check_person", lambda tok, ip="": ("pass", "healingglaucoma.com"))
+    assert form(**{eb.TRAP_FIELD: trap}).status_code == 403 and form.sent == []
+
+
+def test_a_real_block_takes_over_a_hold_and_stays(form, hold, monkeypatch):
+    digest = hold(start=T0, end=T1).get_json()["now"]["digest"]
+    assert hold(start=T0, end=T1, apply=2, digest=digest).status_code == 200
+    with db.connect(app.LOG_DB) as cx:
+        assert es.add(cx, POST["email"], "hard", "bounce", "ghl", overwrite=False) == 1
+        assert es.add_ghl_refusals(cx, ["b@example.invalid"]) == 1
+        cx.commit()
+    monkeypatch.setattr(eb, "check_person", lambda tok, ip="": ("pass", "healingglaucoma.com"))
+    assert form().status_code == 200 and form.sent == []
+    assert hold(undo=True).get_json()["lifted"] == 0
+    with db.connect(app.LOG_DB) as cx:
+        assert es.suppression_reason(cx, POST["email"]) == "hard" and es.is_suppressed(cx, "b@example.invalid")
+
+
+def test_a_held_person_still_gets_their_invoice(form, hold, monkeypatch):
+    from dashboard import inbox
+    digest = hold(start=T0, end=T1).get_json()["now"]["digest"]
+    hold(start=T0, end=T1, apply=2, digest=digest)
+    monkeypatch.setattr(inbox, "_db_path", lambda: app.LOG_DB)
+    monkeypatch.setattr(inbox, "_is_undeliverable", lambda e: False)
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    class Reached(Exception):
+        pass
+    def service(*a, **k):
+        raise Reached
+    monkeypatch.setattr(inbox, "_get_gmail_service", service)
+    with pytest.raises(Reached):                                   # past the block, at Gmail's door
+        inbox.send_email(POST["email"], "Invoice", "x")
+    assert inbox.send_email("dead@example.invalid", "Invoice", "x") == {"skipped": "suppressed"}
+    with db.connect(app.LOG_DB) as cx:
+        assert es.is_suppressed(cx, POST["email"]) and not es.blocks_service_mail(cx, POST["email"])
+    assert app._send_full_report_email(POST["email"], "", "s", "b", bulk=True) == ("suppressed", None)
+    with db.connect(app.LOG_DB) as cx:                             # they later ask to stop
+        cx.execute("INSERT INTO people VALUES (?, '[\"consent:unsubscribed\"]')", (POST["email"],))
+        cx.commit()
+        assert es.blocks_service_mail(cx, POST["email"])

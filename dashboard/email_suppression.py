@@ -151,7 +151,8 @@ GHL_REFUSAL_REASON = "GHL email service: unsubscribed"
 def add(cx, email, bounce_type, reason, source, *, overwrite=True, commit=True):
     """Record an address-level block.
 
-    overwrite=False keeps an existing row exactly as it is, except a GHL_REFUSAL_SOURCE row.
+    overwrite=False keeps an existing row exactly as it is, except the two kinds that can be
+    undone: a GHL_REFUSAL_SOURCE row and an EBOOK_HOLD_SOURCE row.
     The People hub upsert uses that, so an hourly GHL sync never rewrites a bounce
     scanner's row or downgrades an opt-out. commit=False lets a caller that holds the
     transaction (the hub upsert) keep holding it. Returns the rows written, 0 or 1."""
@@ -166,15 +167,16 @@ def add(cx, email, bounce_type, reason, source, *, overwrite=True, commit=True):
         VALUES(lower(?),?,?,?) ON CONFLICT(email) {conflict}""",
                      (email.strip().lower(), bounce_type, reason, source))
     written = cur.rowcount
-    if not written and source != GHL_REFUSAL_SOURCE:
-        # A send-refusal row is the one kind that can be undone. A block found elsewhere
-        # takes it over, so the undo can never lift that later block. A separate UPDATE,
-        # because ON CONFLICT DO UPDATE ... WHERE locks rows it leaves alone on Postgres,
+    if not written:
+        # These two kinds of row can be undone. A block found elsewhere takes one over, so
+        # the undo can never lift that later block. A separate UPDATE, because ON CONFLICT DO UPDATE ... WHERE locks rows it leaves alone on Postgres,
         # and the hub sync would hold up a person's own unsubscribe.
-        written = cx.execute(
-            "UPDATE email_suppression SET bounce_type=?, reason=?, source=? "
-            "WHERE email=? AND source=?",
-            (bounce_type, reason, source, normalize(email), GHL_REFUSAL_SOURCE)).rowcount
+        for label in (GHL_REFUSAL_SOURCE, EBOOK_HOLD_SOURCE):
+            if label != source and not written:
+                written = cx.execute(
+                    "UPDATE email_suppression SET bounce_type=?, reason=?, source=? "
+                    "WHERE email=? AND source=?",
+                    (bounce_type, reason, source, normalize(email), label)).rowcount
     if commit:
         cx.commit()
     return written
@@ -206,6 +208,15 @@ def list_recent(cx, limit=200):
 # when that address signs up again and passes the form's human check.
 EBOOK_HOLD = "held"
 EBOOK_HOLD_SOURCE = "ebook-signup-hold"
+
+
+def blocks_service_mail(cx, email):
+    """is_suppressed for mail a person's own order, visit or request brings: an invoice, a
+    sign-in link, their scan. A held sign-up never asked us to stop, so it still comes."""
+    if not is_suppressed(cx, email):
+        return False
+    email = normalize(email)        # an unsubscribe tag on the person still counts behind a hold
+    return _table_reason(cx, email) != EBOOK_HOLD or _hub_unsubscribed(cx, email)
 
 
 def _ebook_signups(cx, start, end):
