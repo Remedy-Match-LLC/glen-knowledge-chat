@@ -127,3 +127,19 @@ def test_client_chat_reads_and_writes_only_the_proved_memory(monkeypatch, proved
                                    json={"email": "victim@example.com", "message": "hi", "history": []})
     assert r.status_code == 200
     assert seen["read"] == [expected] and seen["write"] == [expected]
+
+
+def test_match_chat_intake_and_household_need_proof():
+    from pathlib import Path
+    src = (Path(app.__file__).parent / "app.py").read_text()
+    assert "_member_context_for_email(email)" not in src
+    assert "if email and for_whom" not in src
+    assert 'cx.execute("SELECT name FROM people WHERE email=?", (_memory_email,))' in src
+
+
+def test_every_embed_stream_keeps_the_session():
+    from pathlib import Path
+    for page, loops in (("index.html", 1), ("embed.html", 3)):
+        src = (Path(app.__file__).parent / "static" / page).read_text()
+        assert src.count("reportSession[evt.log_id] = evt.session_id") == loops
+        assert src.count("evt = JSON.parse(raw)") == loops
