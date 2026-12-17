@@ -66,8 +66,9 @@ def block_reason(cx, email: str, *, marketing: bool):
 
 
 def build_message(to, subject, text, html=None, *, from_addr=None, reply_to=None,
-                  unsubscribe_scope=None) -> EmailMessage:
-    """The MIME message. A scope adds the footer and the one-click headers."""
+                  unsubscribe_scope=None, own_footer=False) -> EmailMessage:
+    """The MIME message. A scope adds the footer and the one-click headers. own_footer says
+    the text already carries its unsubscribe links and postal address: headers only."""
     to = es.normalize(to)
     msg = EmailMessage(policy=_POLICY)
     msg["From"] = from_addr or os.environ.get("SES_FROM") or DEFAULT_FROM
@@ -81,8 +82,9 @@ def build_message(to, subject, text, html=None, *, from_addr=None, reply_to=None
         url = un.unsubscribe_url(to, unsubscribe_scope)
         msg["List-Unsubscribe"] = f"<{url}>"
         msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-        text = text + un.footer_text(to, unsubscribe_scope)
-        if html is not None:
+        if not own_footer:
+            text = text + un.footer_text(to, unsubscribe_scope)
+        if html is not None and not own_footer:
             html = html + un.footer_html(to, unsubscribe_scope)
     msg.set_content(text)
     if html is not None:
@@ -167,7 +169,8 @@ def _tag_for(sender_tag, scope):
 
 def send(cx, to, subject, text, html=None, *, marketing: bool, from_addr=None,
          reply_to=None, scope: str = un.GLOBAL, client=None,
-         prechecked: bool = False, sender_tag=None, subject_template=None) -> dict:
+         prechecked: bool = False, sender_tag=None, subject_template=None,
+         own_footer: bool = False) -> dict:
     """Send one message through SES. Returns what happened, never raises on a skip.
 
     prechecked=True, with cx None, says the caller already ran block_reason and closed
@@ -193,7 +196,7 @@ def send(cx, to, subject, text, html=None, *, marketing: bool, from_addr=None,
     if client is None and os.environ.get("PYTEST_CURRENT_TEST"):
         return {"skipped": "pytest"}
     msg = build_message(to, subject, text, html, from_addr=from_addr, reply_to=reply_to,
-                        unsubscribe_scope=scope if marketing else None)
+                        unsubscribe_scope=scope if marketing else None, own_footer=own_footer)
     kwargs = {
         "FromEmailAddress": msg["From"],
         "Destination": {"ToAddresses": [to]},
@@ -240,7 +243,8 @@ def failure_outcome(e):
 
 
 def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: str = un.GLOBAL,
-            from_name=None, reply_to=REPLY_TO, sender_tag=None, subject_template=None):
+            from_name=None, reply_to=REPLY_TO, sender_tag=None, subject_template=None,
+            own_footer: bool = False):
     """Try one message through SES, for a caller that has another transport to fall back
     to. Returns (outcome, message_id). outcome is:
       "ses"         sent
@@ -274,7 +278,7 @@ def deliver(connect, to, subject, text, html=None, *, marketing: bool, scope: st
     try:
         r = send(None, to, subject, text, html, marketing=marketing, scope=scope,
                  from_addr=from_addr, reply_to=reply_to, prechecked=True,
-                 sender_tag=tag, subject_template=subject_template)
+                 sender_tag=tag, subject_template=subject_template, own_footer=own_footer)
     except Exception as e:
         print(f"[ses] send failed: {type(e).__name__}", flush=True)
         if r is None:

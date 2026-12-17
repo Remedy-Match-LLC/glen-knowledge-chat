@@ -4,7 +4,8 @@ static/ebooks/ holding the pilot's `pdf` (read) and `audio` (listen) assets."""
 CATALOG = {
     "healing-glaucoma-starter": {
         "slug": "healing-glaucoma-starter",
-        "title": "Healing Glaucoma — Starter",
+        "title": "Healing Glaucoma: a free first look",
+        "book": "Healing Glaucoma",
         "site": "healingglaucoma.com",
         "dir": "healing-glaucoma-starter",
         "pdf": "starter.pdf",
@@ -14,7 +15,8 @@ CATALOG = {
     },
     "macular-regeneration-starter": {
         "slug": "macular-regeneration-starter",
-        "title": "Macular Regeneration — Starter",
+        "title": "Macular Regeneration: a free first look",
+        "book": "Macular Regeneration",
         "site": "macularegeneration.com",
         "dir": "macular-regeneration-starter",
         "pdf": "starter.pdf",
@@ -24,8 +26,9 @@ CATALOG = {
     },
     "cataract-solutions-starter": {
         "slug": "cataract-solutions-starter",
-        "title": "Cataract Solutions — Starter",
-        "site": "cataractlab.com",
+        "title": "Cataract Solutions: a free first look",
+        "book": "Cataract Solutions",
+        "site": "eyehealingcenter.com",
         "dir": "cataract-solutions-starter",
         "pdf": "starter.pdf",
         "audio": "starter.mp3",
@@ -34,8 +37,9 @@ CATALOG = {
     },
     "dry-eye-relief-starter": {
         "slug": "dry-eye-relief-starter",
-        "title": "Dry Eye Relief — Starter",
-        "site": "dryeyelab.com",
+        "title": "Dry Eye Relief: a free first look",
+        "book": "Dry Eye Relief",
+        "site": "eyehealingcenter.com",
         "dir": "dry-eye-relief-starter",
         "pdf": "starter.pdf",
         "audio": "starter.mp3",
@@ -44,7 +48,8 @@ CATALOG = {
     },
     "refreshing-vision-starter": {
         "slug": "refreshing-vision-starter",
-        "title": "Refreshing Vision — Starter",
+        "title": "Refreshing Vision: a free first look",
+        "book": "Refreshing Vision",
         "site": "refreshingvision.com",
         "dir": "refreshing-vision-starter",
         "pdf": "starter.pdf",

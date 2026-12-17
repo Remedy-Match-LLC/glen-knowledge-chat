@@ -88,7 +88,7 @@ def _where(table, col, n):
 # Never deleted, whatever else happens. Enforced, not just documented.
 PROTECTED = frozenset({
     # safety: an opt-out erased is an opt-out ignored
-    "email_suppression", "portal_notify_state",
+    "email_suppression", "email_scope_optouts", "portal_notify_state",
     # money and legal
     "purchase_history", "points_ledger", "subscriptions", "coupons",
     "member_reward_grants", "evox_session_credits", "sequence_enrollments",

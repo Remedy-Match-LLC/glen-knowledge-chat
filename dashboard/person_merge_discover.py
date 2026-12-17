@@ -18,7 +18,7 @@ Target = namedtuple("Target", "schema table column kind")
 HISTORY_TABLES = frozenset({
     "ghl_write_queue", "portal_auth_events", "email_click_tokens", "cadence_clicks",
     "weekly_live_invitation_recipients", "portal_welcome_sent", "portal_token_welcome_sent",
-    "ebook_library_welcome_sent", "email_suppression", "pending_merges", "fullscript_clicks",
+    "ebook_library_welcome_sent", "email_suppression", "email_scope_optouts", "pending_merges", "fullscript_clicks",
     "pb_events", "e4l_account_notification_messages", "inbox_hidden_senders",
     "analysis_autoconfirm_log", "kloud_instruction_emails", "payer_link_emails",
     "remedy_match_email_queue", "remedy_match_email_confirm",

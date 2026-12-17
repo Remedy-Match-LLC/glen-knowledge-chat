@@ -612,7 +612,8 @@ def send_reply(thread_id: str, body: str, override_to: Optional[str] = None) -> 
 
 
 def send_email(to_email: str, subject: str, body: str, from_name: Optional[str] = None,
-               html: Optional[str] = None, attachments: Optional[list] = None) -> dict:
+               html: Optional[str] = None, attachments: Optional[list] = None,
+               promo: bool = False) -> dict:
     """Generic Gmail send — used by /full-report so it doesn't need SMTP creds.
 
     Sends as plain text from drglenswartwout@gmail.com (the authorized account).
@@ -621,6 +622,8 @@ def send_email(to_email: str, subject: str, body: str, from_name: Optional[str] 
 
     `attachments` is a list of (filename, mime type, bytes). With any, the message
     becomes multipart/mixed: the text (or text + HTML) part, then each file.
+
+    promo=True is mail we thought of, not they: a held e-book sign-up does not get it.
 
     Suppression guard: skip addresses on the email_suppression list (hard bounces
     fed by the local bounce scanner) so we stop emailing dead addresses. Fail-open
@@ -639,7 +642,7 @@ def send_email(to_email: str, subject: str, body: str, from_name: Optional[str] 
     try:
         with db.connect(_db_path()) as _cx:
             _es.init_table(_cx)
-            if _es.is_suppressed(_cx, to_email):
+            if (_es.is_suppressed if promo else _es.blocks_service_mail)(_cx, to_email):
                 print(f"[suppressed] skip send to {to_email}", flush=True)
                 return {"skipped": "suppressed"}
     except Exception as _e:  # noqa: BLE001 — never block a send on a check failure
@@ -703,7 +706,8 @@ def send_bulk(to_email: str, subject: str, body: str, from_name: Optional[str] =
         with db.connect(_db_path()) as _cx:
             from dashboard import email_suppression as _es
             _es.init_table(_cx)
-            if _es.is_suppressed(_cx, to_email):
+            # No unsubscribe line means it is the person's own: a welcome, a scan notice.
+            if (_es.is_suppressed if unsubscribe_scope else _es.blocks_service_mail)(_cx, to_email):
                 print("[send_bulk] suppressed, skip", flush=True)
                 return {"skipped": "suppressed"}
     except Exception as _e:  # noqa: BLE001 — never block a send on a check failure

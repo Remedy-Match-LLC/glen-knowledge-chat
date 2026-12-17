@@ -50,7 +50,7 @@ def test_a_resend_goes_out_again_through_ses_with_the_same_link(console, transpo
     link = next(w for w in first.split() if w.startswith("https://x.test/p/"))
     assert link in again
     subject = lambda raw: raw.split("\r\nSubject: ", 1)[1].split("\r\n", 1)[0]
-    assert subject(again) == subject(first) and "waiting for you in your library" in again
+    assert subject(again) == subject(first) and "Here is your free library link:" in again and "entered on healingglaucoma.com" in again
     # Sent again, the guard is back, so the next opt-in still sends nothing.
     assert _guard_rows(console) == [("lead@x.com", SLUG)]
 
@@ -100,6 +100,16 @@ def test_a_suppressed_lead_gets_nothing(console, transports, ses):
     assert r.get_json() == {"ok": False, "sent_via": "suppressed"}
     assert len(ses.calls) == 1 and transports == []
     assert _guard_rows(console) == [("lead@x.com", SLUG)]
+
+
+def test_someone_who_stopped_free_book_emails_keeps_their_record(console, transports, ses):
+    _optin(console)
+    from dashboard import db, email_suppression as es
+    with db.connect(console.LOG_DB) as cx:
+        es.add_scope_optout(cx, "lead@x.com", "free-books")
+        cx.commit()
+    assert _resend(console).get_json() == {"ok": False, "sent_via": "suppressed"}
+    assert len(ses.calls) == 1 and _guard_rows(console) == [("lead@x.com", SLUG)]
 
 
 def test_a_stored_link_that_no_longer_opens_the_portal_is_not_sent(console, transports, ses):
