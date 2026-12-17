@@ -601,6 +601,9 @@
 
 <script src="/static/voice-signin.js"></script>
 <script>
+  // A full report is given only to the chat that asked for it. A chat inside another
+  // site has no cookie, so it sends back the session it was given for that answer.
+  var reportSession = {};
   const history = [];
   let isLoading = false;
   let _mc = 0;
@@ -1030,6 +1033,7 @@
             if (!raw) continue;
             let evt;
             try { evt = JSON.parse(raw); } catch { continue; }
+            if (evt && evt.log_id && evt.session_id) reportSession[evt.log_id] = evt.session_id;
 
             if (evt.gate && window.OptinGate) {
               OptinGate.show({
@@ -1286,7 +1290,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ log_id: logId }),
+        body: JSON.stringify({ session_id: reportSession[logId] || '', log_id: logId }),
       });
       if (!r.ok || !r.body) {
         bodyDiv.innerHTML = `<em>Error: ${r.status}</em>`;
@@ -1350,7 +1354,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'same-origin',
-        body: JSON.stringify({ log_id: logId, email, name: optinName }),
+        body: JSON.stringify({ session_id: reportSession[logId] || '', log_id: logId, email, name: optinName }),
       });
       const d = await r.json();
       if (r.ok && d.ok) {
@@ -1393,7 +1397,7 @@
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ log_id: logId, email, name }),
+        body: JSON.stringify({ session_id: reportSession[logId] || '', log_id: logId, email, name }),
       });
       const d = await r.json();
       if (r.ok && d.ok) {
@@ -1856,6 +1860,7 @@
               if (!raw) continue;
               var evt;
               try { evt = JSON.parse(raw); } catch (_) { continue; }
+            if (evt && evt.log_id && evt.session_id) reportSession[evt.log_id] = evt.session_id;
               if (evt.gated === 'email_required') {
                 removeEl(tid2);
                 isLoading = false;
@@ -2005,6 +2010,7 @@
               if (!raw) continue;
               var evt;
               try { evt = JSON.parse(raw); } catch (_) { continue; }
+            if (evt && evt.log_id && evt.session_id) reportSession[evt.log_id] = evt.session_id;
 
               if (evt.error) {
                 removeEl(tid);

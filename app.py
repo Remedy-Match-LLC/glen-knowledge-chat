@@ -1484,6 +1484,17 @@ def get_authenticated_user(request_obj):
             "ghl_contact_id": row["ghl_contact_id"]}
 
 
+def _proved_email():
+    """The email this visitor has proved is theirs by an emailed link, or "". An email typed
+    into a chat proves nothing: use this before reading or writing anything kept about a
+    person (found 2026-12-17). The member's signed cookie counts as well."""
+    try:
+        return (_signed_in_email() or _email_from_cookie("rm_member_email") or "").strip().lower()
+    except Exception as e:  # noqa: BLE001 - unproved is the safe answer
+        print(f"[proved-email] read failed: {e!r}", flush=True)
+        return ""
+
+
 def is_member(session_id="", email=""):
     """Tier-1 Member = the visitor has agreed to our Terms of Service
     (journey_state.tos_agreed_at is set). Unions across email + session via
@@ -10019,6 +10030,8 @@ def chat():
             name = auth_user["name"]
 
     _tier, _eff_email = _resolve_chat_tier(request, session_id, email)
+    # What is remembered about a person is read and written only for a signed-in visitor.
+    _memory_email = _proved_email()
     _blocked = _velocity_guard(request, _tier, session_id)
     if _blocked is not None:
         return _blocked
@@ -10231,7 +10244,7 @@ def chat():
         # surface the soft opt-in. Decided BEFORE the stream so gated content
         # never partially leaks. Members are unaffected (no classifier call).
         _system = get_system_prompt(level)
-        _ally_ov = ash_ally.ally_overlay(LOG_DB, email or _member_email)
+        _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
         if _ally_ov:
             _system = _ally_ov + "\n\n" + _system
         # Before the Terms, a question that touches an opted-in caution gets the caution
@@ -10353,7 +10366,7 @@ def chat():
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,
-                      args=(LOG_DB, _db_lock, (email or _member_email), query, _clean),
+                      args=(LOG_DB, _db_lock, _memory_email, query, _clean),
                       daemon=True).start()
         except Exception:
             pass
@@ -10869,6 +10882,8 @@ def begin_match_chat():
     # server-side identity instead of discarding it.
     if not email and _eff_email:
         email = _eff_email
+    # Their intake, household and memory are read and written only once they are signed in.
+    _memory_email = _proved_email()
     _blocked = _velocity_guard(request, _tier, session_id)
     if _blocked is not None:
         return _blocked
@@ -10917,16 +10932,16 @@ def begin_match_chat():
 
         # Personal context — only when it's FOR THEM and we know the email.
         personal_block, household_note = "", ""
-        if email and for_whom != "someone-else":
+        if _memory_email and for_whom != "someone-else":
             try:
                 with db.connect(LOG_DB) as cx:
-                    ppl = cx.execute("SELECT name FROM people WHERE email=?", (email,)).fetchall()
+                    ppl = cx.execute("SELECT name FROM people WHERE email=?", (_memory_email,)).fetchall()
                 if len(ppl) > 1:
                     nm = ", ".join([p[0] for p in ppl if p[0]][:5])
                     household_note = (f"HOUSEHOLD NOTE: this email is shared by multiple people "
                                       f"({nm}). Confirm WHICH person this remedy is for before "
                                       f"personalizing.\n")
-                mc = _member_context_for_email(email)
+                mc = _member_context_for_email(_memory_email)
                 bits = []
                 if mc.get("intake_summary"):   bits.append("Intake: " + str(mc["intake_summary"]))
                 if mc.get("recent_inquiries"): bits.append("Recent concerns/goals: " + "; ".join(str(x) for x in mc["recent_inquiries"][:3]))
@@ -10982,7 +10997,7 @@ def begin_match_chat():
         if _gated:
             _match_system = _REMEDY_MATCH_SYSTEM + _EDUCATE_ONLY_POLICY
             yield sse({"gate": True})
-        _ally_subject = email if for_whom != "someone-else" else ""
+        _ally_subject = _memory_email if for_whom != "someone-else" else ""
         _ally_ov = ash_ally.ally_overlay(LOG_DB, _ally_subject)
         if _ally_ov:
             _match_system = _ally_ov + "\n\n" + _match_system
@@ -10999,7 +11014,7 @@ def begin_match_chat():
                           email=email, name=name, mode="brief")
             except Exception:
                 pass
-            _remember_scoped_turn(email if for_whom != "someone-else" else "", query, _scoped)
+            _remember_scoped_turn(_ally_subject, query, _scoped)
             yield sse({"done": True, "session_id": session_id, "sources": [],
                        "chunks_retrieved": len(matches), "chips": [], "next_chips": []})
             return
@@ -11040,7 +11055,7 @@ def begin_match_chat():
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,
                       args=(LOG_DB, _db_lock,
-                            (email if for_whom != "someone-else" else ""), query, answer),
+                            _ally_subject, query, answer),
                       daemon=True).start()
         except Exception:
             pass
@@ -20445,7 +20460,8 @@ def begin_concierge_chat():
     priors_block = (f"SUGGESTED COMPLEMENTS for {bought['name'] if bought else 'their purchase'} "
                     f"(offer these first, one at a time): {', '.join(priors)}\n\n") if priors else ""
 
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
+    _memory_email = _proved_email()   # never an email typed into the request
+    _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
     _sys_concierge = (_ally_ov + "\n\n" + _CONCIERGE_SYSTEM) if _ally_ov else _CONCIERGE_SYSTEM
     _sys_concierge += _STANDING_USE_RULE
 
@@ -20505,7 +20521,7 @@ def begin_concierge_chat():
                                        extracted_text) if x))
         if _scoped:
             yield sse({"token": _scoped})
-            _remember_scoped_turn(email, query, _scoped)
+            _remember_scoped_turn(_memory_email, query, _scoped)
             yield sse({"done": True, "session_id": session_id})
             return
         full = []
@@ -20529,7 +20545,7 @@ def begin_concierge_chat():
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,
-                      args=(LOG_DB, _db_lock, email, query, answer),
+                      args=(LOG_DB, _db_lock, _memory_email, query, answer),
                       daemon=True).start()
         except Exception:
             pass
@@ -20689,7 +20705,12 @@ def full_report():
             "SELECT query, level, session_id FROM query_log WHERE id = ?",
             (log_id,)
         ).fetchone()
-    if not row:
+    # Only the chat that asked the question may have its report. Report numbers run in order
+    # and were the only check, so anyone could have another person's question emailed to
+    # them (found 2026-12-17). A chat inside another site has no cookie: its page sends back
+    # the session id it was given. "Not yours" and "no such report" get one answer.
+    _mine = {str(v).strip() for v in (request.cookies.get("amg_session"), data.get("session_id")) if v}
+    if not row or not row["session_id"] or row["session_id"] not in _mine:
         return jsonify({"error": "log_id not found"}), 404
 
     original_query = row["query"]
@@ -30796,7 +30817,8 @@ def api_client_chat(code):
     history = body.get("history") or []
 
     catalog = _build_ff_catalog()
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
+    _memory_email = _proved_email()   # never the email in the request body
+    _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
     _offered, _ally_ov = _catalog_for(message, history, catalog, _ally_ov)
     result = _chat.scoped_reply(message, history, _offered, overlay=_ally_ov)
     result = _with_closing_lines(result, message, history)
@@ -30805,7 +30827,7 @@ def api_client_chat(code):
     try:
         import threading as _t
         _t.Thread(target=ash_ally.record_turn,
-                  args=(LOG_DB, _db_lock, email, message, result.get("reply", "")),
+                  args=(LOG_DB, _db_lock, _memory_email, message, result.get("reply", "")),
                   daemon=True).start()
     except Exception:
         pass
