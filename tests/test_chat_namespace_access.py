@@ -33,6 +33,8 @@ PHI_NAMESPACES = {
     "personal-notes",          # internal notes naming staff
     "consultations",           # client consultations (Glen, card #1356, 2026-12-17)
     "business",                # named client reports among business notes (card #1356)
+    "training-transcripts",    # treatment sessions with named clients (card #1356)
+    "training",                # class calls, histories may remain (card #1356)
     # Added 2026-09-11 on Glen's ruling. Written by com.glen.sessions-daily-extract, which
     # reads screen text, audio and Claude sessions from Glen's whole desktop. The material
     # is undifferentiated: a 7-day sample of 20,319 capture blocks carried 8,846 email
@@ -57,8 +59,7 @@ def test_client_record_namespaces_are_never_in_the_chat_list():
 
 def test_glens_published_material_is_connected():
     ns = set(_namespaces())
-    for expected in ("websites", "youtube-transcripts", "training-transcripts",
-                     "rumble-transcripts"):
+    for expected in ("websites", "youtube-transcripts", "rumble-transcripts"):
         assert expected in ns, f"{expected} is Glen's own published material and should be searchable"
 
 
@@ -149,3 +150,13 @@ def test_an_unconnected_book_gets_NO_invented_connection():
                  {"author": "", "book": ""},
                  {}):
         assert _connect()(meta) == "", f"invented a connection for {meta}"
+
+
+def test_one_persons_case_is_hidden_from_every_search(monkeypatch):
+    from types import SimpleNamespace
+    import app
+    hits = [SimpleNamespace(id=i, metadata={}) for i in (
+        "qa-toxoplasmosis-retinal-scarring-2026-03", "qa-toxoplasmosis-retinal-scarring-2026-03:1",
+        "qa-client-protocol-review-2026-04-t2d-vision", "qa-wet-amd-protocol-2026-04")]
+    monkeypatch.setattr(app, "_idx", SimpleNamespace(query=lambda **k: SimpleNamespace(matches=list(hits))))
+    assert [m.id for m in app.query_ns([0.0], "clinical-qa", 8)] == ["qa-wet-amd-protocol-2026-04"]

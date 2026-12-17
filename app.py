@@ -234,17 +234,18 @@ PINECONE_INDEX    = "remedy-match-llc"
 #   personal-notes             3  internal business notes naming staff
 #   consultations          2,247  transcripts and notes of client consultations
 #   business               3,710  holds named client reports among the business notes
-# The last two were searched until December 2026. On 11 November the chat told a visitor
+#   training-transcripts   1,424  recorded teaching, incl. treatment sessions with named clients
+#   training                 327  class calls; client names were changed, histories may remain
+# The last four were searched until December 2026. On 11 November the chat told a visitor
 # another person's medical history as their own (log 2829). Glen, card #1356.
-# All six carry client records. See _kb_namespaces_for for the separate VA boundary. That
+# All eight carry client records. Single client cases in clinical-qa: HIDDEN_ENTRIES. See _kb_namespaces_for for the separate VA boundary. That
 # list still holds `business`: open question, raised 2026-12-17.
 NAMESPACES        = [
     "clinical-qa", "mentors", "ingredients", "e4l-protocols",
-    "training", "glen-authored-works", "",
+    "glen-authored-works", "",
     # added 2026-09-04
     "websites",              # 5,419  Glen's own site pages, already public
     "youtube-transcripts",   # 1,843  Glen's videos
-    "training-transcripts",  # 1,533  Glen's teaching, incl. Accelerated Self Healing
     "rumble-transcripts",    #   115  Glen's videos
     "citations",             #     6  books that CITE Glen's own published work
     "clinical-references",   # 13,727 THIRD-PARTY books (IBIS/Stargrove, Trivieri et al).
@@ -255,6 +256,10 @@ NAMESPACES        = [
 # Published already, so its words may be shown as they are (/atlas/ask).
 ATLAS_NAMESPACES  = ["websites", "youtube-transcripts", "rumble-transcripts"]
 TOP_K_PER_NS      = 8
+# One person's case, kept in a store every chat reads. Hidden from every search, never
+# deleted (card #1356). An id is hidden with every chunk that starts with it.
+HIDDEN_ENTRIES    = ("qa-toxoplasmosis-retinal-scarring-2026-03",
+                     "qa-client-protocol-review-2026-04-t2d-vision")
 MAX_CONTEXT_CHARS = 18000
 FEEDBACK_SUBMIT_URL = os.environ.get("FEEDBACK_SUBMIT_URL", "https://Truly.VIP/Results")
 FEEDBACK_VIEW_URL   = os.environ.get("FEEDBACK_VIEW_URL",   "https://Truly.VIP/Feedback")
@@ -6928,8 +6933,9 @@ def embed(text):
 
 def query_ns(vec, ns, k):
     try:
-        matches = _idx.query(vector=vec, top_k=k, namespace=ns,
-                             include_metadata=True).matches
+        matches = [m for m in _idx.query(vector=vec, top_k=k, namespace=ns,
+                                         include_metadata=True).matches
+                   if not str(getattr(m, "id", "") or "").startswith(HIDDEN_ENTRIES)]
         # Stamp the source namespace onto each match so build_context knows where
         # it came from regardless of whether the vector's own metadata carries it.
         for m in matches:
@@ -58579,9 +58585,10 @@ _KB_VA_NAMESPACES = [
     "clinical-qa", "training", "glen-authored-works",
     "business", "specific-formulations", "ingredients", "mentors",
 ]
-# Owner/Ops may search everything the RAG bot uses, and the two client stores it may not.
+# Owner/Ops may search everything the RAG bot uses, and the client stores it may not.
 _KB_FULL_NAMESPACES = list(dict.fromkeys(
-    NAMESPACES + ["consultations", "business", "specific-formulations"]))
+    NAMESPACES + ["consultations", "business", "training", "training-transcripts",
+                  "specific-formulations"]))
 _KB_TOOL_NAMES = {"search_knowledge_base", "fetch_url"}
 
 KB_TOOLS = [
