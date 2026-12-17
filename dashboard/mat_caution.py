@@ -74,7 +74,7 @@ _DOCTOR_SAID = re.compile(
     r"|(?:said|says|told me|thinks) (?!(?:not|no|never)\b)(?:(?!not\b|isn|don|shouldn|can t)\w+ ){0,6}(?:ok\w*|fine|yes|safe|all right))", re.I)
 # An emergency is not a question about a mat.
 _EMERGENCY = re.compile(r"bleeding (?:heavily|a lot|badly)|heavy bleeding|too many|overdos|hit my head|head injury|shocking me"
-                        r"|shocked me|passed out|faint(?:ed|ing)|can t breathe|cannot breathe|chest (?:hurts|pain|is tight|feels tight|tightness)|no movement|bleeding (?:a lot|heavily|badly|and (?:it )?wont stop)|(?:wont|cant|doesnt|won t|can t) stop (?:the )?bleeding|stopped moving|suicid|(?:vomit\w*|throwing up|threw up|cough\w* up|pee\w*|poop\w*) blood", re.I)
+                        r"|shocked me|passed out|faint(?:ed|ing)|can t breathe|cannot breathe|chest (?:hurts|pain|is tight|feels tight|tightness)|no movement|bleeding (?:a lot|heavily|badly|and (?:it )?wont stop)|(?:wont|cant|doesnt|won t|can t) stop (?:the )?bleeding|stopped moving|suicid|\b(?:vomit\w*|throwing up|threw up|cough\w* up|pee\w*|poop\w*) blood", re.I)
 # Words that hold a medicine or a device and state none.
 _NOT_STATED = re.compile(
     r"\b(?:not|never|no longer|isn ?t|aren ?t) (?:currently )?(?:pregnant|on (?:any )?\w+|taking (?:any )?\w+)"
@@ -90,14 +90,18 @@ def stated(text):
 
 
 _MONEY = re.compile(r"\b(?:price|cost|how much (?:is|are|does)|shipping|refund|warrant\w*|invoice|commission|affiliate)\b", re.I)
-_LONG_AGO = re.compile(r"(?: (?!and\b|but\b|now\b|today\b)\w+){0,3} (?:last (?:year|month|summer|winter|spring|fall)|(?:years?|months?) ago|back in)\b", re.I)
+_STEP = r"(?!(?:and|but|now|today|since|for|still)\b)\w+"
+_OLD_DATE = r"(?:last (?:year|month|summer|winter|spring|fall)|(?:years?|months?) ago|back in)\b"
+_LONG_AGO = re.compile(rf"(?: {_STEP}){{0,3}} {_OLD_DATE}", re.I)             # "I fainted last year"
+_LONG_AGO_I = re.compile(rf"\b{_OLD_DATE},?(?: {_STEP}){{0,3}} $", re.I)      # "last year I fainted"
 
 
 def is_emergency(text):
     t = re.sub(r"[\u2019'`-]", " ", text or "")
-    # Only a date straight after the event makes it old: "I fainted last year", and not "I
-    # started warfarin 2 months ago and hit my head today".
-    return any(not _LONG_AGO.match(t, m.end()) for m in _EMERGENCY.finditer(t))
+    # Only a date beside the event makes it old: "I fainted last year", and not "I started
+    # warfarin 2 months ago and hit my head today" or "bleeding heavily since last month".
+    return any(not _LONG_AGO.match(t, m.end()) and not _LONG_AGO_I.search(t[max(0, m.start() - 60):m.start()])
+               for m in _EMERGENCY.finditer(t))
 
 
 def not_the_caution(text):

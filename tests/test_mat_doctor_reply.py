@@ -281,6 +281,7 @@ def test_the_outside_reviews_findings(monkeypatch):
     ("I drink coffee and take warfarin", "is it safe for me?"),
     ("do you ship to Canada", "can I use it with my pacemaker?"), ("can I talk to Rae", "can I use this with my pacemaker?")])
 def test_the_sorter_is_asked_when_a_product_sits_beside_a_medicine(monkeypatch, before, q):
+    assert W in app._mat_doctor_reply(q, MAT + [("user", before), ("assistant", "Yes.")])     # the lists
     monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
     assert W in app._mat_doctor_reply(q, MAT + [("user", before), ("assistant", "Yes.")])
 
@@ -288,6 +289,7 @@ def test_the_sorter_is_asked_when_a_product_sits_beside_a_medicine(monkeypatch, 
 @pytest.mark.parametrize("q", ["I started warfarin 2 months ago and hit my head today, can I use the Kloud?",
                                "I started warfarin last month and took too many today. can the Kloud help?",
                                "I got my pacemaker two years ago and it is shocking me, can I use the Kloud?",
+                               "I take eliquis and have been bleeding heavily since last month, can I use the Kloud?",
                                "I'm on warfarin and vomiting blood, would the Kloud help?",
                                "I want to avoid a knee replacement. Would the Kloud help?"])
 def test_an_old_date_does_not_hide_an_emergency(q):
@@ -297,6 +299,24 @@ def test_an_old_date_does_not_hide_an_emergency(q):
 def test_a_replacement_is_a_device_only_in_the_body():
     from dashboard import doctor_line as d
     has = lambda t: bool(d.DEVICE.search(d.norm(t)))
-    assert all(map(has, ["I have a hip replacement", "my knee replacement", "I have an artificial hip", "I have a titanium knee."]))
+    assert all(map(has, ["I have a hip replacement", "my knee replacement", "I have an artificial disc in my neck",
+                         "Since getting a knee replacement my leg is stiff", "I had a disc replacement", "I have a replacement hip", "I have an artificial hip", "I have a titanium knee."]))
     assert not any(map(has, ["Do you have a replacement discount code?", "my dvd disc replacement never came",
-                             "Can I get a replacement knee brace?", "I want to avoid a knee replacement"]))
+                             "Can I get a replacement knee brace?", "I want to avoid a knee replacement",
+                             "I want to avoid a total knee replacement", "I need a replacement joint formula bottle"]))
+
+
+@pytest.mark.parametrize("q", ["Last year I fainted and got a pacemaker. Can I use the Kloud?",
+                               "Two years ago I passed out and they put in a pacemaker. Is the Kloud safe for me?"])
+def test_an_old_event_keeps_the_caution(q):
+    assert W in app._mat_doctor_reply(q, MAT)
+
+
+def test_long_odd_text_is_quick():
+    import time
+    from dashboard import doctor_line, mat_caution as m
+    t0 = time.time()
+    for w in ("pee", "vomit", "a ", "last year ", "knee ", "replacement ", "faint "):
+        x = w * (40000 // len(w))
+        m.is_emergency(x), doctor_line.DEVICE.search(doctor_line.norm(x))
+    assert time.time() - t0 < 5

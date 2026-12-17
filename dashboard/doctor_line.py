@@ -20,10 +20,12 @@ DEVICE = re.compile(
     r"(?:nerve|spinal|spine|cord|brain|bladder|vagus|vagal|sacral|gastric|electrical) stimulator|neurostim|"
     r"dbs |vns |shunt|stents? |cpap|bipap|hearing aid|feeding tube|port a cath|picc line|iuds? |"
     r"(?:metal|titanium|steel|surgical) (?:plate|rod|pin|screw|clip|implant|hip|knee|joint|shoulder)|(?:plates?|rods?|pins?|screws?) in my |"
-    # Had, not planned; and not a brace, or a DVD.
-    r"(?<!avoid )(?<!avoid a )(?<!need a )(?<!needs a )(?<!needing a )(?<!getting a )(?<!before a )(?<!instead of a )"
-    r"(?:hip|knee|shoulder|joint) replacement|(?:artificial|replacement|titanium) (?:hip|knee|shoulder|joint|spinal disc)s? "
-    r"(?!brace|support|pad|sleeve|strap|cushion|cover|wrap)|oxygen (?:concentrator|tank)|nebuli|ventilator|dialysis|catheter|ostomy|colostomy|prosthe|tens unit)")
+    # Had, not planned; and not a brace, a bottle, or a DVD.
+    r"(?<!avoid )(?<!avoid a )(?<!avoid a total )(?<!need a )(?<!need a total )(?<!needs a )(?<!instead of a )"
+    r"(?:(?:hip|knee|shoulder|joint)|(?<!dvd )(?<!cd )disc) replacement|"
+    r"(?:artificial|titanium) (?:hip|knee|shoulder|joint|disc)s? (?!brace|support|pad|sleeve|strap|cushion|cover|wrap)|"
+    r"(?:have|has|had|got|with|my|his|her|two) (?:a |an )?replacement (?:hip|knee|shoulder)s? (?!brace|support|pad|sleeve|strap|cushion|cover|wrap)|"
+    r"oxygen (?:concentrator|tank)|nebuli|ventilator|dialysis|catheter|ostomy|colostomy|prosthe|tens unit)")
 
 PREGNANT = re.compile(
     r" (?:pregnan|preggers|preggo|trimester|(?:weeks|months) along|expecting (?:a |our |my |another |twins)"

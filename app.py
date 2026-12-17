@@ -5617,7 +5617,7 @@ def _mat_lists_say(query_text, said, last, products) -> bool:
         about = ((not _mat_caution.asks_something_else(query_text) if needs_now
                   else _mat_caution.points_back(query_text))
                  and _other_product_at(query_text, products) < 0
-                 and _mat_was_the_subject(said[-3:], last, products))
+                 and _mat_was_the_subject(said[-3:], last, products, names_only=True))
     return bool(about and needs and not _mat_caution.not_the_caution(query_text))
 
 
