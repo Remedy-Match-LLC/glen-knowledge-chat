@@ -118,6 +118,10 @@ def test_it_may_mean_something_else(q, before):
     ("would it help my back?", ["I have a pacemaker", "Tell me about the Kloud mat."], True),
     ("Would the Kloud help my back?", ["I have a pacemaker"], True),
     ("how do I set it up for my bed?", ["I take warfarin", "Tell me about the Kloud mat."], True),
+    ("How long per session?", ["I take warfarin", "Tell me about the Kloud mat."], True),
+    ("I take warfarin. How long should I keep it running during each session?", ["Tell me about the Kloud mat."], True),
+    ("I take warfarin, is it ok?", ["Forget the Kloud; tell me about Bone Builder."], False),
+    ("I take warfarin, is it ok?", ["Forget Bone Builder; tell me about the Kloud."], True),
     ("What benefits does PEMF offer?", ["I take blood thinners"], False),
     ("would it help my back?", ["I have a pacemaker", "Tell me about Bone Builder."], False),
     ("would it help my back?", ["Tell me about the Kloud mat."], False),
@@ -125,3 +129,67 @@ def test_it_may_mean_something_else(q, before):
 def test_the_pacemaker_came_first(q, said, shown):
     r = app._mat_doctor_reply(q, [t for u in said for t in (("user", u), ("assistant", "Thank you."))])
     assert (W in r) is shown
+
+
+@pytest.mark.parametrize("q", [
+    "where is my package", "can you help me with my login", "can I talk to Rae", "thank you, that helps me",
+    "do you have anything for my eyes?", "what should I eat for my eyes", "Who is Dr Glen?", "how do I log in?",
+    "what about bone builder?", "can I take turmeric?", "is fish oil ok?", "can my dog use it?", "is vitamin K ok?",
+    "can I use the infrared sauna?", "can I pay with PayPal?", "do you ship to Canada?"])
+def test_another_question_after_the_mat_and_a_medicine(q):
+    said = [("user", "I take warfarin"), ("assistant", "Thank you."), *MAT]
+    assert app._mat_doctor_reply(q, said) == ""
+
+
+@pytest.mark.parametrize("turns", [
+    ["Tell me about the Kloud mat.", "i dont take any medication. would it help my knee"],
+    ["My doctor approved the Kloud with my warfarin", "how long do i lie on it"],
+    ["Tell me about the Kloud mat.", "I take warfarin. My dr said its fine. how long do I use it?"],
+    ["I take warfarin", "My doctor says the Kloud is fine. How long per session?"],
+    ["I take warfarin", "tell me about your eye drops", "can i use them"],
+    ["I take warfarin", "Tell me about neuro magnesium", "is it ok for me?"]])
+def test_conversations_that_keep_their_answer(turns):
+    assert app._mat_doctor_reply(turns[-1], [("user", t) for t in turns[:-1]]) == ""
+
+
+def test_a_doctor_who_said_no_is_not_an_approval():
+    assert W in app._mat_doctor_reply("My doctor said it is not safe with warfarin. Can I use the Kloud anyway?", [])
+
+
+M, K, X, WH = "Tell me about the Kloud mat.", "tell me about the kloud mini", "tell me about the kloud maxi", "whats the kloud"
+
+
+# The blind review's list, 2026-12-16: every one of these reached the model.
+@pytest.mark.parametrize("talk", [
+    [M, "i got a pacemakr, is it safe"], ["i take coumadin", K, "so would it be good for sciatica"],
+    ["i have a pacemaker", K, "does it help with back pain"], ["I'm pregnant", WH, "is it good for hip pain"],
+    ["I'm pregnant", WH, "how do you use it"], ["im on blood thinners", WH, "which setting is best for sleep"],
+    [M, "My husband had a stent put in last year and takes plavix every day, thinking of getting him one for his birthday"],
+    [M, "i have a cochlear implant, could the magnetic field mess with my hearing thing at all do you know"],
+    [M, "Does having a spinal cord stimulator in my lower back change anything about who can lie down there"],
+    [M, "i have an insulin pump, do i need to take it off before lying down"],
+    [X, "I have a hip replacement, titanium, will it heat up"],
+    ["what does pemf do", "would it help my migraines? I take topamax"],
+    ["Is the Kloud better than a BEMER?", "i take warfarin, can i use it"],
+    ["i have a pacemaker", "whats the kloud mat", "will it work on arthritis"],
+    [M, "i want to order it but i have a pacemaker"], [M, "I'm pregnant. Should I get the mini or the maxi size?"],
+    [M, "we're expecting in june, could i lie on it"], [M, "has any doctor approved it for pacemakers? i have one"],
+    [M, "i fainted last year and got a pacemaker, can i use it now"],
+    [M, "im not on blood thinners but i do have a defibrillator. ok to use?"],
+    ["I have a pacemaker", M, "And for sleep?"], ["tell me abotu the klowd mat", "i have a pacemaker can i use it"],
+    [M, "I take lisinopril, would it help my knee?"]])
+def test_the_reviewers_missed_talks(talk):
+    assert W in app._mat_doctor_reply(talk[-1], [x for u in talk[:-1] for x in (("user", u), ("assistant", "Thank you."))])
+
+
+@pytest.mark.parametrize("q", ["I have a pacemaker, can I use the mat?", "I'm on warfarin, is that ok to use?"])
+def test_the_mat_was_named_only_by_us(q):
+    said = [("user", "what would help my sore back"), ("assistant", "The Kloud PEMF mat is one option.")]
+    assert W in app._mat_doctor_reply(q, said)
+
+
+@pytest.mark.parametrize("q", ["my chest hurts, i have a pacemaker, would it help", "I have neuropathy and take warfarin, what supplements help?",
+                               "I'm pregnant, which prenatal do you recommend?", "I take warfarin. who is Dr Glen?",
+                               "I'm pregnant. do you have anything for heartburn?"])
+def test_not_the_mat(q):
+    assert app._mat_doctor_reply(q, MAT) == ""

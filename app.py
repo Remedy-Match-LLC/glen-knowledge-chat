@@ -5563,13 +5563,28 @@ _MAT_MEDICINE_WORDS = ("blood thinner", "warfarin", "prescription", "antidepress
                        "migraine medicine", "implanted device", "pregnan", "transplant")
 
 
+def _other_product_at(text, products) -> int:
+    """Where the last catalog product other than a mat is named, in any case, or -1:
+    "what about bone builder?" is not about the mat."""
+    low = " ".join(html.unescape(str(text or "")).lower().split())
+    at = [sp[0] for s, sp in _named_product_spans(str(text or ""), products).items()
+          if s not in (_mat_caution.MINI, _mat_caution.MAXI)]
+    for s, p in products.items():
+        name = " ".join(html.unescape(str(p.get("name") or "")).replace("\u2122", "").lower().split())
+        if s not in (_mat_caution.MINI, _mat_caution.MAXI) and " " in name and name in low:
+            at.append(low.rindex(name))
+    return max(at or [-1])
+
+
 def _mat_was_the_subject(said, last, products) -> bool:
     """What "it" means: the last thing the visitor named was the mat, not a product. When
     they named neither, our own last reply decides."""
     for text in reversed(said):
+        other = _other_product_at(text, products)
         if _mat_caution.mentioned(text):
-            return not _mat_caution.other_maker(text)
-        if _named_product_spans(text, products):
+            # "Forget the Kloud, tell me about Bone Builder": the later name is the subject.
+            return (bool(_mat_caution.named(text)) or not _mat_caution.other_maker(text)) and other <= _mat_caution.last_mention(text)
+        if other >= 0 or _mat_caution.something_else(text):
             return False
     return _mat_caution.mentioned(last)
 
@@ -5601,22 +5616,29 @@ def _mat_doctor_reply(query_text, turns) -> str:
         got = list((turns()[0] if callable(turns) else turns) or [])
         said = [str(t or "") for r, t in got if r == "user"][-3:]
         last = _last_reply(got)
+        if any(map(_mat_caution.doctor_approved, said)):
+            return ""
+        needs_now = needs
         if not needs:
             # Said earlier, and this asks whether it is all right: "What benefits does PEMF
             # offer?" keeps its answer. "Would it help my back?" is about using it.
-            needs = ((asks_ok or re.search(r"\b(?:i|me|my|he|him|his|she|her|we|us|our)\b", query_text, re.I))
+            needs = ((asks_ok or _mat_caution.points_back(query_text) or (about and re.search(
+                r"\b(?:i|me|my|he|him|his|she|her|we|us|our)\b", query_text, re.I)))
                      and any(map(_needs, said)))
         if not about:
             # "would it help my knee? I take warfarin" after a message about the mat
             # (live, 10 of 10 got the ordinary answer first, 2026-12-16). Not "I'm
             # pregnant, what helps nausea?": nothing there points back.
             products = (_PRODUCTS or {}).get("products", {}) or {}
-            about = (_mat_caution.points_back(query_text)
-                     and not _named_product_spans(query_text, products)
+            # With the medicine in this message the caution is the rule, and something else
+            # asked about is the exception: "will my hip replacement heat up?".
+            about = ((not _mat_caution.asks_something_else(query_text) if needs_now
+                      else _mat_caution.points_back(query_text))
+                     and _other_product_at(query_text, products) < 0
                      and _mat_was_the_subject(said, last, products))
         if not (about and needs):
             return ""
-        para = _mat_caution_for(query_text, "", said)
+        para = _mat_caution_for(query_text, "", said, last)
         # Asked again, it is given again: live (log 3693), the second question got "it's a
         # design question, how to use Kloud with warfarin".
         if not para:

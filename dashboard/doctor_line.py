@@ -13,14 +13,14 @@ SENTENCE = "Please check with your doctor before using any product or device for
 
 # Worn, implanted, or run at home for a condition. Read on norm(text): words, no marks.
 DEVICE = re.compile(
-    r" (?:pace ?maker|pacer |pacers |pace ?makers|defibrillator|icd |insulin pump|omnipod|"
+    r" (?:pace ?maker|pace ?ma?ke?r|pacer |pacers |pace ?makers|defibrillator|icd |insulin pump|omnipod|"
     r"(?:wear|wears|wearing|on|has|have|with|uses?|using|and) (?:a |an |my |his |her |the )?pumps? (?!up|iron)|"
     r"(?:glucose|heart|holter) (?:monitor|sensor)|cgm |dexcom|(?:freestyle )?libre |cochlear|(?<!dental )implant|"
     r"medical device|heart device|nerve device|loop recorder|(?:heart|artificial|mechanical) valve|"
     r"(?:nerve|spinal|spine|cord|brain|bladder|vagus|vagal|sacral|gastric|electrical) stimulator|neurostim|"
     r"dbs |vns |shunt|stents? |cpap|bipap|hearing aid|feeding tube|port a cath|picc line|iuds? |"
     r"(?:metal|titanium|steel|surgical) (?:plate|rod|pin|screw|clip|implant|hip|knee|joint|shoulder)|(?:plates?|rods?|pins?|screws?) in my |"
-    r"oxygen (?:concentrator|tank)|nebuli|ventilator|dialysis|catheter|ostomy|colostomy|prosthe|tens unit)")
+    r"(?:hip|knee|shoulder|joint|disc) replacement|(?:artificial|replacement|titanium) (?:hip|knee|shoulder|joint|disc)|oxygen (?:concentrator|tank)|nebuli|ventilator|dialysis|catheter|ostomy|colostomy|prosthe|tens unit)")
 
 PREGNANT = re.compile(
     r" (?:pregnan|preggers|preggo|trimester|(?:weeks|months) along|expecting (?:a |our |my |another |twins)"
