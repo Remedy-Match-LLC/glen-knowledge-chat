@@ -56083,9 +56083,16 @@ def _run_person_merge_sweep():
     GoHighLevel mark that failed."""
     try:
         from dashboard import person_merge as _pm
-        with _db_lock, db.connect(LOG_DB) as cx:
-            got = _pm.sweep(cx)
-            cx.commit()
+        # Look first without the lock. Searching every table under it froze every save in the
+        # app for a minute an hour (17 Dec 2026).
+        with db.connect(LOG_DB) as cx:
+            found = _pm.waiting(cx, after_each=cx.commit)
+        got = {"moved": 0, "blocked": []}
+        if any(found):
+            with _db_lock, db.connect(LOG_DB) as cx:
+                got = _pm.sweep(cx, only=found)
+                cx.commit()
+        with db.connect(LOG_DB) as cx:
             pending = cx.execute("SELECT id, merged_email, survivor_person_id, mail_old FROM "
                                  "person_merges WHERE undone_at IS NULL AND ghl_status='pending'"
                                  ).fetchall()

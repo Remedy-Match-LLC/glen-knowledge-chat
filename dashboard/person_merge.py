@@ -791,11 +791,50 @@ def _last_hop_merge(cx, alias):
     return merge_id
 
 
-def sweep(cx):
+def _held(cx, t, values):
+    """Which of `values` this column holds now, as text. One look per 400 values."""
+    out, values = set(), sorted({_val(t, v) for v in values if v not in (None, "")})
+    expr = f'lower(trim("{t.column}"))' if t.kind == "email" else f'"{t.column}"'
+    for i in range(0, len(values), 400):
+        part = values[i:i + 400]
+        out |= {str(r[0]) for r in cx.execute(
+            f"SELECT DISTINCT {expr} FROM {pd.qualified(t.schema, t.table)} "
+            f"WHERE {expr} IN ({','.join('?' * len(part))})", part).fetchall()}
+    return out
+
+
+def waiting(cx, after_each=None):
+    """(addresses, person numbers) the sweep has anything to do for. Reads only, so the hourly
+    job calls it without the app's lock: on 17 Dec 2026 the sweep held that lock for a minute
+    an hour with nothing to move, and every save in the app waited for it.
+    `after_each` runs after each table. The job passes the commit: on Postgres an open read
+    keeps a shared lock on every table it has touched, and the ALTER TABLE that ordinary
+    requests repeat would fail against it after 5 seconds."""
+    emails = [a for a, _ in pa.all_aliases(cx)]
+    people = [m["merged_person_id"] for m in _rows(
+        cx, "SELECT merged_person_id FROM person_merges WHERE undone_at IS NULL")]
+    skip = (pd.HISTORY_TABLES | pd.MERGE_OWN_TABLES) - pd.MOVE_TABLES
+    own = _own_schema(cx)
+    got_emails, got_people = set(), set()
+    for t in pd.targets(cx):
+        if t.kind == "person":
+            if t.table in pd.MOVE_TABLES and not (t.table in _SKIP_GENERIC and t.schema == own):
+                got_people |= _held(cx, t, people)
+        elif t.table not in skip and not (t.table == "people" and t.schema == own):
+            got_emails |= _held(cx, t, emails)
+        if after_each:
+            after_each()
+    return got_emails, got_people
+
+
+def sweep(cx, only=None):
     """Move records written since a merge under an old address or the old person number.
-    A clash with no rule is left in place and reported. Returns {moved, blocked}."""
+    A clash with no rule is left in place and reported. Returns {moved, blocked}.
+    `only` is what `waiting` found; without it every merge is searched."""
     moved, blocked = 0, []
     for alias, _ in pa.all_aliases(cx):
+        if only is not None and alias not in only[0]:
+            continue
         canonical = pa.canonical_email(cx, alias)
         merge_id = _last_hop_merge(cx, alias)
         log = _Log(cx, merge_id, source="sweep")
@@ -810,6 +849,8 @@ def sweep(cx):
         blocked.extend(_unreviewed_with_rows(cx, alias, None, kinds=("email",)))
     for mg in _rows(cx, "SELECT id, merged_person_id, survivor_email FROM person_merges "
                         "WHERE undone_at IS NULL"):
+        if only is not None and str(mg["merged_person_id"]) not in only[1]:
+            continue
         canon = pa.canonical_email(cx, mg["survivor_email"])
         row = cx.execute("SELECT id FROM people WHERE lower(email)=?", (canon,)).fetchone()
         if not row:
