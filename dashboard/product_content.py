@@ -491,10 +491,9 @@ def _sources_shown(content, sources):
 def learn_text_held(product):
     """Infoceuticals show no Learn more text, saved or new (Glen, card #1286, 2026-12-16).
     The AI wrote them as bottles of physical substances: MB4 "contains methylene blue". The
-    saved rows stay in the table. Glen's own text, pinned as research, shows."""
-    pin = (product or {}).get("copy_pinned")
-    return ("infoceutical" in str((product or {}).get("name") or "").lower()
-            and not (isinstance(pin, (list, tuple)) and "research" in pin))
+    saved rows stay in the table. Glen's own text, pinned as research, shows: the routes
+    read it before they ask here."""
+    return "infoceutical" in str((product or {}).get("name") or "").lower()
 
 
 def get_or_generate(product, content_type, force=False):

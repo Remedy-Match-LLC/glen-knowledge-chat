@@ -14401,7 +14401,8 @@ def _hidden_sections(p):
 
 def _learn_held(p):
     """No Learn more page for this record (product_content.learn_text_held)."""
-    return bool(_product_content and _product_content.learn_text_held(p))
+    return bool(_product_content and "research" not in _pinned_copy(p)
+                and _product_content.learn_text_held(p))
 
 
 def _product_how(product):

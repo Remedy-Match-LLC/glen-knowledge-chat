@@ -44,10 +44,16 @@ def test_the_product_page_stays_with_how_it_works_and_no_link():
     assert "learn_hidden === true)) frag.appendChild(link)" in (ROOT / "static/begin-product.html").read_text()
 
 
-def test_other_products_and_glens_own_text_still_show():
+def test_other_products_and_glens_own_text_still_show(monkeypatch, writer):
     c = app.app.test_client()
     assert c.get("/begin/learn-data/spike-shield").get_json()["markdown"] == "contains methylene blue"
     assert c.get("/begin/learn/spike-shield").status_code == 200
     body = next(s["body"] for s in c.get("/begin/product-page-data/spike-shield").get_json()["sections"] if s["id"] == "research")
     assert body["learn_url"] and "learn_hidden" not in body
-    assert not pc.learn_text_held({"name": "Night Infoceutical", "copy_pinned": ["research"]})
+    # His own text shows, and pinning it never lets the AI write.
+    monkeypatch.setitem(app._PRODUCTS["products"]["night"], "copy_pinned", ["research"])
+    monkeypatch.setitem(app._PRODUCTS["products"]["night"], "learn_markdown", "Glen's words.")
+    assert c.get("/begin/learn-data/night").get_json()["markdown"] == "Glen's words."
+    assert c.get("/begin/learn/night").status_code == 200
+    pc.get_or_generate({"slug": "night", "name": "Night Infoceutical", "copy_pinned": ["research"]}, "learn_more", force=True)
+    assert writer == []

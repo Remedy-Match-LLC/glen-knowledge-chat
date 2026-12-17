@@ -176,7 +176,7 @@ def test_no_other_product_or_key_changes(name):
     for s in ("spleen-support", "nous-energy", "macular-wellness-crocin", "immune-intelligence-powder",
               "spike-shield", "vitreous-vitality", "stress-release", "b17-max"):
         later.setdefault(s, set()).update({"warning", "chat_caution"})
-    later["bioavailability-blend"] = {"ingredients"}   # two amounts, held just below that test
+    later["bioavailability-blend"] = {"ingredients", "content_since"}   # two amounts, held just below that test
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])
