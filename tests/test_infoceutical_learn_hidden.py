@@ -87,6 +87,11 @@ def test_no_ai_draft_in_the_research_section(monkeypatch):
     assert "research" in spa.regenerate_copy("bone-builder")
 
 
+def test_the_hold_does_not_need_the_content_module(monkeypatch):
+    monkeypatch.setattr(app, "_product_content", None)
+    assert app._learn_held(PRODUCTS["night"]) and not app._learn_held(PRODUCTS["bone-builder"])
+
+
 def test_no_empty_research_section(monkeypatch):
     monkeypatch.setattr(app, "_product_how", lambda p: "")
     d = app.app.test_client().get("/begin/product-page-data/night").get_json()
@@ -102,6 +107,7 @@ def test_no_empty_research_section(monkeypatch):
     ("Is Spleen Support safe in pregnancy?", "spleen-support", True),
     ("is the spleen support safe while pregnant?", "spleen-support", True),
     ("I'm pregnant. does the spleen support contain vinpocetine?", "spleen-support", True),
+    ("Does the spleen support need to be avoided while pregnant?", "spleen-support", True),
     ("I am pregnant. Is the Nous Energy book safe to read?", "nous-energy", False),
     ("Is Nous Energy safe in pregnancy?", "nous-energy", True),
     ("can i take nous energy while pregnant?", "nous-energy", True),

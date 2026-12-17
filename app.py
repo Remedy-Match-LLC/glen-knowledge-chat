@@ -2464,20 +2464,20 @@ _YIELDS_TO_LONGER_NAMES = frozenset({"clarity", "stress-release", "vitality", "r
 _YIELDS_BEFORE = {"rescue": re.compile(r"^[\s/_\u2010-\u2015-]*remed", re.IGNORECASE),
                   # "Is the Nous Energy book safe to read?" is the book, not the capsules.
                   "nous-energy": re.compile(r"^[\s(/-]*book\b", re.IGNORECASE)}
-# "How does the spleen support my blood?" is the organ and a verb. Lowercase only, and not
-# when a product question follows ("does the spleen support contain vinpocetine?").
+# "How does the spleen support my blood?" is the organ and a verb. Lowercase only, and only
+# with an object after it: "does the spleen support need to be avoided?" is the product.
 _SPLEEN_VERB_BEFORE = re.compile(
     r"\b(?:does|do|can|could|will|would|did|helps?)\s+(?:the|my|your|our|a)\s+$", re.IGNORECASE)
-_SPLEEN_PRODUCT_AFTER = re.compile(
-    r"^\s*(?:[?.!,]|$|(?:contain|have|has|hold|include|interact|cause|affect|harm|hurt|work|come|"
-    r"capsule|bottle|formula|product|supplement)s?\b)", re.IGNORECASE)
+_SPLEEN_OBJECT_AFTER = re.compile(
+    r"^\s+(?:my|your|our|his|her|their|(?:the\s+|good\s+|healthy\s+)?(?:immun\w*|blood|digesti\w*|"
+    r"lymph\w*|body|baby|liver|stomach|kidneys?|energy|circulation))\b", re.IGNORECASE)
 
 
 def _is_spleen_verb(text, start, end):
     """"spleen support" at this place is the organ doing something, not the product."""
     return (text[start:end].endswith("support")
             and bool(_SPLEEN_VERB_BEFORE.search(text[max(0, start - 30):start]))
-            and not _SPLEEN_PRODUCT_AFTER.match(text[end:end + 40]))
+            and bool(_SPLEEN_OBJECT_AFTER.match(text[end:end + 40])))
 # A name that another product's name holds after a word the catalog spells with a hyphen,
 # so _YIELDS_TO_LONGER_NAMES cannot see it: "Focus Neuro-Magnesium Powder" holds "Neuro
 # Magnesium" only when typed with a space.
@@ -14421,8 +14421,9 @@ def _hidden_sections(p):
 
 def _learn_held(p):
     """No Learn more page for this record (product_content.learn_text_held)."""
-    return bool(_product_content and "research" not in _pinned_copy(p)
-                and _product_content.learn_text_held(p))
+    # By name here too, so it holds when the optional content module failed to load.
+    return ("infoceutical" in str((p or {}).get("name") or "").lower()
+            and "research" not in _pinned_copy(p))
 
 
 def _product_how(product):
