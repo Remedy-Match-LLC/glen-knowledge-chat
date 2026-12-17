@@ -32,7 +32,10 @@ def regenerate_copy(slug):
             and not (isinstance(pinned, (list, tuple)) and "ingredients" in pinned)):
         prod["ingredients"] = (product_card(p) or {}).get("ingredients", [])
     out = {}
+    from dashboard.product_content import learn_text_held
     for section in _sc.NARRATIVE_SECTIONS:
+        if section == "research" and learn_text_held(p):
+            continue  # an Infoceutical's research text is not AI-written (card #1286)
         system, user = _sc.build_section_prompt(section, prod)
         msg = client.messages.create(
             model=_MODEL, max_tokens=600, system=system,

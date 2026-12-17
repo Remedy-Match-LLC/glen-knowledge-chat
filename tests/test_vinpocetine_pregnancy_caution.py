@@ -35,7 +35,11 @@ DESCRIPTION_ONLY = ["nerve-repair"]
 # Their earlier warning stays first, then one space and the line.
 # Iron Out's "Take up to 4 capsules a day." left its warning, so it carries the line alone:
 # the directions carry the dose (Glen "yes", 2026-11-01, platform tab).
-APPENDED = {"sleep-syntropy": None, "vitality": None}
+# Card #1288, 2026-12-16: eight more, whose bottles hold the Bioavailability Blend. Four had
+# no warning; four had one, and the line follows it.
+CARD_1288_NEW = ["spleen-support", "nous-energy", "macular-wellness-crocin", "immune-intelligence-powder"]
+APPENDED = {"sleep-syntropy": None, "vitality": None, "spike-shield": None, "vitreous-vitality": None,
+            "stress-release": None}
 # A later caution line follows the vinpocetine line (iodine, Glen "yes" 2026-10-31).
 FOLLOWED = {
     # Glen "yes" in the marketing tab, 2026-11-04 (marketing/04 Copy/
@@ -57,7 +61,7 @@ FOLLOWED = {
 # Its label's Bioavailability Factors list vinpocetine, while the app rows wait on the panel
 # spec (formulation, 2026-10-31-macular-wellness-safranal-contents).
 LABEL_ONLY = ["macular-wellness-safranal"]
-ALL = (OWN_ROW + BLEND_ROW + ["vinpocetine"] + DESCRIPTION_ONLY + ["sleep-syntropy", "vitality"]
+ALL = (OWN_ROW + BLEND_ROW + ["vinpocetine"] + DESCRIPTION_ONLY + list(APPENDED) + CARD_1288_NEW
        + LABEL_ONLY)
 # Blood Cleanse's store caution v2 opens with its own vinpocetine sentence and adds
 # breastfeeding (marketing/04 Copy/blood-cleanse-niacin-2026-10-31/change-v2.md).
@@ -102,7 +106,7 @@ def test_the_list_is_the_spec_list():
     # formulas without vinpocetine (test_catalog_batch1_panels_2026_11_20). Nerve Pulse left
     # on 2026-11-26: run 140 has none. Its St. John's wort caution keeps a pregnancy
     # sentence mid-text, so it is not in FORMER.
-    assert len(ALL) == len(set(ALL)) == 39
+    assert len(ALL) == len(set(ALL)) == 46
     assert not set(ALL) & set(FORMER)
 
 
@@ -146,9 +150,19 @@ def test_a_new_correction_keeps_the_record_source():
     assert "ingredients_source" not in corr["vinpocetine"]
 
 
-@pytest.mark.parametrize("slug", ["vitreous-vitality", "vitamin-a-syntropy"])
-def test_the_two_that_already_cover_pregnancy_are_unchanged(slug):
-    assert "vinpocetine" not in _products()[slug]["warning"]
+def test_vitamin_a_syntropy_already_covers_pregnancy_and_is_unchanged():
+    assert "vinpocetine" not in _products()["vitamin-a-syntropy"]["warning"]
+
+
+def test_b17_max_carries_it_on_the_page_only():
+    # Its caution never reached the chat as one (no chat_caution), and card #1288 is the page.
+    p, c = _products()["b17-max"], _data("products-manual-corrections.json")["b17-max"]
+    assert p["warning"].endswith(" " + LINE) and c["warning"] == p["warning"] and "chat_caution" not in p
+
+
+def test_spike_shield_says_one_thing_about_pregnancy():
+    w = _products()["spike-shield"]["warning"]
+    assert w.count("pregnant") == 2 and "are breastfeeding or planning surgery." in w
 
 
 def test_brain_program_no_longer_lists_brain_boost():
@@ -354,3 +368,11 @@ def test_nerve_pulse_carries_no_vinpocetine_line():
         assert "vinpocetine" not in p["warning"].lower(), f
         assert p["warning"].startswith("St. John's wort interacts with many medicines."), f
         assert "Lion's Mane" not in p["description"] and "ALCAR" not in p["description"], f
+
+
+def test_the_blends_pepper_and_fulvic_are_the_recipes_half_milligram():
+    """The page said 5 mg of each. FileMaker 879 and the enrichment file say 0.5 (production,
+    2026-12-16). A serving, 1/15 of the 500 mg scoop, could not hold the old list."""
+    doses = {i["name"]: i["dose"] for i in _products()["bioavailability-blend"]["ingredients"]}
+    assert doses["Black pepper extract in Trikatu"] == doses["Fulvic Acid Supernal Sublime"] == "500 mcg"
+    assert doses["Niacin"] == "5 mg"

@@ -2398,7 +2398,9 @@ _ALWAYS_CUE_NAMES = frozenset({"microbiome"})
 _VINPOCETINE_EVERYDAY_NAMES = frozenset({
     "longevity", "heart-health", "muscle-mass", "sustain", "one-step", "rescue",
     "night-vision", "perfect-skin", "vein-support", "three-treasures", "thermogenesis",
-    "rise--shine", "mitochondrial-biogenesis", "vital-energy-be"})
+    "rise--shine", "mitochondrial-biogenesis", "vital-energy-be",
+    # "What Foods Give Spleen Support?" names nothing (card #1288 review, 2026-12-16).
+    "spleen-support"})
 _SENTENCE_START_CUE_NAMES = frozenset({"clarity", "moisturize"}) | _VINPOCETINE_EVERYDAY_NAMES
 # A name typed in any case counts for a product that carries the vinpocetine line when the
 # question asks about pregnancy or safety: "can i take heart health while pregnant?" got no
@@ -2427,6 +2429,10 @@ _PREGNANCY_LINE_WITHIN = {
 def _carries_pregnancy_line(slug, product):
     """The product's caution carries a pregnancy line that a lowercase question must reach."""
     warning = (product or {}).get("warning") or ""
+    if slug == "stress-release":
+        # "Safe ways to get stress release" names no product. Its own naming rule stands
+        # since the line joined its caution (card #1288, 2026-12-16).
+        return False
     if _VINPOCETINE_LINE in warning:
         return True
     line = _PREGNANCY_LINE_FORMER_VINPOCETINE.get(slug)
@@ -2455,7 +2461,23 @@ _YIELDS_TO_LONGER_NAMES = frozenset({"clarity", "stress-release", "vitality", "r
 # An occurrence of these names followed by the pattern names another product the client
 # shortens: "Is Rescue Remedy safe for my dog?" is the flower essence, whose catalog name is
 # longer than what they type, so _YIELDS_TO_LONGER_NAMES cannot see it (vinpocetine spec).
-_YIELDS_BEFORE = {"rescue": re.compile(r"^[\s/_\u2010-\u2015-]*remed", re.IGNORECASE)}
+_YIELDS_BEFORE = {"rescue": re.compile(r"^[\s/_\u2010-\u2015-]*remed", re.IGNORECASE),
+                  # "Is the Nous Energy book safe to read?" is the book, not the capsules.
+                  "nous-energy": re.compile(r"^[\s(/-]*book\b", re.IGNORECASE)}
+# "How does the spleen support my blood?" is the organ and a verb. Lowercase only, and only
+# with an object after it: "does the spleen support need to be avoided?" is the product.
+_SPLEEN_VERB_BEFORE = re.compile(
+    r"\b(?:does|do|can|could|will|would|did|helps?)\s+(?:the|my|your|our|a)\s+$", re.IGNORECASE)
+_SPLEEN_OBJECT_AFTER = re.compile(
+    r"^\s+(?:my|your|our|his|her|their|(?:the\s+|good\s+|healthy\s+)?(?:immun\w*|blood|digesti\w*|"
+    r"lymph\w*|body|baby|liver|stomach|kidneys?|energy|circulation))\b", re.IGNORECASE)
+
+
+def _is_spleen_verb(text, start, end):
+    """"spleen support" at this place is the organ doing something, not the product."""
+    return (text[start:end].endswith("support")
+            and bool(_SPLEEN_VERB_BEFORE.search(text[max(0, start - 30):start]))
+            and bool(_SPLEEN_OBJECT_AFTER.match(text[end:end + 40])))
 # A name that another product's name holds after a word the catalog spells with a hyphen,
 # so _YIELDS_TO_LONGER_NAMES cannot see it: "Focus Neuro-Magnesium Powder" holds "Neuro
 # Magnesium" only when typed with a space.
@@ -2659,6 +2681,8 @@ def _named_product_spans(query_text: str, products: dict) -> dict:
         # Clarity (review of the Clarity pin, 2026-10-23). Checked per occurrence, so a later
         # standalone "Clarity" in the same question still counts (review round 2).
         def _own(mi, slug=slug):
+            if slug == "spleen-support" and _is_spleen_verb(query_text, *mi.span()):
+                return False
             if slug in _YIELDS_AFTER and _YIELDS_AFTER[slug].search(
                     query_text[max(0, mi.start() - 40):mi.start()]):
                 return False
@@ -14395,6 +14419,13 @@ def _hidden_sections(p):
     return frozenset(s for s in hs if isinstance(s, str) and s)
 
 
+def _learn_held(p):
+    """No Learn more page for this record (product_content.learn_text_held)."""
+    # By name here too, so it holds when the optional content module failed to load.
+    return ("infoceutical" in str((p or {}).get("name") or "").lower()
+            and "research" not in _pinned_copy(p))
+
+
 def _product_how(product):
     """Cached 'How it works' mechanism text for a product (best-effort)."""
     if not _product_content:
@@ -14929,10 +14960,10 @@ def begin_product_data(slug):
         "info_only": bool(p.get("info_only")), "affiliate_url": p.get("affiliate_url", ""),
         "payments_active": _QBO_PAYMENTS_ACTIVE or _STRIPE_ACTIVE,
         "group_bundle_enabled": bool(os.environ.get("GROUP_BUNDLE_ENABLED")),
-        "learn_url": "" if _research_hidden else f"/begin/learn/{slug}",
+        "learn_url": "" if _research_hidden or _learn_held(p) else f"/begin/learn/{slug}",
         # The buy page drops its research section, and shows an approved description's
         # line breaks as the product page does (Dental Powder v12, review rounds 1 and 3).
-        **({"research_hidden": True} if _research_hidden else {}),
+        **({"research_hidden": True} if _research_hidden or _learn_held(p) else {}),
         **({"description_keep_breaks": True}
            if "description" in _pin and p.get("description") else {}),
         "qty_pricing": qty_tiers, "formats": formats,
@@ -15131,6 +15162,8 @@ def _research_body(p, pin, how, slug):
     `links`: each is a label that appears in that text plus an https URL, and the page
     turns the label into a link with text nodes only (Clarity, Glen 2026-10-23)."""
     body = {"how_it_works": how, "learn_url": f"/begin/learn/{slug}"}
+    if _learn_held(p):
+        body = {"how_it_works": how, "learn_url": "", "learn_hidden": True}
     if "research" in pin:
         links = [{"label": lk["label"], "url": lk["url"]}
                  for lk in (p.get("research_links") or [])
@@ -15245,6 +15278,9 @@ def begin_product_page_data(slug):
                                 # failed to generate (review round 1, 2026-10-09).
                                 is_bundle=bool(p.get("bundle")) and "research" in _pin,
                                 has_research_text=bool((p.get("how_it_works") or "").strip()))
+    if _learn_held(p) and not str(how or "").strip():
+        # No Learn more link and no "How it works": the section would open to nothing.
+        sections = [s for s in sections if s["id"] != "research"]
     # A bundle has no ingredients, so "What's inside", where a caution renders, is gone.
     # Each component caution the bundle lists gets its own section before Order, titled
     # for its component (Brain Cleanse and Sleep Syntropy, formulation 2026-10-15).
@@ -15357,7 +15393,9 @@ def begin_product_page_data(slug):
         # scraped store text, and a blanket "pinned beats AI" would put that back on pages
         # where the draft reads better. Found 2026-09-24: the Reverse Aging Program's
         # approved description sat collapsed under an unreviewed AI intro.
-        _pinned = _pin
+        # An Infoceutical's research section gets no AI draft either, saved or new: it would
+        # replace "How it works" (card #1286, 2026-12-16).
+        _pinned = set(_pin) | ({"research"} if _learn_held(p) else set())
         try:
             with db.connect(LOG_DB) as _cx:
                 # Drafts written before `content_since` describe the old formula (Spike
@@ -15554,7 +15592,7 @@ def begin_product_page_gen(slug, section):
     if not p:
         return ("", 404)
     slug = p["slug"]  # never read or write a draft under a superseded slug
-    if section in _pinned_copy(p):
+    if section in _pinned_copy(p) or (section == "research" and _learn_held(p)):
         # A pinned section is never generated or served from the draft cache: the page
         # shows products.json text, and a direct request must not surface the old draft.
         return ("", 404)
@@ -17439,7 +17477,7 @@ def begin_learn_page(slug):
         return ("", 404)
     # A record that hides its research has no research page: it goes to the product page
     # (Dental Powder v12, review round 1).
-    if "research" in _hidden_sections(_lp):
+    if "research" in _hidden_sections(_lp) or _learn_held(_lp):
         return redirect(f"/begin/product/{_lp['slug']}", code=302)
     resp = send_from_directory(STATIC, "begin-learn.html")
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"

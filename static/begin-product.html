@@ -961,7 +961,7 @@
       link.href = learnUrl;
       link.className = 'learn-more';
       link.textContent = 'The research ↗';
-      frag.appendChild(link);
+      if (!(body && body.learn_hidden === true)) frag.appendChild(link);
       var wrap = document.createElement('div');
       wrap.appendChild(frag);
       return wrap;
