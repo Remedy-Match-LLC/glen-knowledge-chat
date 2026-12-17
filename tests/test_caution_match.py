@@ -6,8 +6,10 @@ import json
 import pathlib
 from types import SimpleNamespace
 
+import inspect
 import types
 
+import anthropic
 import pytest
 
 import app
@@ -376,6 +378,7 @@ class _Small:
         return self
 
     def create(self, **k):
+        inspect.signature(anthropic.resources.messages.Messages.create).bind(None, **k)   # the real library takes it
         self.asked.append(k["messages"][0]["content"])
         if isinstance(self.word, Exception):
             raise self.word
@@ -443,3 +446,25 @@ def test_an_answer_with_nothing_left_still_asks_something():
 
 def test_not_pregnant_or_nursing_is_neither():
     assert cm.said("I am not pregnant or nursing") == set() and cm.said("I am nursing") != set()
+
+
+@pytest.mark.parametrize("q", [
+    "My 18 month old won't sleep. What helps?", "my 24 month old has eczema", "she is 30 months old", "my 5th grader can't focus",
+    "my kindergartener is anxious", "my little brother can't sleep", "I'm in 8th grade and can't sleep", "anything for someone under 12?",
+    "my keiki has a cough", "my daugher can't sleep", "my daugter has acne", "my granson is anxious", "my godson can't sleep"])
+def test_every_ordinary_way_to_mention_a_child_is_asked_about(small, q):
+    m = small("CHILD")
+    assert app._not_for_children(q) and len(m.asked) == 1
+
+
+def test_a_long_message_keeps_its_question(small):
+    m = small("CHILD")
+    app._not_for_children("My story. " * 400 + "My daughter is 8 and can't sleep, what helps her?")
+    assert "what helps her?" in m.asked[0] and m.asked[0].count("My story") > 50
+
+
+def test_a_toddler_in_months_gets_the_child_caution():
+    from dashboard import doctor_line
+    for q in ("My 18 month old won't sleep", "my son is 20 months old", "my daughter is 24 months"):
+        assert "child" in doctor_line.kinds(q), q
+    assert "child" not in doctor_line.kinds("I have had floaters for 18 months")

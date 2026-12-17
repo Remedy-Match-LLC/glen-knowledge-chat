@@ -44,7 +44,8 @@ CHILD = re.compile(
     r"| my (?:boys?|girls?) (?!friend)| my (?:twins|triplets|youngest) "
     rf"| (?:im|i am|shes|hes|she is|he is|who is|whos) {_UNDER} (?=(?:and|with|what|can|but|is|has|who|so)\b|$)"
     rf"| {_UNDER} ?(?:y|yr|yrs|year|years|yo|m|mo|mos|month|months|week|weeks) ?(?:o|olds?|of age) |"
-    rf" {_UNDER} ?yo ")
+    rf" {_UNDER} ?yo | (?:1[89]|[23]\d) ?(?:months?|mos?) ?(?:olds?|of age) "
+    r"| (?:sons?|daughters?|baby|boy|girl|he|she|grandson|granddaughter) (?:is |s )?(?:only |just |now )?(?:1[89]|[23]\d) months ")
 _GROWN = re.compile(
     r" (?:baby|low dose) aspirin | (?:no|without|never had|dont have) (?:any )?(?:kids|children) "
     r"| (?:kids|children|sons?|daughters?) (?:is |are |have |has )?(?:all )?(?:grown|adults?|moved out) "

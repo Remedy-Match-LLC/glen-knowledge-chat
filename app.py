@@ -5154,12 +5154,12 @@ def _about_a_child(query, earlier) -> bool:
     if not _caution_match.may_be_young(query, *earlier):
         return False
     key = hashlib.sha256("\x00".join([*earlier, str(query or "")]).encode()).hexdigest()
-    if key in _WHOM_SEEN:
-        return _WHOM_SEEN[key]
-    verdict = None
+    verdict = _WHOM_SEEN.get(key)
+    if verdict is not None:
+        return verdict
     try:
         r = _cl.with_options(timeout=3, max_retries=0).messages.create(
-            model="claude-haiku-4-5-20251001", max_tokens=5, temperature=0,
+            model="claude-haiku-4-5-20251001", max_tokens=5,
             system=_caution_match.WHOM_SYSTEM, messages=[
                 {"role": "user", "content": _caution_match.whom_question([*earlier, str(query or "")])}])
         verdict = _caution_match.whom_from(r.content[0].text)
