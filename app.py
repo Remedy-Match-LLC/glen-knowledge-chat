@@ -37908,7 +37908,7 @@ def api_portal_ff_add_to_invoice(token):
         _bos_orders.upsert_order(
             cx, source="in-house", external_ref=ext, status="proposed",
             email=email, name=(portal.get("name") or ""),
-            items=items, total_cents=total, channel="ff-invoice",
+            items=items, total_cents=total, channel="ff-invoice", created_via="portal-ff",
             invoice_note="FF matches — pending Rae invoicing")
         cx.commit()
         return jsonify({"ok": True, "order_ref": ext})
@@ -38811,7 +38811,7 @@ def api_portal_support_program_add_to_invoice(token):
         _bos_orders.upsert_order(
             cx, source="in-house", external_ref=ext, status="proposed",
             email=email, name=(portal.get("name") or ""),
-            items=items, total_cents=total, channel="support-program",
+            items=items, total_cents=total, channel="support-program", created_via="portal-support",
             invoice_note=f"{sp['label']} support program — pending Rae invoicing")
         cx.commit()
         return jsonify({"ok": True, "order_ref": ext})
@@ -68534,7 +68534,7 @@ def _for_note(member_name, note):
 
 def _bill_lines_to_caregiver(*, member_email, member_name, caregiver_email, lines_in,
                              member_order=None, remember=True, pickup=None,
-                             require_pickup=None):
+                             require_pickup=None, created_via=None):
     """Put a member's lines on the caregiver's open invoice, or on a new one.
 
     lines_in are editor lines for the MEMBER. Raises ValueError when the caregiver may
@@ -68627,6 +68627,7 @@ def _bill_lines_to_caregiver(*, member_email, member_name, caregiver_email, line
                            headers={"X-Console-Key": CONSOLE_SECRET or ""},
                            json={"customer": {"email": carer, "name": cname},
                                  "lines": member_lines, "_caregiver_route": False,
+                                 "created_via": created_via or (member_order or {}).get("created_via"),
                                  **({"pickup": bool(pickup)} if pickup is not None else {})})
         body = resp.get_json(silent=True) or {}
         if resp.status_code != 200 or not body.get("ok"):
@@ -69193,7 +69194,8 @@ def api_orders_manual():
                     member_email=_mem, member_name=customer.get("name"),
                     caregiver_email=_carer, lines_in=lines_in, member_order=_prior,
                     # The operator's pickup tick travels with the lines (2026-11-09).
-                    pickup=(bool(body.get("pickup")) if "pickup" in body else None))
+                    pickup=(bool(body.get("pickup")) if "pickup" in body else None),
+                    created_via=body.get("created_via"))
             except (ValueError, CheckoutError) as e:
                 return jsonify({"ok": False, "error": str(e)}), 400
             return jsonify({**res, "billed_to_caregiver": True,
@@ -69430,7 +69432,8 @@ def api_orders_manual():
             points_redeemed_cents=points_redeemed_cents,
             ship_credit_applied_cents=_sc_apply,
             invoice_note=((body.get("invoice_note") or "").strip() or None),
-            shipping_hand_set=bool(priced.get("shipping_hand_set")))
+            shipping_hand_set=bool(priced.get("shipping_hand_set")),
+            created_via=body.get("created_via"))
         _harvest_line_note_snippets(cx, items_rec)
         if _supply_months is not None and oid:
             _bos_orders.set_order_supply_months(cx, oid, _supply_months)
@@ -72699,9 +72702,11 @@ def bos_orders_create():
                         "WHERE status='active' GROUP BY order_id, kind").fetchall():
                     _led.setdefault(int(e[0]), {"payment": 0, "refund": 0})[e[1]] = int(e[2] or 0)
                 for o in rows:
+                    o["ledger_read"] = True   # absent: the read failed, so payments are unknown
                     led = _led.get(int(o.get("id")))
                     if led:
                         paid = led["payment"] - led["refund"]
+                        o["ledger_refund_cents"] = led["refund"]
                         o["ledger_paid_cents"] = paid
                         o["ledger_balance_cents"] = int(o.get("total_cents") or 0) - paid
                     elif int(o.get("paid_cents") or 0) > 0 and o.get("pay_status") == "paid":
@@ -72710,6 +72715,66 @@ def bos_orders_create():
                         o["ledger_balance_cents"] = int(o.get("total_cents") or 0) - paid
             except Exception as _e:
                 print(f"[orders] ledger balance annotate skipped: {_e!r}", flush=True)
+            # For cancelled orders, what the payment table cannot say (Glen, 2026-12-17): when
+            # the Cancel button was pressed, a refund sent from the Money page (which writes no
+            # payment row), and a payment entered and then voided (which leaves the order marked
+            # paid). Own connection, so a failure cannot abort the board's transaction. Absent
+            # cancelled_read: this failed, and the card says the payments are unknown.
+            try:
+                _gone = [o for o in rows if o.get("status") == "cancelled"]
+                if _gone:
+                    _ecx = db.connect(LOG_DB)
+                    try:
+                        _at, _sent = {}, {}
+                        for _k, _ts, _pj, _rj in _ecx.execute(
+                                "SELECT action_key, ts, params_json, result_json FROM events WHERE status='done' AND "
+                                "((module='orders' AND action_key='orders.cancel') OR "
+                                "(module='money' AND action_key IN ('finance.refund_order','finance.refund_ship_credit'))) "
+                                "ORDER BY id").fetchall():
+                            try:
+                                _p = json.loads(_pj or "{}") or {}
+                                if _k == "orders.cancel":
+                                    _at[str(_p.get("order_id"))] = _ts
+                                else:   # the Money page names the order by id or by its reference
+                                    _key = (("id", str(_p["order_id"])) if _p.get("order_id")
+                                            else ("ref", str(_p.get("invoice_id") or "").strip()))
+                                    # A shipping-credit refund's amount is only in its result.
+                                    _c = (int((json.loads(_rj or "{}") or {}).get("ship_credit_refunded_cents") or 0)
+                                          if _k == "finance.refund_ship_credit"
+                                          else int(round(float(_p.get("amount") or 0) * 100)))
+                                    _sent[_key] = _sent.get(_key, 0) + _c
+                            except (ValueError, TypeError, AttributeError, OverflowError) as _e:
+                                print(f"[orders] action-log row skipped: {_e!r}", flush=True)
+                        _voided = {int(r[0]) for r in _ecx.execute(
+                            "SELECT order_id FROM order_payments WHERE kind='payment' GROUP BY order_id "
+                            "HAVING SUM(CASE WHEN status='active' THEN 1 ELSE 0 END)=0").fetchall()}
+                        # A payment taken on this order and counted on another (#69's card payment
+                        # on #66): the other order's rows name this Stripe payment, a voided row
+                        # included, and it holds an active Stripe payment of the same amount and time.
+                        _moved = {}
+                        for r in _ecx.execute(
+                            "SELECT DISTINCT m.external_ref, m.amount_cents, m.order_id FROM order_payments m "
+                            "JOIN order_payments a ON a.order_id=m.order_id AND a.kind='payment' "
+                            "AND a.status='active' AND a.amount_cents=m.amount_cents "
+                            "AND a.source='stripe' AND a.paid_at=m.paid_at "
+                            "JOIN orders t ON t.id=m.order_id AND t.status<>'cancelled' "
+                            "WHERE m.kind='payment' AND COALESCE(m.external_ref,'')<>''").fetchall():
+                            _moved.setdefault((str(r[0]), int(r[1])), []).append(int(r[2]))
+                    finally:
+                        _ecx.close()
+                    for o in _gone:
+                        o["cancelled_at"] = _at.get(str(o.get("id")))
+                        o["money_refund_cents"] = (_sent.get(("id", str(o.get("id"))), 0)
+                                                   + _sent.get(("ref", str(o.get("external_ref") or "-")), 0))
+                        o["payment_voided"] = int(o.get("id")) in _voided
+                        _to = _moved.get((str(o.get("stripe_payment_intent") or ""),
+                                          int(o.get("paid_cents") or 0))) or []
+                        o["payment_applied_to"] = _to[0] if len(_to) == 1 else None
+                        # The portal tour's own sample orders.
+                        o["test_order"] = str(o.get("external_ref") or "").startswith("tour-seed-")
+                        o["cancelled_read"] = True
+            except Exception as _e:
+                print(f"[orders] cancelled-order annotate skipped: {_e!r}", flush=True)
             # Reward-gift attach (Phase 2 Slice 2 Task 4): show a member's earned-but-
             # unfulfilled reward gift on the pack board for their next order, across ALL
             # order sources, so Rae can pack it. Gated — off by default, no payload change.

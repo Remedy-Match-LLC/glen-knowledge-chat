@@ -163,3 +163,14 @@ def test_with_a_family_plan_the_pet_line_prices_with_the_whole_order(env):
     assert r["family_level"] is True
     line = [i for i in _orders(db)[carer["order_id"]]["items"] if i.get("billed_for") == PET][0]
     assert not line.get("override"), "a family-plan caregiver's order must re-price the pet line"
+
+
+def test_a_carers_new_invoice_says_which_screen_raised_it(env):
+    """Glen, 2026-12-17: the order opened for the carer came from the same screen."""
+    appmod, client, db = env
+    from dashboard import household as H
+    with sqlite3.connect(db) as cx:
+        H.set_bill_with_caregiver(cx, CARER, PET, True)
+    r = _manual(client, PET, "Hershey", [{"slug": INFO, "qty": 1}], created_via="biofield-reveal").get_json()
+    assert r["ok"] and r["billed_to_caregiver"], r
+    assert _orders(db)[r["order_id"]]["created_via"] == "biofield-reveal"

@@ -179,6 +179,11 @@ def init_orders_table(cx):
     # the tax report all act on address_json, and store orders have never carried one.
     if not db.column_exists(cx, "orders", "store_addresses_json"):
         cx.execute("ALTER TABLE orders ADD COLUMN store_addresses_json TEXT")
+    # Which screen raised an in-house order (Glen, 2026-12-17). Written once, at insert, and
+    # never by an edit. `channel` cannot carry it: that says pickup or retail, and an edit
+    # changes it. NULL for every order raised before this, and for a script's.
+    if not db.column_exists(cx, "orders", "created_via"):
+        cx.execute("ALTER TABLE orders ADD COLUMN created_via TEXT")
     # The one figure on record as Glen's own (Mona's #300 at $33, kept on 11 Nov when
     # the cloth raised the quote to $65). Only while it is still $33 and unmarked.
     cx.execute("UPDATE orders SET shipping_hand_set=1 WHERE id=300 "
@@ -205,6 +210,10 @@ def _emit_source_events(cx, order_id, email, items):
         pass
 
 
+# The screens that raise an in-house order. console-orders.html holds the words shown.
+CREATED_VIA = ("order-entry", "biofield-reveal", "biofield-intake", "portal-ff", "portal-support")
+
+
 def upsert_order(cx, *, source, external_ref, email="", name="", phone="",
                  items=None, total_cents=0, address=None, channel="retail",
                  status="new", get_cents=0, person_id=None,
@@ -212,7 +221,7 @@ def upsert_order(cx, *, source, external_ref, email="", name="", phone="",
                  invoice_note=None, adjustment_cents=0,
                  pay_method=None, practitioner_id=None, margin_cents=None,
                  ship_credit_applied_cents=None, recipient_email=None,
-                 shipping_hand_set=None):
+                 shipping_hand_set=None, created_via=None):
     """Idempotent on (source, external_ref). Inserts a new order, or updates the
     soft fields of an existing one WITHOUT regressing its lifecycle status.
     items and address are only overwritten when explicitly provided (not None).
@@ -275,8 +284,8 @@ def upsert_order(cx, *, source, external_ref, email="", name="", phone="",
         "phone, items_json, total_cents, address_json, status, get_cents, person_id, "
         "discount_cents, points_redeemed_cents, shipping_cents, invoice_note, adjustment_cents, "
         "pay_method, practitioner_id, margin_cents, ship_credit_applied_cents, recipient_email, "
-        "shipping_hand_set) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "shipping_hand_set, created_via) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (_now(), source, ref, channel, email, name, phone,
          json.dumps(items or []), int(total_cents or 0), json.dumps(address or {}),
          status, int(get_cents or 0),
@@ -288,7 +297,8 @@ def upsert_order(cx, *, source, external_ref, email="", name="", phone="",
          (int(margin_cents) if margin_cents is not None else None),
          max(0, int(ship_credit_applied_cents or 0)),
          (str(recipient_email) if recipient_email else None),
-         (None if shipping_hand_set is None else (1 if shipping_hand_set else 0))))
+         (None if shipping_hand_set is None else (1 if shipping_hand_set else 0)),
+         created_via if created_via in CREATED_VIA else None))
     cx.commit()
     if items is not None:
         _emit_source_events(cx, oid, email, items)

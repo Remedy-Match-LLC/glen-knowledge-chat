@@ -271,7 +271,7 @@ function toast(msg, kind="ok"){ const t=document.getElementById("toast"); t.text
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 const dollars = c => "$"+((c||0)/100).toFixed(2);
 const $ = id => document.getElementById(id);
-const CUSTOMER_DRAFT_KEY = "order-new-customer-draft-v1";
+const CUSTOMER_DRAFT_NAME = "order-new-customer-draft-v1";
 const CUSTOMER_DRAFT_FIELDS = ["person_id","cust-search","c-name","c-email","c-phone",
   "a-name","a-addr1","a-addr2","a-city","a-state","a-zip","a-country"];
 
@@ -279,13 +279,13 @@ function saveCustomerDraft(){
   if (EDIT_OID) return;
   const draft = {};
   for (const id of CUSTOMER_DRAFT_FIELDS) draft[id] = ($(id).value || "");
-  sessionStorage.setItem(CUSTOMER_DRAFT_KEY, JSON.stringify(draft));
+  sessionStorage.setItem(CUSTOMER_DRAFT_NAME, JSON.stringify(draft));
 }
 function restoreCustomerDraft(){
   if (EDIT_OID) return false;
   let draft;
-  try{ draft = JSON.parse(sessionStorage.getItem(CUSTOMER_DRAFT_KEY) || "null"); }
-  catch(e){ sessionStorage.removeItem(CUSTOMER_DRAFT_KEY); return false; }
+  try{ draft = JSON.parse(sessionStorage.getItem(CUSTOMER_DRAFT_NAME) || "null"); }
+  catch(e){ sessionStorage.removeItem(CUSTOMER_DRAFT_NAME); return false; }
   if (!draft || typeof draft !== "object") return false;
   for (const id of CUSTOMER_DRAFT_FIELDS) if (draft[id] !== undefined) $(id).value = draft[id];
   const identified = !!($("person_id").value && $("c-email").value.trim());
@@ -881,7 +881,7 @@ function newSubmitToken(){
   try{ return crypto.randomUUID(); }
   catch(e){ return "t-"+Date.now()+"-"+Math.random().toString(36).slice(2); }
 }
-let SUBMIT_TOKEN = newSubmitToken();
+let SUBMIT_ID = newSubmitToken();
 function submitOrder(){ return EDIT_OID ? editInvoice() : createInvoice(); }
 
 function printInvoiceEdit(){ return printInvoiceFor(EDIT_OID); }
@@ -1124,7 +1124,8 @@ async function createInvoice(){
     method: $("o-method").value,
     pickup: $("pickup").checked,
     invoice_note: $("o-note").value.trim(),
-    idempotency_key: SUBMIT_TOKEN,
+    idempotency_key: SUBMIT_ID,
+    created_via: "order-entry",
   };
   if (dRaw!=="") body.discount_cents = Math.round(parseFloat(dRaw)*100);
   const aRaw=$("o-adjust").value.trim();
@@ -1139,13 +1140,13 @@ async function createInvoice(){
     const r = await fetch("/api/orders/manual", {method:"POST", headers:HEADERS, body:JSON.stringify(body)});
     const j = await r.json();
     if (!j.ok){ toast(j.error||"failed","error"); return; }
-    sessionStorage.removeItem(CUSTOMER_DRAFT_KEY);
+    sessionStorage.removeItem(CUSTOMER_DRAFT_NAME);
     // One token per form LOAD, replaced once an order has actually been raised. Both
     // halves matter. A token minted per SUBMIT is a new token on every click, so it
     // would catch nothing: two of the six duplicate pairs were a second or less apart,
     // and one was zero. Keeping the token forever would instead fold a deliberate
     // second order onto the first.
-    SUBMIT_TOKEN = newSubmitToken();
+    SUBMIT_ID = newSubmitToken();
     invTrackOrder(j.order_id);   // a new order starts unsent; the same order returned keeps its state
     // Every new in-house order is created proposed and unpaid; a repeat of the same
     // submit returns the first order, whose state is not in the reply.
