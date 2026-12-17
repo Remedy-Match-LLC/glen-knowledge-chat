@@ -5581,19 +5581,20 @@ def _mat_was_the_subject(said, last, products, names_only=False) -> bool:
     they named neither, our own last reply decides. `names_only` is for
     asking the sorter: only another product or remedy ends the talk about the mat, and not
     when the visitor lists it beside a medicine ("I take warfarin and Bone Builder")."""
+    seen = _mat_caution.may_be_the_mat if names_only else _mat_caution.mentioned
     for text in reversed(said):
         other = _other_product_at(text, products)
         if names_only and _mat_caution.needs_doctor(_mat_caution.stated(text)):
-            if _mat_caution.mentioned(text):
+            if seen(text):
                 return True
             continue
-        if _mat_caution.mentioned(text):
+        if seen(text):
             # "Forget the Kloud, tell me about Bone Builder": the later name is the subject.
             return (bool(_mat_caution.named(text)) or not _mat_caution.other_maker(text)) and other <= _mat_caution.last_mention(text)
-        if other >= 0 or (_mat_caution.another_remedy(text) and not _mat_caution.mentioned(last)
+        if other >= 0 or (_mat_caution.another_remedy(text) and not seen(last)
                           if names_only else _mat_caution.something_else(text)):
             return False
-    return _mat_caution.mentioned(last)
+    return seen(last)
 
 
 def _mat_lists_say(query_text, said, last, products) -> bool:
@@ -5646,7 +5647,7 @@ def _mat_doctor_reply(query_text, turns) -> str:
         if (not query_text or warning_signs(query_text) or _sa.is_urgent(query_text)
                 or _mat_caution.is_emergency(query_text)):
             return ""
-        named = _mat_caution.mentioned(query_text)
+        named = _mat_caution.may_be_the_mat(query_text)
         if _mat_caution.other_maker(query_text) and not _mat_caution.named(query_text):
             return ""
         # Only a talk about the mat goes further. A question naming it is read with what
@@ -5659,7 +5660,7 @@ def _mat_doctor_reply(query_text, turns) -> str:
                    if isinstance(t, dict)]
         got = [(r, str(t or "")) for r, t in got]
         said, last = [t for r, t in got if r == "user"][-6:], _last_reply(got)
-        if not (named or any(map(_mat_caution.mentioned, said)) or _mat_caution.mentioned(last)):
+        if not (named or any(map(_mat_caution.may_be_the_mat, said)) or _mat_caution.may_be_the_mat(last)):
             return ""
         products = (_PRODUCTS or {}).get("products", {}) or {}
         # "It" after another product is that product, whatever the sorter thinks.

@@ -320,3 +320,23 @@ def test_long_odd_text_is_quick():
         x = w * (40000 // len(w))
         m.is_emergency(x), doctor_line.DEVICE.search(doctor_line.norm(x))
     assert time.time() - t0 < 5
+
+
+def test_the_size_alone_is_enough_to_ask_the_sorter(monkeypatch):
+    asked = []
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: asked.append(q) or True)
+    talk = [("user", "got the maxi last week, love it"), ("assistant", "That is wonderful to hear.")]
+    assert W in app._mat_doctor_reply("does it matter that i started testosterone injections? i lie on it straight after", talk)
+    asked.clear()
+    for q in ("I take the mini pill, what helps cramps?", "I wore a maxi dress and take warfarin", "I take warfarin, what helps sleep?"):
+        assert app._mat_doctor_reply(q, []) == "" and not asked, q
+
+
+def test_a_tight_chest_is_an_emergency_however_it_is_said():
+    for q in ("I take warfarin and my chest has felt tight since last month, can I use the Kloud?", "on warfarin, chest feels tight, would the Kloud help"):
+        assert app._mat_doctor_reply(q, MAT) == ""
+
+
+def test_the_sorter_is_told_who_makes_the_mat():
+    from dashboard.mat_caution import JUDGE_SYSTEM
+    assert "Centropix" in JUDGE_SYSTEM
