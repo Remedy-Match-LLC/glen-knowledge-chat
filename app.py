@@ -3856,9 +3856,7 @@ _CAUTION_SUBJECT_WORDS = {
     "prescription": ("prescription", "medicine", "medication", " meds ", " drugs ", " my drug", " a drug for", " pill ", " pills ",
                      "statin", "aspirin", "ibuprofen", "lisinopril", "metoprolol",
                      "amlodipine", "losartan", "omeprazole", "prednisone", "gabapentin",
-                     "chemo", "birth control", " hrt ", "hormone replacement", "ambien",
-                     " on insulin", " take insulin", " takes insulin", " taking insulin",
-                     " insulin pump", "metformin"),
+                     "chemo", "birth control", " hrt ", "hormone replacement", "ambien"),
     # Vitamin D Syntropy's caution names these, PSC Protect's calcium (2026-10-25,
     # review round 1). " renal" starts a word, so "adrenal" is no hit. Calcium needs a
     # level, so "a high calcium formula" stays an ingredient question, and a bare
@@ -4969,7 +4967,7 @@ def _mat_caution_for(query_text, answer_text="", prior_user_turns=None, last_rep
         def _asks(key, text):
             return (any(t in caution for t in (key,) + _CAUTION_SUBJECT_IN_CAUTION.get(key, ()))
                     and _asks_subject(key, _CAUTION_SUBJECT_WORDS[key], _subject_text(text)))
-        q = _subject_text(query_text)
+        q = _subject_text(" . ".join(said[-2:] + [query_text]))
         for phrase in _CAUTION_SAFETY_NOT:
             q = q.replace(phrase, " ")
         everything = " . ".join(said + [query_text])
@@ -5013,6 +5011,16 @@ def _closing_lines(query, answer, prior_user_turns=None, last_reply="") -> str:
     """What code adds after a client answer: the Kloud caution, then the doctor sentence."""
     tail = _mat_caution_tail(query, answer, prior_user_turns, last_reply)
     return tail + _doctor_line(query, (answer or "") + tail)
+
+
+def _report_closing_lines(query, answer, log_id) -> str:
+    """_closing_lines for a full report, with the turns of the chat it came from."""
+    try:
+        turns = _report_turns(log_id)()[0]
+    except Exception as e:  # noqa: BLE001 - a report still closes on its own question
+        print(f"[full-report] earlier turns not read: {e!r}", flush=True)
+        turns = []
+    return _closing_lines(query, answer, [t for r, t in turns if r == "user"], _last_reply(turns))
 
 
 def _with_closing_lines(result, message, history):
@@ -20242,7 +20250,7 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
 
     _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
     if _coded:
-        return (_coded + _closing_lines(query, _coded, _prior_user), sources_list, len(matches))
+        return (_coded + _report_closing_lines(query, _coded, log_id), sources_list, len(matches))
     _scoped = _scoped_reply(query, _report_turns(log_id), q_vec)
     if _scoped:
         return (_scoped, [], len(matches))
@@ -20258,7 +20266,7 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
     if _dir_open:
         answer = _dir_open + "\n\n" + answer
     answer += _compare_caution_tail(query, answer, _prior_user, cautions=_compare)
-    answer += _closing_lines(query, answer, _prior_user)
+    answer += _report_closing_lines(query, answer, log_id)
     return (answer, sources_list, len(matches))
 
 
@@ -20463,7 +20471,7 @@ def _full_report_stream(log_id, query, level, session_id,
 
         _coded, _ = _coded_reply(query, _prior_user, opening=_dir_open, cautions=_compare)
         if _coded:
-            yield sse({"token": _coded + _closing_lines(query, _coded, _prior_user)})
+            yield sse({"token": _coded + _report_closing_lines(query, _coded, log_id)})
             yield sse({"done": True, "sources": sources_list,
                        "chunks_retrieved": len(matches), "log_id": log_id,
                        "mode": "full"})
@@ -20491,7 +20499,7 @@ def _full_report_stream(log_id, query, level, session_id,
             yield sse({"error": f"Claude error: {e}"})
             return
         _tail = _compare_caution_tail(query, "".join(_said), _prior_user, cautions=_compare)
-        _tail += _closing_lines(query, "".join(_said) + _tail, _prior_user)
+        _tail += _report_closing_lines(query, "".join(_said) + _tail, log_id)
         if _tail:
             yield sse({"token": _tail})
 

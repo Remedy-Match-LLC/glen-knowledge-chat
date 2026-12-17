@@ -11,7 +11,7 @@ from dashboard.scoped_answers import norm
 
 MINI, MAXI = "kloud-pemf-mini", "kloud-pemf-maxi"
 _NAME = re.compile(r"\bkloud\w*|\bcentropix\b|\bcloud (?:pemf|mat|mini|maxi)\b"
-                   r"|\bpemf (?:mats?|pads?|devices?|machines?|beds?|mattress(?:es)?)\b", re.I)
+                   r"|\bpemf mats?\b", re.I)
 _PEMF = re.compile(r"\bpemf\b|\bpulsed (?:electro)?magnetic\b", re.I)
 # The caution says "a chronic degenerative disease". Not a caution subject in app.py: those
 # also stop a scoped answer, and "does the Kloud help my Parkinson's?" should keep its

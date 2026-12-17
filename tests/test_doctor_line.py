@@ -16,7 +16,7 @@ HIT = ["my son wears an insulin pump and gets awful sleep, what helps?", "what h
        "what helps my little girl sleep", "my sons have hay fever", "my twins are 4, are vitamins ok for the kids",
        "my grandbaby has a rash", "I'm 16 and have acne", "I have a pacer", "I wear a pump for diabetes", "we are expecting twins",
        "can an 8yo take this", "is it ok for children?", "what helps my teenager focus", "my 10 month old is teething",
-       "I have a spinal cord stimulator", "he is 5 and has a cough", "I'm expecting a baby"]
+       "I have a spinal cord stimulator", "he is 5 and has a cough", "My son uses vitamin C, what else helps his cold?", "I'm expecting a baby"]
 MISS = ["What helps dry eyes?", "my 72 year old mother has cataracts", "what helps healthy kidneys", "I am 45 years old and tired",
         "does protein synthesis slow with age", "how much is Brain Cleanse", "I am expecting a package today, where is it?",
         "is baby aspirin ok", "my son is 40 and has dry eyes", "no kids, what helps sleep", "my 6 year old dog limps",

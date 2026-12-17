@@ -44,7 +44,7 @@ _GROWN = re.compile(
     r"| (?:kids|children|sons?|daughters?) (?:is |are |have |has )?(?:all )?(?:grown|adults?|moved out) "
     r"| (?:sons?|daughters?|nephews?|nieces?|grandsons?|granddaughters?) (?:who )?(?:is |are |turned |just turned |whos )?(?:1[89]|[2-9]\d) (?:years? old )?"
     r"| (?:1[89]|[2-9]\d) ?(?:yr|year|years)s? old (?:sons?|daughters?|nephews?|nieces?|grandsons?|granddaughters?) "
-    r"| my (?:sons?|daughters?|kids|children) (?:bought|gave|told|sent|recommended|suggested|found|uses|ordered|said) "
+    r"| my (?:sons?|daughters?|kids|children) (?:bought|gave|told|sent|recommended|suggested|found|ordered|said) "
     rf"| {_UNDER} (?:yr|year|month|week)s? old (?:\w+ )?(?:dogs?|cats?|pups?|puppy|kittens?|horses?|bottles?|jars?|pets?|"
     r"injury|scar|surgery|car|house|product|supplement|prescription|order|invoice|wound|problem|stain) ")
 
@@ -56,6 +56,6 @@ def mentioned(text):
 
 def line(query, answer):
     """"\\n\\n" and the sentence, or "" when it does not apply or the answer has it."""
-    if not (answer or "").strip() or SENTENCE in answer or not mentioned(query or ""):
+    if not (answer or "").strip() or SENTENCE in " ".join(answer.split()) or not mentioned(query or ""):
         return ""
     return "\n\n" + SENTENCE

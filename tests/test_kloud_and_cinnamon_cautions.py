@@ -71,6 +71,7 @@ def test_earlier_messages_and_the_answer_count(appmod):
     assert KLOUD in f("I have a pacemaker, what helps sleep?", "The Kloud Mini is one good option.")
     assert f("What helps sleep?", "The Kloud Mini is one good option.") == ""
     # Outside review, 2026-12-16.
+    assert KLOUD in f("The Kloud mat", "", ["Is it safe to use?"])
     assert KLOUD in f("How long should I lie on the Kloud?", "", ["I take prescription medicine"])
     assert KLOUD in f("I'm pregnant, can I combine it with Brain Cleanse?", "", ["Tell me about the Kloud"])
     assert KLOUD in f("How long should I use it?", "Ten minutes.", ["I have a pacemaker"], "Try the Kloud Mini.")
