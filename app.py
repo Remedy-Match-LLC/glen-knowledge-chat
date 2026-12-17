@@ -72726,17 +72726,25 @@ def bos_orders_create():
                     _ecx = db.connect(LOG_DB)
                     try:
                         _at, _sent = {}, {}
-                        for _k, _ts, _pj in _ecx.execute(
-                                "SELECT action_key, ts, params_json FROM events WHERE status='done' AND "
+                        for _k, _ts, _pj, _rj in _ecx.execute(
+                                "SELECT action_key, ts, params_json, result_json FROM events WHERE status='done' AND "
                                 "((module='orders' AND action_key='orders.cancel') OR "
-                                "(module='money' AND action_key='finance.refund_order')) "
+                                "(module='money' AND action_key IN ('finance.refund_order','finance.refund_ship_credit'))) "
                                 "ORDER BY id").fetchall():
-                            _p = json.loads(_pj or "{}") or {}
-                            if _k == "orders.cancel":
-                                _at[str(_p.get("order_id"))] = _ts
-                            else:   # the Money page names the order by id or by its reference
-                                _key = str(_p.get("order_id") or _p.get("invoice_id"))
-                                _sent[_key] = _sent.get(_key, 0) + int(round(float(_p.get("amount") or 0) * 100))
+                            try:
+                                _p = json.loads(_pj or "{}") or {}
+                                if _k == "orders.cancel":
+                                    _at[str(_p.get("order_id"))] = _ts
+                                else:   # the Money page names the order by id or by its reference
+                                    _key = (("id", str(_p["order_id"])) if _p.get("order_id")
+                                            else ("ref", str(_p.get("invoice_id") or "").strip()))
+                                    # A shipping-credit refund's amount is only in its result.
+                                    _c = (int((json.loads(_rj or "{}") or {}).get("ship_credit_refunded_cents") or 0)
+                                          if _k == "finance.refund_ship_credit"
+                                          else int(round(float(_p.get("amount") or 0) * 100)))
+                                    _sent[_key] = _sent.get(_key, 0) + _c
+                            except (ValueError, TypeError, AttributeError, OverflowError) as _e:
+                                print(f"[orders] action-log row skipped: {_e!r}", flush=True)
                         _voided = {int(r[0]) for r in _ecx.execute(
                             "SELECT order_id FROM order_payments WHERE kind='payment' GROUP BY order_id "
                             "HAVING SUM(CASE WHEN status='active' THEN 1 ELSE 0 END)=0").fetchall()}
@@ -72744,8 +72752,8 @@ def bos_orders_create():
                         _ecx.close()
                     for o in _gone:
                         o["cancelled_at"] = _at.get(str(o.get("id")))
-                        o["money_refund_cents"] = (_sent.get(str(o.get("id")), 0)
-                                                   + _sent.get(str(o.get("external_ref") or "-"), 0))
+                        o["money_refund_cents"] = (_sent.get(("id", str(o.get("id"))), 0)
+                                                   + _sent.get(("ref", str(o.get("external_ref") or "-")), 0))
                         o["payment_voided"] = int(o.get("id")) in _voided
                         o["cancelled_read"] = True
             except Exception as _e:

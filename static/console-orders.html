@@ -254,13 +254,15 @@
     var onOrder = Number(o.ledger_refund_cents) || 0;                  // refund rows on the order
     var refund = onOrder + (Number(o.money_refund_cents) || 0);        // and one sent from the Money page
     var how = o.pay_method ? ' (' + o.pay_method + ')' : '';
-    var paid = o.payment_voided ? 0 : o.ledger_paid_cents != null ? (Number(o.ledger_paid_cents)||0) + onOrder
+    var paid = o.ledger_paid_cents != null ? (Number(o.ledger_paid_cents)||0) + onOrder
              : (Number(o.paid_cents)||0);
     if (!o.ledger_read || !o.cancelled_read) return {money:true, text:'Payments could not be read, reload to check'};
+    // A void leaves the order marked paid, and a later payment can be marked without a row.
+    if (o.payment_voided) return {money:true, text:(paid > 0 ? 'Marked paid ' + usd(paid) + how + ', but a payment on it was voided' : 'Payment entered, then voided')
+                                  + (refund > 0 ? ', refunded ' + usd(refund) : '')};
     if (refund > 0) return {money:true, text:(paid > 0 ? 'Paid ' + usd(paid) + how + ', refunded ' : 'Refunded ') + usd(refund)
-                            + (paid > refund ? ', ' + usd(paid - refund) + ' not refunded' : '')};
+                            + (paid > refund ? ', ' + usd(paid - refund) + ' not refunded' : paid > 0 && refund > paid ? ', check for a double entry' : '')};
     if (paid > 0) return {money:true, text:'Paid ' + usd(paid) + how + ', no refund recorded'};
-    if (o.payment_voided) return {money:true, text:'Payment entered, then voided'};
     if (o.pay_status === 'claimed') return {money:true, text:'Client says they paid' + how + ', not confirmed'};
     if (o.pay_status === 'paid' && Number(o.total_cents) > 0) return {money:true, text:'Marked paid, amount not recorded'};
     if (isStoreOrder(o)) return {money:false, text:'Store order, no payment recorded here'};

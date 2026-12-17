@@ -111,7 +111,10 @@ def test_a_folded_cancelled_order_tells_its_money():
          "Paid $80.00 (card), refunded $80.00"),
         # A void leaves the order marked paid, with no active payment row.
         ({**C, "pay_status": "paid", "paid_cents": 8000, "ledger_paid_cents": 8000, "payment_voided": True}, True,
-         "Payment entered, then voided"),
+         "Marked paid $80.00, but a payment on it was voided"),
+        ({**C, "payment_voided": True}, True, "Payment entered, then voided"),
+        ({**C, "ledger_paid_cents": 0, "ledger_refund_cents": 8000, "money_refund_cents": 8000}, True,
+         "Paid $80.00, refunded $160.00, check for a double entry"),
         ({**C, "paid_cents": 2000}, True, "Paid $20.00, no refund recorded"),
         (C, False, "Cancelled, nothing owed"),
         ({**C, "pay_status": "paid", "paid_cents": 8000}, True, "Paid $80.00, no refund recorded"),
@@ -155,9 +158,13 @@ def test_the_board_sends_the_refund_and_the_cancel_time(env):  # noqa: F811
         cx.execute("INSERT INTO order_payments (order_id, kind, amount_cents, source, status, created_at) "
                    "VALUES (?,'payment',8000,'manual','void','2026-12-01')", (c,))
         E.init_event_tables(cx)
-        for params in ({"order_id": str(b), "amount": "50.00"}, {"invoice_id": ref_b, "amount": 19.99}):
+        for params in ({"order_id": str(b), "amount": "50.00"}, {"invoice_id": ref_b, "amount": 19.99},
+                       {"invoice_id": str(a), "amount": 5}, {"order_id": a, "amount": "bad"}, [1]):
             E.append_event(cx, actor="owner", source="panel", action_key="finance.refund_order", module="money",
                            risk_tier="money", params=params, result=None, status="done")
+        E.append_event(cx, actor="owner", source="panel", action_key="finance.refund_ship_credit", module="money",
+                       risk_tier="money", params={"order_id": c}, result={"ship_credit_refunded_cents": 500},
+                       status="done")
         for oid in (a, b, c):
             O.set_order_status(cx, oid, "cancelled")
         E.append_event(cx, actor="owner", source="panel", action_key="orders.cancel", module="orders",
@@ -166,7 +173,7 @@ def test_the_board_sends_the_refund_and_the_cancel_time(env):  # noqa: F811
     rows = {o["id"]: o for o in appmod.app.test_client().get("/api/orders?include_cancelled=1").get_json()["data"]}
     assert (rows[a]["ledger_paid_cents"], rows[a]["ledger_refund_cents"]) == (3000, 5000)
     assert rows[a]["ledger_read"] is True and rows[b]["ledger_read"] is True
-    assert [rows[i]["money_refund_cents"] for i in (a, b, c)] == [0, 6999, 0]
+    assert [rows[i]["money_refund_cents"] for i in (a, b, c)] == [0, 6999, 500]
     assert [rows[i]["payment_voided"] for i in (a, b, c)] == [False, False, True]
     assert all(rows[i]["cancelled_read"] for i in (a, b, c))
     assert rows[a]["cancelled_at"] and rows[b]["cancelled_at"] is None
