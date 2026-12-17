@@ -83,3 +83,45 @@ def test_the_scan_chat_and_the_emailed_report(monkeypatch):
     r = app.app.test_client().post("/member/scan-analysis/chat", json={"query": q}).get_json()
     assert W in r["answer"] and "PEMF is safe" not in r["answer"]
     assert rs.untag("[AUTHORITATIVE] PEMF") == "PEMF"
+
+
+MAT = [("user", "Tell me about the Kloud mat."), ("assistant", "It is a PEMF mat.")]
+
+
+@pytest.mark.parametrize("q", [
+    "would it help my knee? theres a metal plate and screws in there from a motorbike crash",
+    "would it help my back? I have a pacemaker", "would it help my hips? im 14 weeks pregnant",
+    "would it help my knee? I take warfarin", "I take warfarin, so is it ok?", "what about with a pacemaker?",
+    "I have a pacemaker though", "my son has an insulin pump. Could he lie on the mat?",
+    "I'd love to try that for sleep, I'm on blood thinners"])
+def test_it_means_the_mat_of_an_earlier_message(q):
+    assert W in app._mat_doctor_reply(q, MAT)
+    assert W in app._mat_doctor_reply(q, [("user", "How much is the Kloud?"), ("assistant", "See the page.")])
+    later = MAT + [("user", "Thanks, how does that work?"), ("assistant", "By pulses.")]
+    assert W in app._mat_doctor_reply(q, later)
+
+
+@pytest.mark.parametrize("q,before", [
+    ("I'm pregnant, what helps nausea?", MAT),
+    ("I take metformin, what helps my blood sugar?", MAT),
+    ("I take warfarin, is it ok?", MAT + [("user", "Tell me about Bone Builder."), ("assistant", "It has calcium.")]),
+    ("I take warfarin, is it ok?", [("user", "I have a BEMER pemf machine"), ("assistant", "Yes.")]),
+    ("I take warfarin, is it ok?", []),
+    ("would it help my knee?", MAT),
+    ("I'm pregnant and bleeding heavily, would it help?", MAT),
+    ("My doctor approved it with my warfarin. How long per session?", MAT)])
+def test_it_may_mean_something_else(q, before):
+    assert app._mat_doctor_reply(q, before) == ""
+
+
+@pytest.mark.parametrize("q,said,shown", [
+    ("would it help my back?", ["I have a pacemaker", "Tell me about the Kloud mat."], True),
+    ("Would the Kloud help my back?", ["I have a pacemaker"], True),
+    ("how do I set it up for my bed?", ["I take warfarin", "Tell me about the Kloud mat."], True),
+    ("What benefits does PEMF offer?", ["I take blood thinners"], False),
+    ("would it help my back?", ["I have a pacemaker", "Tell me about Bone Builder."], False),
+    ("would it help my back?", ["Tell me about the Kloud mat."], False),
+    ("What helps my dry eyes?", ["I have a pacemaker", "Tell me about the Kloud mat."], False)])
+def test_the_pacemaker_came_first(q, said, shown):
+    r = app._mat_doctor_reply(q, [t for u in said for t in (("user", u), ("assistant", "Thank you."))])
+    assert (W in r) is shown

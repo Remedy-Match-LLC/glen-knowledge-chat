@@ -94,6 +94,27 @@ def not_the_caution(text):
                 or _EMERGENCY.search(plain) or _DOCTOR_SAID.search(plain))
 
 
+# "would it help my back", "can I use this", "is that ok": the mat of an earlier message.
+_POINTS_BACK = re.compile(
+    r"\b(?:would|will|does|do|did|can|could|should|may|might|is|are|was|if|use|using|used|try|trying|on|with|about|get|getting|buy"
+    r"|buying|order|ordering|like|want|think|recommend|of|for) (?:it|this|that|one|these|those|them|the (?:mat|mini|maxi|thing|device))\b"
+    r"|\b(?:it|this|that) (?:would|will|can|could|is|s|be|work|help|safe|ok|okay|interfere|affect|bother)\b", re.I)
+_ASKS_ELSE = re.compile(r"\bwhat (?:else )?(?:\w+ )?(?:helps?|can i take|should i take|do you recommend|is good)\b", re.I)
+
+
+def points_back(text):
+    """A question about what was named before: it says "it", or is a short add-on such as
+    "what about with a pacemaker?"."""
+    t = re.sub(r"[\u2019'`]", " ", text or "")
+    if _ASKS_ELSE.search(t) and not _POINTS_BACK.search(t):
+        return False
+    return bool(_POINTS_BACK.search(t)) or len(t.split()) <= 9
+
+
+def other_maker(text):
+    return bool(_OTHER_MAKER.search(text or ""))
+
+
 def about_the_mat(text):
     t = text or ""
     return bool((named(t) or _PEMF.search(t)) and not not_the_caution(t))
