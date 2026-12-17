@@ -258,3 +258,18 @@ def test_the_sorter_outranks_the_doctor_words(monkeypatch):
     """ "My doctor said I'm fine to exercise" is not a yes to the mat; only the sorter can tell."""
     monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
     assert W in app._mat_doctor_reply("i have a pacemaker. my doctor said im fine to exercise, is the mat alright too", MAT)
+
+
+def test_the_outside_reviews_findings(monkeypatch):
+    from dashboard.mat_caution import judge
+    assert judge("q", [], _says(mat="unknown")) is None and judge("q", [], _says(urgent="unsure")) is None
+    seen = []
+    judge("x " * 5000 + "I take warfarin", [("user", "y " * 3000 + "my pacemaker")], lambda s, u, n: seen.append(u))
+    assert "I take warfarin" in seen[0] and "my pacemaker" in seen[0] and len(seen[0]) < 9000
+    # The sorter is down, and the doctor spoke of something else.
+    assert W in app._mat_doctor_reply("Can I use the Kloud while taking warfarin?",
+                                      [("user", "My doctor said my blood pressure is fine"), ("assistant", "Good.")])
+    # "Photo" does not end the talk about the mat when the sorter is there to read it.
+    monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
+    assert W in app._mat_doctor_reply("Would it help my knee? I take warfarin.",
+                                      MAT + [("user", "do you have a photo"), ("assistant", "Here is the Kloud.")])

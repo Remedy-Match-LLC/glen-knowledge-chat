@@ -5576,15 +5576,16 @@ def _other_product_at(text, products) -> int:
     return max(at or [-1])
 
 
-def _mat_was_the_subject(said, last, products) -> bool:
+def _mat_was_the_subject(said, last, products, names_only=False) -> bool:
     """What "it" means: the last thing the visitor named was the mat, not a product. When
-    they named neither, our own last reply decides."""
+    they named neither, our own last reply decides. `names_only`: only a product name
+    changes the subject, and words such as "photo" are left to the sorter."""
     for text in reversed(said):
         other = _other_product_at(text, products)
         if _mat_caution.mentioned(text):
             # "Forget the Kloud, tell me about Bone Builder": the later name is the subject.
             return (bool(_mat_caution.named(text)) or not _mat_caution.other_maker(text)) and other <= _mat_caution.last_mention(text)
-        if other >= 0 or _mat_caution.something_else(text):
+        if other >= 0 or (not names_only and _mat_caution.something_else(text)):
             return False
     return _mat_caution.mentioned(last)
 
@@ -5618,7 +5619,7 @@ def _mat_judged(query_text, turns):
     """_mat_caution.judge on the live model, or None when it fails or is slow."""
     from dashboard import scoped_answers as _sa
     try:
-        client = _cl.with_options(timeout=8.0, max_retries=1) if hasattr(_cl, "with_options") else _cl
+        client = _cl.with_options(timeout=8.0, max_retries=0) if hasattr(_cl, "with_options") else _cl
         return _mat_caution.judge(query_text, turns, _sa.asker(client))
     except Exception as e:  # noqa: BLE001 - the word lists stand in
         print(f"[chat] mat sorter failed, word lists used: {e!r}", flush=True)
@@ -5656,13 +5657,15 @@ def _mat_doctor_reply(query_text, turns) -> str:
             return ""
         products = (_PRODUCTS or {}).get("products", {}) or {}
         # "It" after another product is that product, whatever the sorter thinks.
-        if not named and not re.search(r"\bmat\b", query_text, re.I) and not _mat_was_the_subject(said, last, products):
+        if not named and not re.search(r"\bmat\b", query_text, re.I) and not _mat_was_the_subject(said, last, products, names_only=True):
             return ""
         if _mat_caution.only_thanks(query_text):
             return ""
         verdict = _mat_judged(query_text, got)
         if verdict is None:
-            verdict = (not any(map(_mat_caution.doctor_approved, said + [query_text]))
+            # An earlier "my doctor said my blood pressure is fine" is not a yes to the mat.
+            verdict = (not any(map(_mat_caution.doctor_approved,
+                                   [t for t in said if _mat_caution.mentioned(t)] + [query_text]))
                        and _mat_lists_say(query_text, said, last, products))
         if not verdict:
             return ""
