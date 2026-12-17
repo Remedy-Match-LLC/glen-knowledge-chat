@@ -22,7 +22,7 @@ def test_pilot_has_condition_field():
     assert e["condition"] == "glaucoma"
 
 
-REQUIRED_KEYS = {"slug", "title", "site", "dir", "pdf", "audio", "audio_key", "condition"}
+REQUIRED_KEYS = {"slug", "title", "book", "site", "dir", "pdf", "audio", "audio_key", "condition"}
 
 ALL_SLUGS = {
     "healing-glaucoma-starter": {
@@ -34,11 +34,11 @@ ALL_SLUGS = {
         "product": "macular-regeneration",
     },
     "cataract-solutions-starter": {
-        "site": "cataractlab.com", "condition": "cataract",
+        "site": "eyehealingcenter.com", "condition": "cataract",
         "product": "cataract-solutions",
     },
     "dry-eye-relief-starter": {
-        "site": "dryeyelab.com", "condition": "dry-eye",
+        "site": "eyehealingcenter.com", "condition": "dry-eye",
         "product": "dry-eye-relief",
     },
     "refreshing-vision-starter": {

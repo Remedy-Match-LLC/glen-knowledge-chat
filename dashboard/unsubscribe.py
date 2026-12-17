@@ -27,6 +27,7 @@ from urllib.parse import quote
 _SECRET = os.environ.get("CONSOLE_SECRET") or os.environ.get("WEBHOOK_SECRET", "")
 
 GLOBAL = "global"
+FREE_BOOKS = "free-books"     # only the free e-book emails (Glen, 2026-11-14: "a narrower one")
 POSTAL = "Remedy Match LLC, 351 Wailuku Drive, Hilo, Hawai'i 96720 USA"
 
 

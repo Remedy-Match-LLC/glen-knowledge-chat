@@ -160,7 +160,7 @@ def test_ses_sends_it_and_nothing_else_does(appmod, transports, ses, monkeypatch
     raw = ses.calls[0]["Content"]["Raw"]["Data"].decode()
     assert "To: lead@x.com" in raw and "Reply-To: drglenswartwout@gmail.com" in raw
     assert "SECRET-LINK-9" in raw
-    assert "List-Unsubscribe" not in raw       # a requested delivery, not marketing
+    assert "List-Unsubscribe-Post" in raw      # card #1329: a way out besides "Report spam"
     assert _guard_rows(appmod) == 1
 
 
@@ -302,14 +302,15 @@ def test_a_raising_fallback_frees_the_guard_and_logs_no_link(appmod, monkeypatch
     assert "SECRET-LINK-7" not in got.out + got.err and _guard_rows(appmod) == 0
 
 
-def test_a_marketing_optout_still_gets_the_book_they_asked_for(appmod, transports, ses):
-    """The library mail is transactional: a marketing opt-out does not block it (round 3)."""
+def test_a_marketing_optout_is_honoured_by_the_library_email(appmod, transports, ses):
+    """It offers "stop all marketing email" since card #1329, so it must stop too. Someone
+    can opt out between the first check and the send."""
     from dashboard import db, email_suppression as es
     with db.connect(appmod.LOG_DB) as cx:
         es.init_table(cx)
         es.add_optout(cx, "lead@x.com", "test")
     appmod._send_library_ready_mail("lead@x.com", "", "s", "b", "healing-glaucoma-starter")
-    assert len(ses.calls) == 1 and transports == []
+    assert ses.calls == [] and transports == []
 
 
 def test_a_fault_in_the_ses_helper_falls_back_to_ghl(appmod, transports, ses, monkeypatch):

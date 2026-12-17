@@ -1177,7 +1177,7 @@ def _send_portal_welcome(email, name, token):
         print(f"[portal-welcome] {em}: {e!r}", flush=True)
 
 
-def _send_library_ready(email, name, token, ebook_title, slug, wait=False):
+def _send_library_ready(email, name, token, meta, source_site="", wait=False):
     """Best-effort: send the 'your ebook is ready' portal-library email after a
     public /api/ebook/optin grant. Suppression-aware, once-guarded PER (email,
     ebook_slug) — deliberately a SEPARATE guard table from
@@ -1186,15 +1186,18 @@ def _send_library_ready(email, name, token, ebook_title, slug, wait=False):
     order-time portal welcome (and vice versa: buying later still gets the
     order-time welcome). Network send runs in a daemon thread so the caller
     (the public opt-in route) is never blocked; never raises. wait=True sends in this
-    thread and returns how it went (the console resend), else None."""
+    thread and returns how it went (the console resend), else None. `meta` is the book's
+    catalogue entry; the text is ebook_signup.message (card #1329)."""
     em = (email or "").strip().lower()
+    slug = (meta or {}).get("slug")
     if not em or not token or not slug:
         return
     try:
-        from dashboard import email_suppression as _es
+        from dashboard import ebook_signup as _eb, email_suppression as _es, unsubscribe as _un
+        subject, body = _eb.message(em, meta, source_site, portal_link(token))
         with _db_lock, db.connect(LOG_DB) as cx:
             _es.init_table(cx)
-            if _es.is_suppressed(cx, em):
+            if _es.is_suppressed(cx, em) or _es.scope_opted_out(cx, em, _un.FREE_BOOKS):
                 return
             # Dedicated once-guard, keyed by (email, ebook_slug) so each ebook
             # sends once per lead regardless of any unrelated portal-welcome
@@ -1209,12 +1212,7 @@ def _send_library_ready(email, name, token, ebook_title, slug, wait=False):
                 (em, slug, datetime.now(timezone.utc).isoformat()))
             if cur.rowcount == 0:   # this ebook already sent to this email
                 return
-        url = portal_link(token)
-        title = ebook_title or "ebook"
-        body = (f"Aloha {name or ''},\n\nYour {title} is waiting for you in your library:\n\n"
-                f"{url}\n\nYou can read it or listen to it right inside, whenever it suits you. "
-                f"Reply anytime with questions.\n\nWith aloha,\nDr. Glen & Rae")
-        args = (em, name, f"Your {title} is ready \U0001f33a", body, slug)
+        args = (em, name, subject, body, slug)
         if wait:
             return _send_library_ready_mail(*args)
         import threading
@@ -1239,7 +1237,7 @@ def _library_ready_via_ses(em, subject, body):
         if _is_undeliverable(em):
             return "undeliverable"
         outcome, mid = _ses.deliver(lambda: db.connect(LOG_DB), em, subject, body,
-                                    marketing=False, reply_to=LIBRARY_REPLY_TO)
+                                    marketing=True, own_footer=True, reply_to=LIBRARY_REPLY_TO)
     except Exception as e:
         print(f"[library-ready] SES failed: {type(e).__name__}", flush=True)
         return None
@@ -1252,8 +1250,18 @@ def _send_library_ready_mail(em, name, subject, body, slug):
     """The send behind _send_library_ready: Amazon SES, else GHL/Mailgun, never Glen's
     Gmail. log_body=False: the body holds a live portal link. A send that did not go out
     frees its once-guard, so the lead's next opt-in tries again (review round 1)."""
-    via = _library_ready_via_ses(em, subject, body)
-    if via is None:
+    via, stop = None, False
+    try:        # they may have used a link since the request came in
+        from dashboard import email_suppression as _es, unsubscribe as _un
+        with _db_lock, db.connect(LOG_DB) as cx:
+            if _es.scope_opted_out(cx, em, _un.FREE_BOOKS) or _es.is_suppressed(cx, em):
+                return "suppressed"
+    except Exception as e:      # unknown is not a yes: send nothing, let them ask again
+        print(f"[library-ready] opt-out check failed: {type(e).__name__}", flush=True)
+        stop = True
+    if not stop:
+        via = _library_ready_via_ses(em, subject, body)
+    if via is None and not stop:
         try:
             via, _ = _send_full_report_email(em, name, subject, body, bulk=True,
                                              log_body=False)
@@ -34492,6 +34500,78 @@ def _cors(resp, status):
     return resp
 
 
+def _ebook_forget_sent(cx, email, slug):
+    """Let this book's email go out again to someone whose hold has just lifted."""
+    cx.execute("CREATE TABLE IF NOT EXISTS ebook_library_welcome_sent (email TEXT, "
+               "ebook_slug TEXT, sent_at TEXT, PRIMARY KEY(email, ebook_slug))")
+    cx.execute("DELETE FROM ebook_library_welcome_sent WHERE email=? AND ebook_slug=?", (email, slug))
+
+
+@app.route("/api/console/ebook-signup-hold", methods=["POST"])
+def api_console_ebook_signup_hold():
+    """Stop mailing a fixed group of old e-book sign-ups, or undo it (card #1329).
+
+    Body {"start", "end"} counts only, writes nothing, and returns a digest of the
+    addresses not blocked yet. Adding "apply": N and that "digest" writes only when they are
+    still exactly those N, so a group that has changed is refused. {"undo": true} lifts every hold. Counts come from reading the tables back.
+    Never returns an address."""
+    if not _portal_open_is_owner():   # fails closed when no secret is configured
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    body = request.get_json(silent=True) or {}
+    from dashboard import email_suppression as _es
+    try:
+        with _db_lock, db.connect(LOG_DB) as cx:
+            _es.init_table(cx)
+            _es._init_scopes(cx)        # made here once, before the form first needs it
+            if body.get("undo") is True:
+                n = _es.lift_ebook_hold(cx)
+                cx.commit()
+                return jsonify({"ok": True, "lifted": n})
+            start, end = str(body.get("start") or ""), str(body.get("end") or "")
+            if not (start and start < end):
+                return jsonify({"ok": False, "error": "start and end required"}), 400
+            before = _es.ebook_hold_counts(cx, start, end)
+            if "apply" not in body:
+                return jsonify({"ok": True, "written": 0, "now": before})
+            n = (_es.hold_ebook_signups(cx, start, end, body.get("digest"))
+                 if body["apply"] == before["not_blocked"] else None)
+            if n is None:
+                return jsonify({"ok": False, "error": "not the group that was counted",
+                                "now": before}), 409
+            cx.commit()
+            return jsonify({"ok": True, "written": n, "before": before,
+                            "now": _es.ebook_hold_counts(cx, start, end)})
+    except Exception as e:
+        app.logger.error("ebook-signup-hold failed: %s", type(e).__name__)
+        return jsonify({"ok": False, "error": "failed"}), 500
+
+
+from dashboard.auth_limits import EmailProbeLimiter as _EmailProbeLimiter
+_EBOOK_LIMITER = _EmailProbeLimiter()      # its own budget: 10 different addresses an hour
+
+
+def _ebook_form_refusal(data, email, site):
+    """(refusal, passed_site): refusal is (error, status) when this sign-up must not go
+    ahead, else None, and passed_site is set once Cloudflare vouches for a person there. The
+    hidden field and the limit always refuse. Cloudflare's check refuses only once
+    EBOOK_FORM_CHECK is on, and until then its answer is logged. Never logs an address."""
+    from dashboard import ebook_signup as _eb
+    ip, _src, _cf = _client_address.client_address(
+        request.headers.get("X-Forwarded-For", ""), request.remote_addr or "",
+        request.headers.get("CF-Connecting-IP", ""))
+    passed = None
+    if str(data.get(_eb.TRAP_FIELD) or "").strip():
+        outcome, refused = "trap", ("human_check", 403)
+    elif not _EBOOK_LIMITER.note(ip, email)[0]:
+        outcome, refused = "limit", ("try_later", 503)
+    else:
+        outcome, passed = _eb.check_person(data.get(_eb.TOKEN_FIELD), ip)
+        refused = _eb.refusal(outcome)
+    print(f"[ebook-form] site={site} check={outcome} {'refused' if refused else 'accepted'}",
+          flush=True)
+    return refused, passed
+
+
 @app.route("/api/ebook/optin", methods=["POST", "OPTIONS"])
 def api_ebook_optin():
     """Public, cross-site free-ebook opt-in. Provisions the caller's stable portal,
@@ -34507,22 +34587,30 @@ def api_ebook_optin():
     slug = (data.get("ebook_slug") or "").strip()
     source_site = (data.get("source_site") or "").strip()
     name = (data.get("name") or "").strip()
-    from dashboard import ebook_catalog as _cat
+    from dashboard import ebook_catalog as _cat, ebook_signup as _eb
     if "@" not in email or "." not in email.split("@")[-1]:
         return _cors(jsonify({"ok": False, "error": "valid email required"}), 400)
     meta = _cat.get_starter(slug)   # free Starters only: a paid ebook is granted on payment
     if not meta:
         return _cors(jsonify({"ok": False, "error": "unknown ebook"}), 400)
+    refused, passed = _ebook_form_refusal(data, email, _eb.site_for(meta, source_site))
+    if refused:
+        return _cors(jsonify({"ok": False, "error": refused[0]}), refused[1])
     from dashboard import client_portal as _cp, portal_library as _lib
     with _db_lock, db.connect(LOG_DB) as cx:
         _cp.init_client_portal_table(cx)
         _lib.init_table(cx)
         tok = _cp.ensure_token(cx, email, name)
-        _lib.grant(cx, email, slug, source_site)
+        _lib.grant(cx, email, slug, passed or source_site)
+        if passed:      # a person this time: the hold on old sign-ups lifts (card #1329)
+            from dashboard import email_suppression as _es
+            _es.init_table(cx)
+            if _es.lift_ebook_hold(cx, email):
+                _ebook_forget_sent(cx, email, slug)
     # once-guarded (per email+slug), threaded, never raises. This is the SOLE
     # delivery of the portal link — it must never be echoed in the response
     # below (unauthenticated caller, any email typed in = live bearer token).
-    _send_library_ready(email, name, tok, meta["title"], slug)
+    _send_library_ready(email, name, tok, meta, passed or source_site)
     return _cors(jsonify({"ok": True}), 200)
 
 
@@ -45006,7 +45094,7 @@ def api_console_library_ready_resend():
                             "sent"}), 409
         # Suppressed: keep the record, so a lifted suppression does not send it (round 1).
         _es.init_table(cx)
-        if _es.is_suppressed(cx, email):
+        if _es.is_suppressed(cx, email) or _es.scope_opted_out(cx, email, "free-books"):
             return jsonify({"ok": False, "sent_via": "suppressed"})
         row = cx.execute("SELECT name FROM client_portals WHERE email=?", (email,)).fetchone()
         cx.execute("CREATE TABLE IF NOT EXISTS ebook_library_welcome_sent (email TEXT, "
@@ -45017,8 +45105,10 @@ def api_console_library_ready_resend():
             return jsonify({"ok": False, "error": "no send recorded before sent_before, "
                             "so nothing was sent"}), 409
         cx.commit()
-    via = _send_library_ready(email, (row[0] if row else "") or "", token, meta["title"],
-                              slug, wait=True)
+        site = cx.execute("SELECT source_site FROM ebook_grants WHERE email=? AND ebook_slug=?",
+                          (email, slug)).fetchone()
+    via = _send_library_ready(email, (row[0] if row else "") or "", token, meta,
+                              (site[0] if site else "") or "", wait=True)
     # "unknown" may have been delivered, so it is not reported as a failure to retry.
     return jsonify({"ok": via in ("ses", "ghl"), "sent_via": via})
 
@@ -47716,9 +47806,11 @@ def email_unsubscribe():
         return render_template_string(
             "<h2>That link is not valid</h2><p>Reply to any email from us and "
             "we will take care of it.</p>"), 400
-    if request.method == "GET":
+    books_only = scope == _un.FREE_BOOKS
+    if request.method != "POST":       # HEAD too: mail scanners send it to test a link
         return render_template_string(
-            "<h2>Unsubscribe {{ e }}?</h2>"
+            ("<h2>Stop free book emails to {{ e }}?</h2><p>You will still get any other email "
+             "you asked us for.</p>" if books_only else "<h2>Unsubscribe {{ e }}?</h2>") +
             "<form method='post' action='/email/unsubscribe'>"
             "<input type='hidden' name='e' value='{{ e }}'>"
             "<input type='hidden' name='scope' value='{{ sc }}'>"
@@ -47727,6 +47819,13 @@ def email_unsubscribe():
             e=email, sc=scope, s=sig)
     with db.connect(LOG_DB) as cx:
         _es.init_table(cx)
+        if books_only:
+            _es.add_scope_optout(cx, email, scope)
+            cx.commit()
+            return render_template_string(
+                "<h2>No more free book emails</h2><p>{{ e }} will not receive free book emails "
+                "from us again. If this was a mistake, just reply to any earlier email and we "
+                "will put you back.</p>", e=email)
         _es.add_optout(cx, email, "unsubscribe-link:" + scope)
     return render_template_string(
         "<h2>You are unsubscribed</h2><p>{{ e }} will not receive further "
