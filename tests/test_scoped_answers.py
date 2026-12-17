@@ -132,7 +132,10 @@ def test_a_whole_question_of_its_own_is_not_about_the_kloud(q):
 
 @pytest.mark.parametrize("q", ["would it help my knee?", "will it help with sleep?", "is it good for arthritis?", "what about for sleep?",
                                "any proof?", "what can it do for poor sleep?", "what did Dr. Glen notice?", "What helps more, the Kloud or rest?",
-                               "does anyone feel better", "Any tips for using the product you just described?", "what can I do with that?", "how do I know this works"])
+                               "does anyone feel better", "Any tips for using the product you just described?", "what can I do with that?",
+                               "What do you have to gain from a sale?", "Is there anything to back up his claims?", "Do you have anything to prove he got better?",
+                               "How do they help?", "What can they do for my back?", "Any advice before I buy?", "Any thoughts from other clients?",
+                               "What do you recommend, the mini or the maxi?", "What causes the effect?", "how do I know this works"])
 def test_a_question_that_points_back_is(q):
     assert _applies(q, ("What is the Kloud?",)) == ["e1", "e2"]
 
@@ -254,6 +257,13 @@ def test_reassurance_is_a_fault(line):
     assert _faults(GOOD + " " + line) == ["Do not tell the person to feel confident or reassured."]
     ask = _ask([GOOD + " " + line, GOOD])
     assert _write(ask) == (GOOD, "second")
+
+
+def test_a_sentence_behind_a_hash_is_kept_and_an_echo_is_not_reassurance():
+    assert _write(_ask(["# " + GOOD]))[0].endswith(GOOD)
+    out = _write(_ask(["## He has not said whether it helps knees.\n" + GOOD]))
+    assert "whether it helps knees" in out[0] and out[1] == "first"
+    assert _faults(GOOD + " He has not said whether it brings peace of mind.") == []
 
 
 def test_a_miss_is_tried_once_more_with_the_reason():

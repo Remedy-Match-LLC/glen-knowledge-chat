@@ -186,10 +186,12 @@ _OWN_QUESTION = re.compile(
     r"|\bhow (?:do|can|could|should|would|might) (?:i|we|you|he|she|they) (?:naturally )?(?:improve|get rid|fix|help|treat|heal|cure|"
     r"reduce|lower|stop|manage|support|boost|relieve|ease|calm|sleep|fall asleep|prevent|deal|increase|restore|strengthen|lose|get (?:better|more))\b"
     r"|\bany (?:other )?(?:ideas?|suggestions?|advice|tips|remed(?:y|ies)|recommendations?|thoughts)\b"
-    r"|\b(?:do you have|have you got|is there|got) (?:anything|something) (?:else )?(?:for|to|that)\b"
+    r"|\b(?:do you have|have you got|is there|got) (?:anything|something) (?:else )?(?:for|to help|that helps)\b"
     r"|\bi (?:want|need) (?:more|better) \w+ (?:so )?(?:where|what|how)\b")
-# "that doesnt involve medication" points at nothing.
-_BACK_TO_IT = re.compile(r"\b(?:it|its|this|these|those|one|them|mat|device|machine|product|using|buying|described|mentioned"
+# "that doesnt involve medication" points at nothing. Who gains, what proof, what others say
+# and whether to buy are about what was being discussed: the approved answer covers them.
+_BACK_TO_IT = re.compile(r"\b(?:they|their|mini|maxi|buy|purchas\w*|order|sales?|gain|profit|commission|claims?|pro(?:of|ve\w*|ven)|evidence"
+                         r"|effects?|reviews?|clients?|customers?|people|others?|he|his|glen|swartwout|it|its|this|these|those|one|them|mat|device|machine|product|using|buying|described|mentioned"
                          r"|that(?! (?:doesnt|dont|isnt|arent|wont|does|do|is|are|will|can|has|have|helps?|works?|i can|you can)\b))\b")
 
 
@@ -278,7 +280,8 @@ _SYSTEM = (
     "- No em dashes."
 )
 # "# Sample Response" above the answer (live, 2026-12-16, logs 3888 and 3902).
-_HEADING = re.compile(r"\A(?:\s*#{1,6}[ \t][^\n]*(?:\n|\Z))+")
+# A short label with text after it: a sentence behind a "#" keeps its words.
+_HEADING = re.compile(r"\A(?:\s*#{1,6}[ \t]+[^\n.!?]{1,60}:?[ \t]*\n+(?=\s*\S))+")
 # "So you can feel confident you're supporting the work there" passed the checker (3895).
 _REASSURES = re.compile(r"\b(?:feel|be|stay|rest) (?:\w+ )?(?:confident|assured|reassured)\b|\bwith confidence\b|\bpeace of mind\b", re.I)
 _JUDGE = (
@@ -347,7 +350,9 @@ def faults(answer, entries, facts, urls, other_names, question=""):
     if re.search(r"\b(?:safe|safely|safety|harmless|guarante\w+)\b",
                  re.sub(r"\b(?:can't|cannot|can not|not|no|never) guarantee\w*", " ", low)):
         out.append("Do not use the words safe, safety or guarantee.")
-    if _REASSURES.search(answer):
+    # "He has not said whether it brings peace of mind" reassures nobody.
+    if any(_REASSURES.search(x) and not re.search(r"\b(?:not|never|whether|cannot)\b|n['\u2019]t\b", x, re.I)
+           for x in re.split(r"(?<=[.!?])\s+", answer)):
         out.append("Do not tell the person to feel confident or reassured.")
     bad = _bad_links(answer, urls)
     if bad:
