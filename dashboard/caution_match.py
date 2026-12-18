@@ -223,7 +223,8 @@ def not_for_children(warning):
 # breastfeeding is never suggested to a visitor who says they are breastfeeding.
 _NOT_WHILE_NURSING = re.compile(
     r"\b(?:avoid|do not (?:use|take)|don't (?:use|take)|not (?:recommended|for use|suitable|to be (?:used|taken))"
-    r"|contraindicated|should not be (?:used|taken))\b[^.;]{0,80}?\b(?:breast ?feeding|breast-feeding|nursing|lactat\w*)", re.I)
+    r"|contraindicated|should not be (?:used|taken))\b[^.;]{0,80}?\b(?:breast ?feeding|breast-feeding|nursing|lactat\w*)"
+    r"|\b(?:breast ?feeding|breast-feeding|nursing|lactating)\b[^.;]{0,60}?\b(?:should (?:avoid|not)|must not|avoid)\b", re.I)
 
 
 def not_while_breastfeeding(warning):
@@ -232,7 +233,7 @@ def not_while_breastfeeding(warning):
 
 def breastfeeding(query, earlier=()):
     """The visitor says, now or in their last few messages, that they are breastfeeding."""
-    return "breastfeeding" in said("\n".join([*[str(t) for t in list(earlier or ())[-8:]], str(query or "")]))
+    return "breastfeeding" in said("\n".join([*[str(t) for t in list(earlier or ())], str(query or "")]))
 
 
 _KID = r"(?:sons?|daughters?|kids?|child|childs|children|childrens|bab(?:y|ys|ies)|toddlers?|infants?|newborns?|boys?|girls?|teens?|teenagers?|pre ?teens?|tweens?|grand(?:sons?|daughters?|child|children|kids?|bab(?:y|ies))|nephews?|nieces?)"

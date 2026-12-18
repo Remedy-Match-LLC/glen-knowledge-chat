@@ -25,7 +25,7 @@ RULE = (
 def applies(query, earlier=()):
     """The visitor has named a medicine, a condition, breastfeeding, a pregnancy, a child or a
     device, in this message or an earlier one."""
-    said = "\n".join(str(t or "") for t in [*list(earlier or ())[-8:], query])
+    said = "\n".join(str(t or "") for t in [*list(earlier or ()), query])
     return bool(caution_match.said(said) or any(map(doctor_line.mentioned, said.split("\n")))
                 or caution_match.may_be_young(query))
 

@@ -13,6 +13,7 @@ from dashboard import caution_match as cm
     ("Consult your doctor if you are pregnant or breastfeeding.", False),
     ("Safe for nursing mothers at the label dose.", False),
     ("Avoid with warfarin. Ask your doctor if you are breastfeeding.", False),
+    ("Breastfeeding women should avoid this product.", True),
 ])
 def test_which_cautions_bar_it(warning, barred):
     assert cm.not_while_breastfeeding(warning) is barred
@@ -77,3 +78,13 @@ def test_asked_again_in_the_breastfeeding_words(monkeypatch):
 def test_nobody_breastfeeding_bars_nothing(monkeypatch):
     monkeypatch.setattr(app, "_PRODUCTS", PRODUCTS)
     assert app._not_for_children("what helps me sleep?", []) == {}
+
+
+def test_a_child_who_is_breastfed_gets_both_lists(monkeypatch):
+    monkeypatch.setattr(app, "_PRODUCTS", PRODUCTS)
+    got = app._not_for_children("I'm breastfeeding my 6 year old? no - what helps my 6 year old sleep, I'm breastfeeding his sister", [])
+    assert {"kids-no", "sleep-a"} <= set(got)
+
+
+def test_a_disclosure__long_ago_still_counts():
+    assert cm.breastfeeding("what helps?", ["I'm breastfeeding"] + ["ok"] * 20)

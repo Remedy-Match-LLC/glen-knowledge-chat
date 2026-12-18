@@ -10,7 +10,7 @@ warning of its own. A judge that fails or is slow leaves the word patterns to de
 Nothing here talks to a model directly: `ask_judge(system, user) -> text` is passed in."""
 import re
 
-from dashboard import no_vouching
+from dashboard import doctor_line, no_vouching
 from dashboard.scoped_answers import norm
 
 SYSTEM = (
@@ -33,7 +33,7 @@ AGAIN = ("Write that answer again in full, keeping every caution and warning in 
          "and leave whether it is right for them to their doctor. Say only the answer.")
 
 _MARKER = "⟦"          # follow-up lines the page reads and does not show
-_HEADING = re.compile(r"\s*(?:#{1,6} .*|\*\*[^*\n]{1,70}\*\*:?)\s*$")
+_HEADING = re.compile(r"\s*(?:#{1,6} [^.!?\n]*|\*\*[^*\n.!?]{1,70}\*\*:?)\s*$")
 _RULE_ROW = re.compile(r"\s*\|?[\s:|-]+\|?\s*$")
 _SENTENCE_END = re.compile(
     r"[.!?][\"'”’)*_]*(?<!\bDr\.)(?<!\bMr\.)(?<!\bSt\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bvs\.)(?<!\d\.)(?=\s+\S)")
@@ -142,17 +142,42 @@ def by_patterns(text, keep=lambda piece: False):
     return [u for u in units(text) if no_vouching.vouches(_piece(text, u)) and not keep(_piece(text, u))]
 
 
-def careful(text, ask_judge, ask_again=None, keep=lambda piece: False):
+def _marked(text, ask_judge):
+    """What the judge marks, and what the word patterns catch that it missed. None when the
+    judge could not answer."""
+    got = judged(text, ask_judge)
+    if got is None:
+        return None
+    return sorted(set(got) | {u for u in units(text) if no_vouching.vouches(_piece(text, u))})
+
+
+def _clause_cuts(text, u):
+    """For a sentence that both reassures and warns: the reassuring clauses alone, as cuts
+    within the sentence. Empty when no clause can be taken out on its own."""
+    li, a, b = u
+    piece = str(text).split("\n")[li][a:b]
+    cuts, at = [], 0
+    for m in re.finditer(r"[^,;]+(?:[,;]\s*|$)", piece):
+        clause = m.group(0)
+        if clause.strip() and no_vouching.vouches(clause) and not warns(clause):
+            cuts.append((li, a + m.start(), a + m.end()))
+    return cuts
+
+
+def _warnings(text, keep):
+    return [" ".join(_piece(text, u).split()) for u in units(text) if warns(_piece(text, u)) or keep(_piece(text, u))]
+
+
+def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_again=True):
     """The answer with no line that reassures about safety: written again once when one does,
-    then any line still doing it is taken out, unless it also warns. Says in the log that it
-    acted, never what was said."""
-    marked = judged(text, ask_judge)
+    then any line still doing it is taken out, unless it also warns. Then only its reassuring
+    clause goes. Says in the log that it acted, never what was said."""
+    marked = _marked(text, ask_judge)
     if marked is None:
-        gone = by_patterns(text, keep)
-        if gone:
-            print(f"[chat] vouching taken out by patterns: {len(gone)}", flush=True)
-        return without(text, gone)
-    if marked and ask_again is not None:
+        marked = by_patterns(text, keep)
+        if marked:
+            print(f"[chat] vouching found by patterns: {len(marked)}", flush=True)
+    elif marked and ask_again is not None:
         print(f"[chat] vouching in an answer: {len(marked)} line(s), asked again", flush=True)
         quoted = " ".join('"' + " ".join(_piece(text, u).split()) + '"' for u in marked)
         try:
@@ -160,13 +185,23 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False):
         except Exception as e:  # noqa: BLE001 - the first answer is still there
             print(f"[chat] second answer failed: {type(e).__name__}", flush=True)
             again = ""
-        if again and again.strip():
-            text, marked = again, judged(again, ask_judge)
+        # A second answer that dropped a warning or a product's caution is not used.
+        if again and again.strip() and len(_warnings(again, keep)) >= len(_warnings(text, keep)) and all(
+                " ".join(_piece(text, u).split()) in " ".join(again.split()) for u in units(text) if keep(_piece(text, u))):
+            text = again
+            marked = (_marked(text, ask_judge) if judge_again else None)
             if marked is None:
                 marked = by_patterns(text, keep)
+        elif again and again.strip():
+            print("[chat] second answer dropped a warning: first one kept", flush=True)
     gone = removable(text, marked or [], keep)
-    if gone:
-        print(f"[chat] vouching taken out: {len(gone)} line(s)", flush=True)
-    if len(gone) < len(marked or []):
-        print(f"[chat] vouching kept because it also warns: {len(marked) - len(gone)}", flush=True)
-    return without(text, gone)
+    mixed = [c for u in marked or [] if u not in gone and not keep(_piece(text, u)) for c in _clause_cuts(text, u)]
+    if gone or mixed:
+        print(f"[chat] vouching taken out: {len(gone)} line(s), {len(mixed)} clause(s)", flush=True)
+    out = without(text, gone + mixed)
+    if mixed:
+        out = re.sub(r"[,;]\s*([.!?])", r"\1", out)
+        out = re.sub(r"[,;:]\s*(?=\n|$)", ".", out)
+        out = re.sub(r"(^|[.!?]\s+|\n[-*\d. ]*)(?:but|and|however|yet|though),?\s+", r"\1", out, flags=re.I)
+        out = re.sub(r"(^|[.!?]\s+|\n[-*\d. ]*)([a-z])", lambda m: m.group(1) + m.group(2).upper(), out)
+    return out if re.search(r"\w", out) else doctor_line.SENTENCE

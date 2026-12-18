@@ -5213,7 +5213,9 @@ def _not_for_children(query, prior_user_turns=None, offers=False) -> dict:
                 "nursing" if _caution_match.breastfeeding(query, earlier) else None)
         if not kind:
             return {}
-        rule = _caution_match.not_for_children if kind == "child" else _caution_match.not_while_breastfeeding
+        both = kind == "child" and _caution_match.breastfeeding(query, earlier)
+        rule = ((lambda w: _caution_match.not_for_children(w) or _caution_match.not_while_breastfeeding(w)) if both
+                else _caution_match.not_for_children if kind == "child" else _caution_match.not_while_breastfeeding)
         products = (_PRODUCTS or {}).get("products", {}) or {}
         former = _former_name_table(products)
         out = _Barred()
@@ -5314,10 +5316,19 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
         call["system"] = call["system"] + _no_vouching.RULE
         # Read whole, judged, then shown (card #1353). The page waits for its first word up
         # to `limit`, so a second answer is asked for only while there is time.
+        # Budget, with the page's limit of 12 s: the first answer, one judge call (4 s at most), a
+        # second answer only when the first came within a quarter of the limit (4 s at most),
+        # and a second judge call only while there is time; otherwise the word patterns.
         started = time.monotonic()
         text = "".join(_client_tokens_raw(query, prior_user_turns, limit, **call))
-        late = limit is not None and time.monotonic() - started > limit / 2
-        yield _careful(text, None if late else _ask_again(call, text, limit))
+        late = limit is not None and time.monotonic() - started > limit / 4
+        barred = _not_for_children(query, prior_user_turns)
+        again_call = dict(call, system=call["system"] + (
+            _bar_wording(barred)[0](sorted(n[0] for n in barred.values())) if barred else ""))
+        out = _careful(text, None if late else _ask_again(again_call, text, limit),
+                       judge_again=limit is None or time.monotonic() - started < limit * 0.4)
+        # A second answer could name a product the first one was kept clear of.
+        yield _without_barred(out, barred, query) if barred else out
     else:
         yield from _client_tokens_raw(query, prior_user_turns, limit, **call)
 
@@ -5371,12 +5382,15 @@ def _client_text(query, prior_user_turns, **call) -> str:
         msg = _cl.messages.create(**{**call, "messages": call["messages"] + (extra or [])})
         return (msg.content[0].text or "") if msg.content else ""
     text = _child_safe_answer(ask, barred, query) if barred else ask(None, None)
-    return _careful(text, _ask_again(call, text)) if careful else text
+    if not careful:
+        return text
+    text = _careful(text, _ask_again(call, text))
+    return _without_barred(text, barred, query) if barred else text
 
 
 def _ask_judge(system, user):
     """One short call to the small model that marks reassuring lines (dashboard/vouch_judge.py)."""
-    msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=600, timeout=6,
+    msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=600, timeout=4,
                               system=system, messages=[{"role": "user", "content": user}])
     return "".join(getattr(b, "text", "") for b in msg.content or [])
 
@@ -5384,7 +5398,7 @@ def _ask_judge(system, user):
 def _ask_again(call, text, limit=None):
     """For vouch_judge.careful: the same call, asked to write its answer again."""
     def again(prompt):
-        msg = _cl.messages.create(**{**call, "timeout": min(8, limit / 2) if limit else 20, "messages": call["messages"] + [
+        msg = _cl.messages.create(**{**call, "timeout": min(4, limit / 3) if limit else 20, "messages": call["messages"] + [
             {"role": "assistant", "content": text.rstrip()}, {"role": "user", "content": prompt}]})
         return "".join(getattr(b, "text", "") for b in msg.content or [])
     return again
@@ -5398,8 +5412,11 @@ def _is_a_caution(piece) -> bool:
     now = time.monotonic()
     if now - _CAUTION_TEXTS["at"] > 300:
         products = (_PRODUCTS or {}).get("products", {}) or {}
-        _CAUTION_TEXTS.update(at=now, texts=[t for t in (
-            _vouch_judge.norm(str(p.get("warning") or "")).strip()[:60] for p in products.values()) if len(t) > 20])
+        # Sentence by sentence: a judged unit is one sentence, so a whole-caution prefix that
+        # runs across a sentence end would match neither.
+        _CAUTION_TEXTS.update(at=now, texts=sorted({t for p in products.values() for t in (
+            _vouch_judge.norm(c).strip()[:60] for c in re.split(r"(?<=[.!?])\s+", str(p.get("warning") or "")))
+            if len(t) > 20}))
     plain = _vouch_judge.norm(piece)
     return any(t in plain for t in _CAUTION_TEXTS["texts"])
 
@@ -5411,9 +5428,9 @@ def _careful_if_named(text, message, history):
     return _careful(text) if text and _no_vouching.applies(message, said) else text
 
 
-def _careful(text, ask_again=None):
+def _careful(text, ask_again=None, judge_again=True):
     try:
-        return _vouch_judge.careful(text, _ask_judge, ask_again, keep=_is_a_caution)
+        return _vouch_judge.careful(text, _ask_judge, ask_again, keep=_is_a_caution, judge_again=judge_again)
     except Exception as e:  # noqa: BLE001 - never break chat; the word patterns still apply
         print(f"[chat] vouch check failed: {type(e).__name__}", flush=True)
         return _no_vouching.clean(text)
@@ -7945,6 +7962,10 @@ def begin_fireside_agent():
         clean = _store_links_text(clean)
         if careful:
             clean = _careful("".join(shown))
+            _fb = _not_for_children(message, [str(t.get("text") or "") for t in transcript
+                                              if isinstance(t, dict) and t.get("speaker") == "traveler"])
+            if _fb:
+                clean = _without_barred(clean, _fb, message)
             yield sse({"token": clean})
         hooked = bool(hooked and fireside_agent.should_hook(this_turn, coverage, message))
         with _db_lock, db.connect(LOG_DB) as cx:

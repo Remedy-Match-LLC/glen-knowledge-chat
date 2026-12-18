@@ -271,7 +271,7 @@ KID, GOOD, BAD = "my son sleeps badly, any tips?", "Try Neuro Magnesium at bedti
 def _no_judge(monkeypatch):
     """These tests count the answer's own model calls. The vouch judge (card #1353) makes its
     own, and has its own tests in test_vouch_judge*.py."""
-    monkeypatch.setattr(app, "_careful", lambda text, ask_again=None: app._no_vouching.clean(text))
+    monkeypatch.setattr(app, "_careful", lambda text, ask_again=None, **k: app._no_vouching.clean(text))
 
 
 def run(monkeypatch, q, *answers):
