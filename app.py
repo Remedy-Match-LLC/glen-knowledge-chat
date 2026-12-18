@@ -5458,7 +5458,8 @@ def _is_a_caution(piece) -> bool:
 # A block goes to the judge at a blank line, or at a sentence end once it is this long, so an
 # answer written without blank lines does not wait for its whole length.
 _BLOCK_CHARS = 700
-_SENTENCE_CUT = re.compile(r"(?s).*[.!?][\"'”’)*_]*(?=\s)")
+# The judge's own sentence end, so "Dr." or "e.g." never ends a block.
+_SENTENCE_CUT = re.compile(r"(?s).*" + _vouch_judge._SENTENCE_END.pattern)
 
 
 _BLOCK_SECONDS = 6      # a block running longer is sent up to its last line or sentence end
@@ -5501,7 +5502,7 @@ def _careful_paragraphs(tokens, query="", clock=time.monotonic):
             continue
         since = clock()
         block, rest = buf[:c], buf[c:]
-        buf = rest.lstrip()
+        buf = rest[re.match(r"[ \t]*(?:\n[ \t]*(?=\n))*\n*|", rest).end():]    # keeps the next line's indent
         piece = send(block)
         if piece:
             yield piece

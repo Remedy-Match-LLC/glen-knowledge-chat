@@ -172,3 +172,7 @@ def test_the_shapes_that_got_through_on_18_december(s):
                                "Kava is not harmless for the liver.", "Do not combine it with warfarin; it is dangerous."])
 def test_a_warning_about_risk_is_not_caught(s):
     assert not nv.vouches(s)
+
+
+def test_working_with_the_body_is_not_a_medicine_reassurance():
+    assert not nv.vouches("These formulas work with your body rather than against it.")

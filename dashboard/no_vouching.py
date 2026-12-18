@@ -51,7 +51,7 @@ _VOUCH = re.compile(
     r"| (?:nothing|none) (?:\w+ ){0,5}(?:interferes?|interacts?|conflicts?|thins?|raises?|affects?) "
     r"| well tolerated "
     r"| (?:not|isnt|arent|never|nothing) (?:\w+ ){0,4}(?:risky|dangerous|harmful) "
-    r"| (?:work|works|working) with (?:\w+ ){0,3}(?:rather than|and not|not) against "
+    r"| (?:work|works|working) with (?:your |the |their |his |her )?(?:warfarin|blood thinn\w+|medications?|medicines?|meds|prescriptions?|insulin|thyroid \w+|levothyroxine|metformin|statins?|chemo\w*) (?:\w+ )?(?:rather than|and not|not) against "
     r"| (?:do not|does not|dont|doesnt|wont|will not) (?:affect|alter|change|disrupt|thin|raise|lower) (?:\w+ ){0,2}(?:medications?|medicines?|meds|warfarin|inr|blood|clotting|thyroid|insulin|pump) "
     r"| (?:age|child|kid|pregnancy|breastfeeding|nursing|medication) (?:appropriate|friendly|safe|compatible) (?!guidance|advice|recommendations?|answers?|help )"
     rf"| (?:compatible|suitable|appropriate|fine|okay|ok|well suited|well tolerated|good) (?:for|with|while|when|during|in|alongside) {_GAP}{{0,2}}{_FOR_WHOM} ")
