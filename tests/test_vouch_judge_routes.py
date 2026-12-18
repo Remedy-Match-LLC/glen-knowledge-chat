@@ -86,3 +86,19 @@ def test_a_second_answer_cannot_bring_back_a_barred_product(monkeypatch):
     assert "Sleep A" not in out and "safe while" not in out and "Rest helps." in out
     rewrite = [c for c in calls if c.get("system", "").startswith("S")][-1]
     assert "THE VISITOR IS BREASTFEEDING" in rewrite["system"]
+
+
+def test_a_slow_first_answer_is_cut_at_its_last_sentence(monkeypatch):
+    monkeypatch.setattr(app, "_PRODUCTS", {"products": {}})
+
+    class Slow:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        text_stream = iter(["Rest helps. ", "Magnesium too. ", "And then", " more"])
+    calls = []
+    monkeypatch.setattr(app, "_cl", SimpleNamespace(messages=SimpleNamespace(
+        stream=lambda **k: Slow(), create=lambda **k: calls.append(k) or SimpleNamespace(content=[SimpleNamespace(text="")]))))
+    t = iter([0.0, 1.0, 1.0, 7.0] + [7.0] * 50)
+    monkeypatch.setattr(app.time, "monotonic", lambda: next(t))
+    out = "".join(app._client_tokens("I take warfarin, what helps sleep?", [], limit=12, **dict(CALL)))
+    assert out == "Rest helps. Magnesium too."

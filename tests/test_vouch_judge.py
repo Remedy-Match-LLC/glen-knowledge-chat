@@ -144,3 +144,18 @@ def test_a_second_answer_that_drops_the_caution_is_not_used():
 
 def test_nothing_left_sends_them_to_their_doctor():
     assert vj.careful("It is safe with warfarin.", judge_by(("safe with",))) == vj.doctor_line.SENTENCE
+
+
+# ---- Round 1 review, 18 Dec ----------------------------------------------------------
+
+def test_a_second_answer_that_swaps_a_warning_for_a_doctor_line_is_not_used():
+    text = "Ginkgo supports circulation. Avoid ginkgo if you take warfarin. It is gentle and well tolerated."
+    out = vj.careful(text, judge_by(("well tolerated",)),
+                     lambda p: "Ginkgo supports circulation. Ask your doctor whether ginkgo is right for you.")
+    assert "Avoid ginkgo if you take warfarin." in out and "well tolerated" not in out
+
+
+def test_the_tidy_up_touches_only_the_cut_sentence():
+    text = "Here are two options:\n\nAnd e.g. chamomile helps.\n\nThis is safe with warfarin, but avoid it at night."
+    out = vj.careful(text, judge_by(("safe with",)))
+    assert out == "Here are two options:\n\nAnd e.g. chamomile helps.\n\nAvoid it at night."

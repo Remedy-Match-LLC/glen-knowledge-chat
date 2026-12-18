@@ -5320,7 +5320,16 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
         # second answer only when the first came within a quarter of the limit (4 s at most),
         # and a second judge call only while there is time; otherwise the word patterns.
         started = time.monotonic()
-        text = "".join(_client_tokens_raw(query, prior_user_turns, limit, **call))
+        got = []
+        for tok in _client_tokens_raw(query, prior_user_turns, limit, **call):
+            got.append(tok)
+            if limit is not None and time.monotonic() - started > limit / 2:
+                # Too slow to judge and still answer in time: it ends at its last whole sentence.
+                print("[chat] careful answer cut at half the limit", flush=True)
+                whole = re.match(r"(?s).*[.!?](?=\s|$)", "".join(got))
+                got = [whole.group(0) if whole else "".join(got)]
+                break
+        text = "".join(got)
         late = limit is not None and time.monotonic() - started > limit / 4
         barred = _not_for_children(query, prior_user_turns)
         again_call = dict(call, system=call["system"] + (
@@ -5388,9 +5397,14 @@ def _client_text(query, prior_user_turns, **call) -> str:
     return _without_barred(text, barred, query) if barred else text
 
 
+def _no_retry():
+    """The model client with no retries: a retry would triple the wait the time budget counts on."""
+    return _cl.with_options(max_retries=0) if hasattr(_cl, "with_options") else _cl
+
+
 def _ask_judge(system, user):
     """One short call to the small model that marks reassuring lines (dashboard/vouch_judge.py)."""
-    msg = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=600, timeout=4,
+    msg = _no_retry().messages.create(model="claude-haiku-4-5-20251001", max_tokens=600, timeout=4,
                               system=system, messages=[{"role": "user", "content": user}])
     return "".join(getattr(b, "text", "") for b in msg.content or [])
 
@@ -5398,7 +5412,7 @@ def _ask_judge(system, user):
 def _ask_again(call, text, limit=None):
     """For vouch_judge.careful: the same call, asked to write its answer again."""
     def again(prompt):
-        msg = _cl.messages.create(**{**call, "timeout": min(4, limit / 3) if limit else 20, "messages": call["messages"] + [
+        msg = _no_retry().messages.create(**{**call, "timeout": min(4, limit / 3) if limit else 10, "messages": call["messages"] + [
             {"role": "assistant", "content": text.rstrip()}, {"role": "user", "content": prompt}]})
         return "".join(getattr(b, "text", "") for b in msg.content or [])
     return again

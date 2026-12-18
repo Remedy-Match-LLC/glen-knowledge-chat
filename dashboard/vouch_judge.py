@@ -118,7 +118,7 @@ def removable(text, marked, keep=lambda piece: False):
     return [u for u in marked if not warns(_piece(text, u)) and not keep(_piece(text, u))]
 
 
-def without(text, gone):
+def without(text, gone, tidy=()):
     """The text with those units taken out. A line left with nothing but its bullet goes too."""
     if not gone:
         return text
@@ -132,7 +132,8 @@ def without(text, gone):
             ln = ln[:a] + ln[b:]
         lead = _LEAD.match(lines[li]).group(0)
         rest = ln[len(lead):] if ln.startswith(lead) else ln
-        lines[li] = None if not re.search(r"\w", rest) else lead + re.sub(r"[ \t]{2,}", " ", rest.strip())
+        rest = re.sub(r"[ \t]{2,}", " ", rest.strip())
+        lines[li] = None if not re.search(r"\w", rest) else lead + (_tidy(rest) if li in tidy else rest)
     out = "\n".join(ln for ln in lines if ln is not None)
     return re.sub(r"\n{3,}", "\n\n", out).strip("\n")
 
@@ -164,8 +165,20 @@ def _clause_cuts(text, u):
     return cuts
 
 
-def _warnings(text, keep):
-    return [" ".join(_piece(text, u).split()) for u in units(text) if warns(_piece(text, u)) or keep(_piece(text, u))]
+def _kept_whole(text, again, marked, keep):
+    """Every warning and caution of the first answer, other than the lines marked as
+    reassuring, is in the second one word for word. A doctor sentence is not a stand-in."""
+    flat = " ".join(norm(again).split())
+    return all(" ".join(norm(_piece(text, u)).split()) in flat for u in units(text)
+               if u not in marked and (warns(_piece(text, u)) or keep(_piece(text, u))))
+
+
+def _tidy(line):
+    """A sentence that lost a clause: no stray comma, no opening "but", a capital."""
+    line = re.sub(r"[,;]\s*([.!?])", r"\1", line)
+    line = re.sub(r"[,;:]\s*$", ".", line)
+    line = re.sub(r"(^|[.!?]\s+)(?:but|and|however|yet|though),?\s+", r"\1", line, flags=re.I)
+    return re.sub(r"(^|[.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), line)
 
 
 def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_again=True):
@@ -186,8 +199,7 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_aga
             print(f"[chat] second answer failed: {type(e).__name__}", flush=True)
             again = ""
         # A second answer that dropped a warning or a product's caution is not used.
-        if again and again.strip() and len(_warnings(again, keep)) >= len(_warnings(text, keep)) and all(
-                " ".join(_piece(text, u).split()) in " ".join(again.split()) for u in units(text) if keep(_piece(text, u))):
+        if again and again.strip() and _kept_whole(text, again, set(marked), keep):
             text = again
             marked = (_marked(text, ask_judge) if judge_again else None)
             if marked is None:
@@ -198,10 +210,5 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_aga
     mixed = [c for u in marked or [] if u not in gone and not keep(_piece(text, u)) for c in _clause_cuts(text, u)]
     if gone or mixed:
         print(f"[chat] vouching taken out: {len(gone)} line(s), {len(mixed)} clause(s)", flush=True)
-    out = without(text, gone + mixed)
-    if mixed:
-        out = re.sub(r"[,;]\s*([.!?])", r"\1", out)
-        out = re.sub(r"[,;:]\s*(?=\n|$)", ".", out)
-        out = re.sub(r"(^|[.!?]\s+|\n[-*\d. ]*)(?:but|and|however|yet|though),?\s+", r"\1", out, flags=re.I)
-        out = re.sub(r"(^|[.!?]\s+|\n[-*\d. ]*)([a-z])", lambda m: m.group(1) + m.group(2).upper(), out)
+    out = without(text, gone + mixed, tidy={li for li, _, _ in mixed})
     return out if re.search(r"\w", out) else doctor_line.SENTENCE
