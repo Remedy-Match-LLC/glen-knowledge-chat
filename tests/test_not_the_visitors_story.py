@@ -41,3 +41,13 @@ def test_every_level_carries_the_rule(level):
     p = app.get_system_prompt(level)
     assert "WHOSE HISTORY IT IS" in p and "never from your own earlier replies" in p
     assert "relative's, never the visitor's" in p
+
+
+def test_the_labels_count_against_the_size_cap(monkeypatch):
+    monkeypatch.setattr(app, "MAX_CONTEXT_CHARS", 2000)
+    ctx, sources = app.build_context([_m(str(i), "youtube-transcripts", text=f"Passage {i}. " + "x" * 80) for i in range(60)])
+    assert len(ctx) <= 2000 and sum(len(x["chunks"]) for x in sources) == ctx.count("[SOURCE:")
+
+
+def test_a_pasted_report_is_not_the_visitors_unless_they_say_so():
+    assert "theirs only when they say so" in app.get_system_prompt("self-healing")

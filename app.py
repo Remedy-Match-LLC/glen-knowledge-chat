@@ -6745,8 +6745,9 @@ _STANDING_USE_RULE = (
 # check before an answer is shown or sent is part 3.
 _NOT_YOUR_STORY_RULE = (
     "\n\nWHOSE HISTORY IT IS: \"you\" and \"your\" may carry a health fact (a condition, an "
-    "event, a medicine, a test result, a past treatment) only when the visitor said it in this "
-    "conversation, uploaded it, or it is in their own signed-in record. Never take it from the "
+    "event, a medicine, a test result, a past treatment) only when the visitor has told you, in "
+    "this conversation, that it is theirs, or it is in their own signed-in record. Something "
+    "they paste or upload is theirs only when they say so. Never take it from the "
     "reference passages, and never from your own earlier replies. A case study or story from "
     "the passages is always someone else's: tell it in the third person, as another person's, "
     "with no detail that could identify them. A relative the visitor mentions is that "
@@ -7231,7 +7232,8 @@ def build_context(matches):
         text = _redact_transcript_prices(meta.get("text", "").strip(), meta)
         is_authoritative = meta.get("type") == "clinical-qa" or meta.get("priority") == "authoritative"
         approved = _approved_wording(m.id, meta, text) if is_authoritative and text else ""
-        if not text or total + len(text) + len(approved) > MAX_CONTEXT_CHARS:
+        # The labels count too: the header once, and each passage's note.
+        if not text or len(_WHOSE_STORY_HEADER) + total + len(text) + len(approved) + len(_WHOSE_STORY_NOTE) > MAX_CONTEXT_CHARS:
             continue
         name, field = _public_label(meta), _public_field(meta)
         score = round(m.score, 3)
@@ -7266,7 +7268,7 @@ def build_context(matches):
             deprecated_flag = f"\n[DEPRECATED — {depr_note}]"
         total += len(approved)
         parts.append(f"{tag}[SOURCE: {name} | {field} | score {score}]{authorship}{deprecated_flag}\n{text}{approved}")
-        total += len(text)
+        total += len(text) + len(_WHOSE_STORY_NOTE)
     return ((_WHOSE_STORY_HEADER + "\n\n" if parts else "") + "\n\n---\n\n".join(parts),
             sorted(sources.values(), key=lambda x: -x["score"]))
 
