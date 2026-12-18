@@ -260,9 +260,14 @@ ATLAS_NAMESPACES  = ["websites", "youtube-transcripts", "rumble-transcripts"]
 TOP_K_PER_NS      = 8
 # Recordings of treating real people, kept in a store every chat reads. Hidden from every
 # search, never deleted (card #1356). A passage is hidden when its id starts with one of these.
-HIDDEN_ENTRIES    = ("train:v772jde:",                 # Treatment 1A - 3_11_26, 80 passages
-                     "train:v777114:",                 # Treatment 1B - 3_13_26, 64 passages
-                     "cert:treatment-2-2026-06-03:")   # Treatment 2 - 06-03-26, 49 passages
+# The ids were read from the live store on 2026-12-18: 193 passages, and no other id shares
+# these prefixes.
+HIDDEN_ENTRIES    = {"training-transcripts": (
+    "train:v772jde:",                 # Treatment 1A - 3_11_26, 80 passages
+    "train:v777114:",                 # Treatment 1B - 3_13_26, 64 passages
+    "cert:treatment-2-2026-06-03:",   # Treatment 2 - 06-03-26, 49 passages
+)}
+HIDDEN_ENTRY_COUNT = 193              # asked for beyond top_k, so hidden ones never crowd it out
 MAX_CONTEXT_CHARS = 18000
 FEEDBACK_SUBMIT_URL = os.environ.get("FEEDBACK_SUBMIT_URL", "https://Truly.VIP/Results")
 FEEDBACK_VIEW_URL   = os.environ.get("FEEDBACK_VIEW_URL",   "https://Truly.VIP/Feedback")
@@ -6936,9 +6941,11 @@ def embed(text):
 
 def query_ns(vec, ns, k):
     try:
-        matches = [m for m in _idx.query(vector=vec, top_k=k, namespace=ns,
-                                         include_metadata=True).matches
-                   if not str(getattr(m, "id", "") or "").startswith(HIDDEN_ENTRIES)]
+        hidden = HIDDEN_ENTRIES.get(ns, ())
+        matches = _idx.query(vector=vec, top_k=k + (HIDDEN_ENTRY_COUNT if hidden else 0), namespace=ns,
+                             include_metadata=True).matches
+        if hidden:
+            matches = [m for m in matches if not str(getattr(m, "id", "") or "").startswith(hidden)][:k]
         # Stamp the source namespace onto each match so build_context knows where
         # it came from regardless of whether the vector's own metadata carries it.
         for m in matches:

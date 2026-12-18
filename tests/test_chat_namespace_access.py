@@ -151,15 +151,44 @@ def test_an_unconnected_book_gets_NO_invented_connection():
         assert _connect()(meta) == "", f"invented a connection for {meta}"
 
 
-def test_the_treatment_sessions_are_hidden_from_every_search(monkeypatch):
+def _store(monkeypatch, ids):
     from types import SimpleNamespace
     import app
-    hits = [SimpleNamespace(id=i, metadata={}) for i in (
-        "train:v772jde:0", "train:v777114:12", "cert:treatment-2-2026-06-03:3",
-        "train:v772jdex:1", "train:v78vvsg:4", "cert:treatment-2-2026-06-030:1")]
-    monkeypatch.setattr(app, "_idx", SimpleNamespace(query=lambda **k: SimpleNamespace(matches=list(hits))))
+    asked = []
+
+    def query(**k):
+        asked.append(k)
+        return SimpleNamespace(matches=[SimpleNamespace(id=i, metadata={}) for i in ids][:k["top_k"]])
+    monkeypatch.setattr(app, "_idx", SimpleNamespace(query=query))
+    return app, asked
+
+
+def test_the_treatment_sessions_are_hidden_from_every_search(monkeypatch):
+    app, _ = _store(monkeypatch, ["train:v772jde:0", "train:v777114:12", "cert:treatment-2-2026-06-03:3",
+                                  "train:v772jdex:1", "train:v78vvsg:4", "cert:treatment-2-2026-06-030:1"])
     assert [m.id for m in app.query_ns([0.0], "training-transcripts", 8)] == [
         "train:v772jdex:1", "train:v78vvsg:4", "cert:treatment-2-2026-06-030:1"]
+
+
+def test_hidden_passages_never_crowd_out_the_teaching(monkeypatch):
+    app, asked = _store(monkeypatch, [f"train:v772jde:{i}" for i in range(150)] + ["train:v78vvsg:1", "train:v78vvsg:2"])
+    assert [m.id for m in app.query_ns([0.0], "training-transcripts", 2)] == ["train:v78vvsg:1", "train:v78vvsg:2"]
+    assert asked[0]["top_k"] == 2 + app.HIDDEN_ENTRY_COUNT
+
+
+def test_other_stores_are_not_filtered_or_over_fetched(monkeypatch):
+    app, asked = _store(monkeypatch, ["train:v772jde:0", "x:1"])
+    assert [m.id for m in app.query_ns([0.0], "websites", 8)] == ["train:v772jde:0", "x:1"]
+    assert asked[0]["top_k"] == 8
+
+
+def test_every_public_search_goes_through_the_one_list(monkeypatch):
+    import app
+    seen = []
+    monkeypatch.setattr(app, "query_ns", lambda vec, ns, k: seen.append(ns) or [])
+    app.query_all_namespaces([0.0])
+    assert set(seen) == set(app.NAMESPACES)
+    assert not {"consultations", "business", "training"} & set(seen)
 
 
 def test_the_clinical_qa_cases_wait_for_glen():
