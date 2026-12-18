@@ -31,6 +31,9 @@ PHI_NAMESPACES = {
     "e4l-scans",               # client names, ids, scan dates
     "zyto-sessions",           # carries a client field
     "personal-notes",          # internal notes naming staff
+    "consultations",           # client consultations (Glen, card #1356, 2026-12-17)
+    "business",                # named client reports among business notes (card #1356)
+    "training",                # class calls, histories may remain (card #1356)
     # Added 2026-09-11 on Glen's ruling. Written by com.glen.sessions-daily-extract, which
     # reads screen text, audio and Claude sessions from Glen's whole desktop. The material
     # is undifferentiated: a 7-day sample of 20,319 capture blocks carried 8,846 email
@@ -55,8 +58,7 @@ def test_client_record_namespaces_are_never_in_the_chat_list():
 
 def test_glens_published_material_is_connected():
     ns = set(_namespaces())
-    for expected in ("websites", "youtube-transcripts", "training-transcripts",
-                     "rumble-transcripts"):
+    for expected in ("websites", "youtube-transcripts", "training-transcripts", "rumble-transcripts"):
         assert expected in ns, f"{expected} is Glen's own published material and should be searchable"
 
 
@@ -147,3 +149,55 @@ def test_an_unconnected_book_gets_NO_invented_connection():
                  {"author": "", "book": ""},
                  {}):
         assert _connect()(meta) == "", f"invented a connection for {meta}"
+
+
+HIDE = {"training-transcripts": ("train:v772jde:", "train:v777114:", "cert:treatment-2-2026-06-03:")}
+
+
+def _store(monkeypatch, ids):
+    from types import SimpleNamespace
+    import app
+    monkeypatch.setattr(app, "HIDDEN_ENTRIES", HIDE)
+    monkeypatch.setattr(app, "HIDDEN_ENTRY_COUNT", 193)
+    asked = []
+
+    def query(**k):
+        asked.append(k)
+        return SimpleNamespace(matches=[SimpleNamespace(id=i, metadata={}) for i in ids][:k["top_k"]])
+    monkeypatch.setattr(app, "_idx", SimpleNamespace(query=query))
+    return app, asked
+
+
+def test_the_treatment_sessions_are_hidden_from_every_search(monkeypatch):
+    app, _ = _store(monkeypatch, ["train:v772jde:0", "train:v777114:12", "cert:treatment-2-2026-06-03:3",
+                                  "train:v772jdex:1", "train:v78vvsg:4", "cert:treatment-2-2026-06-030:1"])
+    assert [m.id for m in app.query_ns([0.0], "training-transcripts", 8)] == [
+        "train:v772jdex:1", "train:v78vvsg:4", "cert:treatment-2-2026-06-030:1"]
+
+
+def test_hidden_passages_never_crowd_out_the_teaching(monkeypatch):
+    app, asked = _store(monkeypatch, [f"train:v772jde:{i}" for i in range(150)] + ["train:v78vvsg:1", "train:v78vvsg:2"])
+    assert [m.id for m in app.query_ns([0.0], "training-transcripts", 2)] == ["train:v78vvsg:1", "train:v78vvsg:2"]
+    assert asked[0]["top_k"] == 2 + app.HIDDEN_ENTRY_COUNT
+
+
+def test_other_stores_are_not_filtered_or_over_fetched(monkeypatch):
+    app, asked = _store(monkeypatch, ["train:v772jde:0", "x:1"])
+    assert [m.id for m in app.query_ns([0.0], "websites", 8)] == ["train:v772jde:0", "x:1"]
+    assert asked[0]["top_k"] == 8
+
+
+def test_every_public_search_goes_through_the_one_list(monkeypatch):
+    import app
+    seen = []
+    monkeypatch.setattr(app, "query_ns", lambda vec, ns, k: seen.append(ns) or [])
+    app.query_all_namespaces([0.0])
+    assert set(seen) == set(app.NAMESPACES)
+    assert not {"consultations", "business", "training"} & set(seen)
+
+
+def test_nothing_is_hidden_until_glen_rules():
+    import app
+    # Held 2026-12-18: the training-transcripts hide and the two clinical-qa cases.
+    assert app.HIDDEN_ENTRIES == {} and app.HIDDEN_ENTRY_COUNT == 0
+    assert "training-transcripts" in app.NAMESPACES and "clinical-qa" in app.NAMESPACES

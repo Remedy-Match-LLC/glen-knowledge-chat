@@ -232,15 +232,23 @@ PINECONE_INDEX    = "remedy-match-llc"
 #   e4l-scans              3,463  client names, ids and scan dates
 #   zyto-sessions             12  carries a client field
 #   personal-notes             3  internal business notes naming staff
-# Those four carry client records. See _kb_namespaces_for for the separate VA boundary,
-# which is unchanged by this and still excludes PHI-bearing namespaces from a scoped VA.
+#   consultations          2,247  transcripts and notes of client consultations
+#   business               3,710  holds named client reports among the business notes
+#   training                 327  class calls; client names were changed, histories may remain
+# The last three were searched until December 2026. On 11 November the chat told a visitor
+# another person's medical history as their own (log 2829). Glen, card #1356, "smaller
+# option" (2026-12-18): those three go. Its second half, hiding the treatment sessions in
+# training-transcripts, is held: clinical found cases throughout that store's classes, so a
+# passage-level hide would leave it with holes. HIDDEN_ENTRIES stays empty until he rules.
+# See _kb_namespaces_for for the separate VA boundary. That list still holds `business`:
+# open question, raised 2026-12-17.
 NAMESPACES        = [
-    "clinical-qa", "mentors", "ingredients", "e4l-protocols", "consultations",
-    "training", "business", "glen-authored-works", "",
+    "clinical-qa", "mentors", "ingredients", "e4l-protocols",
+    "glen-authored-works", "",
     # added 2026-09-04
     "websites",              # 5,419  Glen's own site pages, already public
     "youtube-transcripts",   # 1,843  Glen's videos
-    "training-transcripts",  # 1,533  Glen's teaching, incl. Accelerated Self Healing
+    "training-transcripts",  # 1,424  Glen's teaching (counted 2026-12-18); hide held, nothing hidden
     "rumble-transcripts",    #   115  Glen's videos
     "citations",             #     6  books that CITE Glen's own published work
     "clinical-references",   # 13,727 THIRD-PARTY books (IBIS/Stargrove, Trivieri et al).
@@ -251,6 +259,11 @@ NAMESPACES        = [
 # Published already, so its words may be shown as they are (/atlas/ask).
 ATLAS_NAMESPACES  = ["websites", "youtube-transcripts", "rumble-transcripts"]
 TOP_K_PER_NS      = 8
+# {store: (id prefix, ...)}: passages hidden from every search, never deleted. Empty: the
+# training-transcripts hide of card #1356 waits for Glen. When it is filled, set
+# HIDDEN_ENTRY_COUNT to the number of passages hidden, so they never crowd out top_k.
+HIDDEN_ENTRIES    = {}
+HIDDEN_ENTRY_COUNT = 0
 MAX_CONTEXT_CHARS = 18000
 FEEDBACK_SUBMIT_URL = os.environ.get("FEEDBACK_SUBMIT_URL", "https://Truly.VIP/Results")
 FEEDBACK_VIEW_URL   = os.environ.get("FEEDBACK_VIEW_URL",   "https://Truly.VIP/Feedback")
@@ -6924,8 +6937,11 @@ def embed(text):
 
 def query_ns(vec, ns, k):
     try:
-        matches = _idx.query(vector=vec, top_k=k, namespace=ns,
+        hidden = HIDDEN_ENTRIES.get(ns, ())
+        matches = _idx.query(vector=vec, top_k=k + (HIDDEN_ENTRY_COUNT if hidden else 0), namespace=ns,
                              include_metadata=True).matches
+        if hidden:
+            matches = [m for m in matches if not str(getattr(m, "id", "") or "").startswith(hidden)][:k]
         # Stamp the source namespace onto each match so build_context knows where
         # it came from regardless of whether the vector's own metadata carries it.
         for m in matches:
@@ -58607,8 +58623,9 @@ _KB_VA_NAMESPACES = [
     "clinical-qa", "training", "glen-authored-works",
     "business", "specific-formulations", "ingredients", "mentors",
 ]
-# Owner/Ops may search everything the RAG bot uses.
-_KB_FULL_NAMESPACES = list(dict.fromkeys(NAMESPACES + ["specific-formulations"]))
+# Owner/Ops may search everything the RAG bot uses, and the client stores it may not.
+_KB_FULL_NAMESPACES = list(dict.fromkeys(
+    NAMESPACES + ["consultations", "business", "training", "specific-formulations"]))
 _KB_TOOL_NAMES = {"search_knowledge_base", "fetch_url"}
 
 KB_TOOLS = [
