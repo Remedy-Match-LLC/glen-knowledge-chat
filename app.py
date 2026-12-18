@@ -248,7 +248,7 @@ NAMESPACES        = [
     # added 2026-09-04
     "websites",              # 5,419  Glen's own site pages, already public
     "youtube-transcripts",   # 1,843  Glen's videos
-    "training-transcripts",  # 1,424  Glen's teaching; its treatment sessions are hidden
+    "training-transcripts",  # 1,424  Glen's teaching (counted 2026-12-18); hide held, nothing hidden
     "rumble-transcripts",    #   115  Glen's videos
     "citations",             #     6  books that CITE Glen's own published work
     "clinical-references",   # 13,727 THIRD-PARTY books (IBIS/Stargrove, Trivieri et al).
