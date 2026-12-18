@@ -59,3 +59,16 @@ def test_no_list_means_no_legacy_card(monkeypatch):
 
 def test_the_shipped_list_holds_the_173():
     assert len(app._case_legacy_hashes()) == 173
+
+
+def test_a_missing_or_broken_list_loads_as_empty(monkeypatch, tmp_path):
+    real_open = open
+
+    def fake_open(path, *a, **k):
+        if str(path).endswith("case-studies-legacy-ids.json"):
+            p = tmp_path / "x.json"
+            p.write_text("{not json")
+            return real_open(p, *a, **k)
+        return real_open(path, *a, **k)
+    monkeypatch.setattr("builtins.open", fake_open)
+    assert app._case_legacy_hashes() == frozenset()
