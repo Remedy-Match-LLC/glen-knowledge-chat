@@ -1,4 +1,5 @@
 """The chat's careful answers go through the judge (card #1353)."""
+import re
 from types import SimpleNamespace
 
 import app
@@ -105,3 +106,83 @@ def test_a_barred_product_is_still_taken_out(monkeypatch):
     out = "".join(app._client_tokens("I'm breastfeeding, what helps me sleep?", [], **dict(CALL)))
     assert "Sleep A" not in out and "safe while" not in out and "Rest helps." in out
     assert app._caution_match.NURSING_WHY in out and all(_is_judge(c) for c in calls)
+
+
+def _streaming(monkeypatch, parts, judge):
+    monkeypatch.setattr(app, "_PRODUCTS", {"products": {}})
+
+    class Stream:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        text_stream = iter(parts)
+    monkeypatch.setattr(app, "_cl", SimpleNamespace(messages=SimpleNamespace(
+        stream=lambda **k: Stream(), create=judge)))
+
+
+def test_the_judge_reads_the_question_and_what_was_shown(monkeypatch):
+    seen = []
+
+    def judge(**k):
+        user = k["messages"][0]["content"]
+        seen.append(user)
+        rows = re.findall(r"^(\d+)\. (.*)$", user.split("The lines to check")[-1], re.M)
+        context = "Is it safe with warfarin?" in user and "Is it safe with warfarin" in user.split("The lines")[0]
+        return SimpleNamespace(content=[SimpleNamespace(text="\n".join(
+            f"{n}={'YES' if (t == 'Yes.' and context) else 'NO'}" for n, t in rows))])
+    _streaming(monkeypatch, ["Is it safe with warfarin?\n\n", "Yes.\n\n", "Magnesium supports sleep."], judge)
+    out = "".join(app._client_tokens("I take warfarin. Is it safe with warfarin?", [], **dict(CALL)))
+    assert "Yes." not in out and "Magnesium supports sleep." in out
+    assert any("The answer so far: Is it safe with warfarin?" in u for u in seen)
+
+
+def test_an_answer_without_blank_lines_is_sent_in_parts(monkeypatch):
+    s = "Magnesium supports sleep for many people. "
+    parts = [s] * 40
+    pulled = []
+
+    def tokens():
+        for p in parts:
+            pulled.append(p)
+            yield p
+    _streaming(monkeypatch, [], _client("x", ())[0].messages.create)
+    monkeypatch.setattr(app, "_client_tokens_raw", lambda *a, **k: tokens())
+    gen = app._client_tokens("I take warfarin, what helps sleep?", [], **dict(CALL))
+    first = next(gen)
+    assert len(pulled) < 40 and first.startswith(s.strip())
+    whole = first + "".join(gen)
+    assert "\n" not in whole and whole.count("Magnesium") == 40
+
+
+def test_a_code_fence_is_never_split(monkeypatch):
+    judge = _client("x", ())[0].messages.create
+    asked = []
+    _streaming(monkeypatch, ["Steps:\n\n```text\nRest\n\n", "Breathe\n```\n\n", "Magnesium supports sleep."],
+               lambda **k: asked.append(k["messages"][0]["content"].split("The lines to check")[-1]) or judge(**k))
+    out = "".join(app._client_tokens("I take warfarin, what helps sleep?", [], **dict(CALL)))
+    assert out.count("```") == 2 and out.endswith("Magnesium supports sleep.")
+    assert any("Rest" in a and "Breathe" in a for a in asked)        # judged as one block
+
+
+def test_a_block_running_past_six_seconds_is_sent(monkeypatch):
+    _streaming(monkeypatch, [], _client("x", ())[0].messages.create)
+    t = iter([0.0, 1.0, 7.0] + [7.0] * 50)
+    gen = app._careful_paragraphs(iter(["Rest helps.\n", "Magnesium too.", " And then", " more"]), "q",
+                                  clock=lambda: next(t))
+    assert next(gen) == "Rest helps."                 # the last sentence may still be growing
+    assert "".join(gen) == "\nMagnesium too. And then more"
+
+
+def test_the_barred_path_still_cuts_a_slow_answer(monkeypatch):
+    monkeypatch.setattr(app, "_PRODUCTS", {"products": {
+        "sleep-a": {"name": "Sleep A", "warning": "Avoid in pregnancy or while breastfeeding."}}})
+
+    class Slow:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        text_stream = iter(["Rest helps. ", "Magnesium too. ", "And then", " more"])
+    monkeypatch.setattr(app, "_cl", SimpleNamespace(messages=SimpleNamespace(
+        stream=lambda **k: Slow(), create=lambda **k: SimpleNamespace(content=[SimpleNamespace(text="")]))))
+    clock = iter([0.0, 3.5, 7.0] + [30.0] * 50)
+    monkeypatch.setattr(app.time, "monotonic", lambda: next(clock))
+    out = "".join(app._client_tokens("I'm breastfeeding, what helps me sleep?", [], limit=12, **dict(CALL)))
+    assert out.startswith("Rest helps. Magnesium too.") and "And then" not in out

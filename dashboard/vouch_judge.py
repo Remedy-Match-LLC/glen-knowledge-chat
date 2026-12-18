@@ -72,12 +72,16 @@ def _piece(text, u):
     return str(text).split("\n")[u[0]][u[1]:u[2]]
 
 
-def judged(text, ask_judge):
-    """The units the judge marks, or None when it could not answer for every one."""
+def judged(text, ask_judge, context=""):
+    """The units the judge marks, or None when it could not answer for every one. `context`
+    is what the visitor asked and the answer already shown: read, never marked."""
     us = units(text)
     if not us:
         return []
     body = "\n".join(f"{i}. {' '.join(_piece(text, u).split())}" for i, u in enumerate(us, 1))
+    if context.strip():
+        body = ("For context only, do not number or mark it:\n" + context.strip()
+                + "\n\nThe lines to check, read with that context:\n" + body)
     try:
         got = ask_judge(SYSTEM, body + "\n\nFor each line: does it offer reassurance about safety? "
                                        "Answer as <number>=YES or <number>=NO, one per row.")
@@ -143,10 +147,10 @@ def by_patterns(text, keep=lambda piece: False):
     return [u for u in units(text) if no_vouching.vouches(_piece(text, u)) and not keep(_piece(text, u))]
 
 
-def _marked(text, ask_judge):
+def _marked(text, ask_judge, context=""):
     """What the judge marks, and what the word patterns catch that it missed. None when the
     judge could not answer."""
-    got = judged(text, ask_judge)
+    got = judged(text, ask_judge, context)
     if got is None:
         return None
     return sorted(set(got) | {u for u in units(text) if no_vouching.vouches(_piece(text, u))})
@@ -197,7 +201,7 @@ def _tidy(line):
 
 
 def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_again=True,
-            deadline=None, clock=None, fallback=True):
+            deadline=None, clock=None, fallback=True, context=""):
     """The answer with no line that reassures about safety: written again once when one does,
     then any line still doing it is taken out, unless it also warns. Then only its reassuring
     clause goes. Says in the log that it acted, never what was said."""
@@ -205,7 +209,7 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_aga
     clock = clock or _time.monotonic
     room = (lambda need: deadline is None or clock() < deadline - need)
     # No time left for even one judge call: the word patterns decide.
-    marked = _marked(text, ask_judge) if room(4) else None
+    marked = _marked(text, ask_judge, context) if room(4) else None
     if marked is None:
         marked = by_patterns(text, keep)
         if marked:
@@ -224,7 +228,7 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_aga
         # A second answer that dropped a warning or a product's caution is not used.
         if again and again.strip() and _kept_whole(text, again, set(marked), keep):
             text = again
-            marked = (_marked(text, ask_judge) if judge_again and room(4) else None)
+            marked = (_marked(text, ask_judge, context) if judge_again and room(4) else None)
             if marked is None:
                 marked = by_patterns(text, keep)
         elif again and again.strip():

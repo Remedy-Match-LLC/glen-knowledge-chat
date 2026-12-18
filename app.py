@@ -5339,7 +5339,7 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
             # Paragraph by paragraph (18 Dec 2026): judged as each one is finished, so the first
             # words arrive after the first paragraph, not after the whole answer (12.6 to 18.3 s
             # when read whole). Each judge call is bounded at 4 s with no retry.
-            yield from _careful_paragraphs(_client_tokens_raw(query, prior_user_turns, limit, **call))
+            yield from _careful_paragraphs(_client_tokens_raw(query, prior_user_turns, limit, **call), query)
             return
         got = []
         for tok in _client_tokens_raw(query, prior_user_turns, limit if limit else budget / 2, **call):
@@ -5355,7 +5355,6 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
         # No second answer here: in production it never came back usable (18 Dec 2026: 8 asked,
         # 4 timed out, 3 dropped a warning, 1 had no time) and it cost up to 4 s of silence.
         out = _careful(text, None, deadline=deadline)
-        # A second answer could name a product the first one was kept clear of.
         yield _without_barred(out, barred, query) if barred else out
     else:
         yield from _client_tokens_raw(query, prior_user_turns, limit, **call)
@@ -5456,27 +5455,63 @@ def _is_a_caution(piece) -> bool:
     return any(t in plain for t in _CAUTION_TEXTS["texts"])
 
 
-def _careful_paragraphs(tokens):
-    """The streamed answer, judged in blocks that end at a blank line, each block sent as soon
-    as it is judged. A block with nothing left sends nothing; an answer with nothing left at
-    all sends the doctor sentence."""
-    buf, sent = "", False
+# A block goes to the judge at a blank line, or at a sentence end once it is this long, so an
+# answer written without blank lines does not wait for its whole length.
+_BLOCK_CHARS = 700
+_SENTENCE_CUT = re.compile(r"(?s).*[.!?][\"'”’)*_]*(?=\s)")
+
+
+_BLOCK_SECONDS = 6      # a block running longer is sent up to its last line or sentence end
+
+
+def _careful_paragraphs(tokens, query="", clock=time.monotonic):
+    """The streamed answer, judged in blocks and each block sent as soon as it is judged. The
+    judge reads what the visitor asked and what was already shown, so "Yes." after "Is it safe
+    with warfarin?" is read as the reassurance it is. A block with nothing left sends nothing;
+    an answer with nothing left at all sends the doctor sentence. Never cut inside a code fence."""
+    buf, shown, sep = "", "", ""
+
+    def cut_at(text, overdue):
+        c = text.rfind("\n\n")
+        if c < 0 and (overdue or len(text) >= _BLOCK_CHARS):
+            m = _SENTENCE_CUT.match(text)
+            c = max(m.end() if m else -1, text.rfind("\n") if overdue else -1)
+        while c > 0 and text[:c].count("```") % 2:          # inside an open fence: wait
+            c = text.rfind("\n\n", 0, c)
+        return c if c > 0 and text[:c].strip() else -1
+
+    def send(block):
+        nonlocal shown
+        if not re.search(r"\w", block):                    # a fence or rule line: kept as it is
+            out = block.strip("\n")
+        else:
+            out = _careful(block, fallback=False, context=(
+                f"The visitor asked: {str(query)[-600:]}\nThe answer so far: {shown[-1500:]}"))
+        if out.strip():
+            piece = (sep if shown else "") + out.strip("\n")
+            shown += piece
+            return piece
+        return ""
+
+    since = clock()
     for tok in tokens:
         buf += tok
-        cut = buf.rfind("\n\n")
-        if cut < 0 or not buf[:cut].strip():
+        c = cut_at(buf, clock() - since > _BLOCK_SECONDS)
+        if c < 0:
             continue
-        block, buf = buf[:cut], buf[cut:]
-        out = _careful(block, fallback=False)
-        if out.strip():
-            yield ("\n\n" if sent else "") + out
-            sent = True
-        buf = buf.lstrip("\n") if not sent else buf.lstrip("\n")
-    out = _careful(buf, fallback=False) if buf.strip() else ""
-    if out.strip():
-        yield ("\n\n" if sent else "") + out
-        sent = True
-    if not sent:
+        since = clock()
+        block, rest = buf[:c], buf[c:]
+        buf = rest.lstrip()
+        piece = send(block)
+        if piece:
+            yield piece
+        gap = rest[:len(rest) - len(buf)]
+        sep = "\n\n" if "\n\n" in gap else ("\n" if "\n" in gap else " ")
+    if buf.strip():
+        piece = send(buf)
+        if piece:
+            yield piece
+    if not shown:
         yield _no_vouching.doctor_line.SENTENCE
 
 
@@ -5487,10 +5522,10 @@ def _careful_if_named(text, message, history):
     return _careful(text) if text and _no_vouching.applies(message, said) else text
 
 
-def _careful(text, ask_again=None, judge_again=True, deadline=None, fallback=True):
+def _careful(text, ask_again=None, judge_again=True, deadline=None, fallback=True, context=""):
     try:
         return _vouch_judge.careful(text, _ask_judge, ask_again, keep=_is_a_caution, judge_again=judge_again,
-                                    deadline=deadline, fallback=fallback)
+                                    deadline=deadline, fallback=fallback, context=context)
     except Exception as e:  # noqa: BLE001 - never break chat; the word patterns still apply
         print(f"[chat] vouch check failed: {type(e).__name__}", flush=True)
         return _no_vouching.clean(text)
