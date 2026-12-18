@@ -142,10 +142,13 @@ const document = { getElementById: (id) => els[id] || null };
 const localStorage = { getItem: () => '', setItem() {} };
 function prompt() { return ''; }
 function appendMessage() {}
+// The page keeps each answer's session here, for the report's ownership check.
+const reportSession = {7: 'sid-7'};
+let bodies = [];
 let posted = 0;
-async function fetch() { posted++; return { ok: %s, status: 500, json: async () => (%s) }; }
+async function fetch(u, o) { posted++; bodies.push(JSON.parse(o.body)); return { ok: %s, status: 500, json: async () => (%s) }; }
 %s
-handleGatedFullReport(7).then(r => console.log(JSON.stringify({r: r === true, posted})));
+handleGatedFullReport(7).then(r => console.log(JSON.stringify({r: r === true, posted, sid: bodies.map(b => b.session_id)})));
 """
 
 
@@ -158,7 +161,7 @@ def _send(ok, body):
 
 @needs_node
 def test_the_send_reports_success_so_the_button_stays_spent():
-    assert _send(True, {"ok": True}) == {"r": True, "posted": 1}
+    assert _send(True, {"ok": True}) == {"r": True, "posted": 1, "sid": ["sid-7"]}
 
 
 @needs_node
