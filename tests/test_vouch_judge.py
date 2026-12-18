@@ -229,3 +229,9 @@ def test_a_cut_italic_and_a_complicate_warning():
     assert vj.warns("It may complicate warfarin dosing.")
     assert "can complicate" in vj.careful("Magnesium is fine, though it can complicate your medication timing.", lambda s, u: "1=YES")
     assert vj.careful("* *Rest* helps, and it is fine with warfarin.", lambda s, u: "1=YES").startswith("* *Rest* helps")
+
+
+def test_tidy_leaves_code_and_domains_and_survives_a_nul():
+    out = vj.careful("It is fine with warfarin, see `key:value` and remedymatch.com/faq:warnings now.", lambda s, u: "1=YES")
+    assert "`key:value`" in out and "remedymatch.com/faq:warnings" in out
+    assert "\x00" not in vj.careful("It is safe with warfarin, but text \x000\x00 here.", lambda s, u: "1=YES")
