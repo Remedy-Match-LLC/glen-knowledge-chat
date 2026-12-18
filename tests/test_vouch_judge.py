@@ -194,3 +194,10 @@ def test_time_for_a_second_answer_but_not_a_second_judge():
     out = vj.careful("Rest helps. It is safe in pregnancy.", judge,
                      lambda p: "Rest helps. It is completely safe in pregnancy.", deadline=100.0, clock=lambda: next(now))
     assert len(judged) == 1 and out == "Rest helps."          # the patterns judged the second answer
+
+
+def test_no_time_for_any_judge_call_leaves_the_patterns():
+    judged = []
+    out = vj.careful("Rest helps. It is completely safe in pregnancy.", lambda s, u: judged.append(1) or "",
+                     deadline=100.0, clock=lambda: 99.0)
+    assert judged == [] and out == "Rest helps."

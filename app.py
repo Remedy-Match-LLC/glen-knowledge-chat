@@ -5322,7 +5322,7 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
         started = time.monotonic()
         budget = limit or 18        # the pages without a limit give up after 20 s of silence
         got = []
-        for tok in _client_tokens_raw(query, prior_user_turns, budget / 2, **call):
+        for tok in _client_tokens_raw(query, prior_user_turns, limit if limit else budget / 2, **call):
             got.append(tok)
             if time.monotonic() - started > budget / 2:
                 # Too slow to judge and still answer in time: it ends at its last whole sentence.

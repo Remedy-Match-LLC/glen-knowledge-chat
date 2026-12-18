@@ -57,7 +57,7 @@ def test_too_late_to_ask_again_the_first_answer_is_cleaned(monkeypatch):
     t = iter([0.0, 100.0] + [100.0] * 50)
     monkeypatch.setattr(app.time, "monotonic", lambda: next(t))
     out = "".join(app._client_tokens("I'm breastfeeding, what helps me sleep?", [], limit=12, **dict(CALL)))
-    assert out == "Magnesium supports rest." and len(calls) == 1
+    assert out == "Magnesium supports rest." and calls == []     # past the deadline: patterns only
 
 
 def test_a_products_own_caution_is_kept(monkeypatch):

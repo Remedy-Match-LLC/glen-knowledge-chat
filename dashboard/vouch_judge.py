@@ -201,14 +201,15 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_aga
     """The answer with no line that reassures about safety: written again once when one does,
     then any line still doing it is taken out, unless it also warns. Then only its reassuring
     clause goes. Says in the log that it acted, never what was said."""
-    marked = _marked(text, ask_judge)
+    import time as _time
+    clock = clock or _time.monotonic
+    room = (lambda need: deadline is None or clock() < deadline - need)
+    # No time left for even one judge call: the word patterns decide.
+    marked = _marked(text, ask_judge) if room(4) else None
     if marked is None:
         marked = by_patterns(text, keep)
         if marked:
             print(f"[chat] vouching found by patterns: {len(marked)}", flush=True)
-    import time as _time
-    clock = clock or _time.monotonic
-    room = (lambda need: deadline is None or clock() < deadline - need)
     if marked and ask_again is not None and not room(8):
         print("[chat] no time to ask again: the first answer is cleaned", flush=True)
         ask_again = None
