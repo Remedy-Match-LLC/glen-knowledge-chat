@@ -152,17 +152,32 @@ def _marked(text, ask_judge):
     return sorted(set(got) | {u for u in units(text) if no_vouching.vouches(_piece(text, u))})
 
 
+# Inside a sentence the judge marked: a clause with one of these is the reassuring part.
+_SAFETY_WORD = re.compile(
+    r"(?i)\b(?:safe|safely|gentle|well tolerated|harmless|compatible|no (?:known )?(?:risk|interactions?|conflicts?|side effects?)"
+    r"|won'?t (?:interact|interfere|conflict)|(?:does|do) not (?:interact|interfere|conflict)|(?:fine|okay|ok) (?:for|with|to))\b")
+
+
 def _clause_cuts(text, u):
-    """For a sentence that both reassures and warns: the reassuring clauses alone, as cuts
-    within the sentence. Empty when no clause can be taken out on its own."""
+    """The reassuring clauses of a marked sentence, as cuts within it: a clause between
+    commas, semicolons or a colon, or a parenthesis. Empty when none can go on its own."""
     li, a, b = u
     piece = str(text).split("\n")[li][a:b]
-    cuts, at = [], 0
-    for m in re.finditer(r"[^,;]+(?:[,;]\s*|$)", piece):
+    cuts = []
+    for m in re.finditer(r"\s*\([^()]*\)|[^,;:()]+(?:[,;:]\s*|$)", piece):
         clause = m.group(0)
-        if clause.strip() and no_vouching.vouches(clause) and not warns(clause):
+        if clause.strip() and (no_vouching.vouches(clause) or _SAFETY_WORD.search(clause)) and not warns(clause):
             cuts.append((li, a + m.start(), a + m.end()))
     return cuts
+
+
+def _leaves_enough(text, u, cuts):
+    """What is left of the sentence after the cuts still says something: two words or more."""
+    li, a, b = u
+    piece = str(text).split("\n")[li][a:b]
+    for _, x, y in sorted(cuts, reverse=True):
+        piece = piece[:x - a] + piece[y - a:]
+    return len(re.findall(r"[A-Za-z]{2,}", re.sub(r"\]\([^)]*\)", "]", piece))) >= 2
 
 
 def _kept_whole(text, again, marked, keep):
@@ -181,7 +196,8 @@ def _tidy(line):
     return re.sub(r"(^|[.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), line)
 
 
-def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_again=True):
+def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_again=True,
+            deadline=None, clock=None):
     """The answer with no line that reassures about safety: written again once when one does,
     then any line still doing it is taken out, unless it also warns. Then only its reassuring
     clause goes. Says in the log that it acted, never what was said."""
@@ -190,7 +206,13 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_aga
         marked = by_patterns(text, keep)
         if marked:
             print(f"[chat] vouching found by patterns: {len(marked)}", flush=True)
-    elif marked and ask_again is not None:
+    import time as _time
+    clock = clock or _time.monotonic
+    room = (lambda need: deadline is None or clock() < deadline - need)
+    if marked and ask_again is not None and not room(8):
+        print("[chat] no time to ask again: the first answer is cleaned", flush=True)
+        ask_again = None
+    if marked and ask_again is not None:
         print(f"[chat] vouching in an answer: {len(marked)} line(s), asked again", flush=True)
         quoted = " ".join('"' + " ".join(_piece(text, u).split()) + '"' for u in marked)
         try:
@@ -201,13 +223,21 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_aga
         # A second answer that dropped a warning or a product's caution is not used.
         if again and again.strip() and _kept_whole(text, again, set(marked), keep):
             text = again
-            marked = (_marked(text, ask_judge) if judge_again else None)
+            marked = (_marked(text, ask_judge) if judge_again and room(4) else None)
             if marked is None:
                 marked = by_patterns(text, keep)
         elif again and again.strip():
             print("[chat] second answer dropped a warning: first one kept", flush=True)
-    gone = removable(text, marked or [], keep)
-    mixed = [c for u in marked or [] if u not in gone and not keep(_piece(text, u)) for c in _clause_cuts(text, u)]
+    gone, mixed = [], []
+    for u in removable(text, marked or [], keep):
+        # A sentence that also names a product or says something else keeps that part.
+        cuts = _clause_cuts(text, u)
+        if cuts and _leaves_enough(text, u, cuts):
+            mixed += cuts
+        else:
+            gone.append(u)
+    mixed += [c for u in marked or [] if u not in gone and not keep(_piece(text, u)) and warns(_piece(text, u))
+              for c in _clause_cuts(text, u)]
     if gone or mixed:
         print(f"[chat] vouching taken out: {len(gone)} line(s), {len(mixed)} clause(s)", flush=True)
     out = without(text, gone + mixed, tidy={li for li, _, _ in mixed})

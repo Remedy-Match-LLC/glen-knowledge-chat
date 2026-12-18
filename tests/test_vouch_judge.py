@@ -159,3 +159,38 @@ def test_the_tidy_up_touches_only_the_cut_sentence():
     text = "Here are two options:\n\nAnd e.g. chamomile helps.\n\nThis is safe with warfarin, but avoid it at night."
     out = vj.careful(text, judge_by(("safe with",)))
     assert out == "Here are two options:\n\nAnd e.g. chamomile helps.\n\nAvoid it at night."
+
+
+# ---- Round 3 review, 18 Dec ----------------------------------------------------------
+
+def test_a_product_line_keeps_the_product():
+    out = vj.careful("- **[Mag](/p/mag)** supports rest, and it is gentle for nursing moms.", judge_by(("gentle",)))
+    assert out.startswith("- **[Mag](/p/mag)** supports rest") and "gentle" not in out
+    out = vj.careful("Eye Formula supports vision, is safe with your medication, and contains lutein.", judge_by(("safe",)))
+    assert out == "Eye Formula supports vision, and contains lutein."
+    out = vj.careful("Lutein (safe in pregnancy) supports the macula.", judge_by(("safe",)))
+    assert out == "Lutein supports the macula."
+
+
+def test_no_time_left_means_no_second_answer_and_no_second_judge():
+    asked, judged = [], []
+
+    def judge(system, user):
+        judged.append(1)
+        return judge_by(("safe",))(system, user)
+    now = iter([95.0] * 20)
+    out = vj.careful("Rest helps. It is safe in pregnancy.", judge, lambda p: asked.append(p) or "x",
+                     deadline=100.0, clock=lambda: next(now))
+    assert out == "Rest helps." and asked == [] and len(judged) == 1
+
+
+def test_time_for_a_second_answer_but_not_a_second_judge():
+    judged = []
+
+    def judge(system, user):
+        judged.append(user)
+        return judge_by(("safe",))(system, user)
+    now = iter([80.0, 97.0] + [97.0] * 20)
+    out = vj.careful("Rest helps. It is safe in pregnancy.", judge,
+                     lambda p: "Rest helps. It is completely safe in pregnancy.", deadline=100.0, clock=lambda: next(now))
+    assert len(judged) == 1 and out == "Rest helps."          # the patterns judged the second answer

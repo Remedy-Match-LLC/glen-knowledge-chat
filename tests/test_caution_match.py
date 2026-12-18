@@ -355,7 +355,9 @@ def test_a_slow_or_failed_second_answer_leaves_the_first_one_cleaned(monkeypatch
     monkeypatch.setattr(app.time, "monotonic", lambda: next(clock))
     out, calls = run(monkeypatch, KID, BAD, GOOD)
     out, calls = run(monkeypatch, KID, BAD, GOOD)
-    assert len(calls) == 2
+    # A page with no limit of its own still gets 18 s (card #1353): this clock moves 10 s a
+    # call, so there is no time to ask again and the first answer is cleaned.
+    assert len(calls) == 1 and "Cleanse" not in "".join(out)
     m = _Model(BAD, GOOD)
     monkeypatch.setattr(app, "_cl", m)
     out = "".join(app._client_tokens(KID, [], limit=14, **CALL))

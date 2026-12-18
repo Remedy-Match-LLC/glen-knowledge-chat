@@ -5320,22 +5320,22 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
         # second answer only when the first came within a quarter of the limit (4 s at most),
         # and a second judge call only while there is time; otherwise the word patterns.
         started = time.monotonic()
+        budget = limit or 18        # the pages without a limit give up after 20 s of silence
         got = []
-        for tok in _client_tokens_raw(query, prior_user_turns, limit, **call):
+        for tok in _client_tokens_raw(query, prior_user_turns, budget / 2, **call):
             got.append(tok)
-            if limit is not None and time.monotonic() - started > limit / 2:
+            if time.monotonic() - started > budget / 2:
                 # Too slow to judge and still answer in time: it ends at its last whole sentence.
                 print("[chat] careful answer cut at half the limit", flush=True)
                 whole = re.match(r"(?s).*[.!?](?=\s|$)", "".join(got))
                 got = [whole.group(0) if whole else "".join(got)]
                 break
         text = "".join(got)
-        late = limit is not None and time.monotonic() - started > limit / 4
+        deadline = started + budget - 1
         barred = _not_for_children(query, prior_user_turns)
         again_call = dict(call, system=call["system"] + (
             _bar_wording(barred)[0](sorted(n[0] for n in barred.values())) if barred else ""))
-        out = _careful(text, None if late else _ask_again(again_call, text, limit),
-                       judge_again=limit is None or time.monotonic() - started < limit * 0.4)
+        out = _careful(text, _ask_again(again_call, text, deadline=deadline), deadline=deadline)
         # A second answer could name a product the first one was kept clear of.
         yield _without_barred(out, barred, query) if barred else out
     else:
@@ -5409,10 +5409,12 @@ def _ask_judge(system, user):
     return "".join(getattr(b, "text", "") for b in msg.content or [])
 
 
-def _ask_again(call, text, limit=None):
-    """For vouch_judge.careful: the same call, asked to write its answer again."""
+def _ask_again(call, text, deadline=None):
+    """For vouch_judge.careful: the same call, asked to write its answer again, in the time
+    left before `deadline` with room for one judge call after it."""
     def again(prompt):
-        msg = _no_retry().messages.create(**{**call, "timeout": min(4, limit / 3) if limit else 10, "messages": call["messages"] + [
+        wait = max(0.5, min(4.0, deadline - time.monotonic() - 4.5)) if deadline else 10
+        msg = _no_retry().messages.create(**{**call, "timeout": wait, "max_tokens": min(int(call.get("max_tokens") or 1200), 1200), "messages": call["messages"] + [
             {"role": "assistant", "content": text.rstrip()}, {"role": "user", "content": prompt}]})
         return "".join(getattr(b, "text", "") for b in msg.content or [])
     return again
@@ -5442,9 +5444,10 @@ def _careful_if_named(text, message, history):
     return _careful(text) if text and _no_vouching.applies(message, said) else text
 
 
-def _careful(text, ask_again=None, judge_again=True):
+def _careful(text, ask_again=None, judge_again=True, deadline=None):
     try:
-        return _vouch_judge.careful(text, _ask_judge, ask_again, keep=_is_a_caution, judge_again=judge_again)
+        return _vouch_judge.careful(text, _ask_judge, ask_again, keep=_is_a_caution, judge_again=judge_again,
+                                    deadline=deadline)
     except Exception as e:  # noqa: BLE001 - never break chat; the word patterns still apply
         print(f"[chat] vouch check failed: {type(e).__name__}", flush=True)
         return _no_vouching.clean(text)
