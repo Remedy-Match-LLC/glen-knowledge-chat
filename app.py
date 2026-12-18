@@ -11034,7 +11034,7 @@ def begin_match_chat():
         _ally_ov = ash_ally.ally_overlay(LOG_DB, _ally_subject)
         if _ally_ov:
             _match_system = _ally_ov + "\n\n" + _match_system
-        _match_system += _STANDING_USE_RULE
+        _match_system += _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
 
         _scoped = _scoped_reply(
             query, _session_turns(session_id, history), q_vec, gated=_gated,
@@ -20496,7 +20496,7 @@ def begin_concierge_chat():
     _memory_email = _proved_email()   # never an email typed into the request
     _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
     _sys_concierge = (_ally_ov + "\n\n" + _CONCIERGE_SYSTEM) if _ally_ov else _CONCIERGE_SYSTEM
-    _sys_concierge += _STANDING_USE_RULE
+    _sys_concierge += _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
 
     def generate():
         if not is_member(session_id, email):
@@ -26599,7 +26599,7 @@ def api_practitioner_assist():
         full = []
         try:
             with _cl.messages.stream(model="claude-haiku-4-5-20251001", max_tokens=900,
-                                     system=_PRACTITIONER_ASSIST_SYSTEM + _STANDING_USE_RULE,
+                                     system=_PRACTITIONER_ASSIST_SYSTEM + _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE,
                                      messages=messages) as stream:
                 for tok in stream.text_stream:
                     tok = _strip_dash(tok); full.append(tok)
@@ -39830,7 +39830,7 @@ def api_portal_chat(token):
     ctx = _pcz.build_context(content, client_orders, scan=_scan_recommendations_for(email),
                              product_name=_portal_chat_product_name,
                              directions_for=_portal_chat_approved_directions)
-    _sys = _pcz.system_prompt(ctx) + _STANDING_USE_RULE
+    _sys = _pcz.system_prompt(ctx) + _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
     # Dr. Glen's numbered questions for this client (Glen, 2026-11-12). Best effort:
     # a failed read leaves the chat as it was.
     # The previous message is read from her stored thread, never from the
@@ -39900,7 +39900,9 @@ def api_portal_chat(token):
         print(f"[portal-chat-files] read failed: {type(e).__name__}", flush=True)
     if _files_sec:
         _sys += PORTAL_UPLOAD_RULES
-        context_str = (context_str + "\n\n" if context_str else "") + _files_sec
+        # Before the passages: their header says no person below is the visitor, and these
+        # are the member's own files.
+        context_str = _files_sec + ("\n\n" + context_str if context_str else "")
     user_block = ((f"CONTEXT:\n{context_str}\n\n" if context_str else "") + query
                   + _approved_wording_reminder(context_str))
     messages.append({"role": "user", "content": user_block})
@@ -40263,7 +40265,7 @@ def api_console_portal_draft_reply(email):
     # draft is signed at send time instead, so that one sentence is removed here
     # (review round 4).
     sys = _pcz.system_prompt(ctx).replace(
-        "Sign off as Dr. Glen only when concluding.", "") + _STANDING_USE_RULE + (
+        "Sign off as Dr. Glen only when concluding.", "") + _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE + (
         # Glen, 4 Nov 2026: "routine replies should be handled by Emary ... trained to
         # escalate issues to Rae and/or me as needed rather than making up answers ... we
         # sign based on who wrote it or edited and approved the final draft." So the draft

@@ -112,10 +112,10 @@ def test_the_block_stays_inside_its_own_snippet():
 def test_the_block_counts_toward_the_context_cap(monkeypatch):
     block_len = len(app._approved_wording(WYLIE_ID, _qa(WYLIE_TEXT), WYLIE_TEXT))
     assert block_len > 0
-    monkeypatch.setattr(app, "MAX_CONTEXT_CHARS", len(WYLIE_TEXT) + block_len - 1)
+    monkeypatch.setattr(app, "MAX_CONTEXT_CHARS", len(WYLIE_TEXT) + block_len + len(app._WHOSE_STORY_HEADER) + len(app._WHOSE_STORY_NOTE) - 1)
     ctx, _ = app.build_context([_M(WYLIE_ID, _qa(WYLIE_TEXT))])
     assert ctx == ""
-    monkeypatch.setattr(app, "MAX_CONTEXT_CHARS", len(WYLIE_TEXT) + block_len)
+    monkeypatch.setattr(app, "MAX_CONTEXT_CHARS", len(WYLIE_TEXT) + block_len + len(app._WHOSE_STORY_HEADER) + len(app._WHOSE_STORY_NOTE))
     ctx, _ = app.build_context([_M(WYLIE_ID, _qa(WYLIE_TEXT))])
     assert "[APPROVED WORDING" in ctx
 

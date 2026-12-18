@@ -51,3 +51,19 @@ def test_the_labels_count_against_the_size_cap(monkeypatch):
 
 def test_a_pasted_report_is_not_the_visitors_unless_they_say_so():
     assert "theirs only when they say so" in app.get_system_prompt("self-healing")
+
+
+def test_every_chat_that_carries_the_standing_rule_carries_this_one():
+    import pathlib
+    import re
+    src = pathlib.Path(app.__file__).read_text()
+    uses = [m.end() for m in re.finditer(r"\+=? _STANDING_USE_RULE", src)]
+    assert len(uses) >= 6
+    for at in uses:
+        assert src[at:at + 25] == " + _NOT_YOUR_STORY_RULE" + src[at + 23:at + 25], src[at - 80:at + 40]
+
+
+def test_the_members_own_files_come_before_the_passages():
+    import pathlib
+    src = pathlib.Path(app.__file__).read_text()
+    assert 'context_str = _files_sec + ("\\n\\n" + context_str if context_str else "")' in src
