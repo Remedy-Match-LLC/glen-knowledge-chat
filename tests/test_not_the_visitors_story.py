@@ -50,7 +50,20 @@ def test_the_labels_count_against_the_size_cap(monkeypatch):
 
 
 def test_a_pasted_report_is_not_the_visitors_unless_they_say_so():
-    assert "theirs only when they say so" in app.get_system_prompt("self-healing")
+    p = app.get_system_prompt("self-healing")
+    assert "unless they say a file belongs to someone else" in p
+    for label in ("MEMBER CONTEXT", "THIS CLIENT'S DATA", "UPLOADED FILES"):
+        assert label in p
+
+
+def test_approved_wording_and_named_practitioners_are_quoted_as_they_are():
+    p = app.get_system_prompt("self-healing")
+    assert "wording marked APPROVED is quoted as it is" in p and "Never call this a rule" in p
+
+
+@pytest.mark.parametrize("ns", sorted(app._NO_PERSON_STORES))
+def test_the_exempt_stores_are_exactly_these(ns):
+    assert app._NO_PERSON_STORES == {"ingredients", "e4l-protocols", "specific-formulations"}
 
 
 def test_every_chat_that_carries_the_standing_rule_carries_this_one():

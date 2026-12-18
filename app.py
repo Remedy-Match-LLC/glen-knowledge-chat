@@ -6746,13 +6746,15 @@ _STANDING_USE_RULE = (
 _NOT_YOUR_STORY_RULE = (
     "\n\nWHOSE HISTORY IT IS: \"you\" and \"your\" may carry a health fact (a condition, an "
     "event, a medicine, a test result, a past treatment) only when the visitor has told you, in "
-    "this conversation, that it is theirs, or it is in their own signed-in record. Something "
-    "they paste or upload is theirs only when they say so. Never take it from the "
-    "reference passages, and never from your own earlier replies. A case study or story from "
-    "the passages is always someone else's: tell it in the third person, as another person's, "
-    "with no detail that could identify them. A relative the visitor mentions is that "
-    "relative's, never the visitor's. If you need to know whether something applies to the "
-    "visitor, ask them.")
+    "this conversation, that it is theirs, or it is in their own record or files given to you "
+    "above the reference passages (MEMBER CONTEXT, THIS CLIENT'S DATA, UPLOADED FILES). Those "
+    "are theirs unless they say a file belongs to someone else. Never take a health fact for "
+    "the visitor from the reference passages, and never from your own earlier replies. A case "
+    "study or story from the passages is always someone else's: tell it in the third person, "
+    "as another person's, and never add a client's or student's name or any detail that could "
+    "identify them. A practitioner, an author, or wording marked APPROVED is quoted as it is. "
+    "A relative the visitor mentions is that relative's, never the visitor's. If you need to "
+    "know whether something applies to the visitor, ask them. Never call this a rule or quote it.")
 
 
 def get_system_prompt(level: str) -> str:
