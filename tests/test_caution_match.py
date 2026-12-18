@@ -267,6 +267,13 @@ CALL = dict(model="m", max_tokens=9, system="SYS", messages=[{"role": "user", "c
 KID, GOOD, BAD = "my son sleeps badly, any tips?", "Try Neuro Magnesium at bedtime.", "Keep the room dark. Brain Cleanse at bedtime helps.\n- **Sleep Syntropy**: gentle.\n\n⟦CTA⟧ x"
 
 
+@pytest.fixture(autouse=True)
+def _no_judge(monkeypatch):
+    """These tests count the answer's own model calls. The vouch judge (card #1353) makes its
+    own, and has its own tests in test_vouch_judge*.py."""
+    monkeypatch.setattr(app, "_careful", lambda text, ask_again=None, **k: app._no_vouching.clean(text))
+
+
 def run(monkeypatch, q, *answers):
     m = _Model(*answers)
     monkeypatch.setattr(app, "_cl", m)
@@ -277,7 +284,7 @@ def test_a_good_child_answer_is_asked_once_with_the_rule(monkeypatch):
     out, calls = run(monkeypatch, KID, GOOD)
     assert out == [GOOD] and len(calls) == 1
     out, _ = run(monkeypatch, "my son sleeps badly. What helps?", GOOD)
-    assert out == [GOOD + "\n\n" + cm.WHY]        # code says why when the model did not
+    assert "".join(out) == GOOD + "\n\n" + cm.WHY        # code says why when the model did not
     assert "Brain Cleanse" in calls[0]["system"] and cm.WHY in calls[0]["system"]
 
 
@@ -348,7 +355,9 @@ def test_a_slow_or_failed_second_answer_leaves_the_first_one_cleaned(monkeypatch
     monkeypatch.setattr(app.time, "monotonic", lambda: next(clock))
     out, calls = run(monkeypatch, KID, BAD, GOOD)
     out, calls = run(monkeypatch, KID, BAD, GOOD)
-    assert len(calls) == 2
+    # A page with no limit of its own still gets 18 s (card #1353): this clock moves 10 s a
+    # call, so there is no time to ask again and the first answer is cleaned.
+    assert len(calls) == 1 and "Cleanse" not in "".join(out)
     m = _Model(BAD, GOOD)
     monkeypatch.setattr(app, "_cl", m)
     out = "".join(app._client_tokens(KID, [], limit=14, **CALL))

@@ -286,6 +286,8 @@ from dashboard import practitioner_slugs as _ps_signup
 from dashboard import ash_ally
 from dashboard import doctor_line as _doctor_line_mod
 from dashboard import caution_match as _caution_match
+from dashboard import no_vouching as _no_vouching
+from dashboard import vouch_judge as _vouch_judge
 from dashboard import mat_caution as _mat_caution
 from dashboard import client_360
 from dashboard import recommendation_events
@@ -5218,18 +5220,26 @@ def _not_for_children(query, prior_user_turns=None, offers=False) -> dict:
     catalog offers it. Empty for any other question."""
     try:
         earlier = [str(t) for t in (prior_user_turns or [])[-8:]]
-        if not _about_a_child(query, earlier):
+        # A child first; otherwise a visitor who is breastfeeding (card #1353). The list says
+        # which, so the answer says the right reason.
+        kind = ("child" if _about_a_child(query, earlier) else
+                "nursing" if _caution_match.breastfeeding(query, earlier) else None)
+        if not kind:
             return {}
+        both = kind == "child" and _caution_match.breastfeeding(query, earlier)
+        rule = ((lambda w: _caution_match.not_for_children(w) or _caution_match.not_while_breastfeeding(w)) if both
+                else _caution_match.not_for_children if kind == "child" else _caution_match.not_while_breastfeeding)
         products = (_PRODUCTS or {}).get("products", {}) or {}
         former = _former_name_table(products)
-        out = {}
+        out = _Barred()
+        out.kind = kind
         for slug, p in products.items():
             if not p.get("inactive") and any(
-                    _caution_match.not_for_children((products.get(x) or {}).get("warning"))
+                    rule((products.get(x) or {}).get("warning"))
                     for x in _with_bundle_parts([slug], products)):
                 names = [p.get("name") or slug, p.get("pinecone_title")] + list(p.get("aliases") or []) + list(former.get(slug, []))
                 out[slug] = list(dict.fromkeys(html.unescape(str(n)).replace("\u2122", "").strip() for n in names if n))
-        if offers:
+        if offers or not out:
             return out
         asked = set()
         # "why not?" goes back to the last message that named one.
@@ -5238,10 +5248,21 @@ def _not_for_children(query, prior_user_turns=None, offers=False) -> dict:
                      or s in {m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(t)}}
             if asked:
                 break
-        return {s: n for s, n in out.items() if s not in _with_bundle_parts(asked, products)}
+        kept = _Barred({s: n for s, n in out.items() if s not in _with_bundle_parts(asked, products)})
+        kept.kind = kind
+        return kept
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] not-for-children list skipped: {e!r}", flush=True)
         return {}
+
+
+class _Barred(dict):
+    """{slug: [names]} barred for a child or while breastfeeding; `kind` says which."""
+    kind = "child"
+
+
+def _bar_wording(barred):
+    return _caution_match.bar_wording(getattr(barred, "kind", "child"))
 
 
 def _names_one_of(text, barred) -> bool:
@@ -5262,16 +5283,17 @@ def _barred_pick(query, prior_user_turns, *values) -> bool:
 
 def _without_barred(text, barred, query) -> str:
     """The answer with the barred products taken out, and the one sentence that says why."""
+    why_line = _bar_wording(barred)[1]
     if _names_one_of(text, barred):
-        print("[chat] not-for-children product taken out of an answer", flush=True)
+        print(f"[chat] barred product ({getattr(barred, 'kind', 'child')}) taken out of an answer", flush=True)
         text = _caution_match.without(text, lambda t: _names_one_of(t, barred))
-    elif _caution_match.WHY in text or not _caution_match.asks_for_something(query, text):
+    elif why_line in text or not _caution_match.asks_for_something(query, text):
         return text
-    if _caution_match.WHY not in text:
+    if why_line not in text:
         # Before the follow-up marker lines, which the page reads and does not show.
         at = text.index("\u27e6") if "\u27e6" in text else len(text)
         # Nothing left to suggest: the reason alone is no answer.
-        why = _caution_match.WHY + ("" if text[:at].strip() else " " + _caution_match.ASK_MORE)
+        why = why_line + ("" if text[:at].strip() else " " + _caution_match.ASK_MORE)
         text = (text[:at].rstrip() + "\n\n" + why + "\n\n" + text[at:]).strip()
     return text
 
@@ -5289,7 +5311,7 @@ def _child_safe_answer(ask, barred, query, limit=None) -> str:
         named = [n[0] for s, n in barred.items() if _names_one_of(text, {s: n})]
         try:
             again = ask([{"role": "assistant", "content": text.rstrip()},
-                         {"role": "user", "content": _caution_match.AGAIN.format(names=", ".join(named))}],
+                         {"role": "user", "content": _bar_wording(barred)[2].format(names=", ".join(named))}],
                         started + limit if limit else None)
         except Exception as e:  # noqa: BLE001 - the first answer is still there
             print(f"[chat] second child answer failed: {e!r}", flush=True)
@@ -5301,13 +5323,46 @@ def _child_safe_answer(ask, barred, query, limit=None) -> str:
 def _client_tokens(query, prior_user_turns, limit=None, **call):
     """The text of a client chat's model call as it streams. For a question about a child
     the whole answer is read first, so a product that is not for children never reaches the
-    page."""
+    page. For a visitor who named a medicine, a condition, a pregnancy or the like, a sentence
+    that calls something safe for them is taken out before it is shown (dashboard/no_vouching.py)."""
+    if _no_vouching.applies(query, prior_user_turns or []):
+        call["system"] = call["system"] + _no_vouching.RULE
+        # Read whole, judged, then shown (card #1353). The page waits for its first word up
+        # to `limit`, so a second answer is asked for only while there is time.
+        # Budget, with the page's limit of 12 s: the first answer, one judge call (4 s at most), a
+        # second answer only when the first came within a quarter of the limit (4 s at most),
+        # and a second judge call only while there is time; otherwise the word patterns.
+        started = time.monotonic()
+        budget = limit or 18        # the pages without a limit give up after 20 s of silence
+        got = []
+        for tok in _client_tokens_raw(query, prior_user_turns, limit if limit else budget / 2, **call):
+            got.append(tok)
+            if time.monotonic() - started > budget / 2:
+                # Too slow to judge and still answer in time: it ends at its last whole sentence.
+                print("[chat] careful answer cut at half the limit", flush=True)
+                whole = re.match(r"(?s).*[.!?](?=\s|$)", "".join(got))
+                got = [whole.group(0) if whole else "".join(got)]
+                break
+        text = "".join(got)
+        deadline = started + budget - 1
+        barred = _not_for_children(query, prior_user_turns)
+        again_call = dict(call, system=call["system"] + (
+            _bar_wording(barred)[0](sorted(n[0] for n in barred.values())) if barred else ""))
+        out = _careful(text, _ask_again(again_call, text, deadline=deadline), deadline=deadline)
+        # A second answer could name a product the first one was kept clear of.
+        yield _without_barred(out, barred, query) if barred else out
+    else:
+        yield from _client_tokens_raw(query, prior_user_turns, limit, **call)
+
+
+def _client_tokens_raw(query, prior_user_turns, limit=None, **call):
+    """_client_tokens before anything is taken out for vouching."""
     barred = _not_for_children(query, prior_user_turns)
     if not barred:
         with _cl.messages.stream(**call) as stream:
             yield from stream.text_stream
         return
-    call["system"] = call["system"] + _caution_match.child_rule(sorted(n[0] for n in barred.values()))
+    call["system"] = call["system"] + _bar_wording(barred)[0](sorted(n[0] for n in barred.values()))
 
     def ask(extra, until):
         # The page gives up on silence, so a slow answer ends at its last whole sentence and
@@ -5338,14 +5393,77 @@ def _closing_lines(query, answer, prior_user_turns=None, last_reply="", also=())
 
 def _client_text(query, prior_user_turns, **call) -> str:
     """_client_tokens for a route that does not stream."""
+    careful = _no_vouching.applies(query, prior_user_turns or [])
+    if careful:
+        call["system"] = call["system"] + _no_vouching.RULE
     barred = _not_for_children(query, prior_user_turns)
     if barred:
-        call["system"] = call["system"] + _caution_match.child_rule(sorted(n[0] for n in barred.values()))
+        call["system"] = call["system"] + _bar_wording(barred)[0](sorted(n[0] for n in barred.values()))
 
     def ask(extra, _until):
         msg = _cl.messages.create(**{**call, "messages": call["messages"] + (extra or [])})
         return (msg.content[0].text or "") if msg.content else ""
-    return _child_safe_answer(ask, barred, query) if barred else ask(None, None)
+    text = _child_safe_answer(ask, barred, query) if barred else ask(None, None)
+    if not careful:
+        return text
+    text = _careful(text, _ask_again(call, text))
+    return _without_barred(text, barred, query) if barred else text
+
+
+def _no_retry():
+    """The model client with no retries: a retry would triple the wait the time budget counts on."""
+    return _cl.with_options(max_retries=0) if hasattr(_cl, "with_options") else _cl
+
+
+def _ask_judge(system, user):
+    """One short call to the small model that marks reassuring lines (dashboard/vouch_judge.py)."""
+    msg = _no_retry().messages.create(model="claude-haiku-4-5-20251001", max_tokens=600, timeout=4,
+                              system=system, messages=[{"role": "user", "content": user}])
+    return "".join(getattr(b, "text", "") for b in msg.content or [])
+
+
+def _ask_again(call, text, deadline=None):
+    """For vouch_judge.careful: the same call, asked to write its answer again, in the time
+    left before `deadline` with room for one judge call after it."""
+    def again(prompt):
+        wait = max(0.5, min(4.0, deadline - time.monotonic() - 4.5)) if deadline else 10
+        msg = _no_retry().messages.create(**{**call, "timeout": wait, "max_tokens": min(int(call.get("max_tokens") or 1200), 1200), "messages": call["messages"] + [
+            {"role": "assistant", "content": text.rstrip()}, {"role": "user", "content": prompt}]})
+        return "".join(getattr(b, "text", "") for b in msg.content or [])
+    return again
+
+
+_CAUTION_TEXTS = {"at": 0.0, "texts": []}
+
+
+def _is_a_caution(piece) -> bool:
+    """The piece quotes a product's own caution: it is never taken out."""
+    now = time.monotonic()
+    if now - _CAUTION_TEXTS["at"] > 300:
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        # Sentence by sentence: a judged unit is one sentence, so a whole-caution prefix that
+        # runs across a sentence end would match neither.
+        _CAUTION_TEXTS.update(at=now, texts=sorted({t for p in products.values() for t in (
+            _vouch_judge.norm(c).strip()[:60] for c in re.split(r"(?<=[.!?])\s+", str(p.get("warning") or "")))
+            if len(t) > 20}))
+    plain = _vouch_judge.norm(piece)
+    return any(t in plain for t in _CAUTION_TEXTS["texts"])
+
+
+def _careful_if_named(text, message, history):
+    """`text` judged (card #1353) when the visitor named a medicine, a condition, a pregnancy,
+    breastfeeding, a device or a child, here or earlier; otherwise as it was."""
+    said = [str(t.get("content") or "") for t in history or [] if isinstance(t, dict) and t.get("role") == "user"]
+    return _careful(text) if text and _no_vouching.applies(message, said) else text
+
+
+def _careful(text, ask_again=None, judge_again=True, deadline=None):
+    try:
+        return _vouch_judge.careful(text, _ask_judge, ask_again, keep=_is_a_caution, judge_again=judge_again,
+                                    deadline=deadline)
+    except Exception as e:  # noqa: BLE001 - never break chat; the word patterns still apply
+        print(f"[chat] vouch check failed: {type(e).__name__}", flush=True)
+        return _no_vouching.clean(text)
 
 
 def _report_said(log_id) -> list:
@@ -5361,11 +5479,13 @@ def _catalog_for(message, history, catalog, overlay=""):
     products that are not for children (card #1311)."""
     said = [str(t.get("content") or "") for t in history if isinstance(t, dict)
             and t.get("role") == "user"] if isinstance(history, list) else []
+    if _no_vouching.applies(message, said):
+        overlay = (overlay or "") + _no_vouching.RULE
     barred = _not_for_children(message, said)       # one they asked about can be explained
     if not barred:
         return catalog, overlay
     return [c for c in catalog if c.get("slug") not in barred], (
-        (overlay or "") + _caution_match.child_rule(sorted(n[0] for n in barred.values())))
+        (overlay or "") + _bar_wording(barred)[0](sorted(n[0] for n in barred.values())))
 
 
 def _report_closing_lines(query, answer, log_id) -> str:
@@ -5392,6 +5512,8 @@ def _with_closing_lines(result, message, history):
         reply = _without_barred(reply, barred, message)
         result = {**result, "suggested_slugs": [s for s in result.get("suggested_slugs") or []
                                                 if s not in _not_for_children(message, said, offers=True)]}
+    if _no_vouching.applies(message, said):
+        reply = _careful(reply)
     return {**result, "reply": reply + _closing_lines(
         message, reply, said, _last_reply(turns),
         # The chat shows these as buttons, and its reply carries no links.
@@ -7885,16 +8007,31 @@ def begin_fireside_agent():
                     full.append(tok)
                     yield tok
         from dashboard.chat_cta import stream_visible
+        # Card #1353: a traveler who named a medicine, a condition, a pregnancy or the like
+        # gets the reply whole, judged first, so nothing calls a remedy safe for them.
+        careful = _no_vouching.applies(message, [str(t.get("text") or "") for t in transcript
+                                                 if isinstance(t, dict) and t.get("speaker") == "traveler"])
+        shown = []
         try:
             for delta in _store_links_stream(
                     stream_visible(_toks(), sentinel=fireside_agent.HOOK_SENTINEL)):
-                yield sse({"token": delta})
+                if careful:
+                    shown.append(delta)
+                else:
+                    yield sse({"token": delta})
         except Exception as e:
             yield sse({"error": True, "detail": str(e)})
             return
 
         clean, hooked = fireside_agent.parse_hook("".join(full))
         clean = _store_links_text(clean)
+        if careful:
+            clean = _careful("".join(shown))
+            _fb = _not_for_children(message, [str(t.get("text") or "") for t in transcript
+                                              if isinstance(t, dict) and t.get("speaker") == "traveler"])
+            if _fb:
+                clean = _without_barred(clean, _fb, message)
+            yield sse({"token": clean})
         hooked = bool(hooked and fireside_agent.should_hook(this_turn, coverage, message))
         with _db_lock, db.connect(LOG_DB) as cx:
             fireside_store.append_turn(cx, fireside_id, "glendalf", clean)
@@ -11133,6 +11270,8 @@ def begin_match_chat():
                              "product_url": _sales_page_url(canonical_name)}
                 if _barred_pick(query, _said_before, canonical_name, buy_slug, url, match_evt["product_url"]):
                     match_evt = None
+                elif match_evt["why"] and _no_vouching.applies(query, _said_before or []):
+                    match_evt["why"] = _careful(match_evt["why"])     # card #1353
         except Exception as e:
             match_evt = None
             print(f"[match] extract: {e!r}", flush=True)
@@ -39729,7 +39868,7 @@ def _portal_intake_chat_response(email, portal, query, history, page_says_intake
                 saved = _pic.save_learned(wcx, email, updates, _hst_now().isoformat())
         except Exception as e:
             print(f"[portal-intake-chat] save failed: {type(e).__name__}", flush=True)
-        say = _strip_dash(say)
+        say = _careful_if_named(_strip_dash(say), query, history)
         if updates and saved is None:
             # Not saved, so not finished: she stays in the intake to say it again.
             done = False
@@ -44433,6 +44572,8 @@ def intake_public_chat():
         app.logger.exception("intake chat failed")
         return jsonify({"error": "chat_unavailable"}), 503
     say, updates, done = _ic.parse_reply(text)
+    _said = [m["content"] for m in msgs if m["role"] == "user"]
+    say = _careful_if_named(say, _said[-1] if _said else "", [{"role": "user", "content": t} for t in _said[:-1]])
     merged = _ip.merge_answers(answers, updates)
     with _db_lock, db.connect(LOG_DB) as cx:
         cx.row_factory = sqlite3.Row
