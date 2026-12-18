@@ -5343,7 +5343,12 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
             # Paragraph by paragraph (18 Dec 2026): judged as each one is finished, so the first
             # words arrive after the first paragraph, not after the whole answer (12.6 to 18.3 s
             # when read whole). Each judge call is bounded at 4 s with no retry.
-            yield from _careful_paragraphs(_client_tokens_raw(query, prior_user_turns, limit, **call), query)
+            first = True
+            for piece in _careful_paragraphs(_client_tokens_raw(query, prior_user_turns, limit, **call), query):
+                if first:
+                    print(f"[chat] careful timing (blocks): first block after {time.monotonic() - started:.1f} s", flush=True)
+                    first = False
+                yield piece
             return
         got = []
         for tok in _client_tokens_raw(query, prior_user_turns, limit if limit else budget / 2, **call):
@@ -5355,11 +5360,15 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
                 got = [whole.group(0) if whole else "".join(got)]
                 break
         text = "".join(got)
+        written = time.monotonic() - started
         deadline = started + budget - 1
         # No second answer here: in production it never came back usable (18 Dec 2026: 8 asked,
         # 4 timed out, 3 dropped a warning, 1 had no time) and it cost up to 4 s of silence.
         out = _careful(text, None, deadline=deadline)
-        yield _without_barred(out, barred, query) if barred else out
+        out = _without_barred(out, barred, query) if barred else out
+        print(f"[chat] careful timing ({getattr(barred, 'kind', 'barred')}): written {written:.1f} s, "
+              f"shown after {time.monotonic() - started:.1f} s", flush=True)
+        yield out
     else:
         yield from _client_tokens_raw(query, prior_user_turns, limit, **call)
 

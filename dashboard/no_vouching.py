@@ -32,7 +32,7 @@ def applies(query, earlier=()):
 
 # A few words between, but never a word that turns the claim into a warning.
 _GAP = r"(?:(?!(?:may|might|can|could|would|should|asking|talking|checking|consulting|speaking|knowing|if|unless|until|but|address\w*|discuss\w*|mention\w*|cover\w*|list|lists|include\w*|say|says|know|tell) )\w+ )"
-_HARM = r"(?:interfer(?:e|es|ing)|interact|interacts|interacting|conflict|conflicts|conflicting) "
+_HARM = r"(?:interfer(?:e|es|ing)|interact|interacts|interacting|conflict|conflicts|conflicting|complicat(?:e|es|ing)) "
 _FOR_WHOM = (r"(?:breast ?feeding|nursing|lactation|lactating|pregnan\w+|expecting|bab(?:y|ies)|infants?|newborns?|child|children|kids?|toddlers?|teens?"
              r"|warfarin|blood thinn\w+|(?:your|his|her|any|most|other|the) (?:\w+ )?(?:medications?|medicines?|meds|prescriptions?|condition|thyroid|pump|pacemaker|device))")
 _VOUCH = re.compile(

@@ -101,7 +101,7 @@ def judged(text, ask_judge, context=""):
 # not one: the code adds that sentence itself, so "considered safe, but ask your doctor" goes.
 _LIMIT = re.compile(
     r" (?:only (?:safe|suitable|for|after|under|over|up to)|(?:over|under|above|below) (?:the age of )?\d+"
-    r"|(?:may|might|can|could) (?:still |also |sometimes )?(?:interact|interfere|thin|bleed|affect|cause|harm|worsen)"
+    r"|(?:may|might|can|could) (?:still |also |sometimes )?(?:interact|interfere|thin|bleed|affect|cause|harm|worsen|complicate)"
     r"|caution|warning|avoid|(?:do not|dont|never) (?:use|take|give|combine|mix|exceed|start|go over)|does not suit"
     r"|(?:not|isnt|arent) (?:\w+ ){0,2}(?:safe|recommended|advised|suitable|enough research|known)|not (?:every|all|for)"
     r"|(?:does not|doesnt|do not|dont) make (?:\w+ ){0,3}safe|enough research|skip|too much|too strong"
@@ -194,11 +194,25 @@ def _kept_whole(text, again, marked, keep):
                if u not in marked and (warns(_piece(text, u)) or keep(_piece(text, u))))
 
 
+_ADDRESS = re.compile(r"`[^`]*`|\]\([^)]*\)|<[^>\s]+>|\b(?:https?://|www\.)\S+|\b[\w.-]+\.(?:com|org|net|io|gov|edu)\b\S*")
+
+
 def _tidy(line):
     """A sentence that lost a clause: no stray comma, no opening "but", a capital."""
+    # Link targets and bare addresses are set aside first: these rules are for prose only.
+    kept = []
+    line = line.replace("\x00", "")
+    line = _ADDRESS.sub(lambda m: kept.append(m.group(0)) or f"\x00{len(kept) - 1}\x00", line)
+    if line.count("**") % 2:           # a cut took one end of a bold: the line goes plain
+        line = line.replace("**", "")
+    lone = re.compile(r"(?<![*\w])\*(?=\S)(?!\*)|(?<=\S)(?<!\*)\*(?![*\w])")   # an italic's ends, not a bullet
+    if len(lone.findall(line)) % 2:
+        line = lone.sub("", line)
+    line = re.sub(r"([,;:])(?=[A-Za-z])", r"\1 ", line)
+    line = re.sub("\x00(\\d+)\x00", lambda m: kept[int(m.group(1))], line)
     line = re.sub(r"[,;]\s*([.!?])", r"\1", line)
     line = re.sub(r"[,;:]\s*$", ".", line)
-    line = re.sub(r"(^|[.!?]\s+)(?:but|and|however|yet|though),?\s+", r"\1", line, flags=re.I)
+    line = re.sub(r"(^|[.!?:]\s+)(?:but|and|however|yet|though),?\s+", r"\1", line, flags=re.I)
     return re.sub(r"(^|[.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), line)
 
 
