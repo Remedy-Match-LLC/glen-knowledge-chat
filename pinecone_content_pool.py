@@ -63,7 +63,9 @@ def fetch_pool_for_audience(audience: str = "both",
       - 'both' (default) → no filter
     """
     idx = _get_pinecone_index()
-    all_ids = list(_list_clinical_qa_ids())[:max_entries * 3]
+    # Card #1364: one person's case never grounds an email to someone else.
+    from dashboard.hidden_entries import is_hidden
+    all_ids = [i for i in _list_clinical_qa_ids() if not is_hidden("clinical-qa", i)][:max_entries * 3]
     if not all_ids:
         return []
 

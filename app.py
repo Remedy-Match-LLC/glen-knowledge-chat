@@ -235,11 +235,13 @@ PINECONE_INDEX    = "remedy-match-llc"
 #   consultations          2,247  transcripts and notes of client consultations
 #   business               3,710  holds named client reports among the business notes
 #   training                 327  class calls; client names were changed, histories may remain
+#   training-transcripts   1,424  recorded classes: students, clients and family named with
+#                                 their health (clinical read all of it, 2026-12-17)
 # The last three were searched until December 2026. On 11 November the chat told a visitor
 # another person's medical history as their own (log 2829). Glen, card #1356, "smaller
-# option" (2026-12-18): those three go. Its second half, hiding the treatment sessions in
-# training-transcripts, is held: clinical found cases throughout that store's classes, so a
-# passage-level hide would leave it with holes. HIDDEN_ENTRIES stays empty until he rules.
+# option" (2026-12-18): those three go. Card #1364 (approved 2026-12-18T01:00Z): the whole of
+# training-transcripts goes too, until it is cleaned, and the two single client cases in
+# clinical-qa are hidden (HIDDEN_ENTRIES). Putting cleaned material back comes back to him.
 # See _kb_namespaces_for for the separate VA boundary. That list still holds `business`:
 # open question, raised 2026-12-17.
 NAMESPACES        = [
@@ -248,7 +250,6 @@ NAMESPACES        = [
     # added 2026-09-04
     "websites",              # 5,419  Glen's own site pages, already public
     "youtube-transcripts",   # 1,843  Glen's videos
-    "training-transcripts",  # 1,424  Glen's teaching (counted 2026-12-18); hide held, nothing hidden
     "rumble-transcripts",    #   115  Glen's videos
     "citations",             #     6  books that CITE Glen's own published work
     "clinical-references",   # 13,727 THIRD-PARTY books (IBIS/Stargrove, Trivieri et al).
@@ -259,11 +260,14 @@ NAMESPACES        = [
 # Published already, so its words may be shown as they are (/atlas/ask).
 ATLAS_NAMESPACES  = ["websites", "youtube-transcripts", "rumble-transcripts"]
 TOP_K_PER_NS      = 8
-# {store: (id prefix, ...)}: passages hidden from every search, never deleted. Empty: the
-# training-transcripts hide of card #1356 waits for Glen. When it is filled, set
-# HIDDEN_ENTRY_COUNT to the number of passages hidden, so they never crowd out top_k.
-HIDDEN_ENTRIES    = {}
-HIDDEN_ENTRY_COUNT = 0
+# Entries hidden from every search, never deleted: dashboard/hidden_entries.py (card #1364).
+from dashboard import hidden_entries as _hidden_entries
+HIDDEN_ENTRIES = _hidden_entries.HIDDEN_ENTRIES
+HIDDEN_ENTRY_COUNT = _hidden_entries.HIDDEN_ENTRY_COUNT
+
+
+def _is_hidden(ns, passage_id) -> bool:
+    return _hidden_entries.is_hidden(ns, passage_id)
 MAX_CONTEXT_CHARS = 18000
 FEEDBACK_SUBMIT_URL = os.environ.get("FEEDBACK_SUBMIT_URL", "https://Truly.VIP/Results")
 FEEDBACK_VIEW_URL   = os.environ.get("FEEDBACK_VIEW_URL",   "https://Truly.VIP/Feedback")
@@ -5824,7 +5828,8 @@ def _scoped_entries(q_vec):
             res = _query()
         except Exception:  # noqa: BLE001 - a second try, so one failure never opens a pause
             res = _query()
-        entries = [e for e in (_sa.entry(m) for m in (getattr(res, "matches", None) or [])) if e]
+        entries = [e for e in (_sa.entry(m) for m in (getattr(res, "matches", None) or [])
+                               if not _is_hidden("clinical-qa", getattr(m, "id", ""))) if e]
     except Exception as e:  # noqa: BLE001 - the last good list still holds the answer
         print(f"[scoped] entries read failed: {e!r}", flush=True)
         _SCOPED_CACHE["at"] = now - _SCOPED_TTL + 30    # asked again in half a minute
@@ -7080,7 +7085,7 @@ def query_ns(vec, ns, k):
         matches = _idx.query(vector=vec, top_k=k + (HIDDEN_ENTRY_COUNT if hidden else 0), namespace=ns,
                              include_metadata=True).matches
         if hidden:
-            matches = [m for m in matches if not str(getattr(m, "id", "") or "").startswith(hidden)][:k]
+            matches = [m for m in matches if not _is_hidden(ns, getattr(m, "id", ""))][:k]
         # Stamp the source namespace onto each match so build_context knows where
         # it came from regardless of whether the vector's own metadata carries it.
         for m in matches:
@@ -58803,7 +58808,8 @@ _KB_VA_NAMESPACES = [
 ]
 # Owner/Ops may search everything the RAG bot uses, and the client stores it may not.
 _KB_FULL_NAMESPACES = list(dict.fromkeys(
-    NAMESPACES + ["consultations", "business", "training", "specific-formulations"]))
+    NAMESPACES + ["consultations", "business", "training", "training-transcripts",
+                  "specific-formulations"]))
 _KB_TOOL_NAMES = {"search_knowledge_base", "fetch_url"}
 
 KB_TOOLS = [
