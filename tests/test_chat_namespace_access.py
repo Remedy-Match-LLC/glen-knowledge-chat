@@ -151,9 +151,14 @@ def test_an_unconnected_book_gets_NO_invented_connection():
         assert _connect()(meta) == "", f"invented a connection for {meta}"
 
 
+HIDE = {"training-transcripts": ("train:v772jde:", "train:v777114:", "cert:treatment-2-2026-06-03:")}
+
+
 def _store(monkeypatch, ids):
     from types import SimpleNamespace
     import app
+    monkeypatch.setattr(app, "HIDDEN_ENTRIES", HIDE)
+    monkeypatch.setattr(app, "HIDDEN_ENTRY_COUNT", 193)
     asked = []
 
     def query(**k):
@@ -191,7 +196,8 @@ def test_every_public_search_goes_through_the_one_list(monkeypatch):
     assert not {"consultations", "business", "training"} & set(seen)
 
 
-def test_the_clinical_qa_cases_wait_for_glen():
+def test_nothing_is_hidden_until_glen_rules():
     import app
-    # Held 2026-12-18: card #1356's smaller option says nothing about clinical-qa.
-    assert "clinical-qa" in app.NAMESPACES and not any(h.startswith("qa-") for h in app.HIDDEN_ENTRIES)
+    # Held 2026-12-18: the training-transcripts hide and the two clinical-qa cases.
+    assert app.HIDDEN_ENTRIES == {} and app.HIDDEN_ENTRY_COUNT == 0
+    assert "training-transcripts" in app.NAMESPACES and "clinical-qa" in app.NAMESPACES

@@ -237,8 +237,9 @@ PINECONE_INDEX    = "remedy-match-llc"
 #   training                 327  class calls; client names were changed, histories may remain
 # The last three were searched until December 2026. On 11 November the chat told a visitor
 # another person's medical history as their own (log 2829). Glen, card #1356, "smaller
-# option" (2026-12-18): those three go, and in training-transcripts only the recorded
-# treatment sessions are hidden (HIDDEN_ENTRIES); the rest of his teaching stays.
+# option" (2026-12-18): those three go. Its second half, hiding the treatment sessions in
+# training-transcripts, is held: clinical found cases throughout that store's classes, so a
+# passage-level hide would leave it with holes. HIDDEN_ENTRIES stays empty until he rules.
 # See _kb_namespaces_for for the separate VA boundary. That list still holds `business`:
 # open question, raised 2026-12-17.
 NAMESPACES        = [
@@ -258,16 +259,11 @@ NAMESPACES        = [
 # Published already, so its words may be shown as they are (/atlas/ask).
 ATLAS_NAMESPACES  = ["websites", "youtube-transcripts", "rumble-transcripts"]
 TOP_K_PER_NS      = 8
-# Recordings of treating real people, kept in a store every chat reads. Hidden from every
-# search, never deleted (card #1356). A passage is hidden when its id starts with one of these.
-# The ids were read from the live store on 2026-12-18: 193 passages, and no other id shares
-# these prefixes.
-HIDDEN_ENTRIES    = {"training-transcripts": (
-    "train:v772jde:",                 # Treatment 1A - 3_11_26, 80 passages
-    "train:v777114:",                 # Treatment 1B - 3_13_26, 64 passages
-    "cert:treatment-2-2026-06-03:",   # Treatment 2 - 06-03-26, 49 passages
-)}
-HIDDEN_ENTRY_COUNT = 193              # asked for beyond top_k, so hidden ones never crowd it out
+# {store: (id prefix, ...)}: passages hidden from every search, never deleted. Empty: the
+# training-transcripts hide of card #1356 waits for Glen. When it is filled, set
+# HIDDEN_ENTRY_COUNT to the number of passages hidden, so they never crowd out top_k.
+HIDDEN_ENTRIES    = {}
+HIDDEN_ENTRY_COUNT = 0
 MAX_CONTEXT_CHARS = 18000
 FEEDBACK_SUBMIT_URL = os.environ.get("FEEDBACK_SUBMIT_URL", "https://Truly.VIP/Results")
 FEEDBACK_VIEW_URL   = os.environ.get("FEEDBACK_VIEW_URL",   "https://Truly.VIP/Feedback")
