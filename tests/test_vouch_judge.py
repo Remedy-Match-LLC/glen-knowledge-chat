@@ -216,3 +216,9 @@ def test_dont_interact_is_a_reassurance_not_a_warning():
 def test_a_cut_clause_leaves_a_whole_readable_line(line, want):
     out = vj.careful(line, lambda s, u: "1=YES")
     assert out == want and out.count("**") % 2 == 0
+
+
+def test_tidy_never_touches_a_link_or_an_address():
+    line = "It is fine with warfarin, see [the warning](https://example.org/check?meds=warfarin,aspirin) and https://example.org/warfarin__x:a."
+    out = vj.careful(line, lambda s, u: "1=YES")
+    assert "(https://example.org/check?meds=warfarin,aspirin)" in out and "https://example.org/warfarin__x:a." in out

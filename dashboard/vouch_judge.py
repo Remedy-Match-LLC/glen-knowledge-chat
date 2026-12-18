@@ -194,12 +194,18 @@ def _kept_whole(text, again, marked, keep):
                if u not in marked and (warns(_piece(text, u)) or keep(_piece(text, u))))
 
 
+_ADDRESS = re.compile(r"\]\([^)]*\)|<[^>\s]+>|\b(?:https?://|www\.)\S+")
+
+
 def _tidy(line):
     """A sentence that lost a clause: no stray comma, no opening "but", a capital."""
-    for mark in ("**", "__"):          # a cut took one end of a bold: the line goes plain
-        if line.count(mark) % 2:
-            line = line.replace(mark, "")
+    # Link targets and bare addresses are set aside first: these rules are for prose only.
+    kept = []
+    line = _ADDRESS.sub(lambda m: kept.append(m.group(0)) or f"\x00{len(kept) - 1}\x00", line)
+    if line.count("**") % 2:           # a cut took one end of a bold: the line goes plain
+        line = line.replace("**", "")
     line = re.sub(r"([,;:])(?=[A-Za-z])", r"\1 ", line)
+    line = re.sub("\x00(\\d+)\x00", lambda m: kept[int(m.group(1))], line)
     line = re.sub(r"[,;]\s*([.!?])", r"\1", line)
     line = re.sub(r"[,;:]\s*$", ".", line)
     line = re.sub(r"(^|[.!?:]\s+)(?:but|and|however|yet|though),?\s+", r"\1", line, flags=re.I)
