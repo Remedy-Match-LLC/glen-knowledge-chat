@@ -33,7 +33,6 @@ PHI_NAMESPACES = {
     "personal-notes",          # internal notes naming staff
     "consultations",           # client consultations (Glen, card #1356, 2026-12-17)
     "business",                # named client reports among business notes (card #1356)
-    "training-transcripts",    # treatment sessions with named clients (card #1356)
     "training",                # class calls, histories may remain (card #1356)
     # Added 2026-09-11 on Glen's ruling. Written by com.glen.sessions-daily-extract, which
     # reads screen text, audio and Claude sessions from Glen's whole desktop. The material
@@ -59,7 +58,7 @@ def test_client_record_namespaces_are_never_in_the_chat_list():
 
 def test_glens_published_material_is_connected():
     ns = set(_namespaces())
-    for expected in ("websites", "youtube-transcripts", "rumble-transcripts"):
+    for expected in ("websites", "youtube-transcripts", "training-transcripts", "rumble-transcripts"):
         assert expected in ns, f"{expected} is Glen's own published material and should be searchable"
 
 
@@ -152,11 +151,18 @@ def test_an_unconnected_book_gets_NO_invented_connection():
         assert _connect()(meta) == "", f"invented a connection for {meta}"
 
 
-def test_one_persons_case_is_hidden_from_every_search(monkeypatch):
+def test_the_treatment_sessions_are_hidden_from_every_search(monkeypatch):
     from types import SimpleNamespace
     import app
     hits = [SimpleNamespace(id=i, metadata={}) for i in (
-        "qa-toxoplasmosis-retinal-scarring-2026-03", "qa-toxoplasmosis-retinal-scarring-2026-03:1",
-        "qa-client-protocol-review-2026-04-t2d-vision", "qa-wet-amd-protocol-2026-04")]
+        "train:v772jde:0", "train:v777114:12", "cert:treatment-2-2026-06-03:3",
+        "train:v772jdex:1", "train:v78vvsg:4", "cert:treatment-2-2026-06-030:1")]
     monkeypatch.setattr(app, "_idx", SimpleNamespace(query=lambda **k: SimpleNamespace(matches=list(hits))))
-    assert [m.id for m in app.query_ns([0.0], "clinical-qa", 8)] == ["qa-wet-amd-protocol-2026-04"]
+    assert [m.id for m in app.query_ns([0.0], "training-transcripts", 8)] == [
+        "train:v772jdex:1", "train:v78vvsg:4", "cert:treatment-2-2026-06-030:1"]
+
+
+def test_the_clinical_qa_cases_wait_for_glen():
+    import app
+    # Held 2026-12-18: card #1356's smaller option says nothing about clinical-qa.
+    assert "clinical-qa" in app.NAMESPACES and not any(h.startswith("qa-") for h in app.HIDDEN_ENTRIES)

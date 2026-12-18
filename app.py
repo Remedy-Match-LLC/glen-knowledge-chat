@@ -234,18 +234,20 @@ PINECONE_INDEX    = "remedy-match-llc"
 #   personal-notes             3  internal business notes naming staff
 #   consultations          2,247  transcripts and notes of client consultations
 #   business               3,710  holds named client reports among the business notes
-#   training-transcripts   1,424  recorded teaching, incl. treatment sessions with named clients
 #   training                 327  class calls; client names were changed, histories may remain
-# The last four were searched until December 2026. On 11 November the chat told a visitor
-# another person's medical history as their own (log 2829). Glen, card #1356.
-# All eight carry client records. Single client cases in clinical-qa: HIDDEN_ENTRIES. See _kb_namespaces_for for the separate VA boundary. That
-# list still holds `business`: open question, raised 2026-12-17.
+# The last three were searched until December 2026. On 11 November the chat told a visitor
+# another person's medical history as their own (log 2829). Glen, card #1356, "smaller
+# option" (2026-12-18): those three go, and in training-transcripts only the recorded
+# treatment sessions are hidden (HIDDEN_ENTRIES); the rest of his teaching stays.
+# See _kb_namespaces_for for the separate VA boundary. That list still holds `business`:
+# open question, raised 2026-12-17.
 NAMESPACES        = [
     "clinical-qa", "mentors", "ingredients", "e4l-protocols",
     "glen-authored-works", "",
     # added 2026-09-04
     "websites",              # 5,419  Glen's own site pages, already public
     "youtube-transcripts",   # 1,843  Glen's videos
+    "training-transcripts",  # 1,424  Glen's teaching; its treatment sessions are hidden
     "rumble-transcripts",    #   115  Glen's videos
     "citations",             #     6  books that CITE Glen's own published work
     "clinical-references",   # 13,727 THIRD-PARTY books (IBIS/Stargrove, Trivieri et al).
@@ -256,10 +258,11 @@ NAMESPACES        = [
 # Published already, so its words may be shown as they are (/atlas/ask).
 ATLAS_NAMESPACES  = ["websites", "youtube-transcripts", "rumble-transcripts"]
 TOP_K_PER_NS      = 8
-# One person's case, kept in a store every chat reads. Hidden from every search, never
-# deleted (card #1356). An id is hidden with every chunk that starts with it.
-HIDDEN_ENTRIES    = ("qa-toxoplasmosis-retinal-scarring-2026-03",
-                     "qa-client-protocol-review-2026-04-t2d-vision")
+# Recordings of treating real people, kept in a store every chat reads. Hidden from every
+# search, never deleted (card #1356). A passage is hidden when its id starts with one of these.
+HIDDEN_ENTRIES    = ("train:v772jde:",                 # Treatment 1A - 3_11_26, 80 passages
+                     "train:v777114:",                 # Treatment 1B - 3_13_26, 64 passages
+                     "cert:treatment-2-2026-06-03:")   # Treatment 2 - 06-03-26, 49 passages
 MAX_CONTEXT_CHARS = 18000
 FEEDBACK_SUBMIT_URL = os.environ.get("FEEDBACK_SUBMIT_URL", "https://Truly.VIP/Results")
 FEEDBACK_VIEW_URL   = os.environ.get("FEEDBACK_VIEW_URL",   "https://Truly.VIP/Feedback")
@@ -58587,8 +58590,7 @@ _KB_VA_NAMESPACES = [
 ]
 # Owner/Ops may search everything the RAG bot uses, and the client stores it may not.
 _KB_FULL_NAMESPACES = list(dict.fromkeys(
-    NAMESPACES + ["consultations", "business", "training", "training-transcripts",
-                  "specific-formulations"]))
+    NAMESPACES + ["consultations", "business", "training", "specific-formulations"]))
 _KB_TOOL_NAMES = {"search_knowledge_base", "fetch_url"}
 
 KB_TOOLS = [
