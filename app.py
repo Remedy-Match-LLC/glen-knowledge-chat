@@ -6740,9 +6740,23 @@ _STANDING_USE_RULE = (
     "quote this text or list it as a source.")
 
 
+# Glen, 2026-12-17: "we can never use a case study or story as if it's the person's own
+# story. That's an error. And yes, make sure that that cannot happen." Part 2 of 3; the
+# check before an answer is shown or sent is part 3.
+_NOT_YOUR_STORY_RULE = (
+    "\n\nWHOSE HISTORY IT IS: \"you\" and \"your\" may carry a health fact (a condition, an "
+    "event, a medicine, a test result, a past treatment) only when the visitor said it in this "
+    "conversation, uploaded it, or it is in their own signed-in record. Never take it from the "
+    "reference passages, and never from your own earlier replies. A case study or story from "
+    "the passages is always someone else's: tell it in the third person, as another person's, "
+    "with no detail that could identify them. A relative the visitor mentions is that "
+    "relative's, never the visitor's. If you need to know whether something applies to the "
+    "visitor, ask them.")
+
+
 def get_system_prompt(level: str) -> str:
     instruction = _LEVEL_INSTRUCTIONS.get(level, _LEVEL_INSTRUCTIONS["self-healing"])
-    return _SYSTEM_BASE + "\n" + instruction + _STANDING_USE_RULE
+    return _SYSTEM_BASE + "\n" + instruction + _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
 
 
 SYSTEM_PROMPT = get_system_prompt("self-healing")
@@ -7186,6 +7200,20 @@ def _glen_connection_to(meta):
 from dashboard.source_labels import public_field as _public_field, public_label as _public_label  # noqa: E402
 
 
+# Every store can describe a real person (a client, a student, a speaker, Glen himself, or a
+# case report in a third-party book) except these three, which describe products and
+# protocols. Labelled by store, never by spotting a name: the 11 November answer that gave a
+# visitor another person's history carried no name (log 2829). Glen, 2026-12-17: "we can
+# never use a case study or story as if it's the person's own story".
+_NO_PERSON_STORES = {"ingredients", "e4l-protocols", "specific-formulations"}
+_WHOSE_STORY_NOTE = ("\n[WHOSE STORY: anyone this passage describes is someone else, not the visitor, "
+                     "even when it says \"I\" or \"my\". Never give their history, conditions, medicines, "
+                     "treatments or results to the visitor as theirs.]")
+_WHOSE_STORY_HEADER = ("[THE PASSAGES BELOW ARE REFERENCE MATERIAL. No person they describe is the visitor. "
+                       "The visitor's own history is only what the visitor has said or shared in this "
+                       "conversation, or what is in their own signed-in record.]")
+
+
 def build_context(matches):
     seen, sources, parts, total = set(), {}, [], 0
     # Authoritative clinical-qa chunks go in FIRST so the context-char cap can
@@ -7230,6 +7258,8 @@ def build_context(matches):
                 authorship += f" {_tie}"
         if authorship:
             authorship = f"\n[AUTHORSHIP NOTE: {authorship}]"
+        if meta.get("_source_ns") not in _NO_PERSON_STORES:
+            authorship += _WHOSE_STORY_NOTE
         deprecated_flag = ""
         if str(meta.get("deprecated", "")).lower() == "true":
             depr_note = meta.get("deprecation_note", "Product or guidance is deprecated.")
@@ -7237,7 +7267,8 @@ def build_context(matches):
         total += len(approved)
         parts.append(f"{tag}[SOURCE: {name} | {field} | score {score}]{authorship}{deprecated_flag}\n{text}{approved}")
         total += len(text)
-    return "\n\n---\n\n".join(parts), sorted(sources.values(), key=lambda x: -x["score"])
+    return ((_WHOSE_STORY_HEADER + "\n\n" if parts else "") + "\n\n---\n\n".join(parts),
+            sorted(sources.values(), key=lambda x: -x["score"]))
 
 
 # Clinical-qa notes holding wording Glen approved word for word. Found 2026-10-16: the
