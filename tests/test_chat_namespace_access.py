@@ -168,8 +168,9 @@ def _store(monkeypatch, ids):
 
 
 def test_the_two_client_cases_are_hidden_from_every_search(monkeypatch):
-    app, _ = _store(monkeypatch, [T, D + ":1", T + "-v2", "qa-wet-amd-protocol-2026-04", "qa-kloud-caution"])
-    assert [m.id for m in app.query_ns([0.0], "clinical-qa", 8)] == [T + "-v2", "qa-wet-amd-protocol-2026-04", "qa-kloud-caution"]
+    app, _ = _store(monkeypatch, [T, D + ":1", T + "-v2", T + ":notes", "qa-wet-amd-protocol-2026-04", "qa-kloud-caution"])
+    assert [m.id for m in app.query_ns([0.0], "clinical-qa", 8)] == [
+        T + "-v2", T + ":notes", "qa-wet-amd-protocol-2026-04", "qa-kloud-caution"]
 
 
 def test_hidden_entries_never_crowd_out_the_rest(monkeypatch):
@@ -209,4 +210,6 @@ def test_every_public_search_goes_through_the_one_list(monkeypatch):
 def test_glens_own_search_keeps_every_store():
     import app
     assert {"consultations", "business", "training", "training-transcripts"} <= set(app._KB_FULL_NAMESPACES)
-    assert app.HIDDEN_ENTRY_COUNT == sum(len(v) for v in app.HIDDEN_ENTRIES.values())
+    # Each hidden entry is one passage in the live store (read 2026-12-18), so the over-fetch
+    # covers them all. A chunked entry would need its chunks counted here.
+    assert app.HIDDEN_ENTRY_COUNT >= sum(len(v) for v in app.HIDDEN_ENTRIES.values())

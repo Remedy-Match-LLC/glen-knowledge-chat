@@ -265,12 +265,13 @@ TOP_K_PER_NS      = 8
 # so hidden ones never crowd it out. Card #1364: one person's case each, read 2026-12-18.
 HIDDEN_ENTRIES    = {"clinical-qa": ("qa-toxoplasmosis-retinal-scarring-2026-03",      # 12 Mar 2026
                                      "qa-client-protocol-review-2026-04-t2d-vision")}  # 12 Apr 2026
-HIDDEN_ENTRY_COUNT = 2
+HIDDEN_ENTRY_COUNT = 2           # passages, read live 2026-12-18: each entry is one, unchunked
 
 
 def _is_hidden(ns, passage_id) -> bool:
     pid = str(passage_id or "")
-    return any(pid == h or pid.startswith(h + ":") for h in HIDDEN_ENTRIES.get(ns, ()))
+    return any(pid == h or (pid.startswith(h + ":") and pid[len(h) + 1:].isdigit())
+               for h in HIDDEN_ENTRIES.get(ns, ()))
 MAX_CONTEXT_CHARS = 18000
 FEEDBACK_SUBMIT_URL = os.environ.get("FEEDBACK_SUBMIT_URL", "https://Truly.VIP/Results")
 FEEDBACK_VIEW_URL   = os.environ.get("FEEDBACK_VIEW_URL",   "https://Truly.VIP/Feedback")
