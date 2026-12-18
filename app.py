@@ -5404,6 +5404,13 @@ def _is_a_caution(piece) -> bool:
     return any(t in plain for t in _CAUTION_TEXTS["texts"])
 
 
+def _careful_if_named(text, message, history):
+    """`text` judged (card #1353) when the visitor named a medicine, a condition, a pregnancy,
+    breastfeeding, a device or a child, here or earlier; otherwise as it was."""
+    said = [str(t.get("content") or "") for t in history or [] if isinstance(t, dict) and t.get("role") == "user"]
+    return _careful(text) if text and _no_vouching.applies(message, said) else text
+
+
 def _careful(text, ask_again=None):
     try:
         return _vouch_judge.careful(text, _ask_judge, ask_again, keep=_is_a_caution)
@@ -7918,16 +7925,27 @@ def begin_fireside_agent():
                     full.append(tok)
                     yield tok
         from dashboard.chat_cta import stream_visible
+        # Card #1353: a traveler who named a medicine, a condition, a pregnancy or the like
+        # gets the reply whole, judged first, so nothing calls a remedy safe for them.
+        careful = _no_vouching.applies(message, [str(t.get("text") or "") for t in transcript
+                                                 if isinstance(t, dict) and t.get("speaker") == "traveler"])
+        shown = []
         try:
             for delta in _store_links_stream(
                     stream_visible(_toks(), sentinel=fireside_agent.HOOK_SENTINEL)):
-                yield sse({"token": delta})
+                if careful:
+                    shown.append(delta)
+                else:
+                    yield sse({"token": delta})
         except Exception as e:
             yield sse({"error": True, "detail": str(e)})
             return
 
         clean, hooked = fireside_agent.parse_hook("".join(full))
         clean = _store_links_text(clean)
+        if careful:
+            clean = _careful("".join(shown))
+            yield sse({"token": clean})
         hooked = bool(hooked and fireside_agent.should_hook(this_turn, coverage, message))
         with _db_lock, db.connect(LOG_DB) as cx:
             fireside_store.append_turn(cx, fireside_id, "glendalf", clean)
@@ -11166,6 +11184,8 @@ def begin_match_chat():
                              "product_url": _sales_page_url(canonical_name)}
                 if _barred_pick(query, _said_before, canonical_name, buy_slug, url, match_evt["product_url"]):
                     match_evt = None
+                elif match_evt["why"] and _no_vouching.applies(query, _said_before or []):
+                    match_evt["why"] = _careful(match_evt["why"])     # card #1353
         except Exception as e:
             match_evt = None
             print(f"[match] extract: {e!r}", flush=True)
@@ -39762,7 +39782,7 @@ def _portal_intake_chat_response(email, portal, query, history, page_says_intake
                 saved = _pic.save_learned(wcx, email, updates, _hst_now().isoformat())
         except Exception as e:
             print(f"[portal-intake-chat] save failed: {type(e).__name__}", flush=True)
-        say = _strip_dash(say)
+        say = _careful_if_named(_strip_dash(say), query, history)
         if updates and saved is None:
             # Not saved, so not finished: she stays in the intake to say it again.
             done = False
@@ -44466,6 +44486,8 @@ def intake_public_chat():
         app.logger.exception("intake chat failed")
         return jsonify({"error": "chat_unavailable"}), 503
     say, updates, done = _ic.parse_reply(text)
+    _said = [m["content"] for m in msgs if m["role"] == "user"]
+    say = _careful_if_named(say, _said[-1] if _said else "", [{"role": "user", "content": t} for t in _said[:-1]])
     merged = _ip.merge_answers(answers, updates)
     with _db_lock, db.connect(LOG_DB) as cx:
         cx.row_factory = sqlite3.Row
