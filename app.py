@@ -6976,11 +6976,30 @@ def query_all_namespaces(vec):
     return all_matches
 
 
-def _case_consented(value) -> bool:
-    """A case study's consent field: "yes", or the legacy mark on what was published before
-    17 December 2026."""
-    v = str(value or "").strip().lower()
-    return v == "yes" or v.startswith("legacy, glen's word")
+CASE_LEGACY_MARK = "legacy, Glen's word, 17 December 2026"
+
+
+def _case_legacy_hashes() -> frozenset:
+    """The passages that existed on 17 December 2026 (data/case-studies-legacy-ids.json)."""
+    try:
+        with open(Path(__file__).parent / "data" / "case-studies-legacy-ids.json") as f:
+            return frozenset(json.load(f).get("hashes") or ())
+    except Exception as e:  # noqa: BLE001 - no list means no legacy card, never a wider gate
+        print(f"[chat] case-study legacy list unreadable: {type(e).__name__}", flush=True)
+        return frozenset()
+
+
+_CASE_LEGACY = _case_legacy_hashes()
+
+
+def _case_consented(value, passage_id="") -> bool:
+    """A case study's consent field: "yes", or Glen's legacy mark exactly, and the legacy mark
+    only on a passage that existed on 17 December 2026 (card #1358)."""
+    v = str(value or "").replace("\u2019", "'").strip()
+    if v.lower() == "yes":
+        return True
+    return (v == CASE_LEGACY_MARK and hashlib.sha256(str(passage_id or "").encode()).hexdigest()[:20]
+            in _CASE_LEGACY)
 
 
 def surface_case_study_cards(q_vec, max_cards=1, threshold=0.80):
@@ -7000,7 +7019,7 @@ def surface_case_study_cards(q_vec, max_cards=1, threshold=0.80):
         # unless consented, approved and compliance-clean. Card #1358 (Glen, 2026-12-17): the
         # 173 passages published before that day carry "consent: legacy, Glen's word, 17
         # December 2026"; anything newer shows only once its passage records consent.
-        if not _case_consented(md.get("consent")):
+        if not _case_consented(md.get("consent"), getattr(m, "id", "")):
             continue
         cond = (md.get("condition") or "general")
         if cond in ("general", "case-studies") or cond in seen:

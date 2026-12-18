@@ -22,7 +22,40 @@ def test_no_consent_anywhere_means_no_card(monkeypatch):
     assert app.surface_case_study_cards([0.0], max_cards=3) == []
 
 
-def test_the_legacy_mark_shows(monkeypatch):
-    hits = [_match(1, consent="legacy, Glen's word, 17 December 2026"), _match(2, consent="legacy")]
+MARK = "legacy, Glen's word, 17 December 2026"
+
+
+def _legacy(monkeypatch, *ids):
+    import hashlib
+    monkeypatch.setattr(app, "_CASE_LEGACY", frozenset(hashlib.sha256(str(i).encode()).hexdigest()[:20] for i in ids))
+
+
+def _cards(monkeypatch, hits):
     monkeypatch.setattr(app, "_idx", SimpleNamespace(query=lambda **k: SimpleNamespace(matches=hits)))
-    assert [c["key"] for c in app.surface_case_study_cards([0.0], max_cards=3)] == ["case:c1"]
+    return [c["key"] for c in app.surface_case_study_cards([0.0], max_cards=4)]
+
+
+def test_the_legacy_mark_shows_on_a_passage_of_17_december(monkeypatch):
+    _legacy(monkeypatch, 1, 2)
+    assert _cards(monkeypatch, [_match(1, consent=MARK), _match(2, consent="legacy")]) == ["case:c1"]
+
+
+def test_the_mark_must_be_exact(monkeypatch):
+    _legacy(monkeypatch, 1, 2, 3)
+    hits = [_match(1, consent=MARK + ", consent withdrawn"), _match(2, consent="legacy, Glen's word, 18 December 2026"),
+            _match(3, consent="legacy, Glen\u2019s word, 17 December 2026")]
+    assert _cards(monkeypatch, hits) == ["case:c3"]          # a curly apostrophe is the same mark
+
+
+def test_a_later_passage_cannot_borrow_the_mark(monkeypatch):
+    _legacy(monkeypatch, 1)
+    assert _cards(monkeypatch, [_match(9, consent=MARK), _match(8, consent="yes")]) == ["case:c8"]
+
+
+def test_no_list_means_no_legacy_card(monkeypatch):
+    monkeypatch.setattr(app, "_CASE_LEGACY", frozenset())
+    assert _cards(monkeypatch, [_match(1, consent=MARK)]) == []
+
+
+def test_the_shipped_list_holds_the_173():
+    assert len(app._case_legacy_hashes()) == 173
