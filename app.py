@@ -6976,6 +6976,13 @@ def query_all_namespaces(vec):
     return all_matches
 
 
+def _case_consented(value) -> bool:
+    """A case study's consent field: "yes", or the legacy mark on what was published before
+    17 December 2026."""
+    v = str(value or "").strip().lower()
+    return v == "yes" or v.startswith("legacy, glen's word")
+
+
 def surface_case_study_cards(q_vec, max_cards=1, threshold=0.80):
     """Query the `case-studies` namespace; return up to max_cards proof cards
     for any match scoring above threshold. Cards carry kind='case-study' plus an
@@ -6990,10 +6997,10 @@ def surface_case_study_cards(q_vec, max_cards=1, threshold=0.80):
             continue
         md = m.metadata or {}
         # A card shows a client's story and name word for word. Glen's rule: no testimonial
-        # unless consented, approved and compliance-clean. None of the 173 had a record of
-        # that on 2026-12-17, so a card shows only once its own passage carries one
-        # (card #1358). Nothing is deleted.
-        if str(md.get("consent") or "").strip().lower() != "yes":
+        # unless consented, approved and compliance-clean. Card #1358 (Glen, 2026-12-17): the
+        # 173 passages published before that day carry "consent: legacy, Glen's word, 17
+        # December 2026"; anything newer shows only once its passage records consent.
+        if not _case_consented(md.get("consent")):
             continue
         cond = (md.get("condition") or "general")
         if cond in ("general", "case-studies") or cond in seen:
