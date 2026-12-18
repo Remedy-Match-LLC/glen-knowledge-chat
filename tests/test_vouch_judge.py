@@ -222,3 +222,10 @@ def test_tidy_never_touches_a_link_or_an_address():
     line = "It is fine with warfarin, see [the warning](https://example.org/check?meds=warfarin,aspirin) and https://example.org/warfarin__x:a."
     out = vj.careful(line, lambda s, u: "1=YES")
     assert "(https://example.org/check?meds=warfarin,aspirin)" in out and "https://example.org/warfarin__x:a." in out
+
+
+def test_a_cut_italic_and_a_complicate_warning():
+    assert vj.careful("*Note:* Magnesium is fine with warfarin, but check timing.", lambda s, u: "1=YES") == "Note: check timing."
+    assert vj.warns("It may complicate warfarin dosing.")
+    assert "can complicate" in vj.careful("Magnesium is fine, though it can complicate your medication timing.", lambda s, u: "1=YES")
+    assert vj.careful("* *Rest* helps, and it is fine with warfarin.", lambda s, u: "1=YES").startswith("* *Rest* helps")
