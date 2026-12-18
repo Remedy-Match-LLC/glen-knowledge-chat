@@ -206,3 +206,13 @@ def test_no_time_for_any_judge_call_leaves_the_patterns():
 def test_dont_interact_is_a_reassurance_not_a_warning():
     assert not vj.warns("It uses calming mechanisms that don't interact with warfarin itself.")
     assert vj.warns("Ginkgo interacts with warfarin.")
+
+
+@pytest.mark.parametrize("line, want", [
+    ("**On warfarin timing:** Magnesium is fine with warfarin, but check with your prescribing doctor before starting anything new.",
+     "On warfarin timing: check with your prescribing doctor before starting anything new."),
+    ("**Note: magnesium is safe with warfarin**, but check with your doctor first.", "Note: check with your doctor first."),
+])
+def test_a_cut_clause_leaves_a_whole_readable_line(line, want):
+    out = vj.careful(line, lambda s, u: "1=YES")
+    assert out == want and out.count("**") % 2 == 0

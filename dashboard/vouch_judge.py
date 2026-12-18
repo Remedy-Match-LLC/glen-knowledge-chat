@@ -196,9 +196,13 @@ def _kept_whole(text, again, marked, keep):
 
 def _tidy(line):
     """A sentence that lost a clause: no stray comma, no opening "but", a capital."""
+    for mark in ("**", "__"):          # a cut took one end of a bold: the line goes plain
+        if line.count(mark) % 2:
+            line = line.replace(mark, "")
+    line = re.sub(r"([,;:])(?=[A-Za-z])", r"\1 ", line)
     line = re.sub(r"[,;]\s*([.!?])", r"\1", line)
     line = re.sub(r"[,;:]\s*$", ".", line)
-    line = re.sub(r"(^|[.!?]\s+)(?:but|and|however|yet|though),?\s+", r"\1", line, flags=re.I)
+    line = re.sub(r"(^|[.!?:]\s+)(?:but|and|however|yet|though),?\s+", r"\1", line, flags=re.I)
     return re.sub(r"(^|[.!?]\s+)([a-z])", lambda m: m.group(1) + m.group(2).upper(), line)
 
 

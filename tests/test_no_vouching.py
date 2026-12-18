@@ -176,3 +176,8 @@ def test_a_warning_about_risk_is_not_caught(s):
 
 def test_working_with_the_body_is_not_a_medicine_reassurance():
     assert not nv.vouches("These formulas work with your body rather than against it.")
+
+
+def test_without_the_herbs_that_complicate_warfarin_is_a_reassurance():
+    assert nv.vouches("They support sleep onset without the herbal agents that complicate warfarin therapy.")
+    assert not nv.vouches("St John's wort can complicate warfarin dosing.")
