@@ -213,3 +213,17 @@ def test_glens_own_search_keeps_every_store():
     # Each hidden entry is one passage in the live store (read 2026-12-18), so the over-fetch
     # covers them all. A chunked entry would need its chunks counted here.
     assert app.HIDDEN_ENTRY_COUNT >= sum(len(v) for v in app.HIDDEN_ENTRIES.values())
+
+
+def test_the_personal_email_pool_never_holds_them(monkeypatch):
+    from types import SimpleNamespace
+    import pinecone_content_pool as pool
+    fetched = []
+
+    def fetch(ids, namespace):
+        fetched.extend(ids)
+        return SimpleNamespace(vectors={i: SimpleNamespace(metadata={"text": "x", "topics": ["t"]}) for i in ids})
+    monkeypatch.setattr(pool, "_list_clinical_qa_ids", lambda: (T, D + ":0", "qa-ok", "qa-kloud-caution"))
+    monkeypatch.setattr(pool, "_get_pinecone_index", lambda: SimpleNamespace(fetch=fetch))
+    got = pool.fetch_pool_for_audience("both", max_entries=10)
+    assert sorted(e["id"] for e in got) == ["qa-kloud-caution", "qa-ok"] and T not in fetched

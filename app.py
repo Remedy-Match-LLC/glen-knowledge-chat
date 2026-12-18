@@ -260,18 +260,14 @@ NAMESPACES        = [
 # Published already, so its words may be shown as they are (/atlas/ask).
 ATLAS_NAMESPACES  = ["websites", "youtube-transcripts", "rumble-transcripts"]
 TOP_K_PER_NS      = 8
-# {store: (id, ...)}: entries hidden from every search, never deleted. An id is hidden with
-# any chunk "<id>:n". HIDDEN_ENTRY_COUNT is how many passages that is, asked for beyond top_k
-# so hidden ones never crowd it out. Card #1364: one person's case each, read 2026-12-18.
-HIDDEN_ENTRIES    = {"clinical-qa": ("qa-toxoplasmosis-retinal-scarring-2026-03",      # 12 Mar 2026
-                                     "qa-client-protocol-review-2026-04-t2d-vision")}  # 12 Apr 2026
-HIDDEN_ENTRY_COUNT = 2           # passages, read live 2026-12-18: each entry is one, unchunked
+# Entries hidden from every search, never deleted: dashboard/hidden_entries.py (card #1364).
+from dashboard import hidden_entries as _hidden_entries
+HIDDEN_ENTRIES = _hidden_entries.HIDDEN_ENTRIES
+HIDDEN_ENTRY_COUNT = _hidden_entries.HIDDEN_ENTRY_COUNT
 
 
 def _is_hidden(ns, passage_id) -> bool:
-    pid = str(passage_id or "")
-    return any(pid == h or (pid.startswith(h + ":") and pid[len(h) + 1:].isdigit())
-               for h in HIDDEN_ENTRIES.get(ns, ()))
+    return _hidden_entries.is_hidden(ns, passage_id)
 MAX_CONTEXT_CHARS = 18000
 FEEDBACK_SUBMIT_URL = os.environ.get("FEEDBACK_SUBMIT_URL", "https://Truly.VIP/Results")
 FEEDBACK_VIEW_URL   = os.environ.get("FEEDBACK_VIEW_URL",   "https://Truly.VIP/Feedback")
