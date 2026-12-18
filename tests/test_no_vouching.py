@@ -157,3 +157,18 @@ def test_a_catalog_chat():
     assert nv.RULE not in app._catalog_for("what helps sleep?", [], [], "")[1]
     out = app._with_closing_lines({"reply": "Try rest. It is safe with warfarin."}, "which one?", said)
     assert "Try rest." in out["reply"] and "safe with warfarin" not in out["reply"]
+
+
+@pytest.mark.parametrize("s", [
+    "Try a formula without the herbal compounds (like high-dose valerian or passionflower) that interact with blood thinners.",
+    "This is not because these formulas are risky.",
+    "Some approaches work *with* warfarin rather than against it.",
+])
+def test_the_shapes_that_got_through_on_18_december(s):
+    assert nv.vouches(s)
+
+
+@pytest.mark.parametrize("s", ["Ginkgo can be risky with warfarin.", "Some herbs work against warfarin.",
+                               "Kava is not harmless for the liver.", "Do not combine it with warfarin; it is dangerous."])
+def test_a_warning_about_risk_is_not_caught(s):
+    assert not nv.vouches(s)

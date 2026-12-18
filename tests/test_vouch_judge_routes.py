@@ -33,31 +33,11 @@ CALL = {"model": "claude-haiku-4-5-20251001", "max_tokens": 100, "system": "S",
         "messages": [{"role": "user", "content": "q"}]}
 
 
-def test_a_breastfeeding_visitor_never_reads_that_it_is_safe(monkeypatch):
-    monkeypatch.setattr(app, "_PRODUCTS", {"products": {}})     # the bar has its own tests
-    cl, calls = _client("Magnesium supports rest. It is safe while breastfeeding.", ("safe while",))
-    monkeypatch.setattr(app, "_cl", cl)
-    out = "".join(app._client_tokens("I'm breastfeeding, what helps me sleep?", [], **dict(CALL)))
-    assert "safe while" not in out
-    assert out == "Magnesium supports rest. Ask your doctor whether it suits you."
-    assert len(calls) == 3                      # judged, written again, judged again
-
-
 def test_nobody_named_anything_streams_as_before(monkeypatch):
     cl, calls = _client("Magnesium supports rest. It is safe while breastfeeding.", ("safe while",))
     monkeypatch.setattr(app, "_cl", cl)
     out = "".join(app._client_tokens("what helps sleep?", [], **dict(CALL)))
     assert out == "Magnesium supports rest. It is safe while breastfeeding." and calls == []
-
-
-def test_too_late_to_ask_again_the_first_answer_is_cleaned(monkeypatch):
-    cl, calls = _client("Magnesium supports rest. It is safe while breastfeeding.", ("safe while",))
-    monkeypatch.setattr(app, "_cl", cl)
-    monkeypatch.setattr(app, "_PRODUCTS", {"products": {}})     # no breastfeeding bar here
-    t = iter([0.0, 100.0] + [100.0] * 50)
-    monkeypatch.setattr(app.time, "monotonic", lambda: next(t))
-    out = "".join(app._client_tokens("I'm breastfeeding, what helps me sleep?", [], limit=12, **dict(CALL)))
-    assert out == "Magnesium supports rest." and calls == []     # past the deadline: patterns only
 
 
 def test_a_products_own_caution_is_kept(monkeypatch):
@@ -77,28 +57,51 @@ def test_a_catalog_chat_reply_is_judged(monkeypatch):
     assert "safe with warfarin" not in got["reply"] and got["reply"].startswith("Calm helps.")
 
 
-def test_a_second_answer_cannot_bring_back_a_barred_product(monkeypatch):
+def test_a_careful_answer_arrives_paragraph_by_paragraph(monkeypatch):
+    monkeypatch.setattr(app, "_PRODUCTS", {"products": {}})
+    pulled = []
+
+    class Stream:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        @property
+        def text_stream(self):
+            for t in ["Rest helps.\n\n", "It is safe with warfarin.\n\n", "Magnesium supports sleep."]:
+                pulled.append(t)
+                yield t
+    judge = _client("x", ("safe with",))[0].messages.create
+    monkeypatch.setattr(app, "_cl", SimpleNamespace(messages=SimpleNamespace(stream=lambda **k: Stream(), create=judge)))
+    gen = app._client_tokens("I take warfarin, what helps sleep?", [], **dict(CALL))
+    first = next(gen)
+    assert first == "Rest helps." and len(pulled) == 1          # sent before the answer had ended
+    assert first + "".join(gen) == "Rest helps.\n\nMagnesium supports sleep."
+
+
+def test_nothing_left_at_all_sends_the_doctor_sentence(monkeypatch):
+    monkeypatch.setattr(app, "_PRODUCTS", {"products": {}})
+    cl, _ = _client("It is safe with warfarin.", ("safe with",))
+    monkeypatch.setattr(app, "_cl", cl)
+    assert "".join(app._client_tokens("I take warfarin", [], **dict(CALL))) == app._no_vouching.doctor_line.SENTENCE
+
+
+def _is_judge(c):
+    return c.get("system") == app._vouch_judge.SYSTEM
+
+
+def test_a_breastfeeding_visitor_never_reads_that_it_is_safe(monkeypatch):
+    monkeypatch.setattr(app, "_PRODUCTS", {"products": {}})     # the bar has its own tests
+    cl, calls = _client("Magnesium supports rest. It is safe while breastfeeding.", ("safe while",))
+    monkeypatch.setattr(app, "_cl", cl)
+    out = "".join(app._client_tokens("I'm breastfeeding, what helps me sleep?", [], **dict(CALL)))
+    assert out == "Magnesium supports rest." and calls and all(_is_judge(c) for c in calls)   # no second answer
+
+
+def test_a_barred_product_is_still_taken_out(monkeypatch):
     monkeypatch.setattr(app, "_PRODUCTS", {"products": {
         "sleep-a": {"name": "Sleep A", "warning": "Avoid in pregnancy or while breastfeeding."}}})
-    cl, calls = _client("Rest helps. It is safe while breastfeeding.", ("safe while",), again="Try **Sleep A** tonight. Rest helps.\n\n" + app._caution_match.NURSING_WHY)
+    cl, calls = _client("Try **Sleep A** tonight. Rest helps. It is safe while breastfeeding.", ("safe while",))
     monkeypatch.setattr(app, "_cl", cl)
     out = "".join(app._client_tokens("I'm breastfeeding, what helps me sleep?", [], **dict(CALL)))
     assert "Sleep A" not in out and "safe while" not in out and "Rest helps." in out
-    rewrite = [c for c in calls if c.get("system", "").startswith("S")][-1]
-    assert "THE VISITOR IS BREASTFEEDING" in rewrite["system"]
-
-
-def test_a_slow_first_answer_is_cut_at_its_last_sentence(monkeypatch):
-    monkeypatch.setattr(app, "_PRODUCTS", {"products": {}})
-
-    class Slow:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        text_stream = iter(["Rest helps. ", "Magnesium too. ", "And then", " more"])
-    calls = []
-    monkeypatch.setattr(app, "_cl", SimpleNamespace(messages=SimpleNamespace(
-        stream=lambda **k: Slow(), create=lambda **k: calls.append(k) or SimpleNamespace(content=[SimpleNamespace(text="")]))))
-    t = iter([0.0, 1.0, 1.0, 7.0] + [7.0] * 50)
-    monkeypatch.setattr(app.time, "monotonic", lambda: next(t))
-    out = "".join(app._client_tokens("I take warfarin, what helps sleep?", [], limit=12, **dict(CALL)))
-    assert out == "Rest helps. Magnesium too."
+    assert app._caution_match.NURSING_WHY in out and all(_is_judge(c) for c in calls)

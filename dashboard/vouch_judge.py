@@ -100,7 +100,7 @@ _LIMIT = re.compile(
     r"|(?:not|isnt|arent) (?:\w+ ){0,2}(?:safe|recommended|advised|suitable|enough research|known)|not (?:every|all|for)"
     r"|(?:does not|doesnt|do not|dont) make (?:\w+ ){0,3}safe|enough research|skip|too much|too strong"
     r"|unless|except|stop (?:taking|using|by)|no more than|at most|maximum|check with (?:\w+ ){0,3}(?:before|whether|if)"
-    r"|needs? to (?:check|monitor)|(?<!wont )(?<!not )(?<!never )interacts? with"
+    r"|needs? to (?:check|monitor)|(?<!wont )(?<!not )(?<!never )(?<!dont )(?<!doesnt )(?<!didnt )(?<!cannot )(?<!cant )interacts? with"
     r"|(?:does not|doesnt) mean|no guarantee|(?:does not|doesnt) (?:address|say|cover)|dont forget|not only"
     r"|keep (?:\w+ ){0,3}steady) ")
 
@@ -197,7 +197,7 @@ def _tidy(line):
 
 
 def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_again=True,
-            deadline=None, clock=None):
+            deadline=None, clock=None, fallback=True):
     """The answer with no line that reassures about safety: written again once when one does,
     then any line still doing it is taken out, unless it also warns. Then only its reassuring
     clause goes. Says in the log that it acted, never what was said."""
@@ -242,4 +242,4 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_aga
     if gone or mixed:
         print(f"[chat] vouching taken out: {len(gone)} line(s), {len(mixed)} clause(s)", flush=True)
     out = without(text, gone + mixed, tidy={li for li, _, _ in mixed})
-    return out if re.search(r"\w", out) else doctor_line.SENTENCE
+    return out if re.search(r"\w", out) else (doctor_line.SENTENCE if fallback else "")

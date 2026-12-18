@@ -5334,6 +5334,13 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
         # and a second judge call only while there is time; otherwise the word patterns.
         started = time.monotonic()
         budget = limit or 18        # the pages without a limit give up after 20 s of silence
+        barred = _not_for_children(query, prior_user_turns)
+        if not barred:
+            # Paragraph by paragraph (18 Dec 2026): judged as each one is finished, so the first
+            # words arrive after the first paragraph, not after the whole answer (12.6 to 18.3 s
+            # when read whole). Each judge call is bounded at 4 s with no retry.
+            yield from _careful_paragraphs(_client_tokens_raw(query, prior_user_turns, limit, **call))
+            return
         got = []
         for tok in _client_tokens_raw(query, prior_user_turns, limit if limit else budget / 2, **call):
             got.append(tok)
@@ -5345,10 +5352,9 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
                 break
         text = "".join(got)
         deadline = started + budget - 1
-        barred = _not_for_children(query, prior_user_turns)
-        again_call = dict(call, system=call["system"] + (
-            _bar_wording(barred)[0](sorted(n[0] for n in barred.values())) if barred else ""))
-        out = _careful(text, _ask_again(again_call, text, deadline=deadline), deadline=deadline)
+        # No second answer here: in production it never came back usable (18 Dec 2026: 8 asked,
+        # 4 timed out, 3 dropped a warning, 1 had no time) and it cost up to 4 s of silence.
+        out = _careful(text, None, deadline=deadline)
         # A second answer could name a product the first one was kept clear of.
         yield _without_barred(out, barred, query) if barred else out
     else:
@@ -5450,6 +5456,30 @@ def _is_a_caution(piece) -> bool:
     return any(t in plain for t in _CAUTION_TEXTS["texts"])
 
 
+def _careful_paragraphs(tokens):
+    """The streamed answer, judged in blocks that end at a blank line, each block sent as soon
+    as it is judged. A block with nothing left sends nothing; an answer with nothing left at
+    all sends the doctor sentence."""
+    buf, sent = "", False
+    for tok in tokens:
+        buf += tok
+        cut = buf.rfind("\n\n")
+        if cut < 0 or not buf[:cut].strip():
+            continue
+        block, buf = buf[:cut], buf[cut:]
+        out = _careful(block, fallback=False)
+        if out.strip():
+            yield ("\n\n" if sent else "") + out
+            sent = True
+        buf = buf.lstrip("\n") if not sent else buf.lstrip("\n")
+    out = _careful(buf, fallback=False) if buf.strip() else ""
+    if out.strip():
+        yield ("\n\n" if sent else "") + out
+        sent = True
+    if not sent:
+        yield _no_vouching.doctor_line.SENTENCE
+
+
 def _careful_if_named(text, message, history):
     """`text` judged (card #1353) when the visitor named a medicine, a condition, a pregnancy,
     breastfeeding, a device or a child, here or earlier; otherwise as it was."""
@@ -5457,10 +5487,10 @@ def _careful_if_named(text, message, history):
     return _careful(text) if text and _no_vouching.applies(message, said) else text
 
 
-def _careful(text, ask_again=None, judge_again=True, deadline=None):
+def _careful(text, ask_again=None, judge_again=True, deadline=None, fallback=True):
     try:
         return _vouch_judge.careful(text, _ask_judge, ask_again, keep=_is_a_caution, judge_again=judge_again,
-                                    deadline=deadline)
+                                    deadline=deadline, fallback=fallback)
     except Exception as e:  # noqa: BLE001 - never break chat; the word patterns still apply
         print(f"[chat] vouch check failed: {type(e).__name__}", flush=True)
         return _no_vouching.clean(text)

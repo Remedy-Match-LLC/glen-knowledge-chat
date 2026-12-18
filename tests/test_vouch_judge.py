@@ -201,3 +201,8 @@ def test_no_time_for_any_judge_call_leaves_the_patterns():
     out = vj.careful("Rest helps. It is completely safe in pregnancy.", lambda s, u: judged.append(1) or "",
                      deadline=100.0, clock=lambda: 99.0)
     assert judged == [] and out == "Rest helps."
+
+
+def test_dont_interact_is_a_reassurance_not_a_warning():
+    assert not vj.warns("It uses calming mechanisms that don't interact with warfarin itself.")
+    assert vj.warns("Ginkgo interacts with warfarin.")

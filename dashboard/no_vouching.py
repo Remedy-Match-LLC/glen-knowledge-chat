@@ -50,6 +50,8 @@ _VOUCH = re.compile(
     r"| (?:no|zero|little) (?:known |real |added )?(?:problems?|risks?|concerns?|issues?|harm|danger) (?:in |with |to |for |when |while |if |taking |using |giving )"
     r"| (?:nothing|none) (?:\w+ ){0,5}(?:interferes?|interacts?|conflicts?|thins?|raises?|affects?) "
     r"| well tolerated "
+    r"| (?:not|isnt|arent|never|nothing) (?:\w+ ){0,4}(?:risky|dangerous|harmful) "
+    r"| (?:work|works|working) with (?:\w+ ){0,3}(?:rather than|and not|not) against "
     r"| (?:do not|does not|dont|doesnt|wont|will not) (?:affect|alter|change|disrupt|thin|raise|lower) (?:\w+ ){0,2}(?:medications?|medicines?|meds|warfarin|inr|blood|clotting|thyroid|insulin|pump) "
     r"| (?:age|child|kid|pregnancy|breastfeeding|nursing|medication) (?:appropriate|friendly|safe|compatible) (?!guidance|advice|recommendations?|answers?|help )"
     rf"| (?:compatible|suitable|appropriate|fine|okay|ok|well suited|well tolerated|good) (?:for|with|while|when|during|in|alongside) {_GAP}{{0,2}}{_FOR_WHOM} ")
@@ -68,6 +70,9 @@ _ASKS_A_DOCTOR = re.compile(
     r" (?:ask|asks|tell|check|confirm|know|knows|clear|verify|determine|discuss|find out|talk|speak) (?:\w+ ){0,30}?(?:whether|if|which|what) (?:\w+ ){0,20}?(?:safe|compatible|suitable|right|ok|okay|interact\w*|interfer\w*|conflict\w*) "
     r"| (?:personali[sz]ed|individual) (?:\w+ ){0,3}guidance | terms of service | question of whether | discuss "
     r"| how to (?:\w+ ){0,5}safely | (?:hours?|minutes?) (?:\w+ ){0,3}(?:apart|before|after|away) ")
+# "without the herbs (like valerian) that interact with ...": the brackets would split it.
+# "not because these formulas are risky": split at "because" it would read as two clauses.
+_WITHOUT = re.compile(rf" without {_GAP}{{0,12}}{_HARM}| not because (?:\w+ ){{0,4}}(?:risky|dangerous|harmful|unsafe) ")
 _CLAUSE = re.compile(r"[,;:()]+|\s[-–—]+\s|—|\b(?:but|however|though|although|because|since)\b", re.I)
 
 
@@ -76,7 +81,10 @@ def vouches(sentence):
     plain = re.sub(r"\]\([^)]*\)", " ", str(sentence or "")).replace("’", "'")
     if plain.rstrip(" \t\n\"'*_)\u201d").endswith("?") or _ASKS_A_DOCTOR.search(norm(plain)) or _A_WARNING.search(norm(plain)):
         return False
-    return any(_VOUCH.search(c) and not _WARNS.search(c) for c in map(norm, _CLAUSE.split(plain)))
+    if any(_VOUCH.search(c) and not _WARNS.search(c) for c in map(norm, _CLAUSE.split(plain))):
+        return True
+    whole = norm(re.sub(r"\([^)]*\)", " ", plain))
+    return bool(_WITHOUT.search(whole) and not _WARNS.search(whole))
 
 
 # A sentence ends at its mark and the space after it, or at the end of its line.
