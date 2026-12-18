@@ -219,6 +219,22 @@ def not_for_children(warning):
     return bool(_NOT_FOR_CHILDREN.search(doctor_line._STORAGE.sub(" ", warning or "")))
 
 
+# Card #1353 (Glen, approved 2026-12-18): a product whose own caution says to avoid it while
+# breastfeeding is never suggested to a visitor who says they are breastfeeding.
+_NOT_WHILE_NURSING = re.compile(
+    r"\b(?:avoid|do not (?:use|take)|don't (?:use|take)|not (?:recommended|for use|suitable|to be (?:used|taken))"
+    r"|contraindicated|should not be (?:used|taken))\b[^.;]{0,80}?\b(?:breast ?feeding|breast-feeding|nursing|lactat\w*)", re.I)
+
+
+def not_while_breastfeeding(warning):
+    return bool(_NOT_WHILE_NURSING.search(doctor_line._STORAGE.sub(" ", warning or "")))
+
+
+def breastfeeding(query, earlier=()):
+    """The visitor says, now or in their last few messages, that they are breastfeeding."""
+    return "breastfeeding" in said("\n".join([*[str(t) for t in list(earlier or ())[-8:]], str(query or "")]))
+
+
 _KID = r"(?:sons?|daughters?|kids?|child|childs|children|childrens|bab(?:y|ys|ies)|toddlers?|infants?|newborns?|boys?|girls?|teens?|teenagers?|pre ?teens?|tweens?|grand(?:sons?|daughters?|child|children|kids?|bab(?:y|ies))|nephews?|nieces?)"
 _WORD_AGE = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen)"
 # Kinds the doctor sentence does not read: "my son's sleep", "a ten year old", "my preteen".
@@ -375,6 +391,24 @@ def child_rule(names):
 
 AGAIN = ("Write that answer again in full. It named a product that is not for children: {names}. "
          "Leave it out completely and suggest something else. Say only the answer.")
+
+NURSING_WHY = "Some of our formulas are not for use while breastfeeding, so I have left those out."
+NURSING_AGAIN = ("Write that answer again in full. It named a product whose caution says to avoid it while "
+                 "breastfeeding: {names}. Leave it out completely and suggest something else. Say only the answer.")
+
+
+def nursing_rule(names):
+    return ("\n\nTHE VISITOR IS BREASTFEEDING. The cautions of these products say to avoid them while "
+            "breastfeeding: " + "; ".join(names) + ". Do not name, link or suggest any of them, not even to say "
+            "why not, and never call a product safe while breastfeeding. Still suggest something: the best fit "
+            "among the other products, when one fits and the rules above allow a product, and otherwise a food, "
+            "a habit or another step from the text above. Whenever the question asks what helps or what to take, "
+            f"say why once, straight after your suggestion, in this one sentence: \"{NURSING_WHY}\"")
+
+
+def bar_wording(kind):
+    """(rule, why, again) for what a barred list is barred for."""
+    return (nursing_rule, NURSING_WHY, NURSING_AGAIN) if kind == "nursing" else (child_rule, WHY, AGAIN)
 
 # ---- Which names a text holds --------------------------------------------------------
 

@@ -267,6 +267,13 @@ CALL = dict(model="m", max_tokens=9, system="SYS", messages=[{"role": "user", "c
 KID, GOOD, BAD = "my son sleeps badly, any tips?", "Try Neuro Magnesium at bedtime.", "Keep the room dark. Brain Cleanse at bedtime helps.\n- **Sleep Syntropy**: gentle.\n\n⟦CTA⟧ x"
 
 
+@pytest.fixture(autouse=True)
+def _no_judge(monkeypatch):
+    """These tests count the answer's own model calls. The vouch judge (card #1353) makes its
+    own, and has its own tests in test_vouch_judge*.py."""
+    monkeypatch.setattr(app, "_careful", lambda text, ask_again=None: app._no_vouching.clean(text))
+
+
 def run(monkeypatch, q, *answers):
     m = _Model(*answers)
     monkeypatch.setattr(app, "_cl", m)
