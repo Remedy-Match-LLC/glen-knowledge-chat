@@ -909,3 +909,34 @@ def test_view_portal_asks_the_server_for_a_staff_pass(tmp_path, monkeypatch):
     assert sent["url"].endswith("/admin/portal/get-or-create-link")
     assert sent["body"]["staff_open"] is True
     assert r.headers["Location"].endswith("?sp=pass")
+
+
+def test_handoff_counts_remedies_and_layers_apart(tmp_path, monkeypatch):
+    # Glen, 2026-12-21: two remedies on one layer read "7 layers pushed". The hand-off
+    # reports remedies and the layers they sit on separately.
+    from dashboard.biofield_authoring import init_auth_tables, create_test, add_chain_row
+    from dashboard import biofield_invoice
+    db = str(tmp_path / "chat_log.db")
+    cx = sqlite3.connect(db)
+    init_auth_tables(cx)
+    tid = create_test(cx, "Two On One", "two@x.com", "2026-07-08")
+    add_chain_row(cx, tid, 1, "Head", "Tail", "Liver Support", "1 cap", "daily", "")
+    add_chain_row(cx, tid, 2, "Head2", "Tail2", "Kidney Support", "1 cap", "daily", "")
+    add_chain_row(cx, tid, 2, "Head2", "Tail2", "Lymph Flow", "1 cap", "daily", "")
+    cx.commit()
+    monkeypatch.setattr(biofield_invoice, "default_handoff_push", lambda *a, **k: {"ok": True})
+    client = create_app(
+        db, invoice_fetch_catalog=lambda: [],
+        invoice_paid_check=lambda email: {"paid": True, "order_id": 37},
+    ).test_client()
+    j = client.post("/author/%s/handoff" % tid, json={}).get_json()
+    assert j["ok"] is True
+    assert (j["remedy_count"], j["layer_count"]) == (3, 2)
+
+
+def test_handoff_message_says_remedies_on_layers():
+    from dashboard import biofield_report_html as h
+    import inspect
+    src = inspect.getsource(h)
+    assert "layers pushed'" not in src
+    assert "' pushed on '" in src
