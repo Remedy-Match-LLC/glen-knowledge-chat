@@ -48,7 +48,8 @@ def test_rebuild_from_fmp_maps_resolved_skips_excluded_unmapped_and_noemail():
     _seed(cx)
     result = fh.rebuild_from_fmp(cx, _SLUG_MAP)
 
-    assert result == {"rows": 1, "skipped_excluded": 1, "skipped_unmapped": 1, "skipped_noemail": 1}
+    assert result == {"rows": 1, "skipped_no_units": 0, "skipped_excluded": 1,
+                      "skipped_unmapped": 1, "skipped_noemail": 1}
 
     rows = cx.execute(
         "SELECT email, slug, purchased_at, source, source_ref FROM purchase_history").fetchall()
@@ -63,3 +64,24 @@ def test_rebuild_from_fmp_is_idempotent_replace():
     assert result2["rows"] == 1
     rows = cx.execute("SELECT COUNT(*) FROM purchase_history WHERE source='fmp'").fetchall()
     assert rows[0][0] == 1
+
+
+def test_a_line_that_sold_nothing_is_not_a_purchase():
+    # Linda Maher, 2026-12-21: a Scar Silk line at qty 0 made her first purchase price
+    # as a reorder. Zero and negative lines are skipped; a blank qty still counts.
+    cx = _cx()
+    _seed(cx)
+    cx.executemany(
+        "INSERT INTO fmp_invoice_items (id_pk,id_fk_invoice,id_fk_product,description,qty,price,ext_price) "
+        "VALUES (?,?,?,?,?,?,?)", [
+            ("z0", "i1", "11", "Scar Silk", "0", "70.00", "0.00"),
+            ("z1", "i1", "12", "Returned", "-1", "70.00", "-70.00"),
+            ("z2", "i1", "13", "Blank Qty", "", "70.00", "70.00"),
+        ])
+    cx.commit()
+    sm = dict(_SLUG_MAP, resolved={"10": "neuro-magnesium", "11": "scar-silk",
+                                   "12": "returned", "13": "blank-qty"})
+    result = fh.rebuild_from_fmp(cx, sm)
+    assert result["skipped_no_units"] == 2
+    slugs = {r[0] for r in cx.execute("SELECT slug FROM purchase_history")}
+    assert slugs == {"neuro-magnesium", "blank-qty"}

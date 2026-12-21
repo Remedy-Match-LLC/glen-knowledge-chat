@@ -26,6 +26,17 @@ def is_legacy_line(line_id):
     return str(line_id or "").startswith(LEGACY_LINE_PREFIX)
 
 
+def no_units(qty):
+    """True when a line's quantity reads as a number at or below zero: a line that
+    sold nothing, so it never earns the reorder price (Linda Maher, 2026-12-21: a
+    Scar Silk line at qty 0 priced her first purchase as a reorder). A blank or
+    unreadable quantity is counted, as before, since it may be a real sale."""
+    try:
+        return float(str(qty).strip()) <= 0
+    except (TypeError, ValueError):
+        return False
+
+
 def slug_for_line(slug_map, line_id, product_id):
     """The catalog slug for one FileMaker invoice line, or "" when unmapped."""
     m = slug_map if isinstance(slug_map, dict) else {}
@@ -53,11 +64,15 @@ def rebuild_from_fmp(cx, slug_map):
     skipped_noemail = 0
 
     q = cx.execute(
-        "SELECT it.id_pk, it.id_fk_product, inv.invoice_date, cl.email "
+        "SELECT it.id_pk, it.id_fk_product, inv.invoice_date, cl.email, it.qty "
         "FROM fmp_invoice_items it "
         "JOIN fmp_invoices inv ON inv.id_pk = it.id_fk_invoice "
         "JOIN fmp_clients cl ON cl.id_pk = inv.id_fk_client")
-    for item_id, product_id, invoice_date, email in q.fetchall():
+    skipped_no_units = 0
+    for item_id, product_id, invoice_date, email, qty in q.fetchall():
+        if no_units(qty):
+            skipped_no_units += 1
+            continue
         pid = str(product_id or "")
         if pid in exclude and not is_legacy_line(item_id):
             skipped_excluded += 1
@@ -72,5 +87,6 @@ def rebuild_from_fmp(cx, slug_map):
         rows.append((email, slug, invoice_date, item_id))
 
     n = _ph.replace_source(cx, "fmp", rows)
-    return {"rows": n, "skipped_excluded": skipped_excluded,
+    return {"rows": n, "skipped_no_units": skipped_no_units,
+            "skipped_excluded": skipped_excluded,
             "skipped_unmapped": skipped_unmapped, "skipped_noemail": skipped_noemail}

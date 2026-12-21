@@ -199,3 +199,21 @@ def test_prepay_term_seed_flag_off_no_purchase_history_write(monkeypatch, tmp_pa
     with sqlite3.connect(db) as cx:
         slugs = A.repertoire.repertoire_slugs(cx, email)
     assert slugs == set()
+
+
+def test_order_seed_skips_a_line_that_sold_nothing(monkeypatch, tmp_path):
+    # A qty 0 line on a paid order earns no reorder price (2026-12-21). An item with
+    # no qty key is one unit.
+    A = _load_app()
+    db = _fresh(A, monkeypatch, tmp_path)
+    from dashboard import orders as _orders
+    now = datetime.now(timezone.utc).isoformat()
+    with sqlite3.connect(db) as cx:
+        _orders.init_orders_table(cx)
+        cx.execute(
+            "INSERT INTO orders (created_at,source,external_ref,email,items_json,status,pay_status) "
+            "VALUES (?,?,?,?,?,'done','paid')",
+            (now, "in-house", "paid-2", "anne@example.com",
+             '[{"slug":"scar-silk","qty":0},{"slug":"microbiome","qty":1},{"slug":"lymph-flow"}]'))
+        cx.commit()
+        assert A._order_slugs_since(cx, "anne@example.com", 365) == ["microbiome", "lymph-flow"]
