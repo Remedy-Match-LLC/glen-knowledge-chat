@@ -15119,8 +15119,11 @@ def _append_paid_order_repertoire(order):
     email = (order.get("email") or "").strip().lower()
     if not (email and _is_paid_member(email)):
         return
+    from dashboard.fmp_history import no_units as _no_units
+    # A line that sold nothing earns no reorder price (2026-12-21).
     slugs = [((it or {}).get("slug") or "").strip().lower()
-             for it in (order.get("items") or [])]
+             for it in (order.get("items") or [])
+             if not _no_units((it or {}).get("qty", 1))]
     slugs = [slug for slug in slugs if slug]
     if not slugs:
         return
@@ -19009,6 +19012,7 @@ def _order_slugs_since(cx, email, window_days):
     import json as _json
     from datetime import datetime as _dt, timedelta as _td, timezone as _tz
     cutoff = (_dt.now(_tz.utc) - _td(days=int(window_days or 0))).isoformat()
+    from dashboard.fmp_history import no_units as _no_units
     cx.row_factory = sqlite3.Row
     rows = cx.execute(
         "SELECT items_json FROM orders WHERE lower(email)=? "
@@ -19021,7 +19025,9 @@ def _order_slugs_since(cx, email, window_days):
     for r in rows:
         for it in (_json.loads(r["items_json"] or "[]") or []):
             s = (it.get("slug") or "").strip().lower()
-            if s:
+            # A line that sold nothing earns no reorder price (2026-12-21). An item
+            # with no qty key is one unit, as the order code reads it.
+            if s and not _no_units(it.get("qty", 1)):
                 out.append(s)
     return out
 
@@ -66636,10 +66642,12 @@ def _ingest_order(*, source, external_ref, email="", name="", phone="",
                                   status in ("paid", "shipped", "delivered", "done"))
                 if (completed_here and REPERTOIRE_ENABLED and email
                         and _is_paid_member(email)):
+                    from dashboard.fmp_history import no_units as _no_units
                     slugs = []
                     for it in (items or []):
                         s = ((it or {}).get("slug") or "").strip().lower()
-                        if s:
+                        # A line that sold nothing earns no reorder price (2026-12-21).
+                        if s and not _no_units((it or {}).get("qty", 1)):
                             slugs.append(s)
                     if slugs:
                         with _db_lock, db.connect(LOG_DB) as _rep_cx:
