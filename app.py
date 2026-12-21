@@ -15119,8 +15119,11 @@ def _append_paid_order_repertoire(order):
     email = (order.get("email") or "").strip().lower()
     if not (email and _is_paid_member(email)):
         return
+    from dashboard.fmp_history import no_units as _no_units
+    # A line that sold nothing earns no reorder price (2026-12-21).
     slugs = [((it or {}).get("slug") or "").strip().lower()
-             for it in (order.get("items") or [])]
+             for it in (order.get("items") or [])
+             if not _no_units((it or {}).get("qty", 1))]
     slugs = [slug for slug in slugs if slug]
     if not slugs:
         return
@@ -66639,10 +66642,12 @@ def _ingest_order(*, source, external_ref, email="", name="", phone="",
                                   status in ("paid", "shipped", "delivered", "done"))
                 if (completed_here and REPERTOIRE_ENABLED and email
                         and _is_paid_member(email)):
+                    from dashboard.fmp_history import no_units as _no_units
                     slugs = []
                     for it in (items or []):
                         s = ((it or {}).get("slug") or "").strip().lower()
-                        if s:
+                        # A line that sold nothing earns no reorder price (2026-12-21).
+                        if s and not _no_units((it or {}).get("qty", 1)):
                             slugs.append(s)
                     if slugs:
                         with _db_lock, db.connect(LOG_DB) as _rep_cx:

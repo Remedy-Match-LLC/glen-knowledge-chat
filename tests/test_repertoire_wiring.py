@@ -381,3 +381,46 @@ def test_price_cart_fresh_db_no_repertoire_table_does_not_crash(monkeypatch, tmp
     # No repertoire row exists yet either way, so regular price -- the point of
     # this test is that it doesn't raise.
     assert out["priced"]["lines"][0]["line_total_cents"] == 7000
+
+
+def _member_db(A, monkeypatch, tmp_path, email):
+    db = str(tmp_path / "chat_log.db")
+    from dashboard.orders import init_orders_table
+    from dashboard.client_portal import init_client_portal_table
+    from dashboard.email_suppression import init_table as init_suppression
+    with sqlite3.connect(db) as cx:
+        init_orders_table(cx)
+        init_client_portal_table(cx)
+        init_suppression(cx)
+        A.init_membership_tables(cx)
+        A.repertoire.init_repertoire_table(cx)
+        cx.commit()
+    monkeypatch.setattr(A, "LOG_DB", db)
+    monkeypatch.setattr(A, "REPERTOIRE_ENABLED", True)
+    monkeypatch.setattr(A, "_send_full_report_email", lambda *a, **k: ("mock", None))
+    _seed_active_membership(db, email)
+    return db
+
+
+def test_ingest_skips_a_line_that_sold_nothing(monkeypatch, tmp_path):
+    # Linda Maher, 2026-12-21: a qty 0 line is not a purchase and earns no reorder price.
+    A = _load_app()
+    email = "member-zero@x.com"
+    db = _member_db(A, monkeypatch, tmp_path, email)
+    A._ingest_order(source="test", external_ref="z1", email=email, name="N",
+                     items=[{"slug": "scar-silk", "qty": 0},
+                            {"slug": "neuro-magnesium", "qty": 1}],
+                     total_cents=5000, status="done")
+    with sqlite3.connect(db) as cx:
+        assert A.repertoire.repertoire_slugs(cx, email) == {"neuro-magnesium"}
+
+
+def test_settlement_skips_a_line_that_sold_nothing(monkeypatch, tmp_path):
+    A = _load_app()
+    email = "member-zero2@x.com"
+    db = _member_db(A, monkeypatch, tmp_path, email)
+    A._append_paid_order_repertoire(
+        {"email": email, "items": [{"slug": "scar-silk", "qty": 0},
+                                   {"slug": "lymph-flow", "qty": 2}]})
+    with sqlite3.connect(db) as cx:
+        assert A.repertoire.repertoire_slugs(cx, email) == {"lymph-flow"}
