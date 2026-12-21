@@ -924,7 +924,9 @@ def test_handoff_counts_remedies_and_layers_apart(tmp_path, monkeypatch):
     add_chain_row(cx, tid, 2, "Head2", "Tail2", "Kidney Support", "1 cap", "daily", "")
     add_chain_row(cx, tid, 2, "Head2", "Tail2", "Lymph Flow", "1 cap", "daily", "")
     cx.commit()
-    monkeypatch.setattr(biofield_invoice, "default_handoff_push", lambda *a, **k: {"ok": True})
+    pushed = []
+    monkeypatch.setattr(biofield_invoice, "default_handoff_push",
+                        lambda email, name, content, **k: pushed.append(content) or {"ok": True})
     client = create_app(
         db, invoice_fetch_catalog=lambda: [],
         invoice_paid_check=lambda email: {"paid": True, "order_id": 37},
@@ -932,6 +934,9 @@ def test_handoff_counts_remedies_and_layers_apart(tmp_path, monkeypatch):
     j = client.post("/author/%s/handoff" % tid, json={}).get_json()
     assert j["ok"] is True
     assert (j["remedy_count"], j["layer_count"]) == (3, 2)
+    # The count is of what the push received, never of the authored chain.
+    sent = [L for L in pushed[0]["layers"] if (L.get("remedy") or "").strip()]
+    assert j["remedy_count"] == len(sent)
     assert {"layers", "remedies", "email", "invoice"} <= set(j)   # old keys unchanged
 
 
