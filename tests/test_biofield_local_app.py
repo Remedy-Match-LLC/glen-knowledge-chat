@@ -932,6 +932,7 @@ def test_handoff_counts_remedies_and_layers_apart(tmp_path, monkeypatch):
     j = client.post("/author/%s/handoff" % tid, json={}).get_json()
     assert j["ok"] is True
     assert (j["remedy_count"], j["layer_count"]) == (3, 2)
+    assert {"layers", "remedies", "email", "invoice"} <= set(j)   # old keys unchanged
 
 
 def test_handoff_message_says_remedies_on_layers():
@@ -939,4 +940,6 @@ def test_handoff_message_says_remedies_on_layers():
     import inspect
     src = inspect.getsource(h)
     assert "layers pushed'" not in src
-    assert "' pushed on '" in src
+    assert ("var m=' '+nr+(nr===1?' remedy':' remedies')+' pushed on '+nl"
+            "+(nl===1?' layer':' layers');") in src.replace('"\n        "', "")
+    assert "var nr=j.remedy_count,nl=j.layer_count;" in src
