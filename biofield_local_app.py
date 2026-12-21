@@ -265,6 +265,17 @@ def _default_fetch_recent_comms(email):
         return None
 
 
+def _handoff_counts(content):
+    """What the hand-off pushed, for its message: remedies and the layers they sit on.
+    Counted from the pushed rows, so a remedy whose Analysis section is off is not
+    counted. One row per remedy; rows sharing a Head are one layer, as the report
+    groups them (Glen, 2026-12-21: "7 layers pushed" was 7 remedies on 6 layers)."""
+    from dashboard.biofield_report_html import group_layers
+    rows = [{"head": L.get("title") or ""} for L in (content or {}).get("layers") or []
+            if (L.get("remedy") or "").strip()]
+    return {"remedy_count": len(rows), "layer_count": len(group_layers(rows))}
+
+
 def _default_fetch_client_photo(email, client_id=None):
     """Pull the portal's current client photo + nondestructive framing. With client_id,
     that person's own photo (client_identity_photos), never the email-keyed one."""
@@ -3727,7 +3738,7 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
                 invoice["left_off"] = _left_off
                 return {"ok": True, "layers": len(content["layers"]),
                         "remedies": len(content["reorder_items"]), "email": email,
-                        "invoice": invoice}
+                        "invoice": invoice, **_handoff_counts(content)}
             if not built["lines"]:
                 invoice = {"ok": False, "already_paid": not no_charge, "no_charge": no_charge,
                            "order_id": None if no_charge else paid.get("order_id"),
@@ -3787,7 +3798,8 @@ def create_app(db_path=DEFAULT_DB, complete=None, tts=None, deepgram_token=None,
         except Exception as e:
             invoice = {"ok": False, "error": "adding to the invoice failed"}
         return {"ok": True, "layers": len(content["layers"]),
-                "remedies": len(content["reorder_items"]), "email": email, "invoice": invoice}
+                "remedies": len(content["reorder_items"]), "email": email, "invoice": invoice,
+                **_handoff_counts(content)}
 
     @app.route("/author/<test_id>/e4l")
     def author_e4l(test_id):

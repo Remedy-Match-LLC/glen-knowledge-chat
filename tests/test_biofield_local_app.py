@@ -909,3 +909,57 @@ def test_view_portal_asks_the_server_for_a_staff_pass(tmp_path, monkeypatch):
     assert sent["url"].endswith("/admin/portal/get-or-create-link")
     assert sent["body"]["staff_open"] is True
     assert r.headers["Location"].endswith("?sp=pass")
+
+
+def test_handoff_counts_remedies_and_layers_apart(tmp_path, monkeypatch):
+    # Glen, 2026-12-21: two remedies on one layer read "7 layers pushed". The hand-off
+    # reports remedies and the layers they sit on separately.
+    from dashboard.biofield_authoring import init_auth_tables, create_test, add_chain_row
+    from dashboard import biofield_invoice
+    db = str(tmp_path / "chat_log.db")
+    cx = sqlite3.connect(db)
+    init_auth_tables(cx)
+    tid = create_test(cx, "Two On One", "two@x.com", "2026-07-08")
+    add_chain_row(cx, tid, 1, "Head", "Tail", "Liver Support", "1 cap", "daily", "")
+    add_chain_row(cx, tid, 2, "Head2", "Tail2", "Kidney Support", "1 cap", "daily", "")
+    add_chain_row(cx, tid, 2, "Head2", "Tail2", "Lymph Flow", "1 cap", "daily", "")
+    cx.commit()
+    pushed = []
+    monkeypatch.setattr(biofield_invoice, "default_handoff_push",
+                        lambda email, name, content, **k: pushed.append(content) or {"ok": True})
+    client = create_app(
+        db, invoice_fetch_catalog=lambda: [],
+        invoice_paid_check=lambda email: {"paid": True, "order_id": 37},
+    ).test_client()
+    j = client.post("/author/%s/handoff" % tid, json={}).get_json()
+    assert j["ok"] is True
+    assert (j["remedy_count"], j["layer_count"]) == (3, 2)
+    # The count is of what the push received, never of the authored chain.
+    sent = [L for L in pushed[0]["layers"] if (L.get("remedy") or "").strip()]
+    assert j["remedy_count"] == len(sent)
+    assert {"layers", "remedies", "email", "invoice"} <= set(j)   # old keys unchanged
+
+
+def test_handoff_message_says_remedies_on_layers():
+    from dashboard import biofield_report_html as h
+    import inspect
+    src = inspect.getsource(h)
+    assert "layers pushed'" not in src
+    assert ("var m=' '+nr+(nr===1?' remedy':' remedies')+' pushed on '+nl"
+            "+(nl===1?' layer':' layers');") in src.replace('"\n        "', "")
+    assert "var nr=j.remedy_count,nl=j.layer_count;" in src
+
+
+def test_handoff_counts_only_what_was_pushed():
+    # A remedy whose Analysis section is off is not pushed, so it is not counted
+    # (review, 2026-12-21).
+    import biofield_local_app as bla
+    content = {"layers": [
+        {"n": 1, "title": "Allergy", "remedy": "Immune Modulation"},
+        {"n": 2, "title": "Liver", "remedy": "IOP Syntropy"},
+        {"n": 2, "title": "Liver", "remedy": "OcuFlow Bedtime"},
+        {"n": 3, "title": "Off Section", "remedy": ""},
+        {"n": 4, "title": "", "remedy": "Vitality"},
+        {"n": 5, "title": "", "remedy": "Lymph Flow"},
+    ]}
+    assert bla._handoff_counts(content) == {"remedy_count": 5, "layer_count": 4}
