@@ -42,5 +42,6 @@ def test_the_new_name_takes_the_filemaker_dose():
                "dosage_freq TEXT, dosage_timing TEXT)")
     cx.execute("INSERT INTO fmp_snap_products VALUES (?,?,?,?)",
                (OLD, "10 drops", "3x day", "30 min before food"))
-    assert ba.remedy_dosing(cx, NEW)["dosage"] == "10 drops"
-    assert ba.remedy_dosing(cx, OLD)["dosage"] == "10 drops"
+    want = {"dosage": "10 drops", "frequency": "3x day", "timing": "30 min before food"}
+    assert ba.remedy_dosing(cx, NEW) == want
+    assert ba.remedy_dosing(cx, OLD) == want
