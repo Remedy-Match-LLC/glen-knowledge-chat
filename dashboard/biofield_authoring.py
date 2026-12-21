@@ -1014,6 +1014,8 @@ _DOSE_OVERRIDES = {
 # bridge. Glen-confirmed aliases (reveal name lowercased -> FMP product name).
 # Extend as new divergences surface. See reference_reveal_dose_backfill.
 _DOSE_ALIASES = {
+    # Renamed in the catalog 2026-12-21 (Glen); FileMaker 1069 still says LF-CHNG.
+    "lf-chngs flower essence in terrain restore": "LF-CHNG Flower Essence in Terrain Restore",
     "synergy c": "Vitamin C Syntropy",         # FileMaker 333 renamed 3/17/2026
     "neuro magnesium": "Focus Neuro-Magnesium Powder",
     "neuro-magnesium": "Focus Neuro-Magnesium Powder",

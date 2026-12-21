@@ -151,7 +151,12 @@ def _match(name, catalog):
         if (product.get("name") or "").strip().lower() == wanted:
             return slug
     from dashboard.biofield_invoice import (
-        CUSTOM_TERRAIN_RESTORE_SLUG, terrain_restore_fallback)
+        CUSTOM_TERRAIN_RESTORE_SLUG, _old_names, terrain_restore_fallback)
+    # A renamed product's old name, as the invoice resolves it, before the Terrain
+    # Restore fallback swallows "LF-CHNG ... in Terrain Restore" (2026-12-21).
+    old = _old_names().get(" ".join(wanted.split()))
+    if old and old in (catalog or {}) and not (catalog[old] or {}).get("inactive"):
+        return old
     if " in terrain restore" in " ".join(wanted.replace("-", " ").split()):
         # An ingredient for the client's Terrain Restore bottle: an exact product, or
         # the bottle itself, never a near match. A near match turned "Digestzymes in

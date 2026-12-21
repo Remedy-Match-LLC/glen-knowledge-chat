@@ -22225,6 +22225,10 @@
    "counts_toward_volume": true,
    "volume_eligible": false,
    "pinecone_title": "LF-CHNG Flower Essence in Terrain Restore",
+   "aliases": [
+    "LF-CHNG Flower Essence in Terrain Restore"
+   ],
+   "report_aliases": true,
    "qty_pricing": false,
    "fmp_id": "1069",
    "ingredients_source": "fmp_snap",
