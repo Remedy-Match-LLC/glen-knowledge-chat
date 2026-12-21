@@ -63,9 +63,14 @@ def rebuild_from_fmp(cx, slug_map):
     skipped_unmapped = 0
     skipped_noemail = 0
 
+    # A table built without qty (older fixtures, an older projection) reads every
+    # line as a sale, as before.
+    from dashboard.db import column_exists
+    has_qty = column_exists(cx, "fmp_invoice_items", "qty")
     q = cx.execute(
-        "SELECT it.id_pk, it.id_fk_product, inv.invoice_date, cl.email, it.qty "
-        "FROM fmp_invoice_items it "
+        "SELECT it.id_pk, it.id_fk_product, inv.invoice_date, cl.email, "
+        + ("it.qty " if has_qty else "NULL ")
+        + "FROM fmp_invoice_items it "
         "JOIN fmp_invoices inv ON inv.id_pk = it.id_fk_invoice "
         "JOIN fmp_clients cl ON cl.id_pk = inv.id_fk_client")
     skipped_no_units = 0
