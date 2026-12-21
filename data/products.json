@@ -22219,12 +22219,16 @@
    "bottle_type": "Dropper 50 mL"
   },
   "lf-chng-flower-essence-in-terrain-restore": {
-   "name": "LF-CHNG Flower Essence in Terrain Restore",
+   "name": "LF-CHNGS Flower Essence in Terrain Restore",
    "price_cents": 7000,
    "fixed_price": true,
    "counts_toward_volume": true,
    "volume_eligible": false,
    "pinecone_title": "LF-CHNG Flower Essence in Terrain Restore",
+   "aliases": [
+    "LF-CHNG Flower Essence in Terrain Restore"
+   ],
+   "report_aliases": true,
    "qty_pricing": false,
    "fmp_id": "1069",
    "ingredients_source": "fmp_snap",
