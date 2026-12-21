@@ -943,3 +943,18 @@ def test_handoff_message_says_remedies_on_layers():
     assert ("var m=' '+nr+(nr===1?' remedy':' remedies')+' pushed on '+nl"
             "+(nl===1?' layer':' layers');") in src.replace('"\n        "', "")
     assert "var nr=j.remedy_count,nl=j.layer_count;" in src
+
+
+def test_handoff_counts_only_what_was_pushed():
+    # A remedy whose Analysis section is off is not pushed, so it is not counted
+    # (review, 2026-12-21).
+    import biofield_local_app as bla
+    content = {"layers": [
+        {"n": 1, "title": "Allergy", "remedy": "Immune Modulation"},
+        {"n": 2, "title": "Liver", "remedy": "IOP Syntropy"},
+        {"n": 2, "title": "Liver", "remedy": "OcuFlow Bedtime"},
+        {"n": 3, "title": "Off Section", "remedy": ""},
+        {"n": 4, "title": "", "remedy": "Vitality"},
+        {"n": 5, "title": "", "remedy": "Lymph Flow"},
+    ]}
+    assert bla._handoff_counts(content) == {"remedy_count": 5, "layer_count": 4}
