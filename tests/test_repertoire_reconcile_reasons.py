@@ -71,9 +71,14 @@ def test_each_row_says_why_it_would_go(tmp_path, monkeypatch):
 
 def test_the_preview_writes_nothing(tmp_path, monkeypatch):
     db, *_ = _db(tmp_path, monkeypatch)
-    before = sqlite3.connect(db).execute("SELECT count(*) FROM repertoire").fetchone()[0]
+
+    def snap():
+        cx = sqlite3.connect(db)
+        return {t: sorted(map(repr, cx.execute(f"SELECT * FROM {t}").fetchall()))
+                for t in ("repertoire", "orders", "purchase_history", "fmp_invoice_items")}
+    before = snap()
     _preview(db)
-    assert sqlite3.connect(db).execute("SELECT count(*) FROM repertoire").fetchone()[0] == before == 4
+    assert snap() == before and len(before["repertoire"]) == 4
 
 
 def test_a_line_that_sold_something_is_not_zero_quantity(tmp_path):
@@ -86,3 +91,15 @@ def test_a_line_that_sold_something_is_not_zero_quantity(tmp_path):
     assert fh.zero_unit_slugs(cx, EMAIL, MAP, resolve=lambda s: s) == set()
     cx.execute("UPDATE fmp_invoice_items SET qty='0'")
     assert fh.zero_unit_slugs(cx, EMAIL, MAP, resolve=lambda s: s) == {slug}
+    # One real sale beside the zero line means it is not zero-quantity only.
+    cx.execute("INSERT INTO fmp_invoice_items (id_pk,id_fk_invoice,id_fk_product,qty) VALUES ('92','9',?,'1')", (pid,))
+    assert fh.zero_unit_slugs(cx, EMAIL, MAP, resolve=lambda s: s) == set()
+
+
+def test_a_purchase_inside_the_window_is_never_called_old(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    db, _, oslug = _db(tmp_path, monkeypatch)
+    cx = sqlite3.connect(db)
+    cx.execute("UPDATE purchase_history SET purchased_at=? WHERE slug=?",
+               (datetime.now(timezone.utc).isoformat(), oslug))
+    assert A._repertoire_removal_reasons(cx, EMAIL, [oslug])[oslug]["reason"] == "bought_within_365_days"

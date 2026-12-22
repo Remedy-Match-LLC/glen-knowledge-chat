@@ -73053,8 +73053,13 @@ def _repertoire_removal_reasons(cx, email, slugs):
         app.logger.warning("repertoire reasons: zero-quantity lookup failed: %s", e)
         zero = None
     out = {}
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    cutoff = (_dt.now(_tz.utc) - _td(days=365)).isoformat()
     for slug in slugs:
-        if slug in last:
+        if slug in last and last[slug] >= cutoff:
+            # Bought between the window check and this read: not a removal case.
+            out[slug] = {"reason": "bought_within_365_days", "last_bought": last[slug][:10]}
+        elif slug in last:
             out[slug] = {"reason": "bought_over_365_days_ago", "last_bought": last[slug][:10]}
         elif zero is None:
             out[slug] = {"reason": "unknown"}
