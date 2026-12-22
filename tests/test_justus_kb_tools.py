@@ -17,6 +17,40 @@ def test_va_namespaces_exclude_all_phi():
     assert "clinical-qa" in ns and "glen-authored-works" in ns
 
 
+# Glen, card #1414 (2026-12-22): named client reports and class calls leave the VA search.
+CLIENT_NOTE_NAMESPACES = {"business", "training", "training-transcripts", "healing-oasis-records",
+                          "e4l-scans", "zyto-sessions", "personal-notes"}
+
+
+def test_va_namespaces_exclude_client_note_stores():
+    ns = set(app._kb_namespaces_for(Actor(role=VA)))
+    assert ns & CLIENT_NOTE_NAMESPACES == set(), ns & CLIENT_NOTE_NAMESPACES
+
+
+def test_a_va_search_returns_no_passage_from_business_or_training(monkeypatch):
+    """Drive _kb_search itself: every store answers, and only allowed ones may come back."""
+    asked = []
+
+    class _M:
+        def __init__(self, ns):
+            self.id, self.score = f"{ns}-1", 0.9
+            self.metadata = {"text": f"passage from {ns or 'default'}", "source": ns}
+
+    def _q(vec, ns, top_k):
+        asked.append(ns)
+        return [_M(ns)]
+    monkeypatch.setattr(app, "embed", lambda text: [0.0] * 4)
+    monkeypatch.setattr(app, "query_ns", _q)
+    out = str(app._kb_search("client report", Actor(role=VA), max_results=50))
+    assert asked and not set(asked) & CLIENT_NOTE_NAMESPACES, asked
+    for ns in ("business", "training"):
+        assert f"passage from {ns}" not in out
+    asked.clear()
+    owner_out = str(app._kb_search("client report", Actor(role=OWNER), max_results=50))
+    assert "business" in asked and "training" in asked   # owner search keeps them
+    assert "passage from business" in owner_out
+
+
 def test_owner_and_ops_get_full_namespace_set():
     owner_ns = set(app._kb_namespaces_for(Actor(role=OWNER)))
     ops_ns = set(app._kb_namespaces_for(Actor(role=OPS)))

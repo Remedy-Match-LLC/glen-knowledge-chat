@@ -242,8 +242,8 @@ PINECONE_INDEX    = "remedy-match-llc"
 # option" (2026-12-18): those three go. Card #1364 (approved 2026-12-18T01:00Z): the whole of
 # training-transcripts goes too, until it is cleaned, and the two single client cases in
 # clinical-qa are hidden (HIDDEN_ENTRIES). Putting cleaned material back comes back to him.
-# See _kb_namespaces_for for the separate VA boundary. That list still holds `business`:
-# open question, raised 2026-12-17.
+# The VA boundary (_kb_namespaces_for) dropped `business` and `training` too, card #1414
+# (2026-12-22).
 NAMESPACES        = [
     "clinical-qa", "mentors", "ingredients", "e4l-protocols",
     "glen-authored-works", "",
@@ -58966,9 +58966,13 @@ def _execute_console_tool(name: str, inp: dict) -> str:
 import dashboard.rbac as _kb_rbac
 
 # Namespaces a scoped VA may search — marketing/clinical reference only, no PHI.
+# Glen, card #1414 (2026-12-22): `business` (named client reports among the notes) and
+# `training` (class calls where histories may remain) left this list, as they left the
+# public chat (#1356). A client is identified only inside their own record; an assistant
+# who works on one client's case reads that client's record, never a search across stores.
 _KB_VA_NAMESPACES = [
-    "clinical-qa", "training", "glen-authored-works",
-    "business", "specific-formulations", "ingredients", "mentors",
+    "clinical-qa", "glen-authored-works",
+    "specific-formulations", "ingredients", "mentors",
 ]
 # Owner/Ops may search everything the RAG bot uses, and the client stores it may not.
 _KB_FULL_NAMESPACES = list(dict.fromkeys(
