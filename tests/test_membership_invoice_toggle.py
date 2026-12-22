@@ -184,6 +184,9 @@ def test_toggle_keeps_the_owners_discount_adjustment_and_shipping(tmp_path, monk
         cx.execute("UPDATE orders SET source='in-house', discount_cents=1500, "
                    "adjustment_cents=-700, shipping_cents=1234 WHERE id=1")
         cx.commit()
+        from dashboard import invoice_approval as _ia
+        cx.row_factory = sqlite3.Row
+        _ia.approve(cx, 1, by="rae", via="test")   # Rae approved it (2026-12-21)
     for action in ("add", "remove"):
         r = client.post(f"/api/invoice/{token}/membership",
                         json={"action": action, "tier": "month"})

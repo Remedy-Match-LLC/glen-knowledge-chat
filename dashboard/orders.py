@@ -186,6 +186,9 @@ def init_orders_table(cx):
         cx.execute("ALTER TABLE orders ADD COLUMN created_via TEXT")
     # The one figure on record as Glen's own (Mona's #300 at $33, kept on 11 Nov when
     # the cloth raised the quote to $65). Only while it is still $33 and unmarked.
+    # Rae approves every invoice (Glen, 2026-12-21): dashboard/invoice_approval.py.
+    from dashboard import invoice_approval as _approval
+    _approval.ensure_columns(cx)
     cx.execute("UPDATE orders SET shipping_hand_set=1 WHERE id=300 "
                "AND shipping_hand_set IS NULL AND shipping_cents=3300")
     cx.commit()
@@ -1607,6 +1610,11 @@ def _send_invoice_exec(params, ctx):
     email = (order.get("email") or "").strip()
     if not email:
         raise ValueError(f"order #{oid} has no customer email")
+    from dashboard import invoice_approval as _approval
+    if not _approval.is_approved(order):
+        # Glen, 2026-12-21: "Every invoice has to be approved by Rae before it's
+        # published or sent out." A paid receipt is an invoice too.
+        raise ValueError("Rae has not approved this invoice yet.")
     from dashboard.practitioner_portal import create_order_invoice_token
     from dashboard import inbox as _inbox
     base = os.environ.get("PUBLIC_BASE_URL", "https://illtowell.com").rstrip("/")

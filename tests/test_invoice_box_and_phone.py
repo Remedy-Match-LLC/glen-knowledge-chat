@@ -296,6 +296,8 @@ def test_client_membership_toggle_keeps_boxes(env, monkeypatch):
     with sqlite3.connect(db) as cx:
         cx.row_factory = sqlite3.Row
         order = O.get_order(cx, oid)
+    from dashboard import invoice_approval as _ia
+    order["rae_approved_fp"] = _ia.fingerprint(order)   # Rae approved it (2026-12-21)
     monkeypatch.setattr(appmod, "_invoice_order_for_token", lambda _t: order)
     calls = []
     real = appmod._reprice_and_persist_invoice

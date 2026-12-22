@@ -120,6 +120,9 @@ def env(tmp_path, monkeypatch):
         c.execute("UPDATE orders SET " + ", ".join(f"{k}=?" for k in kw) + " WHERE id=?",
                   (*kw.values(), oid))
         c.commit()
+        # Rae approves every staff invoice before it is shown or paid (2026-12-21).
+        from dashboard import invoice_approval as _ia
+        _ia.approve(c, oid, by="rae", via="test")
         return oid, PP.create_order_invoice_token(oid, db_path=db)
 
     yield dict(app=app_module, c=app_module.app.test_client(), cx=c, order=order, OP=OP)
@@ -617,7 +620,10 @@ def test_payment_refusal_names_store_and_cancelled_orders(env):
     refuse = env["app"]._invoice_payment_refusal
     assert "store checkout" in refuse({"source": "groovekart", "status": "new"})
     assert "cancelled" in refuse({"source": "in-house", "status": "cancelled"})
-    assert refuse({"source": "in-house", "status": "new"}) is None
+    from dashboard import invoice_approval as _ia
+    approved = {"source": "in-house", "status": "new"}
+    approved["rae_approved_fp"] = _ia.fingerprint(approved)   # Rae approved it (2026-12-21)
+    assert refuse(approved) is None
 
 
 # ── Round 3: the callers, executed ────────────────────────────────────────────

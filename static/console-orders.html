@@ -412,6 +412,8 @@
     // above and reads as the trailing action on the card.
     if (o.status!=='cancelled') acts += (acts ? ' ' : '') + printInvBtn(o.id);
     if (o.status!=='cancelled') acts += deliveredBtn(o);
+    // Rae approves every invoice before it is sent, published or printed (2026-12-21).
+    if (o.needs_rae_approval && !o.rae_approved && o.status!=='cancelled') acts = approveBtn(o.id) + ' ' + acts;
     // Shipping-overpayment credit (slice 2): when the feature is on and this order
     // carries an outstanding credit, offer a one-click refund (the alternative to
     // letting it auto-apply to the customer's next order).
@@ -801,6 +803,13 @@
     var r = await fetch('/api/console/order/'+Number(id)+'/publish-to-portal', {method:'POST', headers:hdr(), body:'{}'});
     var res = await r.json().catch(function(){ return {}; });
     if (!(res && res.ok)) alert((res && res.error) || 'Could not publish to portal.');
+    load();
+  }
+  function approveBtn(id){ return '<span class="meta">Waiting for Rae</span> <button onclick="approveInvoice('+Number(id)+')">Approve</button>'; }
+  async function approveInvoice(id){
+    var r = await fetch('/api/console/order/'+Number(id)+'/approve', {method:'POST', headers:hdr(), body:'{}'});
+    var res = await r.json().catch(function(){ return {}; });
+    if (!(res && res.ok)) alert((res && res.error) || 'Could not approve this invoice.');
     load();
   }
   function editBtn(id){ return '<button onclick="editInvoice('+Number(id)+')">Edit</button>'; }

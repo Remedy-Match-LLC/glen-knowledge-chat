@@ -43,6 +43,8 @@ def test_invoice_update_preserves_terms_and_owner_override(monkeypatch):
         ],
     }
     captured = {}
+    from dashboard import invoice_approval as _ia
+    order["rae_approved_fp"] = _ia.fingerprint(order)   # Rae approved it (2026-12-21)
     monkeypatch.setattr(appmod, "_invoice_order_for_token", lambda _token: order)
     # As the real iop-syntropy: a 30-capsule formulation, so a refill stays a refill.
     monkeypatch.setattr(appmod, "_get_product", lambda slug: {"name": slug, "price_cents": 6997,
@@ -83,6 +85,8 @@ def test_invoice_update_keeps_a_hand_set_shipping_figure(monkeypatch):
              "channel": "retail", "shipping_cents": 3300, "shipping_hand_set": 1,
              "items": [{"slug": "iop-syntropy", "qty": 1}]}
     captured, sent = {}, []
+    from dashboard import invoice_approval as _ia
+    order["rae_approved_fp"] = _ia.fingerprint(order)   # Rae approved it (2026-12-21)
     monkeypatch.setattr(appmod, "_invoice_order_for_token", lambda _t: order)
     monkeypatch.setattr(appmod, "_get_product", lambda slug: {"name": slug, "price_cents": 6997,
                                                                "bottle_type": "30 Caps"})
@@ -109,6 +113,8 @@ def test_the_owner_email_names_a_shipping_change(monkeypatch):
              "channel": "retail", "shipping_cents": 3200,
              "items": [{"slug": "iop-syntropy", "qty": 1}]}
     sent = []
+    from dashboard import invoice_approval as _ia
+    order["rae_approved_fp"] = _ia.fingerprint(order)   # Rae approved it (2026-12-21)
     monkeypatch.setattr(appmod, "_invoice_order_for_token", lambda _t: order)
     monkeypatch.setattr(appmod, "_get_product", lambda slug: {"name": slug, "price_cents": 6997,
                                                                "bottle_type": "30 Caps"})
@@ -156,6 +162,8 @@ def test_a_customer_edit_keeps_grouped_hawaii_and_paid_shipping(monkeypatch, ext
              "channel": "retail", "shipping_cents": 900,
              "items": [{"slug": "iop-syntropy", "qty": 1}], **extra}
     captured = {}
+    from dashboard import invoice_approval as _ia
+    order["rae_approved_fp"] = _ia.fingerprint(order)   # Rae approved it (2026-12-21)
     monkeypatch.setattr(appmod, "_invoice_order_for_token", lambda _t: order)
     monkeypatch.setattr(appmod, "_get_product", lambda slug: {"name": slug, "price_cents": 6997,
                                                                "bottle_type": "30 Caps"})

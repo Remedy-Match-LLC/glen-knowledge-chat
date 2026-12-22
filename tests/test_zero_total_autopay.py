@@ -33,6 +33,15 @@ ADDR = {"address1": "1 Main St", "city": "Hilo", "state": "HI", "zip": "96720",
         "country": "US"}
 
 
+
+def _rae_approves(cx, oid):
+    """Rae approves the invoice (Glen, 2026-12-21). Without it an in-house invoice is
+    never sent, shown to the client, paid or printed (tests/test_rae_invoice_approval.py)."""
+    import sqlite3 as _sq
+    from dashboard import invoice_approval as _ia
+    cx.row_factory = _sq.Row
+    _ia.approve(cx, oid, by="rae", via="test")
+
 def _iso(days):
     return (datetime.utcnow() + timedelta(days=days)).isoformat() + "Z"
 
@@ -607,8 +616,10 @@ def test_no_invoice_is_sent_for_an_auto_paid_order(env, monkeypatch):
     with sqlite3.connect(db) as cx:
         cx.row_factory = sqlite3.Row
         O.set_order_payment(cx, res["order_id"], method="Zelle", amount_cents=7000)
+        _rae_approves(cx, res["order_id"])
         O._send_invoice_exec({"order_id": res["order_id"]}, {"cx": cx})
-    assert len(calls["email"]) == 1
+    # The new $70 invoice also told Rae it was waiting (2026-12-21); count the client's.
+    assert len([e for e in calls["email"] if "waiting for you" not in str(e)]) == 1
 
 
 @pytest.mark.parametrize("status,pay", [("confirmed", None), ("new", "paid")])

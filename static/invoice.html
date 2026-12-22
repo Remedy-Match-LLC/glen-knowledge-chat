@@ -225,7 +225,10 @@ async function load() {
   // Never reuse an older response after the owner saves invoice changes.
   const r = await fetch(API, {cache:'no-store'});
   if (!r.ok) { $('ref').textContent = 'This invoice link is invalid or expired.'; return; }
-  const j = await r.json(); ORDER = j.order;
+  const j = await r.json();
+  // Rae has not approved this invoice yet (2026-12-21): show the holding line only.
+  if (j.held) { $('ref').textContent = j.message || 'This invoice is being finalised.'; return; }
+  ORDER = j.order;
   if (ORDER.name){ $('billto-nm').textContent = ORDER.name; $('billto').style.display = ''; }
   // The client's main phone, under their name (Glen, 2026-11-25). Left out when none is on file.
   if (ORDER.phone){ $('billto-ph').textContent = ORDER.phone; $('billto-ph').style.display = ''; $('billto').style.display = ''; }

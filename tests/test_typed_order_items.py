@@ -269,6 +269,8 @@ def test_a_customer_edit_keeps_the_typed_line_and_cannot_add_one(monkeypatch):
              "items": [{"slug": "paracleanse", "qty": 1, "unit_cents": 7000},
                        {"slug": it["slug"], "qty": 1, "unit_cents": 2500}]}
     captured = {}
+    from dashboard import invoice_approval as _ia
+    order["rae_approved_fp"] = _ia.fingerprint(order)   # Rae approved it (2026-12-21)
     monkeypatch.setattr(app_mod, "_invoice_order_for_token", lambda _t: order)
 
     def fake_reprice(_cx, _order, lines, **kwargs):
@@ -295,6 +297,8 @@ def test_a_customer_edit_keeps_a_line_superseded_by_name(monkeypatch):
              "email": EMAIL, "name": "T", "status": "proposed", "channel": "pickup",
              "items": [{"slug": it["slug"], "qty": 1, "unit_cents": 2500}]}
     captured = {}
+    from dashboard import invoice_approval as _ia
+    order["rae_approved_fp"] = _ia.fingerprint(order)   # Rae approved it (2026-12-21)
     monkeypatch.setattr(app_mod, "_invoice_order_for_token", lambda _t: order)
 
     def fake_reprice(_cx, _order, lines, **kwargs):

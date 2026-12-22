@@ -160,6 +160,8 @@ def test_removing_the_membership_line_keeps_zero_lines_at_zero(tmp_path, monkeyp
                                "qty": 0, "unit_cents": 5600, "line_cents": 0}]
         cx.execute("UPDATE orders SET items_json=? WHERE id=1", (json.dumps(items),))
         cx.commit()
+        from dashboard import invoice_approval as _ia
+        _ia.approve(cx, 1, by="rae", via="test")   # Rae approved it (2026-12-21)
     r = client.post(f"/api/invoice/{token}/membership", json={"action": "remove"})
     assert r.status_code == 200, r.get_json()
     j = r.get_json()["order"]

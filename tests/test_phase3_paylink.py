@@ -14,6 +14,15 @@ if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
 
+
+def _rae_approves(cx, oid):
+    """Rae approves the invoice (Glen, 2026-12-21). Without it an in-house invoice is
+    never sent, shown to the client, paid or printed (tests/test_rae_invoice_approval.py)."""
+    import sqlite3 as _sq
+    from dashboard import invoice_approval as _ia
+    cx.row_factory = _sq.Row
+    _ia.approve(cx, oid, by="rae", via="test")
+
 def _orders_db():
     from dashboard import orders as O
     cx = sqlite3.connect(":memory:")
@@ -153,6 +162,7 @@ def test_send_invoice_paid_order_sends_receipt(monkeypatch):
     cap = _capture_send_email(monkeypatch)
     oid = O.upsert_order(cx, source="in-house", external_ref="INH-PAID",
                          status="confirmed", total_cents=5000, email="a@b.com")
+    _rae_approves(cx, oid)
     O.set_order_payment(cx, oid, method="Zelle", amount_cents=5000)  # -> new + paid
     res = O._send_invoice_exec({"order_id": oid}, {"cx": cx})
     assert "receipt" in cap["subject"].lower()
@@ -207,6 +217,7 @@ def test_send_invoice_also_publishes_to_portal(monkeypatch):
             pass
     oid = O.upsert_order(cx, source="in-house", external_ref="INH-PUB",
                          status="proposed", total_cents=5000, email="a@b.com")
+    _rae_approves(cx, oid)
     O._send_invoice_exec({"order_id": oid}, {"cx": cx})
     r = cx.execute("SELECT portal_published, invoice_token FROM orders WHERE id=?", (oid,)).fetchone()
     assert r[0] == 1 and r[1]                     # published to portal with a pay token
@@ -270,6 +281,7 @@ def test_card_pay_stripe_failure_returns_502_not_500(monkeypatch, tmp_path):
     O.init_orders_table(cx)
     oid = O.upsert_order(cx, source="in-house", external_ref="INH-PAYTEST",
                          status="proposed", email="t@example.com", total_cents=14314)
+    _rae_approves(cx, oid)
     cx.commit(); cx.close()
     token = PP.create_order_invoice_token(oid, db_path=db)
 
