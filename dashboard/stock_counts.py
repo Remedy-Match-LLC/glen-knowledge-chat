@@ -864,7 +864,7 @@ def _send_one(to, subject, body) -> bool:
     """True when the mail went. Under pytest inbox.send_email sends nothing."""
     from dashboard import inbox
     try:
-        r = inbox.send_email(to, subject, body)
+        r = inbox.send_email(to, subject, body, notice="stock_alert")
     except Exception as e:  # noqa: BLE001
         print(f"[stock] alert to {to} failed: {e!r}", flush=True)
         return False

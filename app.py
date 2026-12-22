@@ -51367,7 +51367,7 @@ def product_enquiry(slug):
                                     follow_ups_on=follow_ups_on, **fields)
     for to in _ke.NOTIFY:
         try:
-            _inbox.send_email(to, subject, text)
+            _inbox.send_email(to, subject, text, notice="kloud_enquiry_staff")
         except Exception as e:  # noqa: BLE001
             print(f"[enquiry] notice to staff failed: {type(e).__name__}", flush=True)
     return jsonify({"ok": True})
@@ -54117,7 +54117,7 @@ def _notify_store_order(payload):
         subject, body = _gkn.order_email(payload)
         for to in _gkn.RECIPIENTS:
             try:
-                _inbox.send_email(to, subject, body)
+                _inbox.send_email(to, subject, body, notice="store_order_staff")
             except Exception as one:
                 print(f"[gk-notify] {to} failed: {one!r}", flush=True)
         # The buyer, who until now got nothing. GrooveKart's checkout ends on a
@@ -66928,7 +66928,8 @@ def _rae_waiting_send(subject, plain, html):
     """Deliver one 'invoice waiting' email to Rae. Tests replace this."""
     from dashboard import inbox as _inbox
     _inbox.send_email(os.environ.get("RAE_EMAIL", "suerae1111@gmail.com"), subject, plain,
-                      from_name="Remedy Match console", html=html)
+                      from_name="Remedy Match console", html=html,
+                      notice="invoice_waiting_for_rae")
 
 
 def _notify_rae_waiting(order_ids):
@@ -71824,7 +71825,8 @@ def _record_invoice_balance_payment(md, amount_cents, pi_id):
                     f"Overpaid: invoice {o.get('external_ref')}",
                     f"Invoice {o.get('external_ref')} (order #{oid}) has now been paid "
                     f"${over/100:,.2f} more than its total. The latest card payment was "
-                    f"${amount_cents/100:,.2f}. A refund is probably owed.")
+                    f"${amount_cents/100:,.2f}. A refund is probably owed.",
+                    notice="invoice_overpaid")
             except Exception as _e:  # noqa: BLE001
                 print(f"[invoice-balance] overpaid notice failed for #{oid}: {_e!r}", flush=True)
         return True
@@ -72474,7 +72476,8 @@ def api_invoice_update(token):
         _inbox.send_email("drglenswartwout@gmail.com",
                           f"Invoice {order.get('external_ref')} changed by customer",
                           f"Customer updated invoice {order.get('external_ref')} — "
-                          f"new total ${priced['total_cents']/100:,.2f}.{_ship_line}")
+                          f"new total ${priced['total_cents']/100:,.2f}.{_ship_line}",
+                          notice="invoice_changed_by_customer")
     except Exception as _e:
         print(f"[invoice] owner notify skipped: {_e!r}", flush=True)
     _held = _held_after_client_edit(order["id"])
@@ -72516,7 +72519,8 @@ def api_invoice_cancel(token):
         _inbox.send_email("drglenswartwout@gmail.com",
                           f"Order {ref} CANCELLED by customer",
                           f"{order.get('name') or ''} <{order.get('email') or ''}> cancelled order "
-                          f"{ref} (${(int(order.get('total_cents') or 0))/100:,.2f}) from the invoice page.")
+                          f"{ref} (${(int(order.get('total_cents') or 0))/100:,.2f}) from the invoice page.",
+                          notice="order_cancelled_by_customer")
     except Exception as _e:
         print(f"[invoice] cancel notify skipped: {_e!r}", flush=True)
     return jsonify({"ok": True})
@@ -72687,7 +72691,8 @@ def api_invoice_claim_paid(token):
             f"{order.get('name') or 'A customer'} reports sending "
             f"${int(owed)/100:,.2f} "
             f"via {method} for invoice "
-            f"{order.get('external_ref')}. Confirm receipt, then Record payment.")
+            f"{order.get('external_ref')}. Confirm receipt, then Record payment.",
+            notice="payment_claimed")
     except Exception as _e:
         print(f"[invoice] claim notify skipped: {_e!r}", flush=True)
     return jsonify({"ok": True, "message": _CLAIM_PENDING_LINE})

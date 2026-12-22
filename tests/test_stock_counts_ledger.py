@@ -638,12 +638,12 @@ def test_one_month_supply_alert_fires_once_per_crossing(env, monkeypatch):
 def test_alerts_go_to_glen_and_rae_one_to_each(monkeypatch):
     got = []
     from dashboard import inbox
-    monkeypatch.setattr(inbox, "send_email", lambda to, s, b: got.append(to))
+    monkeypatch.setattr(inbox, "send_email", lambda to, s, b, **k: got.append(to))
     assert SC._recipients() == ("suerae1111@gmail.com", "drglenswartwout@gmail.com")
     assert REAL_SEND_ONE(GLEN, "s", "b") is True and got == [GLEN]
-    monkeypatch.setattr(inbox, "send_email", lambda to, s, b: 1 / 0)
+    monkeypatch.setattr(inbox, "send_email", lambda to, s, b, **k: 1 / 0)
     assert REAL_SEND_ONE(RAE, "s", "b") is False
-    monkeypatch.setattr(inbox, "send_email", lambda to, s, b: {"error": "quota"})
+    monkeypatch.setattr(inbox, "send_email", lambda to, s, b, **k: {"error": "quota"})
     assert REAL_SEND_ONE(RAE, "s", "b") is False
 
 

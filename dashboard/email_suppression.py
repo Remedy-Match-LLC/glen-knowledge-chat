@@ -219,6 +219,47 @@ def blocks_service_mail(cx, email):
     return _table_reason(cx, email) != EBOOK_HOLD or _hub_unsubscribed(cx, email)
 
 
+# Internal notices the app sends to the business's own staff: the owner's Gmail and Rae.
+# Glen's own People record carries consent:unsubscribed, so from 10 Sep 2026 every notice
+# to him ("Invoice ... changed by customer", "Payment claimed ...") was skipped as if he
+# were a client who had asked to stop (2026-12-22).
+#
+# An internal notice reaches a staff address past a marketing unsubscribe, an opt-out row,
+# a GHL DND or a sign-up hold. Only a hard bounce or a spam complaint still blocks it.
+#
+# This list must NEVER include marketing, sequences, broadcasts, review invites, or
+# anything sent to a client. A type is exempt only when it is named here AND the address is
+# in INTERNAL_STAFF_ADDRESSES. A notice type added here needs its call site to pass notice=.
+INTERNAL_NOTICE_TYPES = frozenset({
+    "invoice_changed_by_customer",   # "Invoice {ref} changed by customer"
+    "order_cancelled_by_customer",   # "Order {ref} CANCELLED by customer"
+    "payment_claimed",               # "Payment claimed: invoice {ref}"
+    "invoice_overpaid",              # "Overpaid: invoice {ref}"
+    "invoice_waiting_for_rae",       # "Invoice waiting for you: ..." / "N invoices waiting"
+    "kloud_enquiry_staff",           # "Kloud enquiry: ..."
+    "store_order_staff",             # "New store order {ref}: ..."
+    "stock_alert",                   # "Low stock: ..." / "Under one month of ..."
+    "usps_price_watch",              # "USPS shipping price ..." / "USPS price check ..."
+    "stripe_card_failure",           # "Card payment failure (Stripe)"
+})
+
+# The business's own inboxes. A client address can never be exempt, whatever notice it is.
+INTERNAL_STAFF_ADDRESSES = frozenset({"drglenswartwout@gmail.com", "suerae1111@gmail.com"})
+
+# What still blocks an internal notice: the address is dead, or its owner marked us as spam.
+_INTERNAL_NOTICE_BLOCKS = frozenset({"hard", "complaint"})
+
+
+def is_internal_notice(notice, email):
+    """True when this send is a named internal notice to a staff inbox."""
+    return notice in INTERNAL_NOTICE_TYPES and normalize(email) in INTERNAL_STAFF_ADDRESSES
+
+
+def blocks_internal_notice(cx, email):
+    """For an internal notice to a staff inbox: only a hard bounce or a complaint blocks."""
+    return _table_reason(cx, normalize(email)) in _INTERNAL_NOTICE_BLOCKS
+
+
 def _ebook_signups(cx, start, end):
     """Who signed up for a free e-book between two ISO times and is not a person we know."""
     people = {normalize(r[0]) for r in cx.execute("SELECT email FROM people").fetchall()}

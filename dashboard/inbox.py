@@ -613,7 +613,7 @@ def send_reply(thread_id: str, body: str, override_to: Optional[str] = None) -> 
 
 def send_email(to_email: str, subject: str, body: str, from_name: Optional[str] = None,
                html: Optional[str] = None, attachments: Optional[list] = None,
-               promo: bool = False) -> dict:
+               promo: bool = False, notice: Optional[str] = None) -> dict:
     """Generic Gmail send — used by /full-report so it doesn't need SMTP creds.
 
     Sends as plain text from drglenswartwout@gmail.com (the authorized account).
@@ -624,6 +624,10 @@ def send_email(to_email: str, subject: str, body: str, from_name: Optional[str] 
     becomes multipart/mixed: the text (or text + HTML) part, then each file.
 
     promo=True is mail we thought of, not they: a held e-book sign-up does not get it.
+
+    notice names an internal staff notice. When it is in
+    email_suppression.INTERNAL_NOTICE_TYPES and the address is a staff inbox, only a hard
+    bounce or a complaint blocks it, never a marketing unsubscribe.
 
     Suppression guard: skip addresses on the email_suppression list (hard bounces
     fed by the local bounce scanner) so we stop emailing dead addresses. Fail-open
@@ -642,8 +646,15 @@ def send_email(to_email: str, subject: str, body: str, from_name: Optional[str] 
     try:
         with db.connect(_db_path()) as _cx:
             _es.init_table(_cx)
-            if (_es.is_suppressed if promo else _es.blocks_service_mail)(_cx, to_email):
-                print(f"[suppressed] skip send to {to_email}", flush=True)
+            if promo:
+                _check = _es.is_suppressed
+            elif _es.is_internal_notice(notice, to_email):
+                _check = _es.blocks_internal_notice
+            else:
+                _check = _es.blocks_service_mail
+            if _check(_cx, to_email):
+                print(f"[suppressed] skip send to {to_email}"
+                      + (f" notice={notice}" if notice else ""), flush=True)
                 return {"skipped": "suppressed"}
     except Exception as _e:  # noqa: BLE001 — never block a send on a check failure
         print(f"[suppress-check] skipped: {_e!r}", flush=True)
