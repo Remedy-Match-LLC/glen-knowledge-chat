@@ -21,6 +21,27 @@ def _default_resolve(slug):
     return superseded_slug(slug)
 
 
+def _canonical_emails(cx):
+    """A merged address -> the surviving one, read once per rebuild (2026-12-22).
+
+    A rebuild writes under the address the source holds. FileMaker keeps a merged
+    client's old address, so every rebuild filed their history under it until the
+    hourly merge sweep moved it back, and for that hour they had no purchases."""
+    from dashboard.db import column_exists
+    if not column_exists(cx, "email_aliases", "alias_email"):
+        return lambda e: e
+    amap = {_norm(a): _norm(c) for a, c in cx.execute(
+        "SELECT alias_email, canonical_email FROM email_aliases").fetchall()}
+
+    def canon(e):
+        seen = set()
+        while e in amap and e not in seen:   # chains, loop-safe
+            seen.add(e)
+            e = amap[e]
+        return e
+    return canon
+
+
 def replace_source(cx, source, rows, *, resolve=None, allow_empty=False):
     """`resolve` defaults to the REAL catalog redirect, never a no-op — the 'groovekart'
     slice scrapes slugs out of storefront URLs and happily yields retired ones, and a
@@ -32,9 +53,11 @@ def replace_source(cx, source, rows, *, resolve=None, allow_empty=False):
     filtered out), and wiping a whole slice on a source hiccup is unrecoverable. A caller
     that means to clear a slice passes allow_empty=True."""
     resolve = resolve or _default_resolve
+    canon = _canonical_emails(cx)
     valid = []
     for email, slug, purchased_at, source_ref in rows:
         e, s = _norm(email), _norm(slug)
+        e = canon(e)
         if not (e and s):
             continue
         s = _norm(resolve(s))
