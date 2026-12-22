@@ -257,8 +257,11 @@ INTERNAL_STAFF_ADDRESSES = frozenset({"drglenswartwout@gmail.com", "suerae1111@g
 _INTERNAL_NOTICE_BLOCKS = frozenset({"hard", "complaint"})
 
 
-def is_internal_notice(notice, email):
-    """True when this send is a named internal notice to a staff inbox."""
+def is_internal_notice(notice, email, promo=False):
+    """True when this send is a named internal notice to a staff inbox. A promo send
+    never is, whatever notice it names: promo always wins."""
+    if promo:
+        return False
     return notice in INTERNAL_NOTICE_TYPES and normalize(email) in INTERNAL_STAFF_ADDRESSES
 
 

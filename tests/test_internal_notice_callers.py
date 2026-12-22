@@ -90,3 +90,37 @@ def test_full_report_helper_still_stops_at_a_hard_bounce(owner_unsubscribed):
     r = app._send_full_report_email(OWNER, "Dr. Glen", "s", "b", notice="answer_audit")
     assert r == ("suppressed", None)
     assert owner_unsubscribed == []
+
+
+def test_promo_with_a_notice_is_skipped_at_both_guards(tmp_path, monkeypatch):
+    """promo=True always wins. The outer guard is told to send anyway (a lookup that
+    answers 'not blocked'), so the inner send_email guard must still skip it."""
+    path = str(tmp_path / "chat_log.db")
+    cx = sqlite3.connect(path)
+    es.init_table(cx)
+    cx.execute("CREATE TABLE people (id INTEGER PRIMARY KEY, email TEXT, tags TEXT)")
+    cx.execute("INSERT INTO people (email, tags) VALUES (?, ?)",
+               (OWNER, json.dumps([es.UNSUBSCRIBED_TAG])))
+    cx.commit()
+    cx.close()
+    from dashboard import inbox
+    monkeypatch.setattr(app, "LOG_DB", path)
+    monkeypatch.setattr(inbox, "_db_path", lambda: path)
+    gmail = []
+    monkeypatch.setattr(inbox, "_get_gmail_service", lambda: gmail.append(1))
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    assert es.is_internal_notice("answer_audit", OWNER, promo=True) is False
+    # Outer guard, real: skips.
+    assert app._send_full_report_email(OWNER, "Dr. Glen", "s", "b", promo=True,
+                                       notice="answer_audit") == ("suppressed", None)
+    # Inner guard, reached by bypassing the outer one: still skips, and sees promo.
+    seen = []
+    real = inbox.send_email
+    monkeypatch.setattr(inbox, "send_email",
+                        lambda *a, **k: seen.append((k, real(*a, **k))) or seen[-1][1])
+    r = app._send_full_report_email(OWNER, "Dr. Glen", "s", "b", promo=True,
+                                    notice="answer_audit", respect_suppression=False)
+    assert seen == [({"notice": "answer_audit", "promo": True}, {"skipped": "suppressed"})]
+    assert r == ("gmail-api", None)          # helper returns after the inner call
+    assert real(OWNER, "s", "b", promo=True, notice="answer_audit") == {"skipped": "suppressed"}
+    assert gmail == []                        # Gmail never constructed

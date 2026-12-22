@@ -21294,7 +21294,7 @@ def _send_full_report_email(to_email: str, name: str,
                 # email_suppression.INTERNAL_NOTICE_TYPES. Only a bounce or complaint stops it.
                 if bulk or promo:
                     _check = _es.is_suppressed
-                elif _es.is_internal_notice(notice, to_email):
+                elif _es.is_internal_notice(notice, to_email, promo=bulk or promo):
                     _check = _es.blocks_internal_notice
                 else:
                     _check = _es.blocks_service_mail
@@ -21310,7 +21310,8 @@ def _send_full_report_email(to_email: str, name: str,
         try:
             from dashboard.inbox import send_email as _gmail_send
             # send_email runs the same check again, so it must see the same notice.
-            _gmail_send(to_email, subject, body, **({"notice": notice} if notice else {}))
+            _fwd = {k: v for k, v in (("notice", notice), ("promo", promo)) if v}
+            _gmail_send(to_email, subject, body, **_fwd)
             return ("gmail-api", None)
         except Exception as e:
             print(f"[full-report] Gmail API send failed: {e}", flush=True)

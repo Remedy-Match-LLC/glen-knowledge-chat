@@ -648,7 +648,7 @@ def send_email(to_email: str, subject: str, body: str, from_name: Optional[str] 
             _es.init_table(_cx)
             if promo:
                 _check = _es.is_suppressed
-            elif _es.is_internal_notice(notice, to_email):
+            elif _es.is_internal_notice(notice, to_email, promo=promo):
                 _check = _es.blocks_internal_notice
             else:
                 _check = _es.blocks_service_mail
