@@ -73010,6 +73010,14 @@ def api_console_repertoire_reconcile():
     if not email:
         return fail("email required", status=400)
     apply = (request.args.get("apply") or "").strip().lower() in ("1", "true", "yes")
+    # Which reasons apply may remove (money, 2026-12-22). Required with apply, so a
+    # delete always names what it removes. e.g. only=zero_quantity_only,no_purchase_found
+    only = {x.strip() for x in (request.args.get("only") or "").split(",") if x.strip()}
+    _REMOVABLE = {"zero_quantity_only", "no_purchase_found", "bought_over_365_days_ago"}
+    if apply and (not only or not only <= _REMOVABLE):
+        return fail("apply needs only=<reasons> from: " + ", ".join(sorted(_REMOVABLE)),
+                    status=400)
+    from dashboard.products import superseded_slug as _live
     with _db_lock, db.connect(LOG_DB) as cx:
         _bos_orders.init_orders_table(cx)
         _ph.init_purchase_history_table(cx)
@@ -73017,6 +73025,9 @@ def api_console_repertoire_reconcile():
         before = sorted(_rep.repertoire_slugs(cx, email))
         valid = set(_order_slugs_since(cx, email, 365) or [])
         valid.update(_ph.slugs_since(cx, email, 365) or [])
+        # Repertoire reads resolve retired slugs to the live twin, so the window must too:
+        # a recent sale under the retired slug supports the live row (2026-12-22).
+        valid = {(_live(v) or v) for v in valid}
         remove = sorted(set(before) - valid)
         try:
             why = _repertoire_removal_reasons(cx, email, remove)
@@ -73028,15 +73039,24 @@ def api_console_repertoire_reconcile():
             except Exception:
                 pass
             why = {"error": "reasons unavailable"}
+        removed = []
         if apply and remove:
-            ph = ",".join("?" for _ in remove)
+            if "error" in why:
+                return fail("reasons unavailable, nothing removed", status=409)
+            removed = [x for x in remove if (why.get(x) or {}).get("reason") in only]
+        if removed:
+            # Rows are stored under whatever slug was current then; match on the live one.
+            stored = [r[0] for r in cx.execute(
+                "SELECT slug FROM repertoire WHERE email=?", (email,)).fetchall()]
+            raw = sorted({x for x in stored if (_live(x) or x) in set(removed)})
+            ph = ",".join("?" for _ in raw)
             cx.execute(
-                f"DELETE FROM repertoire WHERE lower(email)=? AND slug IN ({ph})",
-                [email, *remove])
+                f"DELETE FROM repertoire WHERE email=? AND slug IN ({ph})",
+                [email, *raw])
             cx.commit()
         after = sorted(_rep.repertoire_slugs(cx, email))
-    return ok({"email": email, "applied": apply, "before": before,
-               "valid_purchase_slugs": sorted(valid), "removed": remove if apply else [],
+    return ok({"email": email, "applied": apply, "only": sorted(only), "before": before,
+               "valid_purchase_slugs": sorted(valid), "removed": removed,
                "would_remove": remove, "why": why, "after": after})
 
 
