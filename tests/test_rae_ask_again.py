@@ -32,8 +32,14 @@ def _before_rule(env):
     return oid
 
 
-def _ask(env, oid, **kw):
-    return env["staff"]("post", f"/api/console/order/{oid}/ask-rae", **kw)
+def _seen(env, oid):
+    """rae_approved_at as the console reads it from the order GET."""
+    return env["staff"]("get", f"/api/console/order/{oid}/approve").get_json()["rae_approved_at"]
+
+
+def _ask(env, oid, seen=None, who="staff"):
+    at = _seen(env, oid) if seen is None else seen
+    return env[who]("post", f"/api/console/order/{oid}/ask-rae", json={"rae_approved_at": at})
 
 
 def test_a_before_rule_order_goes_back_to_waiting(env):
@@ -95,7 +101,7 @@ def test_only_owner_or_ops_may_ask(env):
     assert IA.is_approved(env["order"](oid))
     assert env["rae"] == []
     # Rae's own sign-in is an owner too.
-    r = env["as_rae"]("post", f"/api/console/order/{oid}/ask-rae")
+    r = _ask(env, oid, who="as_rae")
     assert r.status_code == 200 and r.get_json()["requeued"] is True
 
 
@@ -108,7 +114,7 @@ def test_a_store_order_is_refused(env):
     assert "does not need Rae's approval" in r.get_json()["error"]
     assert dict(env["order"](oid)) == snap
     assert env["rae"] == []
-    assert _ask(env, 999999).status_code == 404
+    assert _ask(env, 999999, seen="x").status_code == 404
 
 
 def test_nothing_else_on_the_order_changes(env):
@@ -148,3 +154,66 @@ def test_it_refuses_while_grandfather_has_not_run(env):
     assert r.status_code == 409
     assert IA.is_approved(env["order"](oid))
     assert env["rae"] == []
+
+
+def test_a_fresh_approval_since_the_read_is_not_cleared(env):
+    """Rae approves again between the console's read and the ask: her new approval
+    stands. A retry carrying the old approval does the same."""
+    from tests.test_rae_invoice_approval import _approve
+    oid = _before_rule(env)
+    old = _seen(env, oid)
+    assert _ask(env, oid, seen=old).status_code == 200
+    _approve(env, oid)
+    fresh = dict(env["order"](oid))
+    assert IA.is_approved(fresh)
+    rae_before = len(env["rae"])
+    r = _ask(env, oid, seen=old)                     # the retried request
+    assert r.status_code == 409
+    assert r.get_json()["error"] == "Rae has approved it since; nothing changed"
+    assert dict(env["order"](oid)) == fresh
+    assert len(env["rae"]) == rae_before
+    # No approval named at all: refused too.
+    assert _ask(env, oid, seen="").status_code == 409
+    assert dict(env["order"](oid)) == fresh
+
+
+def test_the_update_itself_checks_the_approval_time(env):
+    """The read matched, but the approval changed before the write: nothing cleared."""
+    oid = _before_rule(env)
+    seen = _seen(env, oid)
+    real = O.get_order
+
+    def stale_read(cx, i):
+        o = real(cx, i)
+        if o and int(i) == oid:
+            cx.execute("UPDATE orders SET rae_approved_at='2026-12-22T09:00:00+00:00', "
+                       "rae_approved_by='rae', rae_approved_via='console-button' "
+                       "WHERE id=?", (oid,))
+            cx.commit()
+        return o
+    import pytest as _pt
+    with _cx(env["db"]) as cx:
+        O_get = O.get_order
+        O.get_order = stale_read
+        try:
+            with _pt.raises(IA.ApprovedSince):
+                IA.ask_again(cx, oid, by="t", seen_at=seen)
+        finally:
+            O.get_order = O_get
+    o = env["order"](oid)
+    assert IA.is_approved(o) and o["rae_approved_by"] == "rae"
+
+
+def test_a_failed_email_is_sent_by_the_next_sweep(env, monkeypatch):
+    oid = _before_rule(env)
+
+    def boom(*a):
+        raise RuntimeError("smtp down")
+    monkeypatch.setattr(env["app"], "_rae_waiting_send", boom)
+    j = _ask(env, oid).get_json()
+    assert j["requeued"] is True and j["rae_emailed"] is False
+    assert env["rae"] == []
+    monkeypatch.setattr(env["app"], "_rae_waiting_send", lambda *a: env["rae"].append(a))
+    assert env["app"]._sweep_rae_waiting() == [oid]
+    assert len(env["rae"]) == 1
+    assert env["app"]._sweep_rae_waiting() == []

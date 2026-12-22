@@ -66960,7 +66960,9 @@ def console_order_approve(oid):
 def console_order_ask_rae(oid):
     """Owner or ops: put an approved invoice back in Rae's queue and email her the
     usual waiting notice. Changes only the approval columns; sends nothing to the
-    client. Already waiting: does nothing. A checkout order is refused."""
+    client. Already waiting: does nothing. A checkout order is refused.
+    The body names the approval to clear: {"rae_approved_at": <as the GET read it>}.
+    A different approval on the order now (Rae approved since) is refused, 409."""
     from dashboard import invoice_approval as _ia
     actor = _bos_actor()
     if actor is None:
@@ -66972,9 +66974,12 @@ def console_order_ask_rae(oid):
     cx.row_factory = _sqlite3.Row
     try:
         try:
-            moved = _ia.ask_again(cx, oid, by=who)
+            seen_at = str((request.get_json(silent=True) or {}).get("rae_approved_at") or "")
+            moved = _ia.ask_again(cx, oid, by=who, seen_at=seen_at)
         except LookupError:
             return jsonify({"ok": False, "error": "order not found"}), 404
+        except _ia.ApprovedSince as e:
+            return jsonify({"ok": False, "error": str(e)}), 409
         except _ia.ApprovalNotNeeded as e:
             return jsonify({"ok": False, "error": str(e)}), 409
         except RuntimeError as e:

@@ -205,13 +205,18 @@ def approve(cx, order_id, *, by, via, now=None, seen_fp=None):
 NO_APPROVAL_NEEDED = ("This order does not need Rae's approval: it was placed and paid "
                       "at a checkout, so there is no invoice to put in her queue.")
 NOT_SETTLED = "The one-time before-rule stamp has not run yet. Try again after a restart."
+APPROVED_SINCE = "Rae has approved it since; nothing changed"
+
+
+class ApprovedSince(ValueError):
+    """The approval the caller saw is no longer the one on the order."""
 
 
 class ApprovalNotNeeded(ValueError):
     """The order is not one Rae approves (a customer checkout order)."""
 
 
-def ask_again(cx, order_id, *, by):
+def ask_again(cx, order_id, *, by, seen_at):
     """Put an approved invoice back in Rae's queue (Glen, 2026-12-22, order 358: a
     'before-rule' invoice that was never actually sent). Clears the four approval
     columns on this one order and nothing else. Returns True when it moved the order
@@ -223,7 +228,11 @@ def ask_again(cx, order_id, *, by):
 
     grandfather() is the only code that stamps an order without Rae, and it runs once
     behind its marker row. Without that marker it could stamp this order again, so
-    this refuses until the marker exists."""
+    this refuses until the marker exists.
+
+    seen_at is rae_approved_at as the caller read it. Only that approval is cleared:
+    if Rae approved again in between (or a retry arrives after she did), the approval
+    on the order is a newer one and this raises ApprovedSince, changing nothing."""
     from dashboard import orders as _orders
     order = _orders.get_order(cx, int(order_id))
     if not order:
@@ -232,6 +241,8 @@ def ask_again(cx, order_id, *, by):
         raise ApprovalNotNeeded(NO_APPROVAL_NEEDED)
     if not is_approved(order):
         return False
+    if not seen_at or str(seen_at) != str(order.get("rae_approved_at") or ""):
+        raise ApprovedSince(APPROVED_SINCE)
     _init_marks(cx)
     if not cx.execute("SELECT 1 FROM invoice_approval_marks WHERE name=?",
                       (_MARK,)).fetchone():
@@ -240,11 +251,11 @@ def ask_again(cx, order_id, *, by):
     # Conditional on the approval just read: a concurrent second click clears nothing.
     cur = cx.execute("UPDATE orders SET rae_approved_fp=NULL, rae_approved_at=NULL, "
                      "rae_approved_by=NULL, rae_approved_via=NULL "
-                     "WHERE id=? AND rae_approved_fp=?",
-                     (int(order_id), order.get("rae_approved_fp")))
+                     "WHERE id=? AND rae_approved_fp=? AND rae_approved_at=?",
+                     (int(order_id), order.get("rae_approved_fp"), str(seen_at)))
     if cur.rowcount != 1:
         cx.commit()
-        return False
+        raise ApprovedSince(APPROVED_SINCE)
     cx.execute("DELETE FROM rae_invoice_notices WHERE order_id=? AND spell='never'",
                (int(order_id),))
     cx.commit()
