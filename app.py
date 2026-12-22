@@ -7078,6 +7078,20 @@ _CTA_DIRECTIVE_SPEC = (
 )
 
 
+# Card #1315 (Glen, 2026-12-22, "approved with changes"): the 5 beats stay as they are, and an
+# answer that touches a medicine the visitor takes also tells them to consult the prescriber.
+# His words: "adding a statement that they should consult with the prescribing doctor on any
+# changes or additions to their plan for self-healing." doctor_line.line() does not add its own
+# doctor sentence to an answer that already has this one, so the reply says it once.
+_PRESCRIBER_RULE = (
+    "- PRESCRIBING DOCTOR: when the answer touches a medicine the visitor takes, or a\n"
+    "  condition they are being treated for with one, keep the 5 beats as they are and end\n"
+    "  beat 5 with this sentence, word for word: \"" + _doctor_line_mod.PRESCRIBER + "\"\n"
+    "  It goes before the Sources line and does not count toward the 200-word cap. Never\n"
+    "  tell them to stop, reduce or change a medicine, and never imply that Dr. Glen treats\n"
+    "  or prescribes. When no medicine of theirs comes up, leave the sentence out.\n")
+
+
 def _brief_synth_instruction() -> str:
     """Return the full brief synthesis instruction (5-beat include-and-transcend lead).
 
@@ -7181,6 +7195,7 @@ def _brief_synth_instruction() -> str:
         "  behind the loop. If something matters now — a drug/nutrient interaction, a\n"
         "  red-flag symptom, an urgent contraindication — state it plainly in the brief.\n"
         "  Tease optimization and depth, never safety.\n"
+        + _PRESCRIBER_RULE +
         "- Keep ALL existing rules: never print a 'Hook' label; formulation-first ordering\n"
         "  for symptoms/conditions; product links only from the injection table; Speckhart\n"
         "  boundary (a credential is authority, never a disease cure claim); active\n"

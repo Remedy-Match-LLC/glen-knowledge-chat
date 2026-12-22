@@ -10,6 +10,10 @@ import re
 from dashboard.scoped_answers import norm
 
 SENTENCE = "Please check with your doctor before using any product or device for this."
+# Card #1315 (Glen, 2026-12-22, "approved with changes"): an answer that touches a medicine the
+# visitor takes ends with this. The brief instruction asks the model for it (app.py). An answer
+# that has it already sends them to their doctor, so SENTENCE is not added on top.
+PRESCRIBER = "Please consult your prescribing doctor about any changes or additions to your plan for self-healing."
 
 # Worn, implanted, or run at home for a condition. Read on norm(text): words, no marks.
 DEVICE = re.compile(
@@ -90,6 +94,7 @@ def caution_touched(query, warning):
 
 def line(query, answer):
     """"\\n\\n" and the sentence, or "" when it does not apply or the answer has it."""
-    if not (answer or "").strip() or SENTENCE in " ".join(answer.split()) or not mentioned(query or ""):
+    said = " ".join((answer or "").split())
+    if not said or SENTENCE in said or PRESCRIBER in said or not mentioned(query or ""):
         return ""
     return "\n\n" + SENTENCE
