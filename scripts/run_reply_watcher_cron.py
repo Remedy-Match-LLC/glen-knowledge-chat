@@ -21,8 +21,7 @@ import sys
 import json
 import urllib.error
 
-from _cron_http import (DEPLOY_BACKOFF, DEPLOY_BUDGET, NO_504_RETRY_STATUS,
-                        post_with_retry)
+from _cron_http import post_with_retry, wait_until_up
 
 WEB_URL = os.environ.get("WEB_URL", "https://glen-knowledge-chat.onrender.com").rstrip("/")
 CRON_SECRET = os.environ.get("CRON_SECRET") or os.environ.get("CONSOLE_SECRET", "")
@@ -101,21 +100,23 @@ def run_usps_status():
 
 
 def main():
+    # Wait out a deploy cutover with a side-effect-free GET of / (Render's own health
+    # check path; it serves a static page). The reply-watch POST below has no claim by
+    # key, so it is never retried more than main's original short schedule: a 502 or a
+    # dropped connection does not prove the app did nothing.
+    if not wait_until_up(f"{WEB_URL}/", label="reply-watcher-cron"):
+        print("[reply-watcher-cron] web service still down at the deadline", flush=True)
+        sys.exit(1)
+
     run_cns_tracking()
     run_usps_status()
 
     url = f"{WEB_URL}/api/cron/reply-watch"
     headers = {"X-Cron-Secret": CRON_SECRET, "Content-Type": "application/json"}
-    # Transient 5xx / connection blips are retried inside post_with_retry for up to
-    # ~4 minutes, long enough to wait out a deploy cutover; a sustained failure
-    # re-raises here and we fail the run as before. The two legs above keep the short
-    # default backoff, so the whole run stays well inside its 15-minute schedule.
-    # A 504 is not retried: the watcher has no claim by key, and a 504 can mean the
-    # first request is still running, so a retry could handle a message twice.
+    # Transient 5xx / connection blips are retried inside post_with_retry; a sustained
+    # failure re-raises here and we fail the run as before.
     try:
         body = json.loads(post_with_retry(url, headers, timeout=240,
-                                           backoff=DEPLOY_BACKOFF, budget=DEPLOY_BUDGET,
-                                           retry_status=NO_504_RETRY_STATUS,
                                            label="reply-watcher-cron"))
     except urllib.error.HTTPError as e:
         print(f"[reply-watcher-cron] HTTP {e.code}: {e.read()[:300]!r}", flush=True)

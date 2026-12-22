@@ -10,7 +10,7 @@ import os
 import sys
 import urllib.error
 
-from _cron_http import DEPLOY_BACKOFF, DEPLOY_BUDGET, post_with_retry
+from _cron_http import DEPLOY_BACKOFF, DEPLOY_DEADLINE, post_with_retry
 
 BASE = os.environ.get("WEB_URL", "https://glen-knowledge-chat.onrender.com").rstrip("/")
 SECRET = os.environ.get("CRON_SECRET") or os.environ.get("CONSOLE_SECRET", "")
@@ -21,12 +21,12 @@ def main():
         print("no CRON_SECRET; refusing to run", flush=True)
         return 1
     # A deploy cutover answers 502 for 1 to 2.5 minutes; post_with_retry waits it
-    # out (~4 minutes) on 502/503/504 and connection errors. Re-running is safe: each
-    # send is claimed by UNIQUE(slug, step_no, email) before it goes out.
+    # out (~4 minutes) on 502/503/504 and connection errors. Sends are claimed by
+    # key, UNIQUE(slug, step_no, email), so a retry cannot resend.
     try:
         raw = post_with_retry(f"{BASE}/api/cron/sequence-tick",
                               {"X-Cron-Secret": SECRET}, data=b"", timeout=120,
-                              backoff=DEPLOY_BACKOFF, budget=DEPLOY_BUDGET,
+                              backoff=DEPLOY_BACKOFF, deadline=DEPLOY_DEADLINE,
                               label="sequence-tick")
         body = json.loads(raw or b"{}")
     except urllib.error.HTTPError as e:

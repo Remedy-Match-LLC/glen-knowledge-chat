@@ -3,11 +3,14 @@
 A deploy cutover makes the web service answer 502 for 1 to 2.5 minutes. Seen at
 02:45 and 19:01 UTC on 22 Dec 2026: glen-sequence-tick (no retry) and
 glen-reply-watcher (about 20 s of retry) both exited 1 and Render emailed a failure.
-Both now retry 502/503/504 and connection errors for about 4 minutes. Any other
-status fails at once, and a read timeout is never retried.
 
-The HTTP layer is stubbed at urlopen and time.sleep is patched, so nothing waits and
-nothing reaches the network.
+- The sequence tick claims each send by key, so its POST retries 502/503/504 and
+  connection errors under a hard wall-clock deadline.
+- The reply watcher has no claim, so its POST keeps main's short retry. It first
+  waits for the app with a side-effect-free GET, then POSTs once.
+
+urlopen is stubbed; time.sleep and time.monotonic are patched to a fake clock, so
+nothing waits and nothing reaches the network.
 """
 
 import importlib
@@ -39,151 +42,163 @@ def _http_error(code):
                                   io.BytesIO(b"err"))
 
 
+OK_TICK = json.dumps({"ok": True, "sent": 0}).encode()
+OK_WATCH = json.dumps({"ok": True, "processed": 1, "errored": 0}).encode()
+OK_PAGE = b"<html></html>"
+
+
 @pytest.fixture
 def http(monkeypatch):
-    """Script urlopen: each call pops the next outcome. Sleeps are recorded."""
+    """Script urlopen per method: each call pops the next outcome for its method.
+
+    An outcome is bytes (200 body), an exception, or ("slow", seconds, outcome) to
+    advance the fake clock inside the request. Each call records its timeout.
+    """
     import _cron_http
     _cron_http = importlib.reload(_cron_http)
-    state = {"outcomes": [], "calls": 0, "sleeps": [], "now": 0.0}
+    st = {"GET": [], "POST": [], "calls": [], "sleeps": [], "now": 0.0}
 
     def fake_urlopen(req, timeout=None):
-        state["calls"] += 1
-        out = state["outcomes"].pop(0) if state["outcomes"] else _http_error(502)
+        m = req.get_method()
+        st["calls"].append((m, req.full_url, timeout))
+        if len(st["calls"]) > 200:   # a loop with no working deadline fails, not hangs
+            raise RuntimeError("no deadline stopped the loop")
+        out = st[m].pop(0) if st[m] else _http_error(502)
+        if isinstance(out, tuple) and out[0] == "slow":
+            st["now"] += min(out[1], timeout)
+            out = out[2] if out[1] <= timeout else socket.timeout("timed out")
         if isinstance(out, BaseException):
             raise out
         return _Resp(out)
 
     def fake_sleep(s):
-        state["sleeps"].append(s)
-        state["now"] += s
+        st["sleeps"].append(s)
+        st["now"] += s
 
     monkeypatch.setattr(_cron_http.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(_cron_http.time, "sleep", fake_sleep)
-    monkeypatch.setattr(_cron_http.time, "monotonic", lambda: state["now"])
-    state["mod"] = _cron_http
-    return state
+    monkeypatch.setattr(_cron_http.time, "monotonic", lambda: st["now"])
+    st["mod"] = _cron_http
+    st["count"] = lambda m: sum(1 for c in st["calls"] if c[0] == m)
+    return st
 
 
-@pytest.fixture
-def tick(monkeypatch, http):
+def _load(monkeypatch, http, name, names):
     monkeypatch.setenv("CRON_SECRET", "s3cret")
     monkeypatch.setenv("WEB_URL", "https://example.invalid")
-    mod = importlib.import_module("run_sequence_tick")
-    mod = importlib.reload(mod)
-    # The script imported the names before the fixture reloaded _cron_http.
-    monkeypatch.setattr(mod, "post_with_retry", http["mod"].post_with_retry)
+    mod = importlib.reload(importlib.import_module(name))
+    # The script imported these before the fixture reloaded _cron_http.
+    for n in names:
+        monkeypatch.setattr(mod, n, getattr(http["mod"], n))
     return mod
 
 
 @pytest.fixture
+def tick(monkeypatch, http):
+    return _load(monkeypatch, http, "run_sequence_tick", ["post_with_retry"])
+
+
+@pytest.fixture
 def watcher(monkeypatch, http):
-    monkeypatch.setenv("CRON_SECRET", "s3cret")
-    monkeypatch.setenv("WEB_URL", "https://example.invalid")
-    mod = importlib.import_module("run_reply_watcher_cron")
-    mod = importlib.reload(mod)
-    monkeypatch.setattr(mod, "post_with_retry", http["mod"].post_with_retry)
+    mod = _load(monkeypatch, http, "run_reply_watcher_cron",
+                ["post_with_retry", "wait_until_up"])
     # The two piggyback legs are not under test here.
     monkeypatch.setattr(mod, "run_cns_tracking", lambda: None)
     monkeypatch.setattr(mod, "run_usps_status", lambda: None)
     return mod
 
 
-OK_TICK = json.dumps({"ok": True, "sent": 0}).encode()
-OK_WATCH = json.dumps({"ok": True, "processed": 1, "errored": 0}).encode()
-
-
-# --- the shared helper ------------------------------------------------------
-
-def test_deploy_backoff_fits_well_inside_a_15_minute_schedule(http):
-    m = http["mod"]
-    assert 180 <= sum(m.DEPLOY_BACKOFF) <= 300
-    assert m.DEPLOY_BUDGET <= 300
-
-
-def test_a_read_timeout_is_not_retried(http):
-    http["outcomes"] = [socket.timeout("read timed out"), OK_TICK]
-    m = http["mod"]
-    with pytest.raises(socket.timeout):
-        m.post_with_retry("https://example.invalid/x", {},
-                          backoff=m.DEPLOY_BACKOFF, budget=m.DEPLOY_BUDGET)
-    assert http["calls"] == 1
-
-
-def test_the_budget_stops_retries_early(http):
-    m = http["mod"]
-    with pytest.raises(urllib.error.HTTPError):
-        m.post_with_retry("https://example.invalid/x", {},
-                          backoff=(10, 20, 30, 60, 60, 60), budget=60)
-    assert http["sleeps"] == [10, 20, 30]
-
-
-# --- glen-sequence-tick -----------------------------------------------------
+# --- glen-sequence-tick: POST retried, claim by key -------------------------
 
 def test_tick_502_then_200_succeeds(tick, http):
-    http["outcomes"] = [_http_error(502), _http_error(503), OK_TICK]
+    http["POST"] = [_http_error(502), _http_error(503), OK_TICK]
     assert tick.main() == 0
-    assert http["calls"] == 3
+    assert http["count"]("POST") == 3
     assert http["sleeps"] == [10, 20]
 
 
-def test_tick_connection_error_is_retried(tick, http):
-    http["outcomes"] = [urllib.error.URLError(ConnectionRefusedError()), OK_TICK]
+def test_tick_504_and_connection_error_are_retried(tick, http):
+    http["POST"] = [_http_error(504), urllib.error.URLError(ConnectionRefusedError()),
+                    OK_TICK]
     assert tick.main() == 0
-    assert http["calls"] == 2
+    assert http["count"]("POST") == 3
 
 
-def test_tick_repeated_502s_give_up_after_the_budget(tick, http, capsys):
-    http["outcomes"] = [_http_error(502)] * 20
+def test_tick_repeated_502s_give_up_with_exit_1(tick, http, capsys):
+    http["POST"] = [_http_error(502)] * 20
     assert tick.main() == 1
-    assert http["calls"] == 7
-    assert sum(http["sleeps"]) == 240
+    assert http["count"]("POST") == 7
+    assert http["now"] <= http["mod"].DEPLOY_DEADLINE
     assert "tick failed: HTTP 502" in capsys.readouterr().out
 
 
-def test_tick_504_is_retried_because_sends_are_claimed(tick, http):
-    http["outcomes"] = [_http_error(504), OK_TICK]
-    assert tick.main() == 0
-    assert http["calls"] == 2
-
-
 def test_tick_400_fails_at_once(tick, http):
-    http["outcomes"] = [_http_error(400), OK_TICK]
+    http["POST"] = [_http_error(400), OK_TICK]
     assert tick.main() == 1
-    assert http["calls"] == 1
+    assert http["count"]("POST") == 1
     assert http["sleeps"] == []
 
 
-# --- glen-reply-watcher -----------------------------------------------------
+def test_tick_deadline_holds_when_requests_are_slow(tick, http):
+    # Every attempt takes 50 s before its 502. Without a real deadline that would be
+    # 7 x 50 s + 240 s of waits = 590 s.
+    http["POST"] = [("slow", 50, _http_error(502))] * 20
+    assert tick.main() == 1
+    assert http["now"] <= http["mod"].DEPLOY_DEADLINE
+    # The deadline stopped it, not the end of the backoff schedule (7 attempts).
+    assert http["count"]("POST") == 4
+    # Each attempt's timeout is cut to the time left, never more than 120 s.
+    timeouts = [c[2] for c in http["calls"]]
+    assert all(t <= 120 for t in timeouts)
+    assert timeouts[-1] < 120
 
-def test_watcher_502_then_200_succeeds(watcher, http):
-    http["outcomes"] = [_http_error(502), _http_error(503), _http_error(502), OK_WATCH]
+
+# --- glen-reply-watcher: GET until up, then POST once -----------------------
+
+def test_watcher_posts_once_after_the_get_saw_502s(watcher, http):
+    http["GET"] = [_http_error(502), _http_error(503), _http_error(502), OK_PAGE]
+    http["POST"] = [OK_WATCH]
     watcher.main()  # no SystemExit
-    assert http["calls"] == 4
-    assert http["sleeps"] == [10, 20, 30]
+    assert http["count"]("GET") == 4
+    assert http["count"]("POST") == 1
+    assert [c[0] for c in http["calls"]] == ["GET"] * 4 + ["POST"]
+    assert http["calls"][0][1] == "https://example.invalid/"
 
 
-def test_watcher_repeated_502s_give_up_with_exit_1(watcher, http):
-    http["outcomes"] = [_http_error(502)] * 20
+def test_watcher_never_widens_its_post_retry_on_502(watcher, http):
+    # App up for the GET, then the POST sees 502s: main's original schedule only,
+    # (5, 15) => 3 attempts, then exit 1.
+    http["GET"] = [OK_PAGE]
+    http["POST"] = [_http_error(502)] * 20
     with pytest.raises(SystemExit) as ex:
         watcher.main()
     assert ex.value.code == 1
-    assert http["calls"] == 7
-    assert sum(http["sleeps"]) == 240
+    assert http["count"]("POST") == 3
+    assert http["sleeps"] == [5, 15]
 
 
-def test_watcher_400_fails_at_once(watcher, http):
-    http["outcomes"] = [_http_error(400), OK_WATCH]
+def test_watcher_exits_1_when_the_app_stays_down(watcher, http):
+    http["GET"] = [_http_error(502)] * 50
     with pytest.raises(SystemExit) as ex:
         watcher.main()
     assert ex.value.code == 1
-    assert http["calls"] == 1
+    assert http["count"]("POST") == 0
+    assert http["now"] <= http["mod"].DEPLOY_DEADLINE
 
 
-def test_watcher_does_not_retry_a_504(watcher, http):
-    # No claim by key: a 504 may mean the first run is still working.
-    http["outcomes"] = [_http_error(504), OK_WATCH]
-    with pytest.raises(SystemExit) as ex:
+def test_watcher_get_deadline_holds_when_requests_are_slow(watcher, http):
+    # The GET backoff repeats its last wait forever, so only the deadline stops it.
+    http["GET"] = [("slow", 40, _http_error(502))] * 50
+    with pytest.raises(SystemExit):
         watcher.main()
-    assert ex.value.code == 1
-    assert http["calls"] == 1
-    assert http["sleeps"] == []
+    assert http["count"]("GET") < 50
+    assert http["count"]("POST") == 0
+    assert http["now"] <= http["mod"].DEPLOY_DEADLINE
+    assert all(c[2] <= http["mod"].READY_TIMEOUT for c in http["calls"])
+
+
+def test_watcher_get_counts_any_app_answer_as_up(watcher, http):
+    http["GET"] = [_http_error(404)]
+    http["POST"] = [OK_WATCH]
+    watcher.main()
+    assert http["count"]("POST") == 1

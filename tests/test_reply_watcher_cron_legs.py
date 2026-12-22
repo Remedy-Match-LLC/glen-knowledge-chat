@@ -31,7 +31,10 @@ def runner(monkeypatch):
     monkeypatch.setenv("CRON_SECRET", "s3cret")
     monkeypatch.setenv("WEB_URL", "https://example.invalid")
     mod = importlib.import_module("run_reply_watcher_cron")
-    return importlib.reload(mod)
+    mod = importlib.reload(mod)
+    # The readiness GET is covered in test_cron_deploy_retry.py.
+    monkeypatch.setattr(mod, "wait_until_up", lambda *a, **k: True)
+    return mod
 
 
 def _ok(url):
@@ -51,7 +54,7 @@ def _ok(url):
 def test_both_legs_run_before_the_reply_watch(runner, monkeypatch):
     calls = []
 
-    def fake_post(url, headers, timeout=None, label=None, **_kw):
+    def fake_post(url, headers, timeout=None, label=None):
         calls.append(url)
         return _ok(url)
     monkeypatch.setattr(runner, "post_with_retry", fake_post)
@@ -80,7 +83,7 @@ def test_the_usps_leg_sends_the_secret_in_a_header_not_the_url(runner, monkeypat
     """A credential in a URL lands in server and proxy logs."""
     seen = {}
 
-    def fake_post(url, headers, timeout=None, label=None, **_kw):
+    def fake_post(url, headers, timeout=None, label=None):
         if "usps-status" in url:
             seen["url"], seen["headers"] = url, headers
         return _ok(url)
@@ -98,7 +101,7 @@ def test_the_usps_leg_sends_the_secret_in_a_header_not_the_url(runner, monkeypat
     RuntimeError("connection reset"),
 ])
 def test_a_failing_usps_leg_does_not_fail_the_reply_watcher(runner, monkeypatch, boom):
-    def fake_post(url, headers, timeout=None, label=None, **_kw):
+    def fake_post(url, headers, timeout=None, label=None):
         if "usps-status" in url:
             raise boom
         return _ok(url)
@@ -111,7 +114,7 @@ def test_a_404_on_the_usps_leg_is_reported_as_not_yet_deployed(
         runner, monkeypatch, capsys):
     """Render auto-deploy is off, so the cron can run a commit before the web
     service has the route. That must read as 'not deployed', not as a failure."""
-    def fake_post(url, headers, timeout=None, label=None, **_kw):
+    def fake_post(url, headers, timeout=None, label=None):
         if "usps-status" in url:
             raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
         return _ok(url)
@@ -127,7 +130,7 @@ def test_the_usps_leg_prints_the_error_reason_when_there_is_one(
         runner, monkeypatch, capsys):
     """errors=1 with no reason is not diagnosable. That happened on the first
     live run, 2026-09-10."""
-    def fake_post(url, headers, timeout=None, label=None, **_kw):
+    def fake_post(url, headers, timeout=None, label=None):
         if "usps-status" in url:
             return json.dumps({"ok": True, "mailbox": "x@y.z", "emails": 1,
                                "parcels": 1, "acted": 0, "cards_reported": 0,
@@ -156,7 +159,7 @@ def test_a_clean_usps_leg_prints_no_error_field(runner, monkeypatch, capsys):
 
 def test_a_failing_reply_watch_still_fails_the_run(runner, monkeypatch):
     """The legs must not mask the job's own health."""
-    def fake_post(url, headers, timeout=None, label=None, **_kw):
+    def fake_post(url, headers, timeout=None, label=None):
         if "reply-watch" in url:
             return json.dumps({"ok": False, "error": "token lost"})
         return _ok(url)
