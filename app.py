@@ -7103,7 +7103,9 @@ _PRESCRIBER_RULE = _prescriber_rule(
 _PRESCRIBER_RULE_BREAK_REBUILD = _prescriber_rule(
     "Put it immediately before the closing step (the one thing + next step), so the answer\n"
     "  still ends on that step.")
-_PRESCRIBER_RULE_EXTENDED = _prescriber_rule("Put it at the end of the main text, before the Sources.")
+_PRESCRIBER_RULE_EXTENDED = _prescriber_rule(
+    "Put it immediately before the closing next-step line, or at the end of the main text if\n"
+    "  there is none, so the answer still ends as it did.")
 _PRESCRIBER_RULE_CLOSING_STEP = _prescriber_rule(
     "Put it immediately before the closing next step, so the answer still ends on that step.")
 

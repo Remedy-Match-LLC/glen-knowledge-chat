@@ -16,12 +16,20 @@ SENTENCE = "Please check with your doctor before using any product or device for
 # may bold it, link it or reword it, so the phrase is matched, not the sentence.
 PRESCRIBER = "Please consult your prescribing doctor about any changes or additions to your plan for self-healing."
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_LINE_MARK = re.compile(r"(?m)^[ \t]*(?:>[ \t]*)*(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?")
+# An instruction to go to them, not a mention: "your prescribing doctor selected Plavix" is not one.
+_CONSULT = re.compile(
+    r"\b(?:consult|consulting|check with|checking with|talk (?:it |this |that )?(?:over )?(?:with|to)|"
+    r"speak (?:with|to)|ask|discuss (?:\w+ ){0,3}with|run (?:\w+ ){0,3}by) (?:\w+ ){0,3}prescribing doctor\b")
 
 
 def names_prescriber(text):
-    """The text sends them to their prescribing doctor, however it is marked up."""
-    plain = _LINK.sub(r"\1", str(text or "")).replace("**", " ").replace("__", " ").replace("_", " ").replace("*", " ")
-    return "prescribing doctor" in " ".join(plain.lower().split())
+    """The text tells them to consult their prescribing doctor, however it is marked up:
+    bold, italics, links, block quotes, list bullets and line breaks are read through."""
+    plain = _LINE_MARK.sub("", _LINK.sub(r"\1", str(text or "")))
+    plain = plain.replace("**", " ").replace("__", " ").replace("_", " ").replace("*", " ")
+    return bool(_CONSULT.search(" ".join(plain.lower().split())))
+
 
 # Worn, implanted, or run at home for a condition. Read on norm(text): words, no marks.
 DEVICE = re.compile(
@@ -103,6 +111,6 @@ def caution_touched(query, warning):
 def line(query, answer):
     """"\\n\\n" and the sentence, or "" when it does not apply or the answer has it."""
     said = " ".join((answer or "").split())
-    if not said or SENTENCE in said or names_prescriber(said) or not mentioned(query or ""):
+    if not said or SENTENCE in said or names_prescriber(answer) or not mentioned(query or ""):
         return ""
     return "\n\n" + SENTENCE

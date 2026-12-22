@@ -59,11 +59,19 @@ def test_doctor_sentence_not_added_twice():
     "**" + PRESCRIBER + "**",
     "_Please consult your **prescribing\ndoctor** before you add anything._",
     "Talk it over with the [prescribing doctor](https://example.com/x) who manages your Plavix.",
-    "Your Prescribing  Doctor should hear about any additions.",
+    "Please check with your Prescribing  Doctor before any additions.",
+    "> Please consult your prescribing\n> doctor about any changes or additions to your plan for self-healing.",
+    "- **Please consult your\n  prescribing doctor** about any changes.",
 ])
 def test_doctor_sentence_skipped_for_marked_up_or_reworded(said):
     q = "I have a stent and take Plavix, what helps my circulation?"
     assert doctor_line.line(q, "Try Circulation Formula.\n\n" + said) == ""
+
+
+def test_a_mere_mention_does_not_skip_the_doctor_sentence():
+    q = "I have a stent and take Plavix, what helps my circulation?"
+    said = "Your prescribing doctor selected Plavix to keep the stent open. Try Circulation Formula."
+    assert doctor_line.line(q, said) == "\n\n" + SENTENCE
 
 
 def test_doctor_sentence_kept_when_only_a_doctor_is_named():
@@ -118,8 +126,12 @@ def test_long_form_carries_the_rule_and_is_otherwise_unchanged(appmod, logged_in
     assert got.count(PRESCRIBER) == 1
     rule = appmod._PRESCRIBER_RULE_BREAK_REBUILD if logged_in else appmod._PRESCRIBER_RULE_EXTENDED
     assert got.endswith("\n\n" + rule)
+    flat = " ".join(rule.split())
     if logged_in:
-        assert "immediately before the closing step" in " ".join(rule.split())
+        assert "immediately before the closing step" in flat
+    else:
+        assert "immediately before the closing next-step line, or at the end of the main text if there is none" in flat
+        assert "before the Sources." not in flat
     before = got[:-len("\n\n" + rule)]
     assert before == _origin_long_form(logged_in, appmod._SOURCED_PRODUCT_NOTE)
 
