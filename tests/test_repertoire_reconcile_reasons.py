@@ -103,3 +103,25 @@ def test_a_purchase_inside_the_window_is_never_called_old(tmp_path, monkeypatch)
     cx.execute("UPDATE purchase_history SET purchased_at=? WHERE slug=?",
                (datetime.now(timezone.utc).isoformat(), oslug))
     assert A._repertoire_removal_reasons(cx, EMAIL, [oslug])[oslug]["reason"] == "bought_within_365_days"
+
+
+def test_a_malformed_old_order_never_breaks_the_preview(tmp_path, monkeypatch):
+    db, zslug, _ = _db(tmp_path, monkeypatch)
+    cx = sqlite3.connect(db)
+    cx.execute("INSERT INTO orders (id,created_at,source,external_ref,name,email,items_json,total_cents,status,pay_status) "
+               "VALUES (2,'2019-01-01T00:00:00','store','r2','Ann',?,'[\"legacy-string-item\"]',1000,'paid','paid')", (EMAIL,))
+    cx.commit()
+    d = _preview(db)
+    assert zslug in d["would_remove"] and d["why"] == {"error": "reasons unavailable"}
+
+
+def test_a_sale_of_a_retired_twin_counts_for_the_live_product(tmp_path, monkeypatch):
+    from dashboard.products import superseded_slug
+    old = "ei8-microbes-liver-integrator"
+    live = superseded_slug(old)
+    assert live != old
+    db, *_ = _db(tmp_path, monkeypatch)
+    cx = sqlite3.connect(db)
+    cx.execute("INSERT INTO purchase_history VALUES (?,?,?,?,?)", (EMAIL, old, "2021-02-03", "fmp", "x2"))
+    assert A._repertoire_removal_reasons(cx, EMAIL, [live])[live] == {
+        "reason": "bought_over_365_days_ago", "last_bought": "2021-02-03"}

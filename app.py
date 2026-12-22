@@ -73018,7 +73018,16 @@ def api_console_repertoire_reconcile():
         valid = set(_order_slugs_since(cx, email, 365) or [])
         valid.update(_ph.slugs_since(cx, email, 365) or [])
         remove = sorted(set(before) - valid)
-        why = _repertoire_removal_reasons(cx, email, remove)
+        try:
+            why = _repertoire_removal_reasons(cx, email, remove)
+        except Exception as e:
+            # The labels are advice only: they must never block the preview or apply.
+            app.logger.warning("repertoire reasons failed for one email: %s", e)
+            try:
+                cx.rollback()
+            except Exception:
+                pass
+            why = {"error": "reasons unavailable"}
         if apply and remove:
             ph = ",".join("?" for _ in remove)
             cx.execute(
@@ -73040,10 +73049,15 @@ def _repertoire_removal_reasons(cx, email, slugs):
     from dashboard import fmp_history as _fh
     if not slugs:
         return {}
-    last = dict(_ph.last_purchased(cx, email) or {})
-    for slug, at in _order_slug_dates(cx, email, 365000):
-        if at > last.get(slug, ""):
-            last[slug] = at
+    from dashboard.products import superseded_slug as _live
+    last = {}
+    # Repertoire rows are stored under the live slug, so a sale of a retired twin counts.
+    pairs = list((_ph.last_purchased(cx, email) or {}).items())
+    pairs += _order_slug_dates(cx, email, 365000)
+    for slug, at in pairs:
+        slug = _live(slug) or slug
+        if (at or "") > last.get(slug, ""):
+            last[slug] = at or ""
     zero = set()
     try:
         with open(os.path.join(os.path.dirname(__file__), "data", "fmp_slug_map.json"),
