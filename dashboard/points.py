@@ -63,14 +63,22 @@ def _add(cx, email, delta_cents, reason, order_ref, scope="rm"):
     # idempotent across processes: a concurrent duplicate (redirect + webhook settling
     # the same order under gunicorn's 2 workers) inserts exactly one row. Return the
     # re-read true balance so the result is correct whether we inserted or ignored.
+    _insert_entry(cx, email, delta_cents, reason, order_ref, scope=scope)
+    return balance(cx, email, scope=scope)
+
+
+def _insert_entry(cx, email, delta_cents, reason, order_ref, scope="rm"):
+    """The insert behind _add. Returns 1 when this call wrote the row, 0 when the
+    unique key already held one."""
     snapshot = balance(cx, email, scope=scope) + int(delta_cents)
     from dashboard.dbwrite import insert_or_ignore
-    insert_or_ignore(cx, "points_ledger",
-                     ["email", "delta_cents", "reason", "order_ref", "balance_after", "scope"],
-                     (email, int(delta_cents), reason, order_ref, snapshot, scope),
-                     conflict_cols=["order_ref", "reason", "scope"])
+    n = insert_or_ignore(cx, "points_ledger",
+                         ["email", "delta_cents", "reason", "order_ref", "balance_after",
+                          "scope"],
+                         (email, int(delta_cents), reason, order_ref, snapshot, scope),
+                         conflict_cols=["order_ref", "reason", "scope"])
     cx.commit()
-    return balance(cx, email, scope=scope)
+    return int(n or 0)
 
 
 def earn(cx, email, *, full_price_cents, earn_pct, order_ref, scope="rm"):
@@ -109,10 +117,57 @@ def has_entry(cx, *, order_ref, reason, scope="rm"):
     return row is not None
 
 
-def credit(cx, email: str, *, value_cents: int, reason: str, order_ref: str, scope: str = "rm") -> None:
-    """Idempotent direct credit — bypasses earn_pct calculation. Safe to call repeatedly."""
-    if not has_entry(cx, order_ref=order_ref, reason=reason, scope=scope):
-        _add(cx, email, value_cents, reason, order_ref, scope=scope)
+def topup_ref(order_ref, reason, credited_before_cents):
+    """The ledger key for a later top-up credit on an order already credited once.
+
+    The UNIQUE(order_ref, reason, scope) index allows one row per key. A top-up row is
+    keyed on the total credited BEFORE it, which only ever rises. So two workers that
+    read the same credited total build the same key, and the index lets one row in:
+    the order cannot be credited twice from one reading (card #1415, review round 2).
+    On Postgres insert_or_ignore refuses to run at all without that index."""
+    return f"{order_ref}#{reason}-from-{int(credited_before_cents)}"
+
+
+def order_credited_cents(cx, *, order_ref, reason, scope="rm"):
+    """Total positive credit already given for one order and reason: the first row,
+    keyed on the order_ref itself, plus any top-up rows keyed by topup_ref."""
+    prefix = f"{order_ref}#{reason}-from-"
+    row = cx.execute(
+        "SELECT COALESCE(SUM(delta_cents),0) FROM points_ledger WHERE reason=? AND scope=? "
+        "AND delta_cents > 0 AND (order_ref=? OR substr(order_ref, 1, ?)=?)",
+        (reason, scope, order_ref, len(prefix), prefix)).fetchone()
+    return int((row[0] if row else 0) or 0)
+
+
+def credit_shortfall(cx, email, *, owed_cents, reason, order_ref, scope="rm"):
+    """Credit only what is owed for this order and reason beyond what was already
+    credited. Never debits: a lower figure owed credits nothing and takes nothing back.
+
+    Safe under concurrency without a lock: the row's key is fixed by the credited total
+    this call read (see topup_ref), so a second worker acting on the same reading hits
+    the same key and inserts nothing. A worker that lost the race under-credits at worst,
+    and the next rerun pays the rest. Returns the cents this call added."""
+    owed = int(owed_cents or 0)
+    credited = order_credited_cents(cx, order_ref=order_ref, reason=reason, scope=scope)
+    short = owed - credited
+    if short <= 0:
+        return 0
+    # Nothing credited yet: always the plain order_ref, the key the first settlement
+    # uses, so a call racing the first settlement collides with it (review round 3).
+    key = order_ref if credited == 0 else topup_ref(order_ref, reason, credited)
+    # What THIS call inserted: 0 when another worker's row already holds the key.
+    return int(credit(cx, email, value_cents=short, reason=reason, order_ref=key,
+                      scope=scope) or 0)
+
+
+def credit(cx, email: str, *, value_cents: int, reason: str, order_ref: str, scope: str = "rm") -> int:
+    """Idempotent direct credit — bypasses earn_pct calculation. Safe to call repeatedly.
+    Returns the cents this call wrote: value_cents, or 0 when the key already held a row."""
+    if has_entry(cx, order_ref=order_ref, reason=reason, scope=scope):
+        return 0
+    if _insert_entry(cx, email, value_cents, reason, order_ref, scope=scope):
+        return int(value_cents)
+    return 0
 
 
 def spend(cx, email, *, value_cents, reason, order_ref, scope="rm"):

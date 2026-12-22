@@ -617,6 +617,21 @@ def _migrate_orders_rae_approval():
 _migrate_orders_rae_approval()
 
 
+def _record_paid_order_rejudge_cutoff():
+    """Store, once, the moment the paid-order re-judge began (card #1415). Orders raised
+    before it are never re-judged. The first re-judge records it too if this fails."""
+    try:
+        with _db_lock, db.connect(LOG_DB) as cx:
+            if db.column_exists(cx, "orders", "id"):
+                from dashboard import orders as _o_cut
+                _o_cut.record_rejudge_cutoff(cx)
+    except Exception as e:  # noqa: BLE001 - startup must not die on this
+        print(f"[points] re-judge cutoff not recorded at startup: {e!r}", flush=True)
+
+
+_record_paid_order_rejudge_cutoff()
+
+
 def _notifies_rae(view):
     """Route decorator: after a successful create or edit, email Rae about the invoice
     it touched if that invoice now waits for her. Reads order_id (or order_ref) from the
@@ -14704,6 +14719,114 @@ def _capture_portal_referral(dispensary_code, patient_email, practitioner_email,
         print(f"[referrals] portal capture skipped: {_e!r}", flush=True)
 
 
+def _buyer_earn_base_cents(cx, order, email, *, order_ref, as_of_order_id=None):
+    """The spend a buyer earns own-purchase points on for this order, or 0 when it earns
+    none: the full-price rule (no discount, no points used, no line below its store
+    price), no points on a wholesale sale, and the affiliate first-order rule. Shared by
+    the first settlement and the paid-order re-judge so both apply the same rules.
+
+    as_of_order_id counts only orders up to this one for the first-order rule, so a
+    re-judge long after the sale still sees the order as the buyer's first."""
+    redeemed = int(order.get("points_redeemed_cents") or 0)
+    discount = int(order.get("discount_cents") or 0)
+    # Earn on PRODUCT spend only: total includes GET (absorbed) when TAX_ENABLED, so net out
+    # both shipping and get_cents to avoid earning points on tax/shipping.
+    product_cents = (int(order.get("total_cents") or 0)
+                     - int(order.get("shipping_cents") or 0)
+                     - int(order.get("get_cents") or 0))
+    try:
+        below_store = _order_has_line_below_store_price(order)
+    except Exception as _bse:
+        # A malformed line must not skip the other credits; it only refuses earn.
+        print(f"[points] below-store-price check failed ref={order_ref}: {_bse!r}",
+              flush=True)
+        below_store = True
+    if not (discount == 0 and redeemed == 0 and product_cents > 0
+            and not _is_wholesale_order(order) and not below_store):
+        return 0
+    # Suppression gate: if rewards are enabled AND this is buyer's first order
+    # AND there is an attributed referrer, don't give the buyer earn points.
+    if _rewards_enabled():
+        try:
+            if as_of_order_id is None:
+                order_count = cx.execute(
+                    "SELECT COUNT(*) FROM orders WHERE lower(email)=?",
+                    (email,)
+                ).fetchone()[0]
+            else:
+                order_count = cx.execute(
+                    "SELECT COUNT(*) FROM orders WHERE lower(email)=? AND id<=?",
+                    (email, int(as_of_order_id))
+                ).fetchone()[0]
+            if order_count <= 1 and _referrer_slug_for_email(cx, email) is not None:
+                return 0
+        except Exception as _se:
+            # Fail closed: an unreadable first-order check earns nothing (review round 2).
+            # A rerun pays the earn once the lookup works.
+            print(f"[rewards] suppression check failed, no earn: {_se!r}", flush=True)
+            return 0
+    return max(0, product_cents - _sale_line_cents(order) - _buyer_priced_line_cents(order))
+
+
+def _rejudge_paid_order_earn(order):
+    """Re-judge the buyer's own-purchase earn on an order already paid, after it was
+    amended or topped up (card #1415, 2026-12-22). Credits the buyer's points balance
+    with the earn now owed beyond what was already credited. Earn already given is never
+    reduced or taken back. Nothing on the order changes: points apply to the next order
+    (Glen, card #1409). Returns cents credited. Best-effort.
+
+    Only the passed order's id is used. The order is read again inside the transaction
+    that writes the credit, under a row lock on Postgres, and every figure comes from
+    that fresh row: not cancelled, fully paid, lines and total (review round 2)."""
+    from dashboard import points as _points
+    from dashboard import order_payments as _op_rj
+    oid = (order or {}).get("id")
+    if oid is None:
+        return 0
+    try:
+        earn_pct = float(_pricing_settings().get("points_earn_pct", 0.05))
+        with db.connect(LOG_DB) as cx:
+            cx.row_factory = sqlite3.Row
+            # Both commit, so both run before the lock (review round 4).
+            _points.init_points_table(cx)
+            cut = _bos_orders.ensure_rejudge_cutoff(cx)
+            _bos_orders.lock_order_row(cx, int(oid))
+            # From here to the credit nothing commits.
+            fresh = _bos_orders.get_order(cx, int(oid))
+            if not _bos_orders.rejudge_eligible(fresh, cut):
+                return 0          # unpaid, cancelled, no-charge, or before the cutoff
+            email = (fresh.get("email") or "").strip().lower()
+            order_ref = (fresh.get("external_ref") or "").strip()
+            if not email or not order_ref:
+                return 0
+            if _op_rj.balance(cx, int(oid))["balance_cents"] > 0:
+                return 0
+            base = _buyer_earn_base_cents(cx, fresh, email, order_ref=order_ref,
+                                          as_of_order_id=int(oid))
+            owed = int(round(base * earn_pct)) if base > 0 else 0
+            credited = _points.credit_shortfall(cx, email, owed_cents=owed, reason="earn",
+                                                order_ref=order_ref)
+            cx.commit()
+            return credited
+    except Exception as _e:
+        print(f"[points] paid-order re-judge skipped #{oid}: {_e!r}", flush=True)
+        return 0
+
+
+def _rejudge_after_amend(order_id):
+    """Re-judge an amended order's credits on a connection of its own. Callers run it
+    after their own connection has committed and closed, so it never commits for them
+    (review round 2). It reads the order fresh and does nothing unless it is paid."""
+    try:
+        with db.connect(LOG_DB) as cx:
+            cx.row_factory = sqlite3.Row
+            fresh = _bos_orders.get_order(cx, int(order_id))
+            if fresh and fresh.get("pay_status") == "paid":
+                _bos_orders.rejudge_points_on_paid_order(cx, fresh)
+    except Exception as _rje:
+        print(f"[points] amended-order re-judge skipped #{order_id}: {_rje!r}", flush=True)
+
+
 def _settle_order_points(order, *, order_ref):
     """On a PAID order: deduct redeemed points, and earn 5% if it was a full-price order.
     Idempotent per order_ref. Best-effort -- never raises into the return handler.
@@ -14716,12 +14839,6 @@ def _settle_order_points(order, *, order_ref):
         return
     earn_pct = float(_pricing_settings().get("points_earn_pct", 0.05))
     redeemed = int(order.get("points_redeemed_cents") or 0)
-    discount = int(order.get("discount_cents") or 0)
-    # Earn on PRODUCT spend only: total includes GET (absorbed) when TAX_ENABLED, so net out
-    # both shipping and get_cents to avoid earning points on tax/shipping.
-    product_cents = (int(order.get("total_cents") or 0)
-                     - int(order.get("shipping_cents") or 0)
-                     - int(order.get("get_cents") or 0))
     with db.connect(LOG_DB) as cx:
         cx.row_factory = sqlite3.Row
         _points.init_points_table(cx)
@@ -14740,36 +14857,11 @@ def _settle_order_points(order, *, order_ref):
         # Earn only on a full-price order (no discount, no points used, and no line below its
         # store price) -- the "full-price only" rule.
         # Additional suppression: skip buyer earn on an affiliate-acquired FIRST order.
-        try:
-            below_store = _order_has_line_below_store_price(order)
-        except Exception as _bse:
-            # A malformed line must not skip the credits below; it only refuses earn.
-            print(f"[points] below-store-price check failed ref={order_ref}: {_bse!r}",
-                  flush=True)
-            below_store = True
-        if discount == 0 and redeemed == 0 and product_cents > 0 \
-                and not _is_wholesale_order(order) \
-                and not below_store \
-                and not _points.has_entry(cx, order_ref=order_ref, reason="earn"):
-            # Suppression gate: if rewards are enabled AND this is buyer's first order
-            # AND there is an attributed referrer, don't give the buyer earn points.
-            suppress = False
-            if _rewards_enabled():
-                try:
-                    order_count = cx.execute(
-                        "SELECT COUNT(*) FROM orders WHERE lower(email)=?",
-                        (email,)
-                    ).fetchone()[0]
-                    if order_count <= 1 and _referrer_slug_for_email(cx, email) is not None:
-                        suppress = True
-                except Exception as _se:
-                    print(f"[rewards] suppression check failed: {_se!r}", flush=True)
-            if not suppress:
-                _earn_on = (product_cents - _sale_line_cents(order)
-                            - _buyer_priced_line_cents(order))
-                if _earn_on > 0:
-                    _points.earn(cx, email, full_price_cents=_earn_on, earn_pct=earn_pct,
-                                 order_ref=order_ref)
+        if not _points.has_entry(cx, order_ref=order_ref, reason="earn"):
+            _earn_on = _buyer_earn_base_cents(cx, order, email, order_ref=order_ref)
+            if _earn_on > 0:
+                _points.earn(cx, email, full_price_cents=_earn_on, earn_pct=earn_pct,
+                             order_ref=order_ref)
         # ── Phase 4: image-pick reward (1 point per product the buyer picked both pairs for) ──
         try:
             from dashboard import sales_votes as _sv4
@@ -66568,6 +66660,7 @@ def _settle_points_on_altpay(order):
 
 
 _bos_orders.set_points_settle_hook(lambda _cx, _o: _settle_points_on_altpay(_o))
+_bos_orders.set_points_rejudge_hook(lambda _cx, _o: _rejudge_paid_order_earn(_o))
 import dashboard.combined_shipments as _bos_combined_shipments  # noqa: F401 (household combined-shipment model + actions)
 import dashboard.coaching as _coaching_actions  # noqa: F401 (registers coaching.grant action)
 import dashboard.finance as _bos_finance  # noqa: F401 (registers money signal + finance actions)
@@ -69199,6 +69292,8 @@ def _reprice_and_persist_invoice(cx, order, lines_in, *, pickup, discount_cents_
         shipping_hand_set=(None if keep_hand_set
                            else bool(priced.get("shipping_hand_set"))))
     _harvest_line_note_snippets(cx, priced["items_rec"])
+    # A paid order amended here is re-judged by the caller, after its own commit, with
+    # _rejudge_after_amend (card #1415). This function never commits for its caller.
     return priced, (order.get("pay_status") == "paid")
 
 
@@ -69471,6 +69566,8 @@ def api_orders_edit(oid):
             return jsonify({"ok": False, "error": "no valid products"}), 400
     finally:
         cx.close()
+    if was_paid:
+        _rejudge_after_amend(oid)     # card #1415: after the edit is committed and closed
     qbo = _push_invoice_edit_to_qbo(order.get("external_ref"), priced)
     # Editing a PAID order changes the invoice total but NOT the recorded payment — alert
     # the owner to collect/refund the difference and reconcile QBO by hand (per design,
@@ -69632,6 +69729,7 @@ def _bill_lines_to_caregiver(*, member_email, member_name, caregiver_email, line
             cx.close()
         if priced is None:
             raise ValueError("no valid products to bill")
+        _rejudge_after_amend(int(target["id"]))   # card #1415; a no-op unless paid
         _push_invoice_edit_to_qbo(target.get("external_ref"), priced)
         target_id, created, total = int(target["id"]), False, priced["total_cents"]
     else:
@@ -69993,6 +70091,8 @@ def api_orders_grant_member_access(oid):
             return jsonify({"ok": False, "error": "no valid products on this order"}), 400
     finally:
         cx.close()
+    if was_paid:
+        _rejudge_after_amend(oid)     # card #1415: after the reprice is committed and closed
     qbo = _push_invoice_edit_to_qbo(order.get("external_ref"), priced)
     return jsonify({"ok": True, "order_id": oid,
                     "granted": granted, "already_member": already_member,
@@ -72170,6 +72270,8 @@ def api_invoice_membership(token):
         # persisted. Don't fall through to api_invoice_get, which would return the
         # STALE pre-edit summary with a 200 and mask the failure.
         return jsonify({"ok": False, "error": "no valid products"}), 400
+    if _was_paid:
+        _rejudge_after_amend(int(order["id"]))   # card #1415, after commit and close
     _carry_client_approval(order, _after_fp)
     return api_invoice_get(token)     # return the fresh summary (same shape as GET)
 
@@ -72360,6 +72462,8 @@ def api_invoice_update(token):
         return jsonify({"ok": False, "error": str(e), **_wl_fields(e)}), 400
     finally:
         cx.close()
+    if _was_paid:
+        _rejudge_after_amend(int(order["id"]))   # card #1415, after commit and close
     _carry_client_approval(order, _after_fp)
     try:
         from dashboard import inbox as _inbox

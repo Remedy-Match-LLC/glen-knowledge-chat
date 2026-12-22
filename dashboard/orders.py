@@ -1777,6 +1777,125 @@ def set_points_settle_hook(fn):
     _points_settle_hook = fn
 
 
+# The re-judge reaches only orders raised on or after its cutoff (card #1415, review
+# round 3: "nothing changes on past orders"). The cutoff is stored once, at the first
+# run, like dashboard/invoice_approval.py's grandfather cutoff; a later call keeps it.
+_REJUDGE_CUTOFF = "paid-order-rejudge-cutoff"
+
+
+def _init_rejudge_marks(cx):
+    cx.execute("CREATE TABLE IF NOT EXISTS points_rejudge_marks ("
+               "name TEXT PRIMARY KEY, done_at TEXT)")
+    cx.commit()
+
+
+def record_rejudge_cutoff(cx, now=None):
+    """Store the moment the paid-order re-judge took effect, once."""
+    from . import dbwrite as _dbwrite
+    _init_rejudge_marks(cx)
+    _dbwrite.insert_or_ignore(cx, "points_rejudge_marks", ("name", "done_at"),
+                              (_REJUDGE_CUTOFF, now or _now()), conflict_cols=("name",))
+    cx.commit()
+
+
+def rejudge_cutoff(cx):
+    _init_rejudge_marks(cx)
+    row = cx.execute("SELECT done_at FROM points_rejudge_marks WHERE name=?",
+                     (_REJUDGE_CUTOFF,)).fetchone()
+    return row[0] if row else None
+
+
+def _when(s):
+    from datetime import datetime as _dt, timezone as _tz
+    try:
+        d = _dt.fromisoformat(str(s).strip().replace("Z", "+00:00").replace(" ", "T"))
+    except (TypeError, ValueError):
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=_tz.utc)
+
+
+def ensure_rejudge_cutoff(cx):
+    """The re-judge cutoff, recording it first if startup has not. This commits, so call
+    it BEFORE taking an order row lock, never inside one (review round 4)."""
+    cut = rejudge_cutoff(cx)
+    if cut is None:
+        record_rejudge_cutoff(cx)
+        cut = rejudge_cutoff(cx)
+    return cut
+
+
+def created_on_or_after(order, cut):
+    """True when the order was raised on or after the cutoff. Reads nothing. An order
+    with an unreadable creation time is a legacy row and is left alone."""
+    c, k = _when((order or {}).get("created_at")), _when(cut)
+    return c is not None and k is not None and c >= k
+
+
+def rejudge_allowed(cx, order):
+    """True when the order was raised on or after the re-judge cutoff. Commits when it
+    records the cutoff, so never call it under a row lock."""
+    return created_on_or_after(order, ensure_rejudge_cutoff(cx))
+
+
+def lock_order_row(cx, order_id):
+    """Postgres: lock the order row until this transaction ends. SQLite: nothing, as its
+    single writer already serialises the write. Nothing may commit between this and
+    the credit it guards."""
+    if db.backend_of(cx) == "postgres":
+        cx.execute("SELECT id FROM orders WHERE id=? FOR UPDATE", (int(order_id),))
+
+
+def rejudge_eligible(order, cut):
+    """The checks a locked, freshly read order must pass before any re-judge credit:
+    paid, not cancelled, not a no-charge gift, raised on or after the cutoff."""
+    return bool(order) and order.get("pay_status") == "paid" \
+        and order.get("status") != "cancelled" and not is_no_charge(order) \
+        and created_on_or_after(order, cut)
+
+
+# App-layer re-judge of the buyer's own-purchase earn on an order that is already paid
+# and has been amended or topped up. Signature: hook(cx, order) -> cents credited. It
+# credits only the shortfall and never takes points back (card #1415, 2026-12-22).
+_points_rejudge_hook = None
+
+
+def set_points_rejudge_hook(fn):
+    """Register the app-side earn re-judge for a paid order (fn(cx, order))."""
+    global _points_rejudge_hook
+    _points_rejudge_hook = fn
+
+
+def rejudge_points_on_paid_order(cx, order):
+    """Re-judge the buyer's credits on an order already paid, after a later payment or an
+    amendment. Credits the buyer's points balance with anything now owed and not yet
+    given: the Zelle or Wise fee-free credit and the own-purchase earn. Points and credits
+    apply to the next order (Glen, card #1409), so nothing here touches the order, its
+    total, its redeemed points or any payment, and nothing is ever taken back. It runs
+    none of the paid-transition effects (grants, referrals, emails). Best-effort.
+    Only the passed order's id is used: the order is read again here (review round 2)."""
+    if not order or order.get("id") is None:
+        return
+    order = get_order(cx, order["id"])
+    if not order or is_no_charge(order) or order.get("pay_status") != "paid":
+        return
+    if order.get("status") == "cancelled":
+        return
+    cut = ensure_rejudge_cutoff(cx)              # commits: before any lock
+    if not created_on_or_after(order, cut):
+        return
+    from . import points as _points
+    _points.init_points_table(cx)                # commits: before any lock
+    credit_fee_free_on_payment(cx, order, ledger_only=True, lock=True, cutoff=cut)
+    _safe_commit(cx)      # ends the locked read on every path, credited or not
+    if not _points_rejudge_hook:
+        return
+    try:
+        _points_rejudge_hook(cx, order)
+    except Exception as e:
+        _safe_rollback(cx)
+        print(f"[orders] points re-judge skipped for #{order.get('id')}: {e!r}", flush=True)
+
+
 def settle_points_on_payment(cx, order):
     """Run the registered points settlement for an order that has just become paid.
     Best-effort: a points hiccup never fails the payment record."""
@@ -1808,38 +1927,81 @@ def earns_fee_free_points(order):
     return source not in _FEE_FREE_EXCLUDED_SOURCES
 
 
-def fee_free_paid_cents(cx, order, *, action_method=None, action_cents=None):
-    """What the client paid on this order by Zelle or Wise, never more than its total.
+def fee_free_paid_cents(cx, order, *, action_method=None, action_cents=None,
+                        ledger_only=False):
+    """What the client paid on this order by Zelle or Wise, net of refunds, never more
+    than the part of the total that other money did not already pay.
 
     The payment ledger holds most payments, and when it has any rows it is the whole
     record: the order row's pay_method and paid_cents are then copied from it, so adding
-    them would count the same money twice (review round 3). An order with no ledger rows
-    falls back to its pay_method and paid_cents. The Record payment action writes no
-    ledger row, so it passes its own method and amount; its part is at most what the
-    ledger left unpaid (its confirm button sends the order total)."""
+    them would count the same money twice (review round 3). A refund nets out against
+    the method of the payment it refunds (its own method when it names none), so a
+    refunded Zelle paid again counts once. Card, check and cash money paid first: a
+    Zelle payment that only overpays an order already paid another way earns nothing
+    (card #1415, review round 3).
+
+    An order with no ledger payment rows falls back to its pay_method and paid_cents,
+    unless ledger_only (the paid-order re-judge), which then counts nothing. The Record
+    payment action writes no ledger row, so it passes its own method and amount; its part
+    is at most what the ledger left unpaid (its confirm button sends the order total)."""
     oid = order.get("id")
-    rows = cx.execute(
-        "SELECT method, amount_cents FROM order_payments WHERE order_id=? "
-        "AND kind='payment' AND status='active'", (oid,)).fetchall()
     total = int(order.get("total_cents") or 0)
-    ledger_all = sum(int(r[1] or 0) for r in rows)
-    paid = sum(int(r[1] or 0) for r in rows if _is_fee_free_method(r[0]))
+    rows = cx.execute(
+        "SELECT id, kind, method, amount_cents, refunds_payment_id, status "
+        "FROM order_payments WHERE order_id=? AND kind IN ('payment','refund')",
+        (oid,)).fetchall()
+    method_of = {r[0]: r[2] for r in rows if r[1] == "payment"}
+    active = [r for r in rows if r[5] == "active"]
+    ff_net = other_net = 0
+    has_payment = False
+    for r in active:
+        amt = int(r[3] or 0)
+        if r[1] == "payment":
+            has_payment = True
+            if _is_fee_free_method(r[2]):
+                ff_net += amt
+            else:
+                other_net += amt
+        else:
+            m = method_of.get(r[4], r[2]) if r[4] is not None else r[2]
+            if _is_fee_free_method(m):
+                ff_net -= amt
+            else:
+                other_net -= amt
+    ff_net, other_net = max(0, ff_net), max(0, other_net)
+    cap = max(0, total - other_net)
     if action_method is not None:
         if _is_fee_free_method(action_method):
-            paid += min(int(action_cents or total), max(0, total - ledger_all))
-    elif not rows and _is_fee_free_method(order.get("pay_method")):
-        paid = int(order.get("paid_cents") or 0) or total
-    return max(0, min(paid, total))
+            ff_net += min(int(action_cents or total),
+                          max(0, total - ff_net - other_net))
+    elif not has_payment:
+        if ledger_only:
+            return 0
+        if _is_fee_free_method(order.get("pay_method")):
+            ff_net = int(order.get("paid_cents") or 0) or total
+    return max(0, min(ff_net, cap))
 
 
-def credit_fee_free_on_payment(cx, order, *, action_method=None, action_cents=None):
+def credit_fee_free_on_payment(cx, order, *, action_method=None, action_cents=None,
+                               ledger_only=False, lock=False, cutoff=None):
     """Credit the client 3.5% of what they paid by Zelle or Wise, as loyalty points, when
     the order becomes paid (Glen, 2026-10-10). Shipping is part of what they paid. A
     courtesy price still earns it (Glen, 2026-10-11): it rewards how they paid. Idempotent
-    per order (points.credit keys on order_ref and reason). Best-effort."""
+    per order (points.credit keys on order_ref and reason). Best-effort.
+
+    The paid-order re-judge passes ledger_only (no fallback to the order row) and lock:
+    on Postgres the order row is locked and read again before the figures are taken,
+    as the earn re-judge does (review round 3)."""
     try:
         from . import points as _points
-        if is_no_charge(order):
+        if lock:
+            # The caller ensured the cutoff and the points table already: both commit,
+            # and nothing may commit between the lock and the credit (review round 4).
+            lock_order_row(cx, order.get("id"))
+            order = get_order(cx, order.get("id")) or {}
+            if not rejudge_eligible(order, cutoff):
+                return 0
+        if not order or is_no_charge(order):
             return 0
         email = (order.get("email") or "").strip().lower()
         ref = (order.get("external_ref") or "").strip()
@@ -1847,29 +2009,43 @@ def credit_fee_free_on_payment(cx, order, *, action_method=None, action_cents=No
             return 0
         try:
             paid = fee_free_paid_cents(cx, order, action_method=action_method,
-                                       action_cents=action_cents)
+                                       action_cents=action_cents, ledger_only=ledger_only)
         except Exception as e:
             # An order with no payments table yet (some local setups) lands here too.
             # Logged, so a missed credit can be found and re-run (review round 3).
             _safe_rollback(cx)
             print(f"[orders] fee-free read failed for #{order.get('id')}: {e!r}", flush=True)
+            if lock:
+                return 0         # the rollback ended the lock: credit nothing unguarded
             paid = 0
         cents = int(round(paid * _points.FEE_FREE_PCT))
         if cents <= 0:
+            if lock:
+                cx.commit()      # release the row lock
             return 0
-        _points.init_points_table(cx)
-        if _points.has_entry(cx, order_ref=ref, reason=_points.FEE_FREE_REASON):
-            return 0
-        _points.credit(cx, email, value_cents=cents, reason=_points.FEE_FREE_REASON,
-                       order_ref=ref)
+        if not lock:
+            _points.init_points_table(cx)   # it commits, which would drop the lock
+        # Credit only the part not credited yet, so a later Zelle or Wise payment on an
+        # order already credited, or already paid by card, earns on its own money (card
+        # #1415, 2026-12-22). A void or refund lowers the figure owed and takes nothing
+        # back; a rerun at the same figure credits nothing.
+        credited = _points.credit_shortfall(cx, email, owed_cents=cents,
+                                            reason=_points.FEE_FREE_REASON, order_ref=ref)
         cx.commit()
-        return cents
+        return credited
     except Exception as e:
         # Postgres leaves a failed transaction aborted: roll it back so the caller's next
         # statement still runs (review rounds 1 and 2). The payment itself is committed.
         _safe_rollback(cx)
         print(f"[orders] fee-free credit skipped for #{order.get('id')}: {e!r}", flush=True)
         return 0
+
+
+def _safe_commit(cx):
+    try:
+        cx.commit()
+    except Exception:
+        _safe_rollback(cx)
 
 
 def _safe_rollback(cx):
