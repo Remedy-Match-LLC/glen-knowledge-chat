@@ -24,5 +24,9 @@ def test_membership_page_lists_individual_household_and_biofield_benefits():
     assert "$200 for paid members" in text
     assert "free-member price is $300" in text
     assert "not a personal consultation or a Causal Biofield Analysis" in text
-    assert "apply a $99 credit automatically" in text
+    assert "apply a $100 credit automatically" in text
+    # The page's figure is the credit checkout really applies (card #1428).
+    from dashboard import family_plan as fp
+    assert f"apply a ${fp.UPGRADE_CREDIT_CENTS // 100} credit automatically" in text
+    assert "$99 credit" not in text
     assert "/family-plan/checkout" in text

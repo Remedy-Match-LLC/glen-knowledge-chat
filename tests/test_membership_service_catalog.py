@@ -17,7 +17,7 @@ def test_membership_services_have_invoice_catalog_shape():
 
     assert catalog["membership"] == {
         "name": "Membership",
-        "price_cents": 9900,
+        "price_cents": 10000,
         "info_only": True,
         "service": True,
         "source": "manual-add-2026-07-26-membership-services",
@@ -47,7 +47,7 @@ def test_membership_services_are_selectable_and_unshippable(monkeypatch):
         for row in products.catalog(with_ingredients_only=False)
     }
 
-    assert rows["membership"]["price_cents"] == 9900
+    assert rows["membership"]["price_cents"] == 10000
     assert rows["membership"]["service"] is True
     assert rows["membership"]["shippable"] is False
     assert rows["family-membership"]["price_cents"] == 14900

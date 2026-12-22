@@ -4,7 +4,7 @@ recommended program length); 0 for a Biofield-only / no-program purchase."""
 
 from dashboard import prepay as _prepay
 
-MEMBERSHIP_AMOUNT_CENTS = _prepay.MONTHLY_ANCHOR_CENTS   # $99/mo founders rate (live group)
+MEMBERSHIP_AMOUNT_CENTS = _prepay.MONTHLY_ANCHOR_CENTS   # $100/mo founders rate (live group)
 MEMBERSHIP_CADENCE_MONTHS = 1
 MAX_INCLUDED_MONTHS = 3
 

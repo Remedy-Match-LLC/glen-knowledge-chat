@@ -9567,7 +9567,7 @@ def _month_one_cents(pi, fallback_cents):
 
 
 def _continuous_care_checkout_session(email, term_months):
-    """Create the continuous-care Stripe checkout session (mode=payment: $99 now +
+    """Create the continuous-care Stripe checkout session (mode=payment: $100 now +
     card vault). Single source of truth for metadata / save_card / success+cancel
     URLs shared by /continuous-care/checkout and the portal wrapper. Returns the
     session dict (read .get("url"))."""
@@ -12720,7 +12720,7 @@ def _is_paid_member(email):
     """True iff the email gets member (quantity/volume) pricing: an active
     membership of ANY kind EXCEPT an unconverted $1-trial buyer
     (membership_category == 'trial', the free first month). Founding, studio-credit,
-    coaching, paused-but-still-current, and full $99/mo members all keep volume
+    coaching, paused-but-still-current, and full $100/mo members all keep volume
     pricing — only the trial cohort pays regular (its missed discount is accrued and
     handed back as upgrade credit on conversion). The cheap grant check short-circuits
     non-members first (the common funnel case) so only actual members pay for the
@@ -12987,7 +12987,7 @@ def _spend_coaching_access(email):
 
 # Recurring membership tiers (Group Coaching). One QBO Item, price set per tier.
 # The founders monthly rate is sourced from the prepay ladder's single source of
-# truth (prepay.MONTHLY_ANCHOR_CENTS, in cents) so the $99/mo price lives in one
+# truth (prepay.MONTHLY_ANCHOR_CENTS, in cents) so the $100/mo price lives in one
 # place; QBO wants dollars, so convert at this boundary only.
 from dashboard import prepay as _prepay
 _MEMBERSHIP_ITEM = "Group Coaching Membership"
@@ -14956,7 +14956,7 @@ def _ensure_subscription_row(md, pi_id):
 
 
 def _grant_group_bundle(md, pi_id):
-    """Group-bundle settler: grant the free live-group window + start the $99/mo
+    """Group-bundle settler: grant the free live-group window + start the $100/mo
     membership (flag-gated, idempotent per invoice). Fires for any paid kind that
     carries grant_group_months (today only retail program orders do)."""
     if not (os.environ.get("GROUP_BUNDLE_ENABLED")
@@ -18496,7 +18496,7 @@ def qbo_content_refresh(slug):
 # ── Studio.com bridge (Flow B) ────────────────────────────────────────────────
 # A customer who joined studio.com/drglen claims a free first month of live group
 # coaching. We vault their card (Stripe mode=setup, $0 charge) and create a
-# membership subscription whose first $99/mo charge lands one month out. The
+# membership subscription whose first $100/mo charge lands one month out. The
 # charge cron then bills it off-session. Ships dark behind STUDIO_BRIDGE_ENABLED.
 def _studio_enabled() -> bool:
     return os.environ.get("STUDIO_BRIDGE_ENABLED", "").strip().lower() \
@@ -18554,7 +18554,7 @@ def api_studio_claim():
 @app.route("/studio/claim-return")
 def studio_claim_return():
     """Stripe setup return: read the vaulted card off the SetupIntent and create
-    the membership subscription (free month now, first $99 charge one month out).
+    the membership subscription (free month now, first $100 charge one month out).
     Idempotent via studio_bridge.already_granted. Best-effort — never 500s."""
     sid = (request.args.get("session_id") or "").strip()
     if _studio_enabled() and sid:
@@ -19545,7 +19545,7 @@ def _fulfill_continuous_care_monthly(session_id):
                 next_charge = _subs.add_months(today, 1)
                 # Never create a SECOND active membership for an email that already has
                 # one — the charge cron bills every active membership row, so a duplicate
-                # row = double $99/mo. (Idempotency above is per-session, not per-email:
+                # row = double $100/mo. (Idempotency above is per-session, not per-email:
                 # two checkout sessions, or an already-monthly member, would collide.)
                 # Match the sibling minting paths (portal_group_join_return / group-bundle),
                 # which all guard on active_memberships_by_email. Still extend the access
@@ -19797,7 +19797,7 @@ def _fulfill_membership_product(session_id):
                 if _subs.active_memberships_by_email(cx, email):
                     # Never create a SECOND active membership for an email that
                     # already has one — the charge cron bills every active
-                    # membership row, so a duplicate row = double $99/mo. Still
+                    # membership row, so a duplicate row = double $100/mo. Still
                     # extend the access grant for the month just paid (rolling
                     # window, not the full term — same reasoning as above: there is
                     # no new subscription here to justify more than one month).
@@ -30392,7 +30392,7 @@ def dispensary_landing(code):
 
 @app.route("/dispensary/<code>/continuous-care", methods=["POST"])
 def dispensary_continuous_care(code):
-    """Start Continuous Care ($99/mo, card-on-file) through a doctor's dispensary
+    """Start Continuous Care ($100/mo, card-on-file) through a doctor's dispensary
     channel. Resolves the doctor by dispensary code (404 if unknown), runs the SAME
     Tier-1 consent gate as the dispensary product checkout, then starts the SAME
     Stripe card-on-file checkout as /continuous-care/checkout — reusing
@@ -31319,7 +31319,7 @@ def _stripe_checkout_url_for_retail(out, email, slug, group_bundle_months=0):
 
     When group_bundle_months > 0 (caller decided the buyer opted in and the flag is
     on), vault the card (save_card=True) and stamp grant_group_months + email so the
-    return handler grants the free live-group window and starts the $99/mo membership."""
+    return handler grants the free live-group window and starts the $100/mo membership."""
     try:
         from dashboard import stripe_pay
         total_cents = int(round(float(out.get("total") or 0) * 100))
@@ -43133,13 +43133,17 @@ def portal_family_plan_subscribe(token):
 
 
 def _family_upgrade_credit(email):
-    """A current paid individual member receives one $99 cycle as an immediate
-    household-upgrade credit. Trial members are excluded. The individual
-    recurring subscription is stopped only after the household payment settles."""
+    """A current paid individual member receives one $100 cycle as an immediate
+    household-upgrade credit (family_plan.UPGRADE_CREDIT_CENTS). Trial members are
+    excluded. The individual recurring subscription is stopped only after the
+    household payment settles."""
     if not email:
         return 0
+    from dashboard import family_plan as _fp
     try:
-        return 9900 if _active_membership_for_email(email) and membership_category(email) != "trial" else 0
+        return (_fp.UPGRADE_CREDIT_CENTS
+                if _active_membership_for_email(email) and membership_category(email) != "trial"
+                else 0)
     except Exception:
         return 0
 
@@ -43147,7 +43151,7 @@ def _family_upgrade_credit(email):
 @app.route("/family-plan/checkout", methods=["POST"])
 def family_plan_checkout():
     """Public household checkout. Existing paid individual members who use the
-    same email receive a $99 upgrade credit; Stripe metadata makes fulfillment
+    same email receive a $100 upgrade credit; Stripe metadata makes fulfillment
     deterministic and auditable."""
     if not (_family_plan_enabled() and _STRIPE_ACTIVE):
         return jsonify({"error": "not_found"}), 404
@@ -68999,6 +69003,11 @@ def _price_inhouse_invoice(lines_in, *, email, pickup, ship,
             unit_cents = _special_lowers_only(
                 _client_special_for(slug, p, _cprices, _ff_flat), unit_cents)
             unit_cents = _keep_issued_unit(ln.get("issued_unit_cents"), unit_cents)
+            # Membership went from $99 to $100 (card #1428, 22 Dec 2026). That rise is
+            # exactly a dollar, so _keep_issued_unit would apply it. A stored Membership
+            # line keeps the price it was issued at; a lower price still applies.
+            if slug == "membership" and ln.get("issued_unit_cents") not in (None, ""):
+                unit_cents = min(unit_cents, int(ln["issued_unit_cents"]))
             # A product with a sale record keeps the price its unchanged line was issued
             # at, before, during or after the sale (Glen, 2026-11-26).
             # Only a line issued at, or now repriced to, the sale price is held, so it
