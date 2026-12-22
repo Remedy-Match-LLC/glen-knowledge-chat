@@ -73065,13 +73065,18 @@ def _repertoire_removal_reasons(cx, email, slugs):
             zero = _fh.zero_unit_slugs(cx, email, json.load(_f))
     except Exception as e:
         app.logger.warning("repertoire reasons: zero-quantity lookup failed: %s", e)
+        try:
+            cx.rollback()   # Postgres: an aborted read would fail every later statement
+        except Exception:
+            pass
         zero = None
     out = {}
     from datetime import datetime as _dt, timedelta as _td, timezone as _tz
     cutoff = (_dt.now(_tz.utc) - _td(days=365)).isoformat()
     for slug in slugs:
         if slug in last and last[slug] >= cutoff:
-            # Bought between the window check and this read: not a removal case.
+            # A sale inside the window: do not remove. Usually a web order under a
+            # retired twin's slug, which the window check above does not resolve.
             out[slug] = {"reason": "bought_within_365_days", "last_bought": last[slug][:10]}
         elif slug in last:
             out[slug] = {"reason": "bought_over_365_days_ago", "last_bought": last[slug][:10]}
