@@ -73047,13 +73047,16 @@ def api_console_repertoire_reconcile():
         if removed:
             # Rows are stored under whatever slug was current then; match on the live one.
             stored = [r[0] for r in cx.execute(
-                "SELECT slug FROM repertoire WHERE email=?", (email,)).fetchall()]
+                "SELECT slug FROM repertoire WHERE lower(email)=?", (email,)).fetchall()]
             raw = sorted({x for x in stored if (_live(x) or x) in set(removed)})
-            ph = ",".join("?" for _ in raw)
-            cx.execute(
-                f"DELETE FROM repertoire WHERE email=? AND slug IN ({ph})",
-                [email, *raw])
-            cx.commit()
+            # Report what was actually found and deleted, not what was asked for.
+            removed = sorted({(_live(x) or x) for x in raw})
+            if raw:
+                ph = ",".join("?" for _ in raw)
+                cx.execute(
+                    f"DELETE FROM repertoire WHERE lower(email)=? AND slug IN ({ph})",
+                    [email, *raw])
+                cx.commit()
         after = sorted(_rep.repertoire_slugs(cx, email))
     return ok({"email": email, "applied": apply, "only": sorted(only), "before": before,
                "valid_purchase_slugs": sorted(valid), "removed": removed,
