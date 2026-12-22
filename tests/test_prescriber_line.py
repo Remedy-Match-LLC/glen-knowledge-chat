@@ -3,6 +3,8 @@ and an answer that touches a medicine the visitor takes tells them to consult th
 The doctor sentence of card #1297 is not added on top of it."""
 import hashlib
 
+import pytest
+
 from dashboard import doctor_line
 from dashboard.doctor_line import PRESCRIBER, SENTENCE
 from tests.test_scoped_answers import appmod  # noqa: F401
@@ -53,3 +55,68 @@ def test_closing_lines_say_it_once(appmod):  # noqa: F811
     tail = appmod._closing_lines(q, "Try more greens.\n\n" + PRESCRIBER)
     assert SENTENCE not in tail
     assert appmod._closing_lines(q, "Try more greens.").endswith(SENTENCE)
+
+
+def _origin_long_form(is_logged_in, note):
+    """_long_form_synth_instr as it was on origin/main b51d9fd3, before card #1315."""
+    ns = {"_SOURCED_PRODUCT_NOTE": note}
+    exec(_ORIGIN_LONG_FORM, ns)
+    return ns["_long_form_synth_instr"](is_logged_in)
+
+
+_ORIGIN_LONG_FORM = '''
+def _long_form_synth_instr(is_logged_in):
+    if is_logged_in:
+        return (
+            "Produce the BREAK & REBUILD LONG-FORM response — follow the "
+            "6-step arc described in the system prompt (opening insight -> Justify the "
+            "false belief -> Break -> Rebuild -> Journey -> The one thing + "
+            "next step). Do NOT print a 'Hook' label; the opening insight is just "
+            "the first line. Glen's voice, not Brunson's; practitioner-clinical, "
+            "no hype. List sources at the end. "
+            + _SOURCED_PRODUCT_NOTE + " "
+            "If the question implies a single hidden assumption a brief answer would "
+            "credit-then-question, make breaking THAT assumption the central belief "
+            "you break and rebuild."
+        )
+    return (
+        "Produce the EXTENDED FORMAT response — full clinical depth, "
+        "mechanism, dosage ranges, supporting citations, edge cases. "
+        + _SOURCED_PRODUCT_NOTE + " "
+        "List sources at the end. "
+        "If the question implies a single hidden assumption a brief answer would "
+        "credit-then-question, make breaking THAT assumption the central belief "
+        "you break and rebuild."
+    )
+'''
+
+
+@pytest.mark.parametrize("logged_in", [True, False])
+def test_long_form_carries_the_rule_and_is_otherwise_unchanged(appmod, logged_in):  # noqa: F811
+    got = appmod._long_form_synth_instr(logged_in)
+    assert got.count(PRESCRIBER) == 1
+    assert got.endswith("\n\n" + appmod._PRESCRIBER_RULE)
+    before = got[:-len("\n\n" + appmod._PRESCRIBER_RULE)]
+    assert before == _origin_long_form(logged_in, appmod._SOURCED_PRODUCT_NOTE)
+
+
+@pytest.mark.parametrize("long_form", [True, False])
+def test_caution_answer_carries_the_rule(appmod, monkeypatch, long_form):  # noqa: F811
+    monkeypatch.setattr(appmod, "_caution_subjects_asked", lambda *a, **k: True)
+    for name in ("_caution_openings", "_not_on_label_lines", "_label_caffeine_lines"):
+        monkeypatch.setattr(appmod, name, lambda *a, **k: [])
+    got = appmod._caution_synth_instr("I take warfarin, what helps sleep?", [], long_form=long_form)
+    assert appmod._PRESCRIBER_RULE in got and got.count(PRESCRIBER) == 1
+
+
+@pytest.mark.parametrize("long_form", [True, False])
+def test_protocol_answer_carries_the_rule(appmod, monkeypatch, long_form):  # noqa: F811
+    monkeypatch.setattr(appmod, "_has_protocol_source", lambda *a, **k: True)
+    got = appmod._protocol_synth_instr(["x"], long_form=long_form)
+    assert appmod._PRESCRIBER_RULE in got and got.count(PRESCRIBER) == 1
+
+
+def test_every_form_routes_through_one_rule(appmod):  # noqa: F811
+    q = "I take Plavix, what helps circulation?"
+    for mode, logged in (("brief", False), ("full", False), ("full", True)):
+        assert PRESCRIBER in appmod._chat_synth_instr(q, [], mode, logged)

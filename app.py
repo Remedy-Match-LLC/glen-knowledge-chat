@@ -4882,7 +4882,7 @@ def _caution_synth_instr(query_text: str, prior_user_turns=None, long_form=False
                  "the caffeine amount: " + " ".join(_label) + "\n")
     rules = (head + "Keep every other rule: product links only from the "
              "injection table, and product claims only from sources ("
-             + _SOURCED_PRODUCT_NOTE + ").\n\n")
+             + _SOURCED_PRODUCT_NOTE + ").\n" + _PRESCRIBER_RULE + "\n")
     if long_form:
         return rules + "List sources at the end.\n\n"
     return (rules
@@ -6384,7 +6384,7 @@ def _protocol_synth_instr(sources_list, long_form=False):
         return None
     rules = (_PROTOCOL_ANSWER_RULES + "Keep every other rule: product links only from "
              "the injection table, and product claims only from sources ("
-             + _SOURCED_PRODUCT_NOTE + ").\n\n")
+             + _SOURCED_PRODUCT_NOTE + ").\n" + _PRESCRIBER_RULE + "\n")
     if long_form:
         return rules + "List sources at the end.\n\n"
     return (rules
@@ -7080,14 +7080,15 @@ _CTA_DIRECTIVE_SPEC = (
 
 # Card #1315 (Glen, 2026-12-22, "approved with changes"): the 5 beats stay as they are, and an
 # answer that touches a medicine the visitor takes also tells them to consult the prescriber.
+# Every answer form carries it: the brief, the long form, the caution and protocol answers.
 # His words: "adding a statement that they should consult with the prescribing doctor on any
 # changes or additions to their plan for self-healing." doctor_line.line() does not add its own
 # doctor sentence to an answer that already has this one, so the reply says it once.
 _PRESCRIBER_RULE = (
     "- PRESCRIBING DOCTOR: when the answer touches a medicine the visitor takes, or a\n"
-    "  condition they are being treated for with one, keep the 5 beats as they are and end\n"
-    "  beat 5 with this sentence, word for word: \"" + _doctor_line_mod.PRESCRIBER + "\"\n"
-    "  It goes before the Sources line and does not count toward the 200-word cap. Never\n"
+    "  condition they are being treated for with one, keep the rest of the answer as it is\n"
+    "  and end its main text with this sentence, word for word: \"" + _doctor_line_mod.PRESCRIBER + "\"\n"
+    "  It goes before the Sources line and does not count toward any word cap. Never\n"
     "  tell them to stop, reduce or change a medicine, and never imply that Dr. Glen treats\n"
     "  or prescribes. When no medicine of theirs comes up, leave the sentence out.\n")
 
@@ -7228,6 +7229,7 @@ def _long_form_synth_instr(is_logged_in: bool) -> str:
             "If the question implies a single hidden assumption a brief answer would "
             "credit-then-question, make breaking THAT assumption the central belief "
             "you break and rebuild."
+            "\n\n" + _PRESCRIBER_RULE
         )
     return (
         "Produce the EXTENDED FORMAT response — full clinical depth, "
@@ -7237,6 +7239,7 @@ def _long_form_synth_instr(is_logged_in: bool) -> str:
         "If the question implies a single hidden assumption a brief answer would "
         "credit-then-question, make breaking THAT assumption the central belief "
         "you break and rebuild."
+        "\n\n" + _PRESCRIBER_RULE
     )
 
 
