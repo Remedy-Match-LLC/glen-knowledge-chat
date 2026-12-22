@@ -65,7 +65,7 @@ def _send_alert(context, error, when, *, db_path="", persisted=True):
                 f"If this says NOT PERSISTED, or the Ledger DB is not the prod "
                 f"/data disk, this failure will NOT appear in the Money console.")
         send_email(OWNER_EMAIL, "⚠️ Card payment failure (Stripe)", body,
-                   from_name="Remedy Match Ops")
+                   from_name="Remedy Match Ops", notice="stripe_card_failure")
         return True
     except Exception as e:  # never propagate
         print(f"[stripe-alert] email skipped: {e!r}", flush=True)

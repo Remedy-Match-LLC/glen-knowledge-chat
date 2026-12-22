@@ -208,6 +208,19 @@ def _rows(logdb):
         cx.close()
 
 
+def test_only_the_staff_copies_name_an_internal_notice(client, logdb, monkeypatch):
+    """The enquirer's email is client mail: it must never carry notice=, so a client's
+    unsubscribe still stops it. Recorded at the real send_email call (2026-12-22)."""
+    calls = []
+    monkeypatch.setattr(app._inbox, "send_email",
+                        lambda to, subject, body, **k: calls.append((to, k)) or {"id": "m1"})
+    app._kloud_enquiry_velocity = app.VelocityLimiter()
+    assert _post(client).status_code == 200
+    assert calls[0] == ("pat@example.com", {})
+    assert [(t, k.get("notice")) for t, k in calls[1:]] == [
+        (t, "kloud_enquiry_staff") for t in KE.NOTIFY]
+
+
 def test_an_enquiry_is_kept_and_emails_the_enquirer_and_both_staff(client, sent, logdb):
     r = _post(client)
     assert r.status_code == 200 and r.get_json() == {"ok": True}

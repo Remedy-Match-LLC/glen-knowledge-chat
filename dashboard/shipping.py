@@ -1182,7 +1182,8 @@ def _watch_alert(subject: str, body: str) -> bool:
     failure must not undo an applied rate."""
     try:
         from dashboard import inbox as _inbox
-        res = _inbox.send_email(USPS_WATCH_ALERT_TO, subject, body) or {}
+        res = _inbox.send_email(USPS_WATCH_ALERT_TO, subject, body,
+                                notice="usps_price_watch") or {}
         if not res.get("id"):
             print(f"[usps-rate-check] alert not sent: {res!r}", flush=True)
             return False

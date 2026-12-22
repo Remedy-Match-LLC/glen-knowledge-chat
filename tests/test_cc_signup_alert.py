@@ -8,8 +8,9 @@ import app as appmod
 def _capture_glen(monkeypatch):
     sent = []
     monkeypatch.setattr(appmod, "_send_full_report_email",
-                        lambda to, name, subject, body: sent.append(
-                            {"to": to, "subject": subject, "body": body}) or ("smtp", None))
+                        lambda to, name, subject, body, **k: sent.append(
+                            {"to": to, "subject": subject, "body": body,
+                             "notice": k.get("notice")}) or ("smtp", None))
     return sent
 
 
@@ -24,6 +25,7 @@ def test_first_cc_signup_emails_glen_once(monkeypatch, tmp_path):
     assert "client@x.com" in sent[0]["body"]
     assert "6mo term" in sent[0]["body"]
     assert "$99.00" in sent[0]["body"]
+    assert sent[0]["notice"] == "cc_first_signup"     # staff notice, past an unsubscribe
     # Second signup must NOT re-alert (once-guard).
     appmod._notify_first_cc_signup("client2@x.com", "Continuous Care up front (12 months)", 99000)
     assert len(sent) == 1
