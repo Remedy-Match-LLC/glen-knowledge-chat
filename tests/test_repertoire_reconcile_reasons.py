@@ -125,3 +125,51 @@ def test_a_sale_of_a_retired_twin_counts_for_the_live_product(tmp_path, monkeypa
     cx.execute("INSERT INTO purchase_history VALUES (?,?,?,?,?)", (EMAIL, old, "2021-02-03", "fmp", "x2"))
     assert A._repertoire_removal_reasons(cx, EMAIL, [live])[live] == {
         "reason": "bought_over_365_days_ago", "last_bought": "2021-02-03"}
+
+
+def _post(q):
+    return A.app.test_client().post(f"/api/console/repertoire-reconcile?email={EMAIL}{q}",
+                                    headers={"X-Console-Key": "k"})
+
+
+def test_apply_must_name_the_reasons_it_removes(tmp_path, monkeypatch):
+    db, *_ = _db(tmp_path, monkeypatch)
+    for q in ("&apply=1", "&apply=1&only=bought_within_365_days", "&apply=1&only=nonsense"):
+        assert _post(q).status_code == 400
+    assert sqlite3.connect(db).execute("SELECT count(*) FROM repertoire").fetchone()[0] == 4
+
+
+def test_apply_removes_only_the_named_reasons(tmp_path, monkeypatch):
+    db, zslug, oslug = _db(tmp_path, monkeypatch)
+    r = _post("&apply=1&only=zero_quantity_only,no_purchase_found")
+    assert r.status_code == 200, r.data
+    d = r.get_json()["data"]
+    assert sorted(d["removed"]) == sorted([zslug, "never-sold"])
+    assert set(d["after"]) == {oslug, "old-order-thing"}
+
+
+def test_a_recent_sale_under_a_retired_slug_keeps_the_live_row(tmp_path, monkeypatch):
+    import dashboard.products as P
+    old, live = "retired-twin-slug", "live-twin-slug"
+    monkeypatch.setattr(P, "superseded_slug", lambda s, products=None: live if s == old else s)
+    db, *_ = _db(tmp_path, monkeypatch)
+    from datetime import datetime, timezone
+    cx = sqlite3.connect(db)
+    cx.execute("INSERT INTO orders (id,created_at,source,external_ref,name,email,items_json,total_cents,status,pay_status) "
+               "VALUES (3,?,'store','r3','Ann',?,?,1000,'paid','paid')",
+               (datetime.now(timezone.utc).isoformat(), EMAIL, json.dumps([{"slug": old, "qty": 1}])))
+    cx.commit()
+    repertoire.add_skus(cx, EMAIL, [live], resolve=lambda s: s); cx.commit()
+    assert live not in _post("").get_json()["data"]["would_remove"]
+
+
+def test_a_row_stored_under_a_retired_slug_is_removed_by_its_live_name(tmp_path, monkeypatch):
+    import dashboard.products as P
+    monkeypatch.setattr(P, "superseded_slug", lambda s, products=None: "never-sold" if s == "old-never" else s)
+    db, *_ = _db(tmp_path, monkeypatch)
+    cx = sqlite3.connect(db)
+    cx.execute("DELETE FROM repertoire WHERE slug='never-sold'")
+    repertoire.add_skus(cx, EMAIL, ["old-never"], resolve=lambda s: s); cx.commit()
+    d = _post("&apply=1&only=no_purchase_found").get_json()["data"]
+    assert d["removed"] == ["never-sold"]
+    assert cx.execute("SELECT count(*) FROM repertoire WHERE slug='old-never'").fetchone()[0] == 0
