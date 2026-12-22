@@ -19002,6 +19002,10 @@ def _window_days_for_term(term_months):
 
 
 def _order_slugs_since(cx, email, window_days):
+    return [slug for slug, _ in _order_slug_dates(cx, email, window_days)]
+
+
+def _order_slug_dates(cx, email, window_days):
     """Item slugs from this email's completed purchases in the lookback window.
 
     Used to seed ``dashboard.repertoire`` on membership conversion.  Quotes,
@@ -19015,7 +19019,7 @@ def _order_slugs_since(cx, email, window_days):
     from dashboard.fmp_history import no_units as _no_units
     cx.row_factory = sqlite3.Row
     rows = cx.execute(
-        "SELECT items_json FROM orders WHERE lower(email)=? "
+        "SELECT items_json, created_at FROM orders WHERE lower(email)=? "
         "AND (pay_status='paid' OR status IN ('paid','shipped','delivered','done')) "
         # A $0 auto-paid order earns no reorder price (Glen, 2026-11-16).
         "AND LOWER(TRIM(COALESCE(pay_method,''))) NOT IN ('zero-total','no charge') "
@@ -19028,7 +19032,7 @@ def _order_slugs_since(cx, email, window_days):
             # A line that sold nothing earns no reorder price (2026-12-21). An item
             # with no qty key is one unit, as the order code reads it.
             if s and not _no_units(it.get("qty", 1)):
-                out.append(s)
+                out.append((s, r["created_at"] or ""))
     return out
 
 
@@ -73014,6 +73018,7 @@ def api_console_repertoire_reconcile():
         valid = set(_order_slugs_since(cx, email, 365) or [])
         valid.update(_ph.slugs_since(cx, email, 365) or [])
         remove = sorted(set(before) - valid)
+        why = _repertoire_removal_reasons(cx, email, remove)
         if apply and remove:
             ph = ",".join("?" for _ in remove)
             cx.execute(
@@ -73023,7 +73028,41 @@ def api_console_repertoire_reconcile():
         after = sorted(_rep.repertoire_slugs(cx, email))
     return ok({"email": email, "applied": apply, "before": before,
                "valid_purchase_slugs": sorted(valid), "removed": remove if apply else [],
-               "would_remove": remove, "after": after})
+               "would_remove": remove, "why": why, "after": after})
+
+
+def _repertoire_removal_reasons(cx, email, slugs):
+    """Read-only: why each would-be-removed repertoire row has no purchase in the
+    last 365 days. 'bought_over_365_days_ago' (with last_bought) means a real
+    sale exists, only older. 'zero_quantity_only' means the only FileMaker lines
+    for it sold nothing. 'no_purchase_found' means neither."""
+    from dashboard import purchase_history as _ph
+    from dashboard import fmp_history as _fh
+    if not slugs:
+        return {}
+    last = dict(_ph.last_purchased(cx, email) or {})
+    for slug, at in _order_slug_dates(cx, email, 365000):
+        if at > last.get(slug, ""):
+            last[slug] = at
+    zero = set()
+    try:
+        with open(os.path.join(os.path.dirname(__file__), "data", "fmp_slug_map.json"),
+                  encoding="utf-8") as _f:
+            zero = _fh.zero_unit_slugs(cx, email, json.load(_f))
+    except Exception as e:
+        app.logger.warning("repertoire reasons: zero-quantity lookup failed: %s", e)
+        zero = None
+    out = {}
+    for slug in slugs:
+        if slug in last:
+            out[slug] = {"reason": "bought_over_365_days_ago", "last_bought": last[slug][:10]}
+        elif zero is None:
+            out[slug] = {"reason": "unknown"}
+        elif slug in zero:
+            out[slug] = {"reason": "zero_quantity_only"}
+        else:
+            out[slug] = {"reason": "no_purchase_found"}
+    return out
 
 
 @app.route("/api/console/test-portal-welcome", methods=["POST"])
