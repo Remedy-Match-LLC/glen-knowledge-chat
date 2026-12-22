@@ -73098,8 +73098,8 @@ def _repertoire_removal_reasons(cx, email, slugs):
     cutoff = (_dt.now(_tz.utc) - _td(days=365)).isoformat()
     for slug in slugs:
         if slug in last and last[slug] >= cutoff:
-            # A sale inside the window: do not remove. Usually a web order under a
-            # retired twin's slug, which the window check above does not resolve.
+            # A sale inside the window: do not remove. Reached only if a sale lands
+            # between the window check and this read.
             out[slug] = {"reason": "bought_within_365_days", "last_bought": last[slug][:10]}
         elif slug in last:
             out[slug] = {"reason": "bought_over_365_days_ago", "last_bought": last[slug][:10]}
