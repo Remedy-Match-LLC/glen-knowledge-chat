@@ -21,7 +21,8 @@ import sys
 import json
 import urllib.error
 
-from _cron_http import DEPLOY_BACKOFF, DEPLOY_BUDGET, post_with_retry
+from _cron_http import (DEPLOY_BACKOFF, DEPLOY_BUDGET, NO_504_RETRY_STATUS,
+                        post_with_retry)
 
 WEB_URL = os.environ.get("WEB_URL", "https://glen-knowledge-chat.onrender.com").rstrip("/")
 CRON_SECRET = os.environ.get("CRON_SECRET") or os.environ.get("CONSOLE_SECRET", "")
@@ -109,9 +110,12 @@ def main():
     # ~4 minutes, long enough to wait out a deploy cutover; a sustained failure
     # re-raises here and we fail the run as before. The two legs above keep the short
     # default backoff, so the whole run stays well inside its 15-minute schedule.
+    # A 504 is not retried: the watcher has no claim by key, and a 504 can mean the
+    # first request is still running, so a retry could handle a message twice.
     try:
         body = json.loads(post_with_retry(url, headers, timeout=240,
                                            backoff=DEPLOY_BACKOFF, budget=DEPLOY_BUDGET,
+                                           retry_status=NO_504_RETRY_STATUS,
                                            label="reply-watcher-cron"))
     except urllib.error.HTTPError as e:
         print(f"[reply-watcher-cron] HTTP {e.code}: {e.read()[:300]!r}", flush=True)

@@ -140,6 +140,12 @@ def test_tick_repeated_502s_give_up_after_the_budget(tick, http, capsys):
     assert "tick failed: HTTP 502" in capsys.readouterr().out
 
 
+def test_tick_504_is_retried_because_sends_are_claimed(tick, http):
+    http["outcomes"] = [_http_error(504), OK_TICK]
+    assert tick.main() == 0
+    assert http["calls"] == 2
+
+
 def test_tick_400_fails_at_once(tick, http):
     http["outcomes"] = [_http_error(400), OK_TICK]
     assert tick.main() == 1
@@ -150,7 +156,7 @@ def test_tick_400_fails_at_once(tick, http):
 # --- glen-reply-watcher -----------------------------------------------------
 
 def test_watcher_502_then_200_succeeds(watcher, http):
-    http["outcomes"] = [_http_error(502), _http_error(504), _http_error(502), OK_WATCH]
+    http["outcomes"] = [_http_error(502), _http_error(503), _http_error(502), OK_WATCH]
     watcher.main()  # no SystemExit
     assert http["calls"] == 4
     assert http["sleeps"] == [10, 20, 30]
@@ -171,3 +177,13 @@ def test_watcher_400_fails_at_once(watcher, http):
         watcher.main()
     assert ex.value.code == 1
     assert http["calls"] == 1
+
+
+def test_watcher_does_not_retry_a_504(watcher, http):
+    # No claim by key: a 504 may mean the first run is still working.
+    http["outcomes"] = [_http_error(504), OK_WATCH]
+    with pytest.raises(SystemExit) as ex:
+        watcher.main()
+    assert ex.value.code == 1
+    assert http["calls"] == 1
+    assert http["sleeps"] == []

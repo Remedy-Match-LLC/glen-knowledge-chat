@@ -19,6 +19,8 @@ import urllib.error
 
 # 5xx statuses worth retrying (transient upstream/gateway blips, not the app's fault).
 RETRY_STATUS = {502, 503, 504}
+# For endpoints with no claim by key: a 504 may mean the request is still running.
+NO_504_RETRY_STATUS = {502, 503}
 # Waits (seconds) before each retry; total attempts = len(backoff) + 1.
 DEFAULT_BACKOFF = (5, 15)
 # Long enough to wait out a deploy cutover, when the web service answers 502 for
@@ -33,7 +35,8 @@ DEPLOY_BUDGET = 300
 
 
 def post_with_retry(url, headers, *, data=b"{}", timeout=300,
-                    backoff=DEFAULT_BACKOFF, label="cron", budget=None):
+                    backoff=DEFAULT_BACKOFF, label="cron", budget=None,
+                    retry_status=RETRY_STATUS):
     """POST `url` and return the response body as bytes.
 
     Retries on transient 5xx (RETRY_STATUS) and connection-level errors with the
@@ -43,6 +46,10 @@ def post_with_retry(url, headers, *, data=b"{}", timeout=300,
 
     `budget` (seconds), when given, stops retrying once the elapsed time plus the
     next wait would pass it; the last error is then re-raised.
+
+    `retry_status` narrows which statuses are retried. A 504 can mean the app got
+    the request and is still working, so an endpoint with no claim by key should
+    pass NO_504_RETRY_STATUS and fail a 504 at once.
 
     A read timeout (the server accepted the request and may still be working) is
     NOT retried: a second POST could run the job alongside the first.
@@ -65,7 +72,7 @@ def post_with_retry(url, headers, *, data=b"{}", timeout=300,
                 return r.read()
         except urllib.error.HTTPError as e:
             # HTTPError is a subclass of URLError, so it must be caught first.
-            if e.code in RETRY_STATUS and _may_retry(attempt):
+            if e.code in retry_status and _may_retry(attempt):
                 wait = backoff[attempt - 1]
                 print(f"[{label}] HTTP {e.code} (transient); "
                       f"retry {attempt}/{max_attempts - 1} in {wait}s", flush=True)
