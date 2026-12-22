@@ -147,8 +147,9 @@ def test_a_hard_bounce_or_complaint_still_blocks_an_internal_notice(mailbox, bou
 
 def test_every_allowlisted_type_is_wired_to_a_call_site():
     src = (REPO / "app.py").read_text() + "".join(
-        p.read_text() for p in (REPO / "dashboard").glob("*.py"))
-    named = set(re.findall(r'notice="([a-z_]+)"', src))
+        p.read_text() for p in (REPO / "dashboard").glob("*.py")) + (
+        REPO / "scrapers" / "practitioner_finder" / "run_all.py").read_text()
+    named = set(re.findall(r'notice=["\']([a-z_]+)["\']', src))
     assert es.INTERNAL_NOTICE_TYPES <= named, es.INTERNAL_NOTICE_TYPES - named
 
 

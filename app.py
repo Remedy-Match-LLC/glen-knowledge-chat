@@ -19215,7 +19215,7 @@ def _notify_first_cc_signup(email, plan_label, amount_cents):
             + (f"Amount: {amt}\n" if amt else "")
             + "\nThe offer redesign is converting. Onward.\n\nIn wellness,\nYour AI\n"
         )
-        _send_full_report_email(to, "Dr. Glen", subject, body)
+        _send_full_report_email(to, "Dr. Glen", subject, body, notice="cc_first_signup")
     except Exception as e:
         print(f"[cc-signup-alert] {e!r}", flush=True)
 
@@ -21266,7 +21266,8 @@ def _send_full_report_email(to_email: str, name: str,
                             subject: str, body: str, *,
                             respect_suppression: bool = True,
                             log_body: bool = True,
-                            bulk: bool = False, promo: bool = False):
+                            bulk: bool = False, promo: bool = False,
+                            notice: Optional[str] = None):
     """Send the full report — tries Gmail API → SMTP → GHL/Mailgun → console log.
     Returns (sent_via, error_or_none).
 
@@ -21289,8 +21290,17 @@ def _send_full_report_email(to_email: str, name: str,
                 _es.init_table(_cx)
                 # bulk is the free-book and other form mail, and promo is mail we thought of:
                 # a hold stops both.
-                if (_es.is_suppressed if bulk or promo else _es.blocks_service_mail)(_cx, to_email):
-                    print(f"[suppressed] skip full-report to {to_email}", flush=True)
+                # notice: a named internal notice to a staff inbox, see
+                # email_suppression.INTERNAL_NOTICE_TYPES. Only a bounce or complaint stops it.
+                if bulk or promo:
+                    _check = _es.is_suppressed
+                elif _es.is_internal_notice(notice, to_email):
+                    _check = _es.blocks_internal_notice
+                else:
+                    _check = _es.blocks_service_mail
+                if _check(_cx, to_email):
+                    print(f"[suppressed] skip full-report to {to_email}"
+                          + (f" notice={notice}" if notice else ""), flush=True)
                     return ("suppressed", None)
         except Exception as _e:  # noqa: BLE001 — never block a send on a check failure
             print(f"[suppress-check] full-report skipped: {_e!r}", flush=True)
@@ -21299,7 +21309,8 @@ def _send_full_report_email(to_email: str, name: str,
     if not bulk:
         try:
             from dashboard.inbox import send_email as _gmail_send
-            _gmail_send(to_email, subject, body)
+            # send_email runs the same check again, so it must see the same notice.
+            _gmail_send(to_email, subject, body, **({"notice": notice} if notice else {}))
             return ("gmail-api", None)
         except Exception as e:
             print(f"[full-report] Gmail API send failed: {e}", flush=True)
@@ -26357,7 +26368,8 @@ def api_practitioner_register():
             os.environ.get("RAE_EMAIL", "suerae1111@gmail.com"), "Rae",
             f"New practitioner portal registration: {clean['name']}",
             f"{clean['name']} ({clean['email']}) joined as {clean['portal_role']}. "
-            f"Wholesale unlocked: {unlocked}.")
+            f"Wholesale unlocked: {unlocked}.",
+            notice="practitioner_registration_rae")
     except Exception:
         pass
     return jsonify({"ok": True, "wholesale_unlocked": unlocked, "module_pay": module_pay,
@@ -26385,7 +26397,8 @@ def api_practitioner_resale_apply():
             os.environ.get("RAE_EMAIL", "suerae1111@gmail.com"), "Rae",
             "Resale license submitted for reselling activation",
             f"Practitioner {pid} submitted resale license {rln} ({state}). "
-            f"Approve at {PUBLIC_BASE_URL}/admin/wholesale.")
+            f"Approve at {PUBLIC_BASE_URL}/admin/wholesale.",
+            notice="resale_licence_rae")
     except Exception:
         pass
     return jsonify({"ok": True, "status": "pending"})
@@ -41132,7 +41145,8 @@ def _send_triage_digest():
             "(High-urgency items were emailed to you as they arrived.)\n\n" + body +
             "\nHandle these in console → Biofield Portal Editor → “Needs your attention”.")
     _send_full_report_email("drglenswartwout@gmail.com", "Dr. Glen",
-                            f"[Triage digest] {count} open item(s)", body)
+                            f"[Triage digest] {count} open item(s)", body,
+                            notice="triage_digest")
     return count
 
 
@@ -41185,7 +41199,7 @@ def _run_answer_audit():
             lines.append("")
         _send_full_report_email("drglenswartwout@gmail.com", "Dr. Glen",
                                 f"[Answer audit] {len(flagged)} question(s) flagged",
-                                "\n".join(lines))
+                                "\n".join(lines), notice="answer_audit")
     return asked, flagged
 
 
@@ -66423,7 +66437,8 @@ def api_wholesale_apply():
                 f"Resale license: {clean['resale_license_number']}"
                 + (f" ({clean['license_state']})" if clean['license_state'] else "") + "\n"
                 + (f"Practice: {clean['practice_name']}\n" if clean['practice_name'] else "")
-                + f"\nReview pending applications at {PUBLIC_BASE_URL}/admin/wholesale\n")
+                + f"\nReview pending applications at {PUBLIC_BASE_URL}/admin/wholesale\n",
+                notice="wholesale_application_rae")
         except Exception:
             pass
 

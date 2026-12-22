@@ -392,7 +392,7 @@ _NOTIFY_CHILD = (
     "import json, sys\n"
     "from dashboard.inbox import send_email\n"
     "a = json.loads(sys.stdin.read())\n"
-    "r = send_email(a['to'], a['subject'], a['body'])\n"
+    "r = send_email(a['to'], a['subject'], a['body'], notice='practitioner_finder_failure')\n"
     "print(json.dumps(r))\n"
     "sys.exit(0 if (r or {}).get('id') else 3)\n"
 )

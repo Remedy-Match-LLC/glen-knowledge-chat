@@ -241,6 +241,13 @@ INTERNAL_NOTICE_TYPES = frozenset({
     "stock_alert",                   # "Low stock: ..." / "Under one month of ..."
     "usps_price_watch",              # "USPS shipping price ..." / "USPS price check ..."
     "stripe_card_failure",           # "Card payment failure (Stripe)"
+    "cc_first_signup",               # "First Continuous Care signup"
+    "triage_digest",                 # "[Triage digest] N open item(s)"
+    "answer_audit",                  # "[Answer audit] N question(s) flagged"
+    "practitioner_registration_rae", # "New practitioner portal registration: ..."
+    "resale_licence_rae",            # "Resale license submitted for reselling activation"
+    "wholesale_application_rae",     # "New wholesale application: ..."
+    "practitioner_finder_failure",   # "[practitioner-finder] {adapter} failed"
 })
 
 # The business's own inboxes. A client address can never be exempt, whatever notice it is.
