@@ -287,9 +287,12 @@ def _sync_fully_paid_order(cx, order_id, method):
     # Payment durability must not depend on that optional projection.
     try:
         existing_order = orders.get_order(cx, order_id) or {}
-        # Once projected paid, later split/overpayments belong only in the ledger;
-        # do not rewrite the captured paid_cents/timestamp used for reconciliation.
+        # Once projected paid, the paid transition never runs again: status, pay_status,
+        # paid_at, paid_cents and the grants stay as they were. A later payment only
+        # credits the buyer anything now owed (card #1415, 2026-12-22: order 381 was
+        # topped up by Zelle and got no points and no Zelle credit).
         if existing_order.get("pay_status") == "paid":
+            resettle_paid_order(cx, order_id)
             return
         bal = balance(cx, order_id)
     except Exception:
@@ -323,6 +326,16 @@ def _sync_fully_paid_order(cx, order_id, method):
             except Exception as e:
                 print(f"[order_payments] membership grant skipped for #{order_id}: {e!r}",
                       flush=True)
+
+
+def resettle_paid_order(cx, order_id):
+    """After a payment on an order already paid: credit the buyer's points balance with
+    anything now owed and not yet given. Best-effort: never fails the ledger write."""
+    try:
+        orders.rejudge_points_on_paid_order(cx, orders.get_order(cx, order_id))
+    except Exception as e:  # noqa: BLE001
+        orders._safe_rollback(cx)
+        log.warning("order_payments: points re-judge skipped for #%s: %r", order_id, e)
 
 
 def add_payment(cx, order_id, amount_cents, method, *, source="manual",

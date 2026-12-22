@@ -109,6 +109,42 @@ def has_entry(cx, *, order_ref, reason, scope="rm"):
     return row is not None
 
 
+def topup_ref(order_ref, reason, owed_cents):
+    """The ledger key for a later top-up credit on an order already credited once.
+
+    The UNIQUE(order_ref, reason, scope) index allows one row per key, so a top-up needs
+    its own key. It carries the total owed after the top-up, so a rerun at the same
+    figure hits the same key and inserts nothing (card #1415, 2026-12-22)."""
+    return f"{order_ref}#{reason}-to-{int(owed_cents)}"
+
+
+def order_credited_cents(cx, *, order_ref, reason, scope="rm"):
+    """Total positive credit already given for one order and reason: the first row,
+    keyed on the order_ref itself, plus any top-up rows keyed by topup_ref."""
+    prefix = f"{order_ref}#{reason}-to-"
+    row = cx.execute(
+        "SELECT COALESCE(SUM(delta_cents),0) FROM points_ledger WHERE reason=? AND scope=? "
+        "AND delta_cents > 0 AND (order_ref=? OR substr(order_ref, 1, ?)=?)",
+        (reason, scope, order_ref, len(prefix), prefix)).fetchone()
+    return int((row[0] if row else 0) or 0)
+
+
+def credit_shortfall(cx, email, *, owed_cents, reason, order_ref, scope="rm"):
+    """Credit only what is owed for this order and reason beyond what was already
+    credited. Never debits: a lower figure owed credits nothing and takes nothing back.
+    Idempotent: a rerun at the same figure finds nothing short. Returns cents credited."""
+    owed = int(owed_cents or 0)
+    short = owed - order_credited_cents(cx, order_ref=order_ref, reason=reason, scope=scope)
+    if short <= 0:
+        return 0
+    key = (topup_ref(order_ref, reason, owed)
+           if has_entry(cx, order_ref=order_ref, reason=reason, scope=scope) else order_ref)
+    if has_entry(cx, order_ref=key, reason=reason, scope=scope):
+        return 0
+    credit(cx, email, value_cents=short, reason=reason, order_ref=key, scope=scope)
+    return short
+
+
 def credit(cx, email: str, *, value_cents: int, reason: str, order_ref: str, scope: str = "rm") -> None:
     """Idempotent direct credit — bypasses earn_pct calculation. Safe to call repeatedly."""
     if not has_entry(cx, order_ref=order_ref, reason=reason, scope=scope):

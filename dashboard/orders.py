@@ -1777,6 +1777,39 @@ def set_points_settle_hook(fn):
     _points_settle_hook = fn
 
 
+# App-layer re-judge of the buyer's own-purchase earn on an order that is already paid
+# and has been amended or topped up. Signature: hook(cx, order) -> cents credited. It
+# credits only the shortfall and never takes points back (card #1415, 2026-12-22).
+_points_rejudge_hook = None
+
+
+def set_points_rejudge_hook(fn):
+    """Register the app-side earn re-judge for a paid order (fn(cx, order))."""
+    global _points_rejudge_hook
+    _points_rejudge_hook = fn
+
+
+def rejudge_points_on_paid_order(cx, order):
+    """Re-judge the buyer's credits on an order already paid, after a later payment or an
+    amendment. Credits the buyer's points balance with anything now owed and not yet
+    given: the Zelle or Wise fee-free credit and the own-purchase earn. Points and credits
+    apply to the next order (Glen, card #1409), so nothing here touches the order, its
+    total, its redeemed points or any payment, and nothing is ever taken back. It runs
+    none of the paid-transition effects (grants, referrals, emails). Best-effort."""
+    if not order or is_no_charge(order) or order.get("pay_status") != "paid":
+        return
+    if order.get("status") == "cancelled":
+        return
+    credit_fee_free_on_payment(cx, order)
+    if not _points_rejudge_hook:
+        return
+    try:
+        _points_rejudge_hook(cx, order)
+    except Exception as e:
+        _safe_rollback(cx)
+        print(f"[orders] points re-judge skipped for #{order.get('id')}: {e!r}", flush=True)
+
+
 def settle_points_on_payment(cx, order):
     """Run the registered points settlement for an order that has just become paid.
     Best-effort: a points hiccup never fails the payment record."""
@@ -1858,12 +1891,14 @@ def credit_fee_free_on_payment(cx, order, *, action_method=None, action_cents=No
         if cents <= 0:
             return 0
         _points.init_points_table(cx)
-        if _points.has_entry(cx, order_ref=ref, reason=_points.FEE_FREE_REASON):
-            return 0
-        _points.credit(cx, email, value_cents=cents, reason=_points.FEE_FREE_REASON,
-                       order_ref=ref)
+        # Credit only the part not credited yet, so a later Zelle or Wise payment on an
+        # order already credited, or already paid by card, earns on its own money (card
+        # #1415, 2026-12-22). A void or refund lowers the figure owed and takes nothing
+        # back; a rerun at the same figure credits nothing.
+        credited = _points.credit_shortfall(cx, email, owed_cents=cents,
+                                            reason=_points.FEE_FREE_REASON, order_ref=ref)
         cx.commit()
-        return cents
+        return credited
     except Exception as e:
         # Postgres leaves a failed transaction aborted: roll it back so the caller's next
         # statement still runs (review rounds 1 and 2). The payment itself is committed.

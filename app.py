@@ -14701,6 +14701,86 @@ def _capture_portal_referral(dispensary_code, patient_email, practitioner_email,
         print(f"[referrals] portal capture skipped: {_e!r}", flush=True)
 
 
+def _buyer_earn_base_cents(cx, order, email, *, order_ref, as_of_order_id=None):
+    """The spend a buyer earns own-purchase points on for this order, or 0 when it earns
+    none: the full-price rule (no discount, no points used, no line below its store
+    price), no points on a wholesale sale, and the affiliate first-order rule. Shared by
+    the first settlement and the paid-order re-judge so both apply the same rules.
+
+    as_of_order_id counts only orders up to this one for the first-order rule, so a
+    re-judge long after the sale still sees the order as the buyer's first."""
+    redeemed = int(order.get("points_redeemed_cents") or 0)
+    discount = int(order.get("discount_cents") or 0)
+    # Earn on PRODUCT spend only: total includes GET (absorbed) when TAX_ENABLED, so net out
+    # both shipping and get_cents to avoid earning points on tax/shipping.
+    product_cents = (int(order.get("total_cents") or 0)
+                     - int(order.get("shipping_cents") or 0)
+                     - int(order.get("get_cents") or 0))
+    try:
+        below_store = _order_has_line_below_store_price(order)
+    except Exception as _bse:
+        # A malformed line must not skip the other credits; it only refuses earn.
+        print(f"[points] below-store-price check failed ref={order_ref}: {_bse!r}",
+              flush=True)
+        below_store = True
+    if not (discount == 0 and redeemed == 0 and product_cents > 0
+            and not _is_wholesale_order(order) and not below_store):
+        return 0
+    # Suppression gate: if rewards are enabled AND this is buyer's first order
+    # AND there is an attributed referrer, don't give the buyer earn points.
+    if _rewards_enabled():
+        try:
+            if as_of_order_id is None:
+                order_count = cx.execute(
+                    "SELECT COUNT(*) FROM orders WHERE lower(email)=?",
+                    (email,)
+                ).fetchone()[0]
+            else:
+                order_count = cx.execute(
+                    "SELECT COUNT(*) FROM orders WHERE lower(email)=? AND id<=?",
+                    (email, int(as_of_order_id))
+                ).fetchone()[0]
+            if order_count <= 1 and _referrer_slug_for_email(cx, email) is not None:
+                return 0
+        except Exception as _se:
+            print(f"[rewards] suppression check failed: {_se!r}", flush=True)
+    return max(0, product_cents - _sale_line_cents(order) - _buyer_priced_line_cents(order))
+
+
+def _rejudge_paid_order_earn(order):
+    """Re-judge the buyer's own-purchase earn on an order already paid, after it was
+    amended or topped up (card #1415, 2026-12-22). Credits the buyer's points balance
+    with the earn now owed beyond what was already credited. Earn already given is never
+    reduced or taken back. Nothing on the order changes: points apply to the next order
+    (Glen, card #1409). Only a fully paid order is judged, so no earn is credited on money
+    not yet received. Returns cents credited. Best-effort."""
+    from dashboard import points as _points
+    from dashboard import order_payments as _op_rj
+    if not order or _bos_orders.is_no_charge(order):
+        return 0
+    if order.get("pay_status") != "paid" or order.get("status") == "cancelled":
+        return 0
+    email = (order.get("email") or "").strip().lower()
+    order_ref = (order.get("external_ref") or "").strip()
+    if not email or not order_ref:
+        return 0
+    try:
+        earn_pct = float(_pricing_settings().get("points_earn_pct", 0.05))
+        with db.connect(LOG_DB) as cx:
+            cx.row_factory = sqlite3.Row
+            _points.init_points_table(cx)
+            if _op_rj.balance(cx, int(order["id"]))["balance_cents"] > 0:
+                return 0
+            base = _buyer_earn_base_cents(cx, order, email, order_ref=order_ref,
+                                          as_of_order_id=int(order["id"]))
+            owed = int(round(base * earn_pct)) if base > 0 else 0
+            return _points.credit_shortfall(cx, email, owed_cents=owed, reason="earn",
+                                            order_ref=order_ref)
+    except Exception as _e:
+        print(f"[points] paid-order re-judge skipped ref={order_ref}: {_e!r}", flush=True)
+        return 0
+
+
 def _settle_order_points(order, *, order_ref):
     """On a PAID order: deduct redeemed points, and earn 5% if it was a full-price order.
     Idempotent per order_ref. Best-effort -- never raises into the return handler.
@@ -14713,12 +14793,6 @@ def _settle_order_points(order, *, order_ref):
         return
     earn_pct = float(_pricing_settings().get("points_earn_pct", 0.05))
     redeemed = int(order.get("points_redeemed_cents") or 0)
-    discount = int(order.get("discount_cents") or 0)
-    # Earn on PRODUCT spend only: total includes GET (absorbed) when TAX_ENABLED, so net out
-    # both shipping and get_cents to avoid earning points on tax/shipping.
-    product_cents = (int(order.get("total_cents") or 0)
-                     - int(order.get("shipping_cents") or 0)
-                     - int(order.get("get_cents") or 0))
     with db.connect(LOG_DB) as cx:
         cx.row_factory = sqlite3.Row
         _points.init_points_table(cx)
@@ -14737,36 +14811,11 @@ def _settle_order_points(order, *, order_ref):
         # Earn only on a full-price order (no discount, no points used, and no line below its
         # store price) -- the "full-price only" rule.
         # Additional suppression: skip buyer earn on an affiliate-acquired FIRST order.
-        try:
-            below_store = _order_has_line_below_store_price(order)
-        except Exception as _bse:
-            # A malformed line must not skip the credits below; it only refuses earn.
-            print(f"[points] below-store-price check failed ref={order_ref}: {_bse!r}",
-                  flush=True)
-            below_store = True
-        if discount == 0 and redeemed == 0 and product_cents > 0 \
-                and not _is_wholesale_order(order) \
-                and not below_store \
-                and not _points.has_entry(cx, order_ref=order_ref, reason="earn"):
-            # Suppression gate: if rewards are enabled AND this is buyer's first order
-            # AND there is an attributed referrer, don't give the buyer earn points.
-            suppress = False
-            if _rewards_enabled():
-                try:
-                    order_count = cx.execute(
-                        "SELECT COUNT(*) FROM orders WHERE lower(email)=?",
-                        (email,)
-                    ).fetchone()[0]
-                    if order_count <= 1 and _referrer_slug_for_email(cx, email) is not None:
-                        suppress = True
-                except Exception as _se:
-                    print(f"[rewards] suppression check failed: {_se!r}", flush=True)
-            if not suppress:
-                _earn_on = (product_cents - _sale_line_cents(order)
-                            - _buyer_priced_line_cents(order))
-                if _earn_on > 0:
-                    _points.earn(cx, email, full_price_cents=_earn_on, earn_pct=earn_pct,
-                                 order_ref=order_ref)
+        if not _points.has_entry(cx, order_ref=order_ref, reason="earn"):
+            _earn_on = _buyer_earn_base_cents(cx, order, email, order_ref=order_ref)
+            if _earn_on > 0:
+                _points.earn(cx, email, full_price_cents=_earn_on, earn_pct=earn_pct,
+                             order_ref=order_ref)
         # ── Phase 4: image-pick reward (1 point per product the buyer picked both pairs for) ──
         try:
             from dashboard import sales_votes as _sv4
@@ -66549,6 +66598,7 @@ def _settle_points_on_altpay(order):
 
 
 _bos_orders.set_points_settle_hook(lambda _cx, _o: _settle_points_on_altpay(_o))
+_bos_orders.set_points_rejudge_hook(lambda _cx, _o: _rejudge_paid_order_earn(_o))
 import dashboard.combined_shipments as _bos_combined_shipments  # noqa: F401 (household combined-shipment model + actions)
 import dashboard.coaching as _coaching_actions  # noqa: F401 (registers coaching.grant action)
 import dashboard.finance as _bos_finance  # noqa: F401 (registers money signal + finance actions)
@@ -69140,7 +69190,19 @@ def _reprice_and_persist_invoice(cx, order, lines_in, *, pickup, discount_cents_
         shipping_hand_set=(None if keep_hand_set
                            else bool(priced.get("shipping_hand_set"))))
     _harvest_line_note_snippets(cx, priced["items_rec"])
-    return priced, (order.get("pay_status") == "paid")
+    was_paid = (order.get("pay_status") == "paid")
+    if was_paid:
+        # An amended paid order: credit the buyer any points or fee-free credit it now
+        # earns and did not get (card #1415). Nothing on the order changes and nothing
+        # is taken back. Only a fully paid order earns, so a raise waits for its top-up.
+        try:
+            cx.commit()
+            _bos_orders.rejudge_points_on_paid_order(
+                cx, _bos_orders.get_order(cx, int(order["id"])))
+        except Exception as _rje:
+            print(f"[points] amended-order re-judge skipped #{order.get('id')}: {_rje!r}",
+                  flush=True)
+    return priced, was_paid
 
 
 def _keep_issued_unit(issued, repriced):
