@@ -21,7 +21,7 @@ import sys
 import json
 import urllib.error
 
-from _cron_http import post_with_retry
+from _cron_http import DEPLOY_BACKOFF, DEPLOY_BUDGET, post_with_retry
 
 WEB_URL = os.environ.get("WEB_URL", "https://glen-knowledge-chat.onrender.com").rstrip("/")
 CRON_SECRET = os.environ.get("CRON_SECRET") or os.environ.get("CONSOLE_SECRET", "")
@@ -105,10 +105,13 @@ def main():
 
     url = f"{WEB_URL}/api/cron/reply-watch"
     headers = {"X-Cron-Secret": CRON_SECRET, "Content-Type": "application/json"}
-    # Transient 5xx / connection blips are retried inside post_with_retry; a sustained
-    # failure re-raises here and we fail the run as before.
+    # Transient 5xx / connection blips are retried inside post_with_retry for up to
+    # ~4 minutes, long enough to wait out a deploy cutover; a sustained failure
+    # re-raises here and we fail the run as before. The two legs above keep the short
+    # default backoff, so the whole run stays well inside its 15-minute schedule.
     try:
         body = json.loads(post_with_retry(url, headers, timeout=240,
+                                           backoff=DEPLOY_BACKOFF, budget=DEPLOY_BUDGET,
                                            label="reply-watcher-cron"))
     except urllib.error.HTTPError as e:
         print(f"[reply-watcher-cron] HTTP {e.code}: {e.read()[:300]!r}", flush=True)

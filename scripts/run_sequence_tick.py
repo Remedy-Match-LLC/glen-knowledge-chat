@@ -9,7 +9,8 @@ import json
 import os
 import sys
 import urllib.error
-import urllib.request
+
+from _cron_http import DEPLOY_BACKOFF, DEPLOY_BUDGET, post_with_retry
 
 BASE = os.environ.get("WEB_URL", "https://glen-knowledge-chat.onrender.com").rstrip("/")
 SECRET = os.environ.get("CRON_SECRET") or os.environ.get("CONSOLE_SECRET", "")
@@ -19,13 +20,20 @@ def main():
     if not SECRET:
         print("no CRON_SECRET; refusing to run", flush=True)
         return 1
-    req = urllib.request.Request(f"{BASE}/api/cron/sequence-tick", method="POST",
-                                 data=b"", headers={"X-Cron-Secret": SECRET})
+    # A deploy cutover answers 502 for 1 to 2.5 minutes; post_with_retry waits it
+    # out (~4 minutes) on 502/503/504 and connection errors. Re-running is safe: each
+    # send is claimed by UNIQUE(slug, step_no, email) before it goes out.
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            body = json.loads(r.read() or b"{}")
+        raw = post_with_retry(f"{BASE}/api/cron/sequence-tick",
+                              {"X-Cron-Secret": SECRET}, data=b"", timeout=120,
+                              backoff=DEPLOY_BACKOFF, budget=DEPLOY_BUDGET,
+                              label="sequence-tick")
+        body = json.loads(raw or b"{}")
     except urllib.error.HTTPError as e:
         print(f"tick failed: HTTP {e.code} {e.read().decode()[:200]}", flush=True)
+        return 1
+    except urllib.error.URLError as e:
+        print(f"tick failed: connection error {e.reason!r}", flush=True)
         return 1
     print(json.dumps(body), flush=True)
     # A tick that sent nothing is normal (every sequence ships inactive); a tick
