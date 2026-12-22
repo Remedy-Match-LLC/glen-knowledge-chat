@@ -21,7 +21,7 @@ import sys
 import json
 import urllib.error
 
-from _cron_http import post_with_retry
+from _cron_http import post_with_retry, wait_until_up
 
 WEB_URL = os.environ.get("WEB_URL", "https://glen-knowledge-chat.onrender.com").rstrip("/")
 CRON_SECRET = os.environ.get("CRON_SECRET") or os.environ.get("CONSOLE_SECRET", "")
@@ -100,6 +100,14 @@ def run_usps_status():
 
 
 def main():
+    # Wait out a deploy cutover with a side-effect-free GET of / (Render's own health
+    # check path; it serves a static page). The reply-watch POST below has no claim by
+    # key, so it is never retried more than main's original short schedule: a 502 or a
+    # dropped connection does not prove the app did nothing.
+    if not wait_until_up(f"{WEB_URL}/", label="reply-watcher-cron"):
+        print("[reply-watcher-cron] web service still down at the deadline", flush=True)
+        sys.exit(1)
+
     run_cns_tracking()
     run_usps_status()
 

@@ -31,7 +31,10 @@ def runner(monkeypatch):
     monkeypatch.setenv("CRON_SECRET", "s3cret")
     monkeypatch.setenv("WEB_URL", "https://example.invalid")
     mod = importlib.import_module("run_reply_watcher_cron")
-    return importlib.reload(mod)
+    mod = importlib.reload(mod)
+    # The readiness GET is covered in test_cron_deploy_retry.py.
+    monkeypatch.setattr(mod, "wait_until_up", lambda *a, **k: True)
+    return mod
 
 
 def _ok(url):
