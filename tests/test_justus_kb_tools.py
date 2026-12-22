@@ -45,6 +45,7 @@ def test_a_va_search_returns_no_passage_from_business_or_training(monkeypatch):
     assert asked and not set(asked) & CLIENT_NOTE_NAMESPACES, asked
     for ns in ("business", "training"):
         assert f"passage from {ns}" not in out
+    assert "passage from clinical-qa" in out   # the VA search still answers (round 2)
     asked.clear()
     owner_out = str(app._kb_search("client report", Actor(role=OWNER), max_results=50))
     assert "business" in asked and "training" in asked   # owner search keeps them
