@@ -116,10 +116,10 @@ def test_a_malformed_old_order_never_breaks_the_preview(tmp_path, monkeypatch):
 
 
 def test_a_sale_of_a_retired_twin_counts_for_the_live_product(tmp_path, monkeypatch):
-    from dashboard.products import superseded_slug
-    old = "ei8-microbes-liver-integrator"
-    live = superseded_slug(old)
-    assert live != old
+    # Its own retired/live pair, so the test does not depend on the catalog's state.
+    import dashboard.products as P
+    old, live = "retired-twin-slug", "live-twin-slug"
+    monkeypatch.setattr(P, "superseded_slug", lambda s, products=None: live if s == old else s)
     db, *_ = _db(tmp_path, monkeypatch)
     cx = sqlite3.connect(db)
     cx.execute("INSERT INTO purchase_history VALUES (?,?,?,?,?)", (EMAIL, old, "2021-02-03", "fmp", "x2"))
