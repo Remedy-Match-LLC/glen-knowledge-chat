@@ -171,6 +171,12 @@ DOSE_RULE = (
 def system_prompt(ctx):
     ctx = ctx or {}
     parts = [_BASE, "\n\nTHIS CLIENT'S DATA:"]
+    # Cards #1412/#1413: the one Biofield Analysis price that applies to this client.
+    if ctx.get("paid_member") is True:
+        parts.append("They are a paid member, so their Biofield Analysis is $200.")
+    elif ctx.get("paid_member") is False:
+        parts.append("They are not a paid member, so their Biofield Analysis is $300, "
+                     "which includes a month of membership.")
     if ctx.get("owned"):
         parts.append("Remedies they already own: " + ", ".join(ctx["owned"]) + ".")
     fnd = [f.get("name") or f.get("code") for f in (ctx.get("findings") or []) if (f.get("name") or f.get("code"))]

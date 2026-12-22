@@ -85,6 +85,8 @@ def appmod(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "build_product_directive",
                         lambda snippets_text="", query_text="": "PRODUCT LINK TABLE (stub)")
     monkeypatch.setattr(app, "_community_related", lambda *a, **k: [])
+    monkeypatch.setattr(app, "_scoped_entries", lambda q_vec: [])   # no Pinecone call
+    monkeypatch.setattr(app, "_is_paid_member", lambda email: True)
     app._captured = captured
     return app
 
@@ -112,3 +114,17 @@ def test_portal_chat_never_shows_the_model_a_proton_address(appmod):
     # The passage and the earlier reply both reached the model, with the address swapped.
     assert sent.count("drglenswartwout@gmail.com") >= 2
     assert "$300, or $200 for a paid member" in req["system"]
+    assert "They are a paid member, so their Biofield Analysis is $200." in req["system"]
+
+
+@pytest.mark.parametrize("paid,line", [
+    (True, "They are a paid member, so their Biofield Analysis is $200."),
+    (False, "They are not a paid member, so their Biofield Analysis is $300"),
+])
+def test_prompt_names_the_one_price_for_this_client(paid, line):
+    assert line in pcz.system_prompt({"paid_member": paid})
+
+
+def test_unknown_status_names_neither():
+    s = pcz.system_prompt({})
+    assert "They are a paid member" not in s and "They are not a paid member" not in s
