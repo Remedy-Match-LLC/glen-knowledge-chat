@@ -1814,16 +1814,43 @@ def _when(s):
     return d if d.tzinfo else d.replace(tzinfo=_tz.utc)
 
 
-def rejudge_allowed(cx, order):
-    """True when the order was raised on or after the re-judge cutoff. An order with an
-    unreadable creation time is a legacy row and is left alone. Records the cutoff on
-    the first call if startup has not."""
+def ensure_rejudge_cutoff(cx):
+    """The re-judge cutoff, recording it first if startup has not. This commits, so call
+    it BEFORE taking an order row lock, never inside one (review round 4)."""
     cut = rejudge_cutoff(cx)
     if cut is None:
         record_rejudge_cutoff(cx)
         cut = rejudge_cutoff(cx)
+    return cut
+
+
+def created_on_or_after(order, cut):
+    """True when the order was raised on or after the cutoff. Reads nothing. An order
+    with an unreadable creation time is a legacy row and is left alone."""
     c, k = _when((order or {}).get("created_at")), _when(cut)
     return c is not None and k is not None and c >= k
+
+
+def rejudge_allowed(cx, order):
+    """True when the order was raised on or after the re-judge cutoff. Commits when it
+    records the cutoff, so never call it under a row lock."""
+    return created_on_or_after(order, ensure_rejudge_cutoff(cx))
+
+
+def lock_order_row(cx, order_id):
+    """Postgres: lock the order row until this transaction ends. SQLite: nothing, as its
+    single writer already serialises the write. Nothing may commit between this and
+    the credit it guards."""
+    if db.backend_of(cx) == "postgres":
+        cx.execute("SELECT id FROM orders WHERE id=? FOR UPDATE", (int(order_id),))
+
+
+def rejudge_eligible(order, cut):
+    """The checks a locked, freshly read order must pass before any re-judge credit:
+    paid, not cancelled, not a no-charge gift, raised on or after the cutoff."""
+    return bool(order) and order.get("pay_status") == "paid" \
+        and order.get("status") != "cancelled" and not is_no_charge(order) \
+        and created_on_or_after(order, cut)
 
 
 # App-layer re-judge of the buyer's own-purchase earn on an order that is already paid
@@ -1853,11 +1880,12 @@ def rejudge_points_on_paid_order(cx, order):
         return
     if order.get("status") == "cancelled":
         return
-    if not rejudge_allowed(cx, order):
+    cut = ensure_rejudge_cutoff(cx)              # commits: before any lock
+    if not created_on_or_after(order, cut):
         return
     from . import points as _points
-    _points.init_points_table(cx)
-    credit_fee_free_on_payment(cx, order, ledger_only=True, lock=True)
+    _points.init_points_table(cx)                # commits: before any lock
+    credit_fee_free_on_payment(cx, order, ledger_only=True, lock=True, cutoff=cut)
     _safe_commit(cx)      # ends the locked read on every path, credited or not
     if not _points_rejudge_hook:
         return
@@ -1955,7 +1983,7 @@ def fee_free_paid_cents(cx, order, *, action_method=None, action_cents=None,
 
 
 def credit_fee_free_on_payment(cx, order, *, action_method=None, action_cents=None,
-                               ledger_only=False, lock=False):
+                               ledger_only=False, lock=False, cutoff=None):
     """Credit the client 3.5% of what they paid by Zelle or Wise, as loyalty points, when
     the order becomes paid (Glen, 2026-10-10). Shipping is part of what they paid. A
     courtesy price still earns it (Glen, 2026-10-11): it rewards how they paid. Idempotent
@@ -1967,10 +1995,12 @@ def credit_fee_free_on_payment(cx, order, *, action_method=None, action_cents=No
     try:
         from . import points as _points
         if lock:
-            from . import db as _db
-            if _db.backend_of(cx) == "postgres":
-                cx.execute("SELECT id FROM orders WHERE id=? FOR UPDATE", (order.get("id"),))
+            # The caller ensured the cutoff and the points table already: both commit,
+            # and nothing may commit between the lock and the credit (review round 4).
+            lock_order_row(cx, order.get("id"))
             order = get_order(cx, order.get("id")) or {}
+            if not rejudge_eligible(order, cutoff):
+                return 0
         if not order or is_no_charge(order):
             return 0
         email = (order.get("email") or "").strip().lower()
@@ -1985,6 +2015,8 @@ def credit_fee_free_on_payment(cx, order, *, action_method=None, action_cents=No
             # Logged, so a missed credit can be found and re-run (review round 3).
             _safe_rollback(cx)
             print(f"[orders] fee-free read failed for #{order.get('id')}: {e!r}", flush=True)
+            if lock:
+                return 0         # the rollback ended the lock: credit nothing unguarded
             paid = 0
         cents = int(round(paid * _points.FEE_FREE_PCT))
         if cents <= 0:

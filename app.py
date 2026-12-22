@@ -14784,16 +14784,14 @@ def _rejudge_paid_order_earn(order):
         earn_pct = float(_pricing_settings().get("points_earn_pct", 0.05))
         with db.connect(LOG_DB) as cx:
             cx.row_factory = sqlite3.Row
-            _points.init_points_table(cx)          # commits: run it before the lock
-            if db.backend_of(cx) == "postgres":
-                cx.execute("SELECT id FROM orders WHERE id=? FOR UPDATE", (int(oid),))
+            # Both commit, so both run before the lock (review round 4).
+            _points.init_points_table(cx)
+            cut = _bos_orders.ensure_rejudge_cutoff(cx)
+            _bos_orders.lock_order_row(cx, int(oid))
+            # From here to the credit nothing commits.
             fresh = _bos_orders.get_order(cx, int(oid))
-            if not fresh or _bos_orders.is_no_charge(fresh):
-                return 0
-            if fresh.get("pay_status") != "paid" or fresh.get("status") == "cancelled":
-                return 0
-            if not _bos_orders.rejudge_allowed(cx, fresh):
-                return 0          # raised before the re-judge began: left as settled
+            if not _bos_orders.rejudge_eligible(fresh, cut):
+                return 0          # unpaid, cancelled, no-charge, or before the cutoff
             email = (fresh.get("email") or "").strip().lower()
             order_ref = (fresh.get("external_ref") or "").strip()
             if not email or not order_ref:

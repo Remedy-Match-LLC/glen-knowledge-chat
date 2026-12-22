@@ -307,6 +307,19 @@ def test_the_first_settlement_still_credits_once(cx):
 
 # ── Review round 2: concurrency, fresh reads, fail closed, earn base ─────────
 
+def test_two_workers_owing_the_same_amount_report_one_insert(cx, monkeypatch):
+    """Review round 4: each call returns what IT inserted, not what was owed."""
+    points.credit(cx, EMAIL, value_cents=350, reason="earn", order_ref="INH-EQ")
+    assert points.credit_shortfall(cx, EMAIL, owed_cents=700, reason="earn",
+                                   order_ref="INH-EQ") == 350
+    monkeypatch.setattr(points, "order_credited_cents", lambda *a, **k: 350)
+    monkeypatch.setattr(points, "has_entry", lambda *a, **k: False)
+    assert points.credit_shortfall(cx, EMAIL, owed_cents=700, reason="earn",
+                                   order_ref="INH-EQ") == 0
+    monkeypatch.undo()
+    assert _total(cx, "INH-EQ", "earn") == 700
+
+
 def test_a_stale_second_worker_cannot_credit_twice(cx, monkeypatch):
     """Two workers read the same credited total. The second's insert hits the key the
     first already wrote, so the unique index lets nothing in."""
@@ -467,17 +480,34 @@ def test_the_cutoff_is_written_once(cx):
     assert orders.rejudge_cutoff(cx) == CUTOFF
 
 
-def test_a_duplicate_payment_reference_rejudges_nothing(cx, monkeypatch):
+def test_a_duplicate_reference_on_an_old_order_credits_nothing(cx):
     oid = _order(cx, ref="INH-DUP")
+    cx.execute("UPDATE orders SET created_at=? WHERE id=?", ("2026-10-01T00:00:00+00:00", oid))
+    cx.commit()
     op.add_payment(cx, oid, UNIT, "card", external_ref="pi_1")
-    seen = []
-    monkeypatch.setattr(op, "resettle_paid_order", lambda c, i, **k: seen.append(i))
-    monkeypatch.setattr(orders, "rejudge_points_on_paid_order",
-                        lambda c, o: seen.append(o["id"]))
-    op.add_payment(cx, oid, UNIT, "card", external_ref="pi_1")    # webhook redelivery
-    assert seen == []
-    op.add_payment(cx, oid, 100, "Zelle", external_ref="z-new")   # new money
-    assert seen == [oid]
+    _amend(cx, oid, qty=2)
+    op.add_payment(cx, oid, UNIT, "Zelle", external_ref="z-1")
+    before = _all_ledger(cx)
+    op.add_payment(cx, oid, UNIT, "Zelle", external_ref="z-1")    # re-imported
+    assert _all_ledger(cx) == before
+
+
+def test_a_retry_repairs_a_topup_whose_credit_failed(cx, monkeypatch):
+    """Review round 4: the top-up committed, then the earn hook failed. The next
+    delivery of the same payment re-judges and pays it, once."""
+    oid = _order(cx, ref="INH-RETRY")
+    op.add_payment(cx, oid, UNIT, "card")
+    _amend(cx, oid, qty=2)
+    real = orders._points_rejudge_hook
+    monkeypatch.setattr(orders, "_points_rejudge_hook",
+                        lambda c, o: (_ for _ in ()).throw(RuntimeError("db blip")))
+    op.add_payment(cx, oid, UNIT, "card", external_ref="pi_topup")
+    assert _total(cx, "INH-RETRY", "earn") == int(round(UNIT * _pct()))
+    monkeypatch.setattr(orders, "_points_rejudge_hook", real)
+    op.add_payment(cx, oid, UNIT, "card", external_ref="pi_topup")      # redelivery
+    op.add_payment(cx, oid, UNIT, "card", external_ref="pi_topup")      # and again
+    assert _total(cx, "INH-RETRY", "earn") == int(round(2 * UNIT * _pct()))
+    assert len(op.list_payments(cx, oid)) == 2
 
 
 def test_a_refunded_zelle_paid_again_counts_once(cx):
@@ -640,3 +670,125 @@ def test_route_customer_membership_rejudges_when_the_reprice_says_paid(cx, monke
     r = appmod.app.test_client().post("/api/invoice/tok/membership", json={"action": "remove"})
     assert r.status_code == 200, r.get_data(as_text=True)
     assert route == [oid]
+
+
+# ── Review round 4: nothing commits under the lock; the locked row is rechecked ──
+
+class _LockSpy:
+    """A sqlite connection that fails any commit between the row lock and the points
+    insert: on Postgres such a commit would release the lock before the credit."""
+
+    def __init__(self, real):
+        object.__setattr__(self, "_real", real)
+        object.__setattr__(self, "locked", False)
+        object.__setattr__(self, "inserts", 0)
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def __setattr__(self, name, value):
+        if name in ("locked", "inserts"):
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self._real, name, value)
+
+    def execute(self, sql, params=()):
+        if "INSERT" in sql.upper() and "POINTS_LEDGER" in sql.upper():
+            self.inserts += 1
+            self.locked = False
+        return self._real.execute(sql, params)
+
+    def commit(self):
+        if self.locked:
+            raise AssertionError("commit inside the locked section")
+        return self._real.commit()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._real.commit()
+        return False
+
+
+@pytest.fixture
+def lockspy(monkeypatch):
+    spies = []
+    real_lock = orders.lock_order_row
+
+    def lock(c, oid):
+        real_lock(c, oid)
+        if isinstance(c, _LockSpy):
+            c.locked = True
+
+    monkeypatch.setattr(orders, "lock_order_row", lock)
+    real_connect = appmod.db.connect
+
+    def connect(path, **k):
+        spy = _LockSpy(real_connect(path, **k))
+        spies.append(spy)
+        return spy
+
+    monkeypatch.setattr(appmod.db, "connect", connect)
+    return spies
+
+
+def _topped_up(cx, ref):
+    oid = _order(cx, ref=ref)
+    op.add_payment(cx, oid, UNIT, "card")
+    _amend(cx, oid, qty=2)
+    op._insert(cx, oid, kind="payment", amount_cents=UNIT, method="Zelle", source="manual",
+               external_ref=None, refunds_payment_id=None, paid_at=None, note=None,
+               actor=None)                                   # ledger only, no re-judge
+    return oid
+
+
+def test_the_earn_rejudge_never_commits_under_its_lock(cx, lockspy):
+    oid = _topped_up(cx, "INH-LOCK1")
+    # A fresh DB has no cutoff yet: recording it inside the lock would commit.
+    cx.execute("DELETE FROM points_rejudge_marks")
+    cx.execute("UPDATE orders SET created_at=? WHERE id=?", ("2099-01-01T00:00:00+00:00", oid))
+    cx.commit()
+    assert appmod._rejudge_paid_order_earn({"id": oid}) == int(round(UNIT * _pct()))
+    assert any(s.inserts for s in lockspy)
+
+
+def test_the_fee_free_rejudge_never_commits_under_its_lock(cx):
+    oid = _topped_up(cx, "INH-LOCK2")
+    cx.execute("DELETE FROM points_rejudge_marks")
+    cx.execute("UPDATE orders SET created_at=? WHERE id=?", ("2099-01-01T00:00:00+00:00", oid))
+    cx.commit()
+    spy = _LockSpy(cx)
+    real_lock = orders.lock_order_row
+
+    def lock(c, i):
+        real_lock(c, i)
+        spy.locked = True
+
+    orders_lock, orders.lock_order_row = orders.lock_order_row, lock
+    try:
+        assert orders.credit_fee_free_on_payment(
+            spy, orders.get_order(cx, oid), ledger_only=True, lock=True,
+            cutoff=orders.ensure_rejudge_cutoff(cx)) == int(round(UNIT * 0.035))
+    finally:
+        orders.lock_order_row = orders_lock
+    assert spy.inserts == 1
+
+
+@pytest.mark.parametrize("change", ["status='cancelled'", "pay_status='unpaid'",
+                                    "created_at='2026-01-01T00:00:00+00:00'"])
+def test_the_locked_fresh_row_is_rechecked(cx, monkeypatch, change):
+    """The order changes after the outer check and before the locked read."""
+    oid = _topped_up(cx, "INH-RECHECK")
+    real_lock = orders.lock_order_row
+
+    def lock(c, i):
+        real_lock(c, i)
+        with sqlite3.connect(appmod.LOG_DB) as other:
+            other.execute(f"UPDATE orders SET {change} WHERE id=?", (oid,))
+
+    monkeypatch.setattr(orders, "lock_order_row", lock)
+    before = _all_ledger(cx)
+    orders.rejudge_points_on_paid_order(cx, orders.get_order(cx, oid))
+    assert appmod._rejudge_paid_order_earn({"id": oid}) == 0
+    assert _all_ledger(cx) == before
