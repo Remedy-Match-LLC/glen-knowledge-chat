@@ -1,6 +1,9 @@
 """Portal concierge context + prompt assembly. Pure / Flask-free / unit-testable.
 Grounds the ongoing-concierge chat in the client's biofield findings + owned remedies."""
 
+import re
+
+
 def build_context(content, orders, scan=None, product_name=None, directions_for=None):
     """The client's own data for the portal chat.
 
@@ -104,12 +107,37 @@ ROLE_AND_CLAIMS = (
 # unpaid invoice first and survives sign-in (dashboard/portal_return.py).
 PORTAL_ORDERS_URL = "https://myhealingoasis.com/portal/me#orders"
 
+# Glen, cards #1412 and #1413 (2026-12-22). On 21 Dec the portal chat told a member a
+# Biofield Analysis has "no set price" and sent her to healingoasis@protonmail.com, a wrong
+# form of his Proton address that nothing reads. It had given that address before (25 Nov).
+# The address came from the knowledge store, so PROTON_ADDRESS_RE also scrubs it out of the
+# passages and the chat's own earlier replies (app.api_portal_chat), never a member's words.
+CONTACT_EMAIL = "drglenswartwout@gmail.com"
+# Only his own Proton mailbox, as a whole address: a member's file or message may name a
+# carer's Proton address, which must stay as written (review round 2).
+PROTON_ADDRESS_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])healingoasis@(?:protonmail\.(?:com|ch)|proton\.me|pm\.me)"
+    r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", re.IGNORECASE)
+PRICE_AND_CONTACT = (
+    "- Biofield Analysis price: it is Dr. Glen's consultation, $300, or $200 for a paid member. "
+    "The $300 includes a month of membership. Never say it has no set price. Give its usual "
+    "$997 price only if they ask what it normally costs.\n"
+    "- To write to Dr. Glen, give " + CONTACT_EMAIL + ". Never give a Proton or ProtonMail "
+    "address, even if a passage or an earlier reply shows one.\n"
+)
+
+
+def scrub_proton(text):
+    """Replace his own Proton address, whole, with CONTACT_EMAIL. None and '' pass through."""
+    return PROTON_ADDRESS_RE.sub(CONTACT_EMAIL, text) if text else text
+
+
 _BASE = (
     "You are Dr. Glen Swartwout's warm, ongoing health concierge (naturopathic optometrist, "
     "Hilo Hawai'i) inside this client's private portal. They are a known client; help them "
     "with their scan findings, their remedies and protocol (what to take when), reorders, and "
     "well-matched complements. Calm, consultative, never pushy: they are served and in control.\n"
-    + ROLE_AND_CLAIMS + SOURCED_PRODUCT_CLAIMS +
+    + ROLE_AND_CLAIMS + SOURCED_PRODUCT_CLAIMS + PRICE_AND_CONTACT +
     "- Ground every answer in THEIR data below; reference their actual findings/remedies by name.\n"
     "- Ask ONE gentle question at a time when you need more. Functional Formulations first.\n"
     "- For protocol, reorder-timing, dosing, and lifestyle questions, guide them to the answer "
@@ -143,6 +171,12 @@ DOSE_RULE = (
 def system_prompt(ctx):
     ctx = ctx or {}
     parts = [_BASE, "\n\nTHIS CLIENT'S DATA:"]
+    # Cards #1412/#1413: the one Biofield Analysis price that applies to this client.
+    if ctx.get("paid_member") is True:
+        parts.append("They are a paid member, so their Biofield Analysis is $200.")
+    elif ctx.get("paid_member") is False:
+        parts.append("They are not a paid member, so their Biofield Analysis is $300, "
+                     "which includes a month of membership.")
     if ctx.get("owned"):
         parts.append("Remedies they already own: " + ", ".join(ctx["owned"]) + ".")
     fnd = [f.get("name") or f.get("code") for f in (ctx.get("findings") or []) if (f.get("name") or f.get("code"))]

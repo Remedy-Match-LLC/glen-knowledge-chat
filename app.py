@@ -6258,7 +6258,10 @@ def _portal_scoped_reply(email, query, q_vec, uploaded=False):
     def _read():
         from dashboard import portal_chat as _pc_thread
         with db.connect(LOG_DB) as cx:
-            turns = [("user" if m.get("role") == _pc_thread.CLIENT else "assistant", m.get("content") or "")
+            # The chat's own earlier replies lose his wrong Proton address (card #1412).
+            from dashboard import portal_concierge as _pcz_s
+            turns = [("user", m.get("content") or "") if m.get("role") == _pc_thread.CLIENT
+                     else ("assistant", _pcz_s.scrub_proton(m.get("content") or ""))
                      for m in _pc_thread.list_messages(cx, email, limit=40)]
         # A file sent earlier is named in the stored message, never its contents.
         return turns, any(r == "user" and "[Attached: " in t for r, t in turns)
@@ -40172,6 +40175,7 @@ def api_portal_chat(token):
     ctx = _pcz.build_context(content, client_orders, scan=_scan_recommendations_for(email),
                              product_name=_portal_chat_product_name,
                              directions_for=_portal_chat_approved_directions)
+    ctx["paid_member"] = _is_paid_member(email)   # one Biofield price, not two (#1412)
     _sys = _pcz.system_prompt(ctx) + _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
     # Dr. Glen's numbered questions for this client (Glen, 2026-11-12). Best effort:
     # a failed read leaves the chat as it was.
@@ -40226,13 +40230,18 @@ def api_portal_chat(token):
         titles = "; ".join(r["title"] for r in community_related)
         context_str = (context_str + "\n" if context_str else "") + \
             f"Relevant community sessions the member can open: {titles}."
+    # Cards #1412/#1413: a wrong Proton address of his sits in the knowledge store. Scrubbed
+    # here, before the member's own files join the context, so their text stays as written.
+    context_str = _pcz.scrub_proton(context_str)
     messages = []
     for m in history[-8:]:
         c = (m.get("content") or "").strip()
         if not c:
             continue  # Anthropic rejects empty content strings
         r = "user" if m.get("role") == "user" else "assistant"
-        messages.append({"role": r, "content": c[:2000]})
+        # The chat's own earlier replies only; a member's words stay as written (#1412).
+        messages.append({"role": r, "content": _pcz.scrub_proton(c[:2000]) if r == "assistant"
+                         else c[:2000]})
     # Files sent in this conversation (Glen, 2026-11-20). Best effort: a failed
     # read leaves the chat answering as before.
     _files_sec, _file_names = "", []
@@ -40602,6 +40611,7 @@ def api_console_portal_draft_reply(email):
                              scan=_scan_recommendations_for((email or "").strip().lower()),
                              product_name=_portal_chat_product_name,
                              directions_for=_portal_chat_approved_directions)
+    ctx["paid_member"] = _is_paid_member((email or "").strip().lower())   # card #1412
     # Glen's drafted reply follows the same CDS rule as the portal chat (review, #2143).
     # The shared base prompt tells the portal concierge to sign off as Dr. Glen. A staff
     # draft is signed at send time instead, so that one sentence is removed here
@@ -40623,7 +40633,10 @@ def api_console_portal_draft_reply(email):
     who = lambda m: ("Client" if m["role"] in ("client", "user")
                      else ((m.get("author") or "Staff") if m["role"] == "practitioner"
                            else "Assistant"))
-    convo = "\n".join(f"{who(m)}: {m['content']}" for m in msgs[-12:])
+    # Earlier replies lose his wrong Proton address; a client's words stay (card #1412).
+    convo = "\n".join(f"{who(m)}: " + (m['content'] if who(m) == "Client"
+                                       else _pcz.scrub_proton(m['content'] or ""))
+                      for m in msgs[-12:])
     try:
         r = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=1000, system=sys,
                                 messages=[{"role": "user",
