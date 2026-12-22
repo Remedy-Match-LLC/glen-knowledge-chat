@@ -43,16 +43,24 @@ def test_prompt_carries_the_price_and_address():
     assert "Never give a Proton or ProtonMail address" in s
 
 
-@pytest.mark.parametrize("addr", [WRONG, "HealingOasis@Proton.me", "glen.s@pm.me",
-                                  "a+b@protonmail.ch"])
-def test_scrub_replaces_every_proton_form(addr):
+@pytest.mark.parametrize("addr", [WRONG, "HealingOasis@Proton.me", "healingoasis@pm.me",
+                                  "healingoasis@protonmail.ch"])
+def test_scrub_replaces_his_proton_address(addr):
     out = pcz.scrub_proton(f"Write to {addr}, thanks.")
     assert out == "Write to drglenswartwout@gmail.com, thanks."
 
 
-def test_scrub_leaves_other_text_alone():
-    t = "Email support@remedymatch.com or call. proton therapy is not an address."
+@pytest.mark.parametrize("t", [
+    "My carer is jo@protonmail.com.",                 # someone else's Proton address
+    "Write to xhealingoasis@proton.me today.",        # a longer local part
+    "Write to healingoasis@pm.me.example.org today.",  # not a Proton domain
+    "Email support@remedymatch.com. proton therapy is not an address.",
+])
+def test_scrub_leaves_other_text_alone(t):
     assert pcz.scrub_proton(t) == t
+
+
+def test_scrub_passes_empty_through():
     assert pcz.scrub_proton("") == "" and pcz.scrub_proton(None) is None
 
 
@@ -92,14 +100,15 @@ def test_portal_chat_never_shows_the_model_a_proton_address(appmod):
     r = appmod.app.test_client().post(
         f"/api/portal/{token}/chat", content_type="application/json",
         data=json.dumps({"query": "How much is a Biofield Analysis and who do I email?",
-                         "history": [{"role": "user", "content": "Who do I write to?"},
+                         "history": [{"role": "user", "content": "My carer is jo@protonmail.com."},
                                      {"role": "assistant", "content": f"Email him at {WRONG}."}]}))
     body = r.get_data(as_text=True)
     assert r.status_code == 200, body[:500]
     assert len(appmod._captured) == 1, body[:500]
     req = appmod._captured[0]
     sent = json.dumps(req["messages"])
-    assert "protonmail" not in sent.lower() and "proton.me" not in sent.lower()
+    assert WRONG not in sent.lower()
+    assert "jo@protonmail.com" in sent  # the member's own words are untouched
     # The passage and the earlier reply both reached the model, with the address swapped.
     assert sent.count("drglenswartwout@gmail.com") >= 2
     assert "$300, or $200 for a paid member" in req["system"]

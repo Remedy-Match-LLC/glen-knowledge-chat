@@ -111,10 +111,13 @@ PORTAL_ORDERS_URL = "https://myhealingoasis.com/portal/me#orders"
 # Biofield Analysis has "no set price" and sent her to healingoasis@protonmail.com, a wrong
 # form of his Proton address that nothing reads. It had given that address before (25 Nov).
 # The address came from the knowledge store, so PROTON_ADDRESS_RE also scrubs it out of the
-# passages and earlier replies the chat reads (app.api_portal_chat).
+# passages and the chat's own earlier replies (app.api_portal_chat), never a member's words.
 CONTACT_EMAIL = "drglenswartwout@gmail.com"
-PROTON_ADDRESS_RE = re.compile(r"[A-Za-z0-9._%+-]+@(?:protonmail\.(?:com|ch)|proton\.me|pm\.me)",
-                               re.IGNORECASE)
+# Only his own Proton mailbox, as a whole address: a member's file or message may name a
+# carer's Proton address, which must stay as written (review round 2).
+PROTON_ADDRESS_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])healingoasis@(?:protonmail\.(?:com|ch)|proton\.me|pm\.me)"
+    r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", re.IGNORECASE)
 PRICE_AND_CONTACT = (
     "- Biofield Analysis price: it is Dr. Glen's consultation, $300, or $200 for a paid member. "
     "The $300 includes a month of membership. Never say it has no set price. Give its usual "
@@ -125,7 +128,7 @@ PRICE_AND_CONTACT = (
 
 
 def scrub_proton(text):
-    """Replace any Proton address with CONTACT_EMAIL. None and '' pass through."""
+    """Replace his own Proton address, whole, with CONTACT_EMAIL. None and '' pass through."""
     return PROTON_ADDRESS_RE.sub(CONTACT_EMAIL, text) if text else text
 
 
