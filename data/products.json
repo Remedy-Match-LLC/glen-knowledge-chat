@@ -95,7 +95,7 @@
   },
   "membership": {
    "name": "Membership",
-   "price_cents": 9900,
+   "price_cents": 10000,
    "info_only": true,
    "service": true,
    "source": "manual-add-2026-07-26-membership-services",

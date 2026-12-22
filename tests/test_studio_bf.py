@@ -114,17 +114,33 @@ def test_the_released_copy_fills_both_blanks_and_carries_the_four_doors(tmp_path
                  "https://illtowell.com/membership",
                  "https://illtowell.com/begin/scan"):
         assert link in text
-    for price in ("$100", "$1,000", "$1,497", "$1,398", "$300"):
+    for price in ("$100", "$1,000", "$1,497", "$1,397", "$300"):
         assert price in text
     assert text.rstrip().endswith("Aloha,\n\nDr. Glen")
+
+
+def test_the_household_credit_line_matches_what_checkout_charges():
+    """Card #1428: the offer's credit and its result are the checkout's own figures.
+    app.family_plan_checkout charges tier - min(credit, tier)."""
+    from dashboard import family_plan as fp
+    annual = fp.TIERS["family_annual"]["amount_cents"]
+    credit = min(fp.UPGRADE_CREDIT_CENTS, annual)
+    assert credit == 10000
+    charged = annual - credit
+    line = (f"your ${credit // 100:,} credit brings it to ${charged // 100:,}.")
+    assert charged % 100 == 0
+    assert line in sbf.OFFER_TEXT
+    assert "$99 credit" not in sbf.OFFER_TEXT and "$1,398" not in sbf.OFFER_TEXT
 
 
 # SHA-256 of subject + "\n" + text exactly as approved in
 # ~/AI-Training/marketing/04 Copy/black-friday-2026/emails-and-posts.md, section
 # "The offer email", computed from that file on 12 Nov 2026. Any change to one word,
 # price or term fails here. Changing the copy means re-approval and a new hash.
+# Re-approved 22 Dec 2026, card #1428: the household credit line became "$100 credit
+# brings it to $1,397" (was "$99 credit brings it to $1,398").
 # Written in groups of eight so the push hook does not read it as a key.
-APPROVED_OFFER_SHA256 = "968aeb15 4936924d a49e8bdb 44ee8268 a4526eeb a019d82a e1f76138 e7dbbee6".replace(" ", "")
+APPROVED_OFFER_SHA256 = "79cf5108 23cb7124 aae6b956 02ff3ea0 dcde1613 9aff68af 8df8df83 210c1575".replace(" ", "")
 
 
 def test_the_released_copy_is_exactly_the_approved_copy():

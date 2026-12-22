@@ -1137,7 +1137,7 @@ def surface_for_chat(state, query_texts, ref=""):
 # ---------------------------------------------------------------------------
 TIER_CATALOG = {
     # Rung 3, added 2026-08-23. The ladder ran Free -> Free -> $300 -> $3,600 while
-    # a $99/month membership and the whole formulation line existed and were
+    # a monthly membership ($99 then, $100 now) and the formulation line existed and were
     # invisible here: a client who had just bought a $70 formulation was shown a
     # $300 consultation as their next step. This is also the ladder's FIRST
     # self-serve rung -- every other tier says "Book your consultation", so someone

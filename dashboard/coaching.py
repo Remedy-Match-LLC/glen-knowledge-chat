@@ -13,7 +13,7 @@ from dashboard import dbwrite
 
 WINDOW_DAYS = int(os.environ.get("COACHING_WINDOW_DAYS", "30"))
 
-# Remedy-program order sources that earn a coaching month. Excludes the $99
+# Remedy-program order sources that earn a coaching month. Excludes the $100
 # membership charge ("membership"), practitioner stock ("wholesale"), and
 # internal/gift flows ("personal", "dropship").
 QUALIFYING_SOURCES = {"biofield", "funnel", "reorder", "portal-reorder",

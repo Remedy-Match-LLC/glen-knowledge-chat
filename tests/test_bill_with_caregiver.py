@@ -174,3 +174,73 @@ def test_a_carers_new_invoice_says_which_screen_raised_it(env):
     r = _manual(client, PET, "Hershey", [{"slug": INFO, "qty": 1}], created_via="biofield-reveal").get_json()
     assert r["ok"] and r["billed_to_caregiver"], r
     assert _orders(db)[r["order_id"]]["created_via"] == "biofield-reveal"
+
+
+def _store_units(db, oid, units):
+    """Rewrite a stored order's unit prices, as if issued before a price change."""
+    with sqlite3.connect(db) as cx:
+        items = json.loads(cx.execute("SELECT items_json FROM orders WHERE id=?",
+                                      (oid,)).fetchone()[0])
+        for i in items:
+            if i["slug"] in units:
+                i["unit_cents"] = units[i["slug"]]
+                i["line_cents"] = units[i["slug"]] * int(i.get("qty") or 1)
+        cx.execute("UPDATE orders SET items_json=? WHERE id=?", (json.dumps(items), oid))
+        cx.commit()
+
+
+def test_a_stored_99_membership_line_moved_to_a_caregiver_stays_99(env):
+    """Card #1428: Membership is $100 now. An unpaid invoice issued at $99 moves to the
+    caregiver at $99. The other line on it moves at the price it already had."""
+    appmod, client, db = env
+    carer = _manual(client, CARER, "Sharon Connour", [{"slug": FF, "qty": 1}]).get_json()
+    pet = _manual(client, PET, "Hershey Connour",
+                  [{"slug": "membership", "qty": 1}, {"slug": INFO, "qty": 1}]).get_json()
+    before = {i["slug"]: i["unit_cents"] for i in _orders(db)[pet["order_id"]]["items"]}
+    assert before["membership"] == 10000          # a new line is $100
+    _store_units(db, pet["order_id"], {"membership": 9900})
+    r = client.post(f"/api/orders/{pet['order_id']}/bill-with-caregiver", json={})
+    assert r.status_code == 200, r.get_json()
+    moved = {i["slug"]: i["unit_cents"] for i in _orders(db)[carer["order_id"]]["items"]
+             if i.get("billed_for") == PET}
+    assert moved["membership"] == 9900
+    assert moved[INFO] == before[INFO]
+    carer_own = [i for i in _orders(db)[carer["order_id"]]["items"] if not i.get("billed_for")]
+    assert carer_own[0]["unit_cents"] == carer["lines"][0]["unit_cents"]
+
+
+def test_a_stored_99_membership_line_raised_again_to_a_caregiver_stays_99(env):
+    """The same move from the Biofield panel's re-raise (/api/orders/manual)."""
+    appmod, client, db = env
+    pet = _manual(client, PET, "Hershey Connour", [{"slug": "membership", "qty": 1}]).get_json()
+    _store_units(db, pet["order_id"], {"membership": 9900})
+    from dashboard import household as H
+    with sqlite3.connect(db) as cx:
+        H.set_bill_with_caregiver(cx, CARER, PET, True)
+        cx.commit()
+    r = _manual(client, PET, "Hershey Connour", [{"slug": "membership", "qty": 1}],
+                update_order_id=pet["order_id"]).get_json()
+    assert r["billed_to_caregiver"] is True, r
+    moved = [i for i in _orders(db)[r["order_id"]]["items"] if i.get("billed_for") == PET]
+    assert [(i["slug"], i["unit_cents"]) for i in moved] == [("membership", 9900)]
+
+
+def test_with_a_family_plan_a_stored_99_membership_line_stays_99(env):
+    """Card #1428 on the family-plan path: the line re-prices on the caregiver's order,
+    but a Membership line issued at $99 stays $99. The other line still re-prices."""
+    appmod, client, db = env
+    from dashboard import family_plan as F
+    with sqlite3.connect(db) as cx:
+        F.init_family_plan_table(cx)
+        F.activate(cx, CARER, next_charge_at="2099-01-01")
+        cx.commit()
+    carer = _manual(client, CARER, "Sharon Connour", [{"slug": FF, "qty": 3}]).get_json()
+    pet = _manual(client, PET, "Hershey Connour",
+                  [{"slug": "membership", "qty": 1}, {"slug": FF, "qty": 1}]).get_json()
+    _store_units(db, pet["order_id"], {"membership": 9900})
+    r = client.post(f"/api/orders/{pet['order_id']}/bill-with-caregiver", json={}).get_json()
+    assert r["family_level"] is True, r
+    moved = {i["slug"]: i for i in _orders(db)[carer["order_id"]]["items"]
+             if i.get("billed_for") == PET}
+    assert moved["membership"]["unit_cents"] == 9900
+    assert not moved[FF].get("override"), "the formulation line still re-prices"

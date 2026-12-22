@@ -9,7 +9,7 @@ A "payment" is an order where ANY of:
   - `stripe_payment_intent` is set (one-time checkout: retail funnel / in-house
     card — set via orders.set_order_stripe_pi), OR
   - `external_ref` is a Stripe PaymentIntent id (`pi_...`) — every recurring charge
-    (subscription renewals AND the $99/mo coaching `membership` charge) is ingested
+    (subscription renewals AND the $100/mo coaching `membership` charge) is ingested
     only when the PaymentIntent SUCCEEDS, storing the PI id in `external_ref`, NOT
     the column, OR
   - `source` is a known recurring-charge source — belt-and-suspenders for the rare

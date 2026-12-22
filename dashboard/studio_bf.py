@@ -72,7 +72,7 @@ The household annual membership is $1,497.
 
 It covers the people in your household and comes with the same two nightlights.
 
-If you are already a paid member, your $99 credit brings it to $1,398.
+If you are already a paid member, your $100 credit brings it to $1,397.
 
 On this page, press "Choose household annual".
 

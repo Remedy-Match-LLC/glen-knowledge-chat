@@ -89,18 +89,58 @@ def test_public_monthly_checkout_still_saves_the_card():
     assert create.call_args.kwargs["save_card"] is True
 
 
-def test_public_household_upgrade_applies_99_credit():
+def test_public_household_upgrade_applies_100_credit():
+    """Card #1428: the credit is $100, from the real _family_upgrade_credit."""
     with mock.patch.object(appmod, "_STRIPE_ACTIVE", True), \
          mock.patch.object(appmod, "_family_plan_enabled", return_value=True), \
-         mock.patch.object(appmod, "_family_upgrade_credit", return_value=9900), \
+         mock.patch.object(appmod, "_active_membership_for_email", return_value={"id": 1}), \
+         mock.patch.object(appmod, "membership_category", return_value="full"), \
          mock.patch("dashboard.stripe_pay.create_checkout_session",
                     return_value={"id": "cs_up", "url": "https://stripe/cs_up"}) as create:
         r = _client().post("/family-plan/checkout", json={
             "email": "member@x.com", "tier": "family_monthly"})
-    assert r.get_json()["amount_cents"] == 4800
+    assert r.get_json()["upgrade_credit_cents"] == 10000
+    assert r.get_json()["amount_cents"] == 4700
     args, kwargs = create.call_args
-    assert args[0] == 4800
-    assert kwargs["metadata"]["upgrade_credit_cents"] == "9900"
+    assert args[0] == 4700
+    assert kwargs["metadata"]["upgrade_credit_cents"] == "10000"
+
+
+def test_household_annual_upgrade_charges_1397_as_the_offer_says():
+    with mock.patch.object(appmod, "_STRIPE_ACTIVE", True), \
+         mock.patch.object(appmod, "_family_plan_enabled", return_value=True), \
+         mock.patch.object(appmod, "_active_membership_for_email", return_value={"id": 1}), \
+         mock.patch.object(appmod, "membership_category", return_value="full"), \
+         mock.patch("dashboard.stripe_pay.create_checkout_session",
+                    return_value={"id": "cs_ya", "url": "https://stripe/cs_ya"}) as create:
+        r = _client().post("/family-plan/checkout", json={
+            "email": "annual@x.com", "tier": "family_annual"})
+    assert r.get_json()["amount_cents"] == 139700
+    assert create.call_args.args[0] == 139700
+
+
+def test_trial_member_gets_no_household_credit():
+    with mock.patch.object(appmod, "_active_membership_for_email", return_value={"id": 1}), \
+         mock.patch.object(appmod, "membership_category", return_value="trial"):
+        assert appmod._family_upgrade_credit("t@x.com") == 0
+
+
+def test_a_checkout_opened_at_the_old_credit_is_recorded_at_its_own_amount():
+    """A household checkout opened before the change carries 9900 in its metadata
+    and Stripe's amount_total. Fulfilment records what was paid, not today's credit."""
+    fake_session = {
+        "metadata": {"kind": "family_plan", "email": "old@x.com",
+                     "tier": "family_annual", "upgrade_credit_cents": "9900"},
+        "payment_intent": "pi_old", "amount_total": 139800}
+    fake_pi = {"status": "succeeded", "customer": "cus_o", "payment_method": "pm_o"}
+    with mock.patch("dashboard.stripe_pay.get_session", return_value=fake_session), \
+         mock.patch("dashboard.stripe_pay.get_payment_intent", return_value=fake_pi), \
+         mock.patch.object(appmod, "send_evox_email"):
+        assert appmod._fulfill_family_plan("cs_old_credit")["ok"] is True
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        amt = cx.execute("SELECT amount_cents FROM family_sub_charges "
+                         "WHERE caregiver_email='old@x.com'").fetchone()[0]
+    assert amt == 139800
 
 
 def test_fulfill_activates_and_charges_once():

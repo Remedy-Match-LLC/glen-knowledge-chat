@@ -27,6 +27,12 @@ TIERS = {
         "cadence_months": 12, "label": "Household Membership — Annual",
     },
 }
+# A current paid individual member who upgrades to a household plan gets one month of
+# the individual rate off, once, at checkout (app._family_upgrade_credit). $100 since
+# card #1428 (Glen, 22 Dec 2026); it was $99. The credit is fixed into the Stripe
+# checkout's metadata when the checkout opens, so a checkout opened earlier keeps its own.
+UPGRADE_CREDIT_CENTS = 10000
+
 # Backward-compatible alias used by the portal and console while they migrate to tiers.
 PLAN = {**TIERS["family_monthly"], "value_cents": 19700}
 

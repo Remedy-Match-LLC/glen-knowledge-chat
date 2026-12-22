@@ -487,7 +487,7 @@ def category_for(cx, email) -> str:
     pause_membership_by_email / set_membership_cadence_by_email, which treat the
     member's membership as rows[0]):
       paused  -> active membership sub with skip_next set
-      full    -> active membership sub, not paused, order_count >= 1 (>=1 real $99 charge cleared)
+      full    -> active membership sub, not paused, order_count >= 1 (>=1 real membership charge cleared)
       trial   -> active membership sub, not paused, order_count == 0 (free first month)
       none    -> no active membership sub
 
