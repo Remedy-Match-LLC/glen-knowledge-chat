@@ -1795,7 +1795,11 @@ def rejudge_points_on_paid_order(cx, order):
     given: the Zelle or Wise fee-free credit and the own-purchase earn. Points and credits
     apply to the next order (Glen, card #1409), so nothing here touches the order, its
     total, its redeemed points or any payment, and nothing is ever taken back. It runs
-    none of the paid-transition effects (grants, referrals, emails). Best-effort."""
+    none of the paid-transition effects (grants, referrals, emails). Best-effort.
+    Only the passed order's id is used: the order is read again here (review round 2)."""
+    if not order or order.get("id") is None:
+        return
+    order = get_order(cx, order["id"])
     if not order or is_no_charge(order) or order.get("pay_status") != "paid":
         return
     if order.get("status") == "cancelled":

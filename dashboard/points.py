@@ -109,19 +109,21 @@ def has_entry(cx, *, order_ref, reason, scope="rm"):
     return row is not None
 
 
-def topup_ref(order_ref, reason, owed_cents):
+def topup_ref(order_ref, reason, credited_before_cents):
     """The ledger key for a later top-up credit on an order already credited once.
 
-    The UNIQUE(order_ref, reason, scope) index allows one row per key, so a top-up needs
-    its own key. It carries the total owed after the top-up, so a rerun at the same
-    figure hits the same key and inserts nothing (card #1415, 2026-12-22)."""
-    return f"{order_ref}#{reason}-to-{int(owed_cents)}"
+    The UNIQUE(order_ref, reason, scope) index allows one row per key. A top-up row is
+    keyed on the total credited BEFORE it, which only ever rises. So two workers that
+    read the same credited total build the same key, and the index lets one row in:
+    the order cannot be credited twice from one reading (card #1415, review round 2).
+    On Postgres insert_or_ignore refuses to run at all without that index."""
+    return f"{order_ref}#{reason}-from-{int(credited_before_cents)}"
 
 
 def order_credited_cents(cx, *, order_ref, reason, scope="rm"):
     """Total positive credit already given for one order and reason: the first row,
     keyed on the order_ref itself, plus any top-up rows keyed by topup_ref."""
-    prefix = f"{order_ref}#{reason}-to-"
+    prefix = f"{order_ref}#{reason}-from-"
     row = cx.execute(
         "SELECT COALESCE(SUM(delta_cents),0) FROM points_ledger WHERE reason=? AND scope=? "
         "AND delta_cents > 0 AND (order_ref=? OR substr(order_ref, 1, ?)=?)",
@@ -132,17 +134,23 @@ def order_credited_cents(cx, *, order_ref, reason, scope="rm"):
 def credit_shortfall(cx, email, *, owed_cents, reason, order_ref, scope="rm"):
     """Credit only what is owed for this order and reason beyond what was already
     credited. Never debits: a lower figure owed credits nothing and takes nothing back.
-    Idempotent: a rerun at the same figure finds nothing short. Returns cents credited."""
+
+    Safe under concurrency without a lock: the row's key is fixed by the credited total
+    this call read (see topup_ref), so a second worker acting on the same reading hits
+    the same key and inserts nothing. A worker that lost the race under-credits at worst,
+    and the next rerun pays the rest. Returns the cents this call added."""
     owed = int(owed_cents or 0)
-    short = owed - order_credited_cents(cx, order_ref=order_ref, reason=reason, scope=scope)
+    credited = order_credited_cents(cx, order_ref=order_ref, reason=reason, scope=scope)
+    short = owed - credited
     if short <= 0:
         return 0
-    key = (topup_ref(order_ref, reason, owed)
-           if has_entry(cx, order_ref=order_ref, reason=reason, scope=scope) else order_ref)
-    if has_entry(cx, order_ref=key, reason=reason, scope=scope):
-        return 0
+    first = credited == 0 and not has_entry(cx, order_ref=order_ref, reason=reason,
+                                            scope=scope)
+    key = order_ref if first else topup_ref(order_ref, reason, credited)
     credit(cx, email, value_cents=short, reason=reason, order_ref=key, scope=scope)
-    return short
+    row = cx.execute("SELECT delta_cents FROM points_ledger WHERE order_ref=? AND reason=? "
+                     "AND scope=? AND email=?", (key, reason, scope, email)).fetchone()
+    return short if row is not None and int(row[0]) == short else 0
 
 
 def credit(cx, email: str, *, value_cents: int, reason: str, order_ref: str, scope: str = "rm") -> None:

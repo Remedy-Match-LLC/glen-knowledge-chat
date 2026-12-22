@@ -48,12 +48,19 @@ def test_affiliate_referral_is_suppressed_on_a_wholesale_sale():
     )
 
 
+def _fn_body(name):
+    body = SRC[SRC.index(f"def {name}("):]
+    return body[:body.index("\ndef ", 1)]
+
+
 def test_buyer_earn_is_suppressed_on_a_wholesale_sale():
-    body = SRC[SRC.index("def _settle_order_points("):]
-    body = body[:body.index("def ", 40)] if "def " in body[40:] else body
-    assert "not _is_wholesale_order(order)" in body, (
+    # The earn rules moved into _buyer_earn_base_cents (card #1415), shared by the first
+    # settlement and the paid-order re-judge. Both must still go through it.
+    assert "not _is_wholesale_order(order)" in _fn_body("_buyer_earn_base_cents"), (
         "buyer earn no longer checks for a wholesale sale"
     )
+    assert "_buyer_earn_base_cents(" in _fn_body("_settle_order_points")
+    assert "_buyer_earn_base_cents(" in _fn_body("_rejudge_paid_order_earn")
 
 
 def test_the_full_price_rule_is_not_relied_on_for_this():

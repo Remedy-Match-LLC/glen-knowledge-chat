@@ -14743,7 +14743,10 @@ def _buyer_earn_base_cents(cx, order, email, *, order_ref, as_of_order_id=None):
             if order_count <= 1 and _referrer_slug_for_email(cx, email) is not None:
                 return 0
         except Exception as _se:
-            print(f"[rewards] suppression check failed: {_se!r}", flush=True)
+            # Fail closed: an unreadable first-order check earns nothing (review round 2).
+            # A rerun pays the earn once the lookup works.
+            print(f"[rewards] suppression check failed, no earn: {_se!r}", flush=True)
+            return 0
     return max(0, product_cents - _sale_line_cents(order) - _buyer_priced_line_cents(order))
 
 
@@ -14752,33 +14755,58 @@ def _rejudge_paid_order_earn(order):
     amended or topped up (card #1415, 2026-12-22). Credits the buyer's points balance
     with the earn now owed beyond what was already credited. Earn already given is never
     reduced or taken back. Nothing on the order changes: points apply to the next order
-    (Glen, card #1409). Only a fully paid order is judged, so no earn is credited on money
-    not yet received. Returns cents credited. Best-effort."""
+    (Glen, card #1409). Returns cents credited. Best-effort.
+
+    Only the passed order's id is used. The order is read again inside the transaction
+    that writes the credit, under a row lock on Postgres, and every figure comes from
+    that fresh row: not cancelled, fully paid, lines and total (review round 2)."""
     from dashboard import points as _points
     from dashboard import order_payments as _op_rj
-    if not order or _bos_orders.is_no_charge(order):
-        return 0
-    if order.get("pay_status") != "paid" or order.get("status") == "cancelled":
-        return 0
-    email = (order.get("email") or "").strip().lower()
-    order_ref = (order.get("external_ref") or "").strip()
-    if not email or not order_ref:
+    oid = (order or {}).get("id")
+    if oid is None:
         return 0
     try:
         earn_pct = float(_pricing_settings().get("points_earn_pct", 0.05))
         with db.connect(LOG_DB) as cx:
             cx.row_factory = sqlite3.Row
-            _points.init_points_table(cx)
-            if _op_rj.balance(cx, int(order["id"]))["balance_cents"] > 0:
+            _points.init_points_table(cx)          # commits: run it before the lock
+            if db.backend_of(cx) == "postgres":
+                cx.execute("SELECT id FROM orders WHERE id=? FOR UPDATE", (int(oid),))
+            fresh = _bos_orders.get_order(cx, int(oid))
+            if not fresh or _bos_orders.is_no_charge(fresh):
                 return 0
-            base = _buyer_earn_base_cents(cx, order, email, order_ref=order_ref,
-                                          as_of_order_id=int(order["id"]))
+            if fresh.get("pay_status") != "paid" or fresh.get("status") == "cancelled":
+                return 0
+            email = (fresh.get("email") or "").strip().lower()
+            order_ref = (fresh.get("external_ref") or "").strip()
+            if not email or not order_ref:
+                return 0
+            if _op_rj.balance(cx, int(oid))["balance_cents"] > 0:
+                return 0
+            base = _buyer_earn_base_cents(cx, fresh, email, order_ref=order_ref,
+                                          as_of_order_id=int(oid))
             owed = int(round(base * earn_pct)) if base > 0 else 0
-            return _points.credit_shortfall(cx, email, owed_cents=owed, reason="earn",
-                                            order_ref=order_ref)
+            credited = _points.credit_shortfall(cx, email, owed_cents=owed, reason="earn",
+                                                order_ref=order_ref)
+            cx.commit()
+            return credited
     except Exception as _e:
-        print(f"[points] paid-order re-judge skipped ref={order_ref}: {_e!r}", flush=True)
+        print(f"[points] paid-order re-judge skipped #{oid}: {_e!r}", flush=True)
         return 0
+
+
+def _rejudge_after_amend(order_id):
+    """Re-judge an amended order's credits on a connection of its own. Callers run it
+    after their own connection has committed and closed, so it never commits for them
+    (review round 2). It reads the order fresh and does nothing unless it is paid."""
+    try:
+        with db.connect(LOG_DB) as cx:
+            cx.row_factory = sqlite3.Row
+            fresh = _bos_orders.get_order(cx, int(order_id))
+            if fresh and fresh.get("pay_status") == "paid":
+                _bos_orders.rejudge_points_on_paid_order(cx, fresh)
+    except Exception as _rje:
+        print(f"[points] amended-order re-judge skipped #{order_id}: {_rje!r}", flush=True)
 
 
 def _settle_order_points(order, *, order_ref):
@@ -69190,19 +69218,9 @@ def _reprice_and_persist_invoice(cx, order, lines_in, *, pickup, discount_cents_
         shipping_hand_set=(None if keep_hand_set
                            else bool(priced.get("shipping_hand_set"))))
     _harvest_line_note_snippets(cx, priced["items_rec"])
-    was_paid = (order.get("pay_status") == "paid")
-    if was_paid:
-        # An amended paid order: credit the buyer any points or fee-free credit it now
-        # earns and did not get (card #1415). Nothing on the order changes and nothing
-        # is taken back. Only a fully paid order earns, so a raise waits for its top-up.
-        try:
-            cx.commit()
-            _bos_orders.rejudge_points_on_paid_order(
-                cx, _bos_orders.get_order(cx, int(order["id"])))
-        except Exception as _rje:
-            print(f"[points] amended-order re-judge skipped #{order.get('id')}: {_rje!r}",
-                  flush=True)
-    return priced, was_paid
+    # A paid order amended here is re-judged by the caller, after its own commit, with
+    # _rejudge_after_amend (card #1415). This function never commits for its caller.
+    return priced, (order.get("pay_status") == "paid")
 
 
 def _keep_issued_unit(issued, repriced):
@@ -69474,6 +69492,8 @@ def api_orders_edit(oid):
             return jsonify({"ok": False, "error": "no valid products"}), 400
     finally:
         cx.close()
+    if was_paid:
+        _rejudge_after_amend(oid)     # card #1415: after the edit is committed and closed
     qbo = _push_invoice_edit_to_qbo(order.get("external_ref"), priced)
     # Editing a PAID order changes the invoice total but NOT the recorded payment — alert
     # the owner to collect/refund the difference and reconcile QBO by hand (per design,
@@ -69635,6 +69655,7 @@ def _bill_lines_to_caregiver(*, member_email, member_name, caregiver_email, line
             cx.close()
         if priced is None:
             raise ValueError("no valid products to bill")
+        _rejudge_after_amend(int(target["id"]))   # card #1415; a no-op unless paid
         _push_invoice_edit_to_qbo(target.get("external_ref"), priced)
         target_id, created, total = int(target["id"]), False, priced["total_cents"]
     else:
@@ -69996,6 +70017,8 @@ def api_orders_grant_member_access(oid):
             return jsonify({"ok": False, "error": "no valid products on this order"}), 400
     finally:
         cx.close()
+    if was_paid:
+        _rejudge_after_amend(oid)     # card #1415: after the reprice is committed and closed
     qbo = _push_invoice_edit_to_qbo(order.get("external_ref"), priced)
     return jsonify({"ok": True, "order_id": oid,
                     "granted": granted, "already_member": already_member,
@@ -72173,6 +72196,8 @@ def api_invoice_membership(token):
         # persisted. Don't fall through to api_invoice_get, which would return the
         # STALE pre-edit summary with a 200 and mask the failure.
         return jsonify({"ok": False, "error": "no valid products"}), 400
+    if _was_paid:
+        _rejudge_after_amend(int(order["id"]))   # card #1415, after commit and close
     _carry_client_approval(order, _after_fp)
     return api_invoice_get(token)     # return the fresh summary (same shape as GET)
 
@@ -72363,6 +72388,8 @@ def api_invoice_update(token):
         return jsonify({"ok": False, "error": str(e), **_wl_fields(e)}), 400
     finally:
         cx.close()
+    if _was_paid:
+        _rejudge_after_amend(int(order["id"]))   # card #1415, after commit and close
     _carry_client_approval(order, _after_fp)
     try:
         from dashboard import inbox as _inbox
