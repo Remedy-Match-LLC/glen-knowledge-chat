@@ -223,3 +223,24 @@ def test_a_stored_99_membership_line_raised_again_to_a_caregiver_stays_99(env):
     assert r["billed_to_caregiver"] is True, r
     moved = [i for i in _orders(db)[r["order_id"]]["items"] if i.get("billed_for") == PET]
     assert [(i["slug"], i["unit_cents"]) for i in moved] == [("membership", 9900)]
+
+
+def test_with_a_family_plan_a_stored_99_membership_line_stays_99(env):
+    """Card #1428 on the family-plan path: the line re-prices on the caregiver's order,
+    but a Membership line issued at $99 stays $99. The other line still re-prices."""
+    appmod, client, db = env
+    from dashboard import family_plan as F
+    with sqlite3.connect(db) as cx:
+        F.init_family_plan_table(cx)
+        F.activate(cx, CARER, next_charge_at="2099-01-01")
+        cx.commit()
+    carer = _manual(client, CARER, "Sharon Connour", [{"slug": FF, "qty": 3}]).get_json()
+    pet = _manual(client, PET, "Hershey Connour",
+                  [{"slug": "membership", "qty": 1}, {"slug": FF, "qty": 1}]).get_json()
+    _store_units(db, pet["order_id"], {"membership": 9900})
+    r = client.post(f"/api/orders/{pet['order_id']}/bill-with-caregiver", json={}).get_json()
+    assert r["family_level"] is True, r
+    moved = {i["slug"]: i for i in _orders(db)[carer["order_id"]]["items"]
+             if i.get("billed_for") == PET}
+    assert moved["membership"]["unit_cents"] == 9900
+    assert not moved[FF].get("override"), "the formulation line still re-prices"

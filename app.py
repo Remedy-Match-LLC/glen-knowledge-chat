@@ -69715,6 +69715,21 @@ def _bill_lines_to_caregiver(*, member_email, member_name, caregiver_email, line
         for rec in (solo or {}).get("items_rec") or []:
             solo_by_slug.setdefault(rec.get("slug"), rec.get("unit_cents"))
         frozen = [solo_by_slug.get(ln.get("slug")) for ln in lines_in]
+    else:
+        # With a family plan the lines re-price on the caregiver's order, which drops
+        # the issued mark. A stored Membership line keeps its issued price there too
+        # (card #1428): the issued price, or a lower one if today's price is lower.
+        frozen = [None] * len(lines_in)
+        _held = [i for i, ln in enumerate(lines_in)
+                 if (ln.get("slug") or "").strip() == "membership"
+                 and ln.get("issued_unit_cents") not in (None, "")
+                 and ln.get("unit_cents") in (None, "")]
+        if _held:
+            _hp = _price_inhouse_invoice([dict(lines_in[i]) for i in _held], email=member,
+                                         pickup=True, ship={"country": "US"},
+                                         points_redeem_cents_in=None, allow_waitlist=True)
+            for i, rec in zip(_held, (_hp or {}).get("items_rec") or []):
+                frozen[i] = rec.get("unit_cents")
 
     member_lines = []
     for idx, ln in enumerate(lines_in):
