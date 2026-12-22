@@ -642,6 +642,9 @@ def _notifies_rae(view):
                 ids = [i for i in ids if i]
                 if ids:
                     _notify_rae_waiting(ids)
+                # Then the sweep: a route can change invoices other than its own
+                # (a hold re-split, a replaced order), and those wait too.
+                _sweep_rae_waiting()
         except Exception as e:  # noqa: BLE001
             print(f"[rae-approval] notify after {view.__name__}: {e!r}", flush=True)
         return resp
@@ -33534,8 +33537,11 @@ def _portal_reorder_module(email):
     # first dedupe behavior. Services such as Biofield Analysis remain visible in
     # the invoice group without receiving a product reorder control.
     current_invoice_by_slug = {}
+    from dashboard import invoice_approval as _ia
     for o in orders:
         if not o.get("portal_published") or (o.get("pay_status") or "") == "paid":
+            continue
+        if not _ia.is_approved(o):      # Rae has not approved it yet (2026-12-21)
             continue
         if (o.get("status") or "") in ("cancelled", "delivered", "done"):
             continue
@@ -41098,6 +41104,10 @@ def api_cron_sequence_tick():
             _seq.init_tables(cx)
             _es.init_table(cx)
             counts = _sr.run_once(cx, dry_run=dry)
+        if not dry:
+            # Every 15 minutes: any invoice waiting for Rae that she has not heard
+            # about, whichever path changed it. Best-effort, never fails the tick.
+            _sweep_rae_waiting()
         return jsonify({"ok": True, "dry_run": dry, **counts})
     except Exception as e:  # noqa: BLE001
         app.logger.exception("sequence tick failed")
@@ -43222,6 +43232,11 @@ def api_portal_caregiver_pay(token):
         if o["source"] == "groovekart":   # charged at the store checkout (2026-12-02)
             return jsonify({"ok": False, "error": "this order was charged at the store "
                                                   "checkout"}), 409
+        # Rae approves every invoice before it can be paid (Glen, 2026-12-21): the
+        # same refusal the invoice page's pay route gives.
+        from dashboard import invoice_approval as _ia
+        if not _ia.is_approved(_full):
+            return jsonify({"ok": False, "error": _ia.HOLDING}), 409
         # An order holding a product not ready to order is refused before any Stripe
         # session, as on the invoice (Alkalize, 2026-10-20).
         _wl = _first_payment_waitlist_refusal(_full or {})
@@ -43430,6 +43445,7 @@ def household_holds_sweep_cron():
                     combined += 1
                 except Exception as e:
                     print(f"[hold-sweep] create_shipment({ids}) failed: {e!r}", flush=True)
+    _sweep_rae_waiting()      # a release can re-split shipping: Rae hears what waits
     return jsonify({"ok": True, "released": released, "combined": combined})
 
 
@@ -57248,6 +57264,9 @@ def console_paylink_draft(oid):
         order = _bos_orders.get_order(cx, oid)
         if not order or not _pl.is_open(order):
             return jsonify({"ok": False, "error": "This invoice is not open."}), 404
+        from dashboard import invoice_approval as _ia
+        if not _ia.is_approved(order):      # Rae approves it first (2026-12-21)
+            return jsonify({"ok": False, "error": _ia.NOT_APPROVED}), 409
         row = _paylink_row(cx, order)
     finally:
         cx.close()
@@ -57289,6 +57308,9 @@ def console_paylink_sent(oid):
             order = _bos_orders.get_order(cx, oid)
             if not order or not _pl.is_open(order):
                 return jsonify({"ok": False, "error": "This invoice is not open."}), 404
+            from dashboard import invoice_approval as _ia
+            if not _ia.is_approved(order):  # Rae approves it first (2026-12-21)
+                return jsonify({"ok": False, "error": _ia.NOT_APPROVED}), 409
             if keep:
                 cx.execute("UPDATE orders SET invoice_token=? WHERE id=?", (keep, oid))
                 cx.commit()
@@ -60005,6 +60027,9 @@ def _token_mint_allowed():
     )
 
 
+_RAE_SCOPE = "workspace:rae"
+
+
 @app.route("/api/access-tokens", methods=["POST"])
 def access_token_create():
     """Mint a per-user access token. Admin (CONSOLE_SECRET) only.
@@ -60022,6 +60047,16 @@ def access_token_create():
         return jsonify({"error":"name + scope required"}), 400
     if scope != "admin" and not scope.startswith("workspace:"):
         return jsonify({"error":"scope must be 'admin' or 'workspace:<owner>'"}), 400
+    # Rae's sign-in is the only one that may approve invoices (Glen, 2026-12-21), so
+    # it cannot be minted or moved here: the master key would then approve as Rae.
+    if scope.lower() == _RAE_SCOPE:
+        return jsonify({"error": "A token for Rae's workspace cannot be created here. "
+                                 "Rae's own sign-in is the only one that approves invoices."}), 403
+    with db.connect(LOG_DB) as _rcx:
+        _was = _rcx.execute("SELECT scope FROM workspace_users WHERE name=?", (name,)).fetchone()
+    if _was and str(_was[0] or "").strip().lower() == _RAE_SCOPE:
+        return jsonify({"error": "This user is Rae's workspace. It cannot be changed or "
+                                 "given a new token here."}), 403
     display_name = (data.get("display_name") or name.title()).strip()
     note = (data.get("note") or "").strip()
     token = _secrets.token_urlsafe(32)
@@ -66750,9 +66785,17 @@ def _rae_identity():
     """"rae" when this request is Rae's own sign-in: her per-user token, or the login
     cookie that stands for it. None otherwise. Glen's master key (CONSOLE_SECRET) names
     nobody, and rbac makes Glen and Rae both OWNER, so the role cannot tell them apart:
-    the workspace scope can."""
-    key = _present_console_key()
-    if not key or key in {k for k in (CONSOLE_SECRET, dashboard.CONSOLE_SECRET) if k}:
+    the workspace scope can.
+
+    Read from the X-Console-Key header or the login cookie only, never ?key=: a key in
+    a URL ends up in logs, history and forwarded links, so it never names Rae."""
+    masters = {k for k in (CONSOLE_SECRET, dashboard.CONSOLE_SECRET) if k}
+    key = (request.headers.get("X-Console-Key", "") or "").strip()
+    if key and key not in masters and not _role_for_token(key):
+        key = ""                       # a stale header yields to the cookie, as elsewhere
+    if not key:
+        key = _cookie_console_key()
+    if not key or key in masters:
         return None
     try:
         with db.connect(LOG_DB) as cx:
@@ -66791,6 +66834,26 @@ def _notify_rae_waiting(order_ids):
         return []
 
 
+def _sweep_rae_waiting():
+    """Email Rae about every invoice waiting for her that she has not heard about in
+    its current waiting spell, whichever path changed it (shipping re-splits, hold
+    releases, cancels, replacements, family-plan reprices, POST /api/orders, person
+    merges). Best-effort: never raises."""
+    from dashboard import invoice_approval as _ia
+    base = PUBLIC_BASE_URL.rstrip("/")
+    try:
+        cx = db.connect(LOG_DB)
+        cx.row_factory = _sqlite3.Row
+        try:
+            return _ia.sweep(cx, send=lambda *a: _rae_waiting_send(*a),
+                             link_for=lambda oid: f"{base}/console/orders?order={int(oid)}")
+        finally:
+            cx.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"[rae-approval] sweep skipped: {e!r}", flush=True)
+        return []
+
+
 def _invoice_held_response(order, code=200):
     """The polite holding answer for an invoice Rae has not approved, or None. A paid
     receipt is never held."""
@@ -66814,8 +66877,9 @@ def _client_edit_fp(cx, order_id):
 
 def _carry_client_approval(order_before, expected_fp):
     """A change the client made on their own approved invoice page keeps Rae's
-    approval: she approved what was sent, and the page lets them change only
-    quantities, points, plan and membership at the prices the server sets.
+    approval when it only changes quantities, points, plan or membership on lines
+    already on the invoice she approved, at the prices the server sets. Adding a
+    product that was not on it is new content, so the approval is not carried.
 
     Carried only when the approval named the pre-edit content and the invoice now
     holds exactly what this client update produced (expected_fp), by a conditional
@@ -66832,7 +66896,8 @@ def _carry_client_approval(order_before, expected_fp):
         try:
             carried = _ia.carry(cx, order_before["id"],
                                 prior_fp=order_before.get("rae_approved_fp"),
-                                expected_fp=expected_fp, via="client-edit")
+                                expected_fp=expected_fp, via="client-edit",
+                                before=order_before)
         finally:
             cx.close()
     except Exception as e:  # noqa: BLE001
@@ -66926,8 +66991,9 @@ def console_order_invoice_link(oid):
     if not order:
         return jsonify({"ok": False, "error": "order not found"}), 404
     from dashboard import invoice_approval as _ia
-    if not _ia.is_approved(order):
+    if not _ia.is_approved(order) and _rae_identity() is None:
         # The printed copy goes into the box: Rae approves it first (2026-12-21).
+        # Rae alone may open it to check it before she approves.
         return jsonify({"ok": False, "error": _ia.NOT_APPROVED}), 409
     from dashboard.practitioner_portal import create_order_invoice_token
     tok = create_order_invoice_token(oid)
@@ -68250,6 +68316,7 @@ def console_shipment_recalc_shipping(sid):
     if res.get("ok") and _members:
         # A re-split share changes each member's invoice: Rae approves it again.
         _notify_rae_waiting(_members)
+    _sweep_rae_waiting()
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
@@ -71743,7 +71810,8 @@ def api_console_invoice_pdf(order_id):
         r = jsonify({"ok": False, "error": msg})
         r.headers["Cache-Control"] = "no-store"
         return r, code
-    if not _cadence_admin_ok():
+    _is_rae = _rae_identity() is not None
+    if not _cadence_admin_ok() and not _is_rae:
         return _refuse("unauthorized", 401)
     from dashboard import invoice_pdf as _ipdf
     # The same connection pattern _invoice_order_for_token uses in production (Postgres).
@@ -71763,8 +71831,9 @@ def api_console_invoice_pdf(order_id):
     if not order:
         return _refuse("no such order", 404)
     from dashboard import invoice_approval as _ia
-    if not _ia.is_approved(order):
+    if not _ia.is_approved(order) and not _is_rae:
         # A printed invoice goes out with the parcel: Rae approves it first (2026-12-21).
+        # Rae alone may read it to check it before she approves.
         return _refuse(_ia.NOT_APPROVED, 409)
     summary = _invoice_summary_with_ledger(order)
     body = _ipdf.render_invoice_pdf(summary)
@@ -71780,7 +71849,8 @@ def api_invoice_get(token):
     if not order:
         return jsonify({"ok": False, "error": "invalid or expired invoice"}), 404
     _held = _invoice_held_response(order)
-    if _held:
+    if _held and _rae_identity() is None:
+        # Rae alone may open it to check it before she approves (2026-12-21).
         return _held
     summary = _invoice_summary_with_ledger(order)
     summary["savings_offer"] = _order_savings_offer(order)   # switch-to-save (None unless a cheaper plan)
@@ -73487,6 +73557,18 @@ def bos_orders_create():
                         include_cancelled=request.args.get("include_cancelled") == "1")
             except (TypeError, ValueError):
                 rows = _bos_orders.list_orders(cx, include_cancelled=False)
+            # Rae approves every invoice (Glen, 2026-12-21): the card shows "Waiting
+            # for Rae" and an Approve button from these fields. Computed from an
+            # untouched copy, before any annotation below fills in line names: the
+            # fingerprint must be the stored content, or the button could never match.
+            try:
+                import copy as _copy
+                from dashboard import invoice_approval as _ia
+                _approval = {o.get("id"): _ia.state(_copy.deepcopy(o)) for o in rows}
+                for o in rows:
+                    o.update(_approval.get(o.get("id")) or {})
+            except Exception as _e:
+                print(f"[orders] approval annotate skipped: {_e!r}", flush=True)
             for o in rows:
                 o["source_label"] = _order_board_source_label(o.get("source"))
                 o.pop("store_addresses_json", None)   # billing address: payment check only
@@ -73702,14 +73784,6 @@ def bos_orders_create():
                         o["reward_gifts"] = _rg.pending_reward_for(cx, (o.get("email") or "").strip().lower())
             except Exception as _e:
                 print(f"[orders] reward-gift annotate skipped: {_e!r}", flush=True)
-            # Rae approves every invoice (Glen, 2026-12-21): the card shows
-            # "Waiting for Rae" and an Approve button from these fields.
-            try:
-                from dashboard import invoice_approval as _ia
-                for o in rows:
-                    o.update(_ia.state(o))
-            except Exception as _e:
-                print(f"[orders] approval annotate skipped: {_e!r}", flush=True)
             # Read-receipts (Task 5): additive, best-effort — whether the client
             # has opened the invoice link most recently SENT for this order
             # (orders.invoice_token, set by orders.send_invoice). Orders that

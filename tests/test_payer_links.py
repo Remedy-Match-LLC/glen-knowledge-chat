@@ -31,6 +31,8 @@ def _order(cx, email, name, total, group=None, sent=True, pay="unpaid", status="
                (group, pay, "tok" + str(oid) if sent else None,
                 "2026-09-19T00:00:00" if sent else None, oid))
     cx.commit()
+    from dashboard import invoice_approval as _ia
+    _ia.approve(cx, oid, by="rae", via="test")    # Rae approved it (2026-12-21)
     return oid
 
 

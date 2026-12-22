@@ -694,6 +694,11 @@ def test_caregiver_block_fallback_query_skips_store_orders():
               "invoice_token TEXT, items_json TEXT, pay_status TEXT, status TEXT, source TEXT)")
     c.execute("INSERT INTO orders VALUES (1,'m@x.com',5000,'t1','[]','','new','groovekart')")
     c.execute("INSERT INTO orders VALUES (2,'m@x.com',700,'t2','[]','','new','in-house')")
+    # Rae approved the in-house invoice (Glen, 2026-12-21).
+    from dashboard import invoice_approval as _ia
+    c.execute("ALTER TABLE orders ADD COLUMN rae_approved_fp TEXT")
+    _o2 = dict(c.execute("SELECT * FROM orders WHERE id=2").fetchone())
+    c.execute("UPDATE orders SET rae_approved_fp=? WHERE id=2", (_ia.fingerprint(_o2),))
     HH.add_member(c, "p@x.com", "m@x.com", relationship="partner")
     HH.set_pay_consent(c, "p@x.com", "m@x.com", 1, share_scope="amount_only")
 

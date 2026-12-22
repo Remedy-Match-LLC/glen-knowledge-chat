@@ -91,6 +91,8 @@ def _order(cx, ref, email, name, status="proposed", total=5000, pay_status=None)
     oid = O.upsert_order(cx, source="in-house", external_ref=ref, email=email, name=name,
                          items=[{"slug": "x", "name": "X", "qty": 1}], total_cents=total,
                          status=status, address=ADDR)
+    from dashboard import invoice_approval as _ia
+    _ia.approve(cx, oid, by="rae", via="test")    # Rae approved it (2026-12-21)
     if pay_status:
         cx.execute("UPDATE orders SET pay_status=? WHERE id=?", (pay_status, oid))
         cx.commit()

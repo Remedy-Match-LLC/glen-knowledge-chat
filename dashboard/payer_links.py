@@ -62,12 +62,22 @@ def group_orders(cx, order):
     return out
 
 
+def _approved(cx, order_id):
+    from dashboard import invoice_approval as _ia
+    return _ia.approved_by_id(cx, order_id)
+
+
 def plan(cx, order):
     """[(payer_email, [orders])] still to send for this order's group. Empty until every
     open order in the group has been sent an invoice."""
     from dashboard import household as _hh
     orders = group_orders(cx, order)
     if not orders or any(not (o["invoice_sent_at"] and o["invoice_token"]) for o in orders):
+        return []
+    # Rae approves every invoice before it goes out (Glen, 2026-12-21). An invoice
+    # changed after it was sent waits for her again, so it is left out of the email.
+    orders = [o for o in orders if _approved(cx, o["id"])]
+    if not orders:
         return []
     _hh.init_household_tables(cx)
     init_table(cx)

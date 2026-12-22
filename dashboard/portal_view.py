@@ -464,6 +464,11 @@ def _journey_block(cx, email, paid_member=False):
         return {"phases": []}
 
 
+def _approved_for_pay(cx, order_id):
+    from dashboard import invoice_approval as _ia
+    return _ia.approved_by_id(cx, order_id)
+
+
 def _caregiver_pay_block(cx, email, enabled):
     """Orders this person may pay for household members who granted pay-consent.
     Thin + firewall-safe: amounts/status only, line items only when the member's
@@ -506,6 +511,9 @@ def _caregiver_pay_block(cx, email, enabled):
             except Exception:
                 rows = []
         for oid, tc, tok, items in rows:
+            # Rae approves every invoice before it is shown or paid (Glen, 2026-12-21).
+            if not _approved_for_pay(cx, oid):
+                continue
             orders.append({
                 "order_id": oid,
                 "beneficiary_email": mem["member_email"],

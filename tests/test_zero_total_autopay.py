@@ -100,6 +100,9 @@ def env(monkeypatch, tmp_path):
     _spy("_settle_order_points", "points")
     monkeypatch.setattr(_inbox, "send_email", lambda *a, **k: calls["email"].append(a))
     monkeypatch.setattr(SC, "_send_one", lambda *a, **k: calls["email"].append(a) or True)
+    # Rae's "invoice waiting" notices are staff mail, not the client's: kept apart
+    # (tests/test_rae_invoice_approval.py covers them). A $0 gift still waits for her.
+    monkeypatch.setattr(appmod, "_rae_waiting_send", lambda *a: None)
     yield db, calls
     SC._invalidate()
 
@@ -618,8 +621,7 @@ def test_no_invoice_is_sent_for_an_auto_paid_order(env, monkeypatch):
         O.set_order_payment(cx, res["order_id"], method="Zelle", amount_cents=7000)
         _rae_approves(cx, res["order_id"])
         O._send_invoice_exec({"order_id": res["order_id"]}, {"cx": cx})
-    # The new $70 invoice also told Rae it was waiting (2026-12-21); count the client's.
-    assert len([e for e in calls["email"] if "waiting for you" not in str(e)]) == 1
+    assert len(calls["email"]) == 1
 
 
 @pytest.mark.parametrize("status,pay", [("confirmed", None), ("new", "paid")])

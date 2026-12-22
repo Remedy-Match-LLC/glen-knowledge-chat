@@ -97,9 +97,11 @@ def test_a_row_without_the_column_is_not_approved():
 _BEFORE = "2026-12-01T00:00:00+00:00"
 
 
-def _backdate(cx, oid, when=_BEFORE):
-    """An order raised before the rule shipped (init_orders_table records the cutoff)."""
-    cx.execute("UPDATE orders SET created_at=? WHERE id=?", (when, oid))
+def _backdate(cx, oid, when=_BEFORE, sent=True):
+    """An order raised before the rule shipped (init_orders_table records the cutoff),
+    and by default already emailed to the client: only what was out is grandfathered."""
+    cx.execute("UPDATE orders SET created_at=?, invoice_sent_at=? WHERE id=?",
+               (when, when if sent else None, oid))
     cx.commit()
 
 
@@ -169,7 +171,7 @@ def env(tmp_path, monkeypatch):
         if not sqlite3_has(cx, "portal_published"):
             cx.execute("ALTER TABLE orders ADD COLUMN portal_published INTEGER DEFAULT 0")
         cx.executescript("""
-            CREATE TABLE IF NOT EXISTS workspace_users(id INTEGER PRIMARY KEY, name TEXT,
+            CREATE TABLE IF NOT EXISTS workspace_users(id INTEGER PRIMARY KEY, name TEXT UNIQUE,
                 display_name TEXT, scope TEXT, created_at TEXT);
             CREATE TABLE IF NOT EXISTS access_tokens(token TEXT PRIMARY KEY, user_id INTEGER,
                 created_at TEXT, last_used_at TEXT, revoked_at TEXT, note TEXT);
@@ -495,18 +497,14 @@ def test_fix5_only_the_worker_that_inserted_the_notice_sends(env, monkeypatch):
     assert len(env["rae"]) == 1
     with _cx(env["db"]) as cx:
         o = O.get_order(cx, oid)
-        fp = IA.fingerprint(o)
-        assert IA._claim_notice(cx, oid, fp) is False      # already claimed by the create
-        assert IA._claim_notice(cx, oid, "another") is True
+        sp = IA.spell(o)
+        assert IA._claim_notice(cx, oid, sp, "fp") is False   # already claimed by the create
+        assert IA._claim_notice(cx, oid, "other-spell", "fp") is True
         cx.commit()
-    # Two workers both saw "not yet sent": the one whose insert lost sends nothing.
-    _inhouse_edit = env["staff"]("post", f"/api/orders/{oid}/edit",
-                                 json={"lines": [{"slug": "mix", "qty": 9}]})
-    assert _inhouse_edit.status_code == 200
-    assert len(env["rae"]) == 2
+    # Two workers both saw "not yet told": the one whose insert lost sends nothing.
     monkeypatch.setattr(IA, "notice_due", lambda cx, order: True)
     env["app"]._notify_rae_waiting([oid])
-    assert len(env["rae"]) == 2
+    assert len(env["rae"]) == 1
 
 
 def test_fix7_a_held_answer_clears_a_drawn_invoice():
@@ -549,3 +547,311 @@ def test_fix1_the_console_sends_back_the_fingerprint_it_showed():
     btn = page[page.index("function approveBtn(o)"):page.index("function editBtn(")]
     assert "o.rae_fingerprint" in btn
     assert "JSON.stringify({fingerprint: fp})" in btn
+
+
+# ── review round 3 ──────────────────────────────────────────────────────────
+
+def _caregiver(env, monkeypatch, payer="pat@example.com"):
+    from dashboard import household as HH
+    with _cx(env["db"]) as cx:
+        HH.init_household_tables(cx)
+        HH.add_member(cx, payer, "tess@example.com", relationship="partner")
+        HH.set_pay_consent(cx, payer, "tess@example.com", 1, share_scope="line_items")
+        cx.commit()
+    monkeypatch.setenv("CAREGIVER_PAY_ENABLED", "1")
+    monkeypatch.setattr(env["app"], "_portal_record_for", lambda cx, tok: {"email": payer})
+    monkeypatch.setattr("dashboard.stripe_pay.create_checkout_session",
+                        lambda *a, **k: {"url": "https://stripe.example/x"})
+    monkeypatch.setattr(env["app"], "_STRIPE_ACTIVE", True)
+    return payer
+
+
+def test_A_caregiver_pay_refuses_and_the_block_hides_an_unapproved_invoice(env, monkeypatch):
+    from dashboard import portal_view as PV
+    payer = _caregiver(env, monkeypatch)
+    oid = env["create"]()
+    tok = env["token"](oid)
+    with _cx(env["db"]) as cx:
+        cx.execute("UPDATE orders SET invoice_token=? WHERE id=?", (tok, oid))
+        cx.commit()
+    r = env["c"].post("/api/portal/tokpat/caregiver-pay", json={"order_id": oid})
+    assert r.status_code == 409 and "being finalised" in r.get_json()["error"]
+    with _cx(env["db"]) as cx:
+        assert PV._caregiver_pay_block(cx, payer, True)["orders"] == []
+    _approve(env, oid)
+    with _cx(env["db"]) as cx:
+        assert [o["order_id"] for o in PV._caregiver_pay_block(cx, payer, True)["orders"]] == [oid]
+    r = env["c"].post("/api/portal/tokpat/caregiver-pay", json={"order_id": oid})
+    assert r.status_code == 200, r.get_data(as_text=True)
+
+
+def test_B_the_payer_email_leaves_out_an_unapproved_sibling():
+    from dashboard import payer_links as PL, household as HH
+    cx = _mem()
+    HH.init_household_tables(cx)
+    cx.execute("CREATE TABLE people (id INTEGER PRIMARY KEY, email TEXT, first_name TEXT)")
+    HH.add_member(cx, "steve@x.com", "michael@x.com", "Michael Hill", "partner")
+    HH.set_pay_consent(cx, "steve@x.com", "michael@x.com", 1)
+    ids = []
+    for email, ref in (("steve@x.com", "S1"), ("michael@x.com", "M1")):
+        oid = _inhouse(cx, ref=ref, email=email)
+        cx.execute("UPDATE orders SET group_shipment_id=9, invoice_token=?, "
+                   "invoice_sent_at='2026-12-21T00:00:00' WHERE id=?", (f"tok{oid}", oid))
+        cx.commit()
+        ids.append(oid)
+    IA.approve(cx, ids[1], by="rae", via="test")      # Steve's own waits for Rae
+    got = PL.plan(cx, O.get_order(cx, ids[0]))
+    assert [[o["id"] for o in listed] for _p, listed, _k in got] == [[ids[1]]]
+    IA.approve(cx, ids[0], by="rae", via="test")
+    got = PL.plan(cx, O.get_order(cx, ids[0]))
+    assert [[o["id"] for o in listed] for _p, listed, _k in got] == [ids]
+
+
+def test_C_no_token_can_be_minted_or_moved_into_raes_workspace(env, monkeypatch):
+    monkeypatch.setenv("ALLOW_LOCAL_TOKEN_MINT", "1")
+    mint = lambda body: env["staff"]("post", "/api/access-tokens", json=body)  # noqa: E731
+    r = mint({"name": "newrae", "scope": "workspace:rae"})
+    assert r.status_code == 403 and "Rae" in r.get_json()["error"]
+    r = mint({"name": "shaira", "scope": "workspace:rae"})
+    assert r.status_code == 403
+    r = mint({"name": "rae", "scope": "workspace:shaira"})
+    assert r.status_code == 403 and "Rae" in r.get_json()["error"]
+    with _cx(env["db"]) as cx:
+        assert cx.execute("SELECT scope FROM workspace_users WHERE name='shaira'").fetchone()[0] \
+            == "workspace:shaira"
+        assert cx.execute("SELECT scope FROM workspace_users WHERE name='rae'").fetchone()[0] \
+            == "workspace:rae"
+        assert cx.execute("SELECT COUNT(*) FROM access_tokens").fetchone()[0] == 2
+    assert mint({"name": "kai", "scope": "workspace:kai"}).status_code == 200
+    oid = env["create"]()
+    _approve(env, oid)          # Rae's existing token still approves
+
+
+def test_C_the_approve_post_never_reads_raes_key_from_the_url(env):
+    oid = env["create"]()
+    rows = env["staff"]("get", "/api/orders").get_json()["data"]
+    fp = next(r for r in rows if r["id"] == oid)["rae_fingerprint"]
+    r = env["c"].post(f"/api/console/order/{oid}/approve?key={RAE_TOK}", json={"fingerprint": fp})
+    assert r.status_code in (401, 403)
+    assert not IA.is_approved(env["order"](oid))
+
+
+def test_D_paylink_draft_and_sent_refuse_an_unapproved_invoice(env):
+    oid = env["create"]()
+    for path in ("draft", "sent"):
+        r = env["staff"]("post", f"/api/console/paylink/{oid}/{path}", json={})
+        assert r.status_code == 409, (path, r.get_data(as_text=True))
+        assert "Rae has not approved" in r.get_json()["error"]
+    _approve(env, oid)
+    r = env["staff"]("post", f"/api/console/paylink/{oid}/draft", json={})
+    assert r.status_code != 409, r.get_data(as_text=True)
+
+
+def test_E_the_portal_remedies_leave_out_an_unapproved_invoice(env):
+    oid = env["create"]()
+    tok = env["token"](oid)
+    with _cx(env["db"]) as cx:
+        cx.execute("UPDATE orders SET portal_published=1, invoice_token=? WHERE id=?", (tok, oid))
+        cx.commit()
+
+    def current():
+        mod = env["app"]._portal_reorder_module("tess@example.com") or {}
+        return [r for r in mod.get("reorder", []) if r.get("current_invoice")]
+    assert current() == []
+    _approve(env, oid)
+    with _cx(env["db"]) as cx:       # approving does not publish; it was already on
+        cx.execute("UPDATE orders SET portal_published=1 WHERE id=?", (oid,))
+        cx.commit()
+    assert [r["slug"] for r in current()] == ["mix"]
+
+
+def test_F_a_line_stored_with_no_name_can_be_approved(env):
+    oid = env["create"]()
+    import json as _json
+    with _cx(env["db"]) as cx:
+        items = _json.loads(cx.execute("SELECT items_json FROM orders WHERE id=?",
+                                       (oid,)).fetchone()[0])
+        for it in items:
+            it["name"] = ""
+        cx.execute("UPDATE orders SET items_json=? WHERE id=?", (_json.dumps(items), oid))
+        cx.commit()
+    _approve(env, oid)
+    assert IA.is_approved(env["order"](oid))
+
+
+def test_G_only_invoices_already_out_are_grandfathered(tmp_path):
+    db = str(tmp_path / "g.db")
+    with _cx(db) as cx:
+        O.init_orders_table(cx)
+        if not sqlite3_has(cx, "portal_published"):
+            cx.execute("ALTER TABLE orders ADD COLUMN portal_published INTEGER DEFAULT 0")
+        draft = _inhouse(cx, ref="D")
+        confirmed = _inhouse(cx, ref="C", status="confirmed")
+        sent = _inhouse(cx, ref="S")
+        published = _inhouse(cx, ref="P")
+        paid = _inhouse(cx, ref="PD")
+        shipped = _inhouse(cx, ref="SH", status="shipped")
+        fresh = _inhouse(cx, ref="N", status="new")
+        packed = _inhouse(cx, ref="PK", status="packed")
+        for oid in (draft, confirmed, sent, published, paid, shipped, fresh, packed):
+            _backdate(cx, oid, sent=(oid == sent))
+        cx.execute("UPDATE orders SET portal_published=1 WHERE id=?", (published,))
+        cx.execute("UPDATE orders SET pay_status='paid' WHERE id=?", (paid,))
+        cx.commit()
+        assert IA.grandfather(cx) == 5
+        ok = {oid: IA.is_approved(O.get_order(cx, oid))
+              for oid in (draft, confirmed, sent, published, paid, shipped, fresh, packed)}
+    assert ok == {draft: False, confirmed: False, sent: True, published: True,
+                  paid: True, shipped: True, fresh: False, packed: True}
+
+
+def test_H_a_client_who_adds_a_new_product_loses_the_carry(env, monkeypatch):
+    oid = env["create"]()
+    _approve(env, oid)
+    before = env["order"](oid)
+    after = dict(before, items=list(before["items"]) + [{"slug": "tea", "qty": 1}])
+    assert IA.only_known_lines(before, before) is True
+    assert IA.only_known_lines(before, after) is False
+    member = dict(before, items=list(before["items"]) + [{"slug": "membership:monthly"}])
+    assert IA.only_known_lines(before, member) is True
+    # Through the carry itself: content matches what the client asked for, but a new
+    # product is on it, so the approval stays behind.
+    with _cx(env["db"]) as cx:
+        prior = before["rae_approved_fp"]
+        items = list(before["items"]) + [{"slug": "tea", "name": "Tea", "qty": 1,
+                                          "unit_cents": 500, "line_cents": 500}]
+        cx.execute("UPDATE orders SET items_json=?, total_cents=? WHERE id=?",
+                   (__import__("json").dumps(items), before["total_cents"] + 500, oid))
+        cx.commit()
+        exp = IA.fingerprint(O.get_order(cx, oid))
+        assert IA.carry(cx, oid, prior_fp=prior, expected_fp=exp, via="client-edit",
+                        before=before) is False
+    assert not IA.is_approved(env["order"](oid))
+
+
+def test_I_rae_alone_can_read_an_unapproved_invoice(env):
+    oid = env["create"]()
+    tok = env["token"](oid)
+    assert env["c"].get(f"/api/invoice/{tok}").get_json()["held"] is True
+    j = env["c"].get(f"/api/invoice/{tok}", headers={"X-Console-Key": RAE_TOK}).get_json()
+    assert j["ok"] is True and j["order"]
+    assert env["c"].get(f"/api/invoice/{tok}",
+                        headers={"X-Console-Key": SHAIRA_TOK}).get_json()["held"] is True
+    assert env["staff"]("get", f"/api/console/invoice/{oid}/pdf").status_code == 409
+    assert env["as_rae"]("get", f"/api/console/invoice/{oid}/pdf").status_code == 200
+    assert env["staff"]("get", f"/api/console/order/{oid}/invoice-link").status_code == 409
+    assert env["as_rae"]("get", f"/api/console/order/{oid}/invoice-link").status_code == 200
+    # Paying it stays closed even for Rae's browser.
+    r = env["c"].post(f"/api/invoice/{tok}/pay", json={"method": "zelle"},
+                      headers={"X-Console-Key": RAE_TOK})
+    assert r.status_code == 409
+
+
+def test_I_rae_hears_about_a_paid_invoice_that_waits():
+    cx = _mem()
+    IA.init_notice_table(cx)
+    oid = _inhouse(cx)
+    cx.execute("UPDATE orders SET pay_status='paid' WHERE id=?", (oid,))
+    cx.commit()
+    told = []
+    assert IA.send_notices(cx, [oid], send=lambda *a: told.append(a),
+                           link_for=lambda i: f"L{i}") == [oid]
+    assert len(told) == 1
+
+
+def _raw_order(env, ref):
+    """An invoice changed by a path that has no hook: written straight to the table."""
+    with _cx(env["db"]) as cx:
+        oid = _inhouse(cx, ref=ref, email="tess@example.com")
+    return oid
+
+
+def test_J_the_sweep_finds_what_no_route_reported_once_per_waiting_spell(env):
+    oid = _raw_order(env, "RAW-1")
+    assert env["rae"] == []
+    assert env["app"]._sweep_rae_waiting() == [oid]
+    assert len(env["rae"]) == 1
+    # Saved again with new content in the same waiting spell: no second email.
+    with _cx(env["db"]) as cx:
+        cx.execute("UPDATE orders SET total_cents=total_cents+100 WHERE id=?", (oid,))
+        cx.commit()
+    assert env["app"]._sweep_rae_waiting() == []
+    assert len(env["rae"]) == 1
+    _approve(env, oid)
+    assert env["app"]._sweep_rae_waiting() == []
+    # Changed after Rae approved it: a new spell, so one more email.
+    with _cx(env["db"]) as cx:
+        cx.execute("UPDATE orders SET total_cents=total_cents+100 WHERE id=?", (oid,))
+        cx.commit()
+    assert env["app"]._sweep_rae_waiting() == [oid]
+    assert env["app"]._sweep_rae_waiting() == []
+    assert len(env["rae"]) == 2
+
+
+def test_J_an_edit_route_emails_once_per_spell_not_per_version(env):
+    oid = env["create"]()
+    assert len(env["rae"]) == 1
+    for qty in (3, 4):
+        r = env["staff"]("post", f"/api/orders/{oid}/edit",
+                         json={"lines": [{"slug": "mix", "qty": qty}]})
+        assert r.status_code == 200, r.get_data(as_text=True)
+    assert len(env["rae"]) == 1
+
+
+def test_J_the_holds_cron_runs_the_sweep(env):
+    oid = _raw_order(env, "RAW-2")
+    r = env["staff"]("post", "/api/cron/household-holds/sweep")
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert len(env["rae"]) == 1 and f"order={oid}" in env["rae"][0][1]
+
+
+def test_J_many_waiting_at_once_come_as_one_email(env):
+    ids = [_raw_order(env, f"RAW-D{i}") for i in range(IA.DIGEST_AT)]
+    assert sorted(env["app"]._sweep_rae_waiting()) == ids
+    assert len(env["rae"]) == 1
+    subject, plain, _html = env["rae"][0]
+    assert subject == f"{IA.DIGEST_AT} invoices waiting for you"
+    assert all(f"order={i}" in plain for i in ids)
+
+
+def test_J_a_failed_send_is_retried_by_the_next_sweep(env, monkeypatch):
+    oid = _raw_order(env, "RAW-F")
+
+    def boom(*a):
+        raise RuntimeError("smtp down")
+    monkeypatch.setattr(env["app"], "_rae_waiting_send", boom)
+    assert env["app"]._sweep_rae_waiting() == []
+    monkeypatch.setattr(env["app"], "_rae_waiting_send", lambda *a: env["rae"].append(a))
+    assert env["app"]._sweep_rae_waiting() == [oid]
+
+
+def test_J_a_failed_digest_is_retried_by_the_next_sweep(env, monkeypatch):
+    ids = [_raw_order(env, f"RAW-FD{i}") for i in range(IA.DIGEST_AT)]
+
+    def boom(*a):
+        raise RuntimeError("smtp down")
+    monkeypatch.setattr(env["app"], "_rae_waiting_send", boom)
+    assert env["app"]._sweep_rae_waiting() == []
+    monkeypatch.setattr(env["app"], "_rae_waiting_send", lambda *a: env["rae"].append(a))
+    assert sorted(env["app"]._sweep_rae_waiting()) == ids
+
+
+def test_J_a_hooked_route_also_reports_other_waiting_invoices(env):
+    other = _raw_order(env, "RAW-OTHER")      # changed by a path with no hook
+    oid = env["create"]()                     # a hooked route runs the sweep after it
+    told = " ".join(a[1] for a in env["rae"])
+    assert f"order={oid}" in told and f"order={other}" in told
+
+
+def test_J_the_fifteen_minute_tick_runs_the_sweep(env, monkeypatch):
+    monkeypatch.setenv("CRON_SECRET", "cron-k")
+    from scripts import sequence_runner as SR
+    monkeypatch.setattr(SR, "run_once", lambda cx, dry_run=False: {"sent": 0})
+    oid = _raw_order(env, "RAW-TICK")
+    r = env["c"].post("/api/cron/sequence-tick", headers={"X-Cron-Secret": "cron-k"})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert len(env["rae"]) == 1 and f"order={oid}" in env["rae"][0][1]
+    # A dry run sends nothing.
+    _raw_order(env, "RAW-TICK2")
+    env["c"].post("/api/cron/sequence-tick?dry_run=1", headers={"X-Cron-Secret": "cron-k"})
+    assert len(env["rae"]) == 1
