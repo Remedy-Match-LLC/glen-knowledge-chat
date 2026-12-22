@@ -69693,6 +69693,14 @@ def _bill_lines_to_caregiver(*, member_email, member_name, caregiver_email, line
     finally:
         cx.close()
 
+    # A line already stored on the member's order carries the price it was issued at,
+    # as _reprice_and_persist_invoice does, so the pricing below keeps it (a stored
+    # $99 Membership line stays $99, card #1428). Lines posted fresh carry no mark.
+    if member_order:
+        lines_in = _mark_issued_units(member_order, lines_in)
+    else:
+        lines_in = _without_stored_marker(list(lines_in or []))
+
     # Without a family plan the member's lines keep the price they would have alone.
     frozen = []
     if not family_level:
@@ -69710,7 +69718,8 @@ def _bill_lines_to_caregiver(*, member_email, member_name, caregiver_email, line
 
     member_lines = []
     for idx, ln in enumerate(lines_in):
-        m = {k: v for k, v in ln.items() if k != "billed_for"}
+        m = {k: v for k, v in ln.items()
+             if k != "billed_for" and k not in _STORED_MARKER_KEYS}
         m["billed_for"] = member
         m["note"] = _for_note(member_name, ln.get("note"))
         if frozen and m.get("unit_cents") in (None, "") and frozen[idx] is not None:
