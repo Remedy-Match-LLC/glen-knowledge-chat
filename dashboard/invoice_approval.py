@@ -202,6 +202,58 @@ def approve(cx, order_id, *, by, via, now=None, seen_fp=None):
     return fp
 
 
+NO_APPROVAL_NEEDED = ("This order does not need Rae's approval: it was placed and paid "
+                      "at a checkout, so there is no invoice to put in her queue.")
+NOT_SETTLED = "The one-time before-rule stamp has not run yet. Try again after a restart."
+
+
+class ApprovalNotNeeded(ValueError):
+    """The order is not one Rae approves (a customer checkout order)."""
+
+
+def ask_again(cx, order_id, *, by):
+    """Put an approved invoice back in Rae's queue (Glen, 2026-12-22, order 358: a
+    'before-rule' invoice that was never actually sent). Clears the four approval
+    columns on this one order and nothing else. Returns True when it moved the order
+    to waiting, False when it was already waiting (nothing done).
+
+    The waiting email is keyed by spell(), which reads "never" once the approval is
+    cleared. A "never" notice row left from an earlier waiting spell would mute the
+    email for this new one, so it is removed here, and only on the transition.
+
+    grandfather() is the only code that stamps an order without Rae, and it runs once
+    behind its marker row. Without that marker it could stamp this order again, so
+    this refuses until the marker exists."""
+    from dashboard import orders as _orders
+    order = _orders.get_order(cx, int(order_id))
+    if not order:
+        raise LookupError(f"order #{order_id} not found")
+    if not needs_approval(order):
+        raise ApprovalNotNeeded(NO_APPROVAL_NEEDED)
+    if not is_approved(order):
+        return False
+    _init_marks(cx)
+    if not cx.execute("SELECT 1 FROM invoice_approval_marks WHERE name=?",
+                      (_MARK,)).fetchone():
+        raise RuntimeError(NOT_SETTLED)
+    init_notice_table(cx)
+    # Conditional on the approval just read: a concurrent second click clears nothing.
+    cur = cx.execute("UPDATE orders SET rae_approved_fp=NULL, rae_approved_at=NULL, "
+                     "rae_approved_by=NULL, rae_approved_via=NULL "
+                     "WHERE id=? AND rae_approved_fp=?",
+                     (int(order_id), order.get("rae_approved_fp")))
+    if cur.rowcount != 1:
+        cx.commit()
+        return False
+    cx.execute("DELETE FROM rae_invoice_notices WHERE order_id=? AND spell='never'",
+               (int(order_id),))
+    cx.commit()
+    print(f"[rae-approval] ask-again order #{int(order_id)} by {by!s}: approval "
+          f"cleared (was via={order.get('rae_approved_via')!s} "
+          f"by={order.get('rae_approved_by')!s})", flush=True)
+    return True
+
+
 def only_known_lines(before, after):
     """True when every product on `after` was already on `before`. A client may change
     quantities, points, plan and membership on the approved invoice; a product that
