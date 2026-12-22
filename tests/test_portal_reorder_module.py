@@ -285,6 +285,11 @@ def test_published_unpaid_invoice_lines_are_annotated_not_treated_as_history(cli
         cx.execute("UPDATE orders SET items_json=? WHERE external_ref='INH-CURRENT'",
                    (json.dumps(items),))
         cx.commit()
+        # Rae approved this invoice (Glen, 2026-12-21); an unapproved one is not shown.
+        from dashboard import invoice_approval as _ia, orders as _o
+        cx.row_factory = sqlite3.Row
+        _oid = cx.execute("SELECT id FROM orders WHERE external_ref='INH-CURRENT'").fetchone()[0]
+        _ia.approve(cx, _oid, by="rae", via="test")
 
     rows = {r["slug"]: r for r in c.get(f"/api/portal/{tok}").get_json()["reorder"]}
     assert rows["biofield-analysis"]["current_invoice"] == {

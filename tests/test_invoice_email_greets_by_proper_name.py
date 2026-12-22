@@ -8,6 +8,16 @@ import pytest
 from tests.test_phase3_paylink import _orders_db, _capture_send_email
 
 
+
+def _rae_approves(cx, oid):
+    """Rae approves the invoice (Glen, 2026-12-21). Without it an in-house invoice is
+    never sent, shown to the client, paid or printed (tests/test_rae_invoice_approval.py)."""
+    import sqlite3 as _sq
+    from dashboard import invoice_approval as _ia
+    cx.row_factory = _sq.Row
+    _ia.approve(cx, oid, by="rae", via="test")
+
+
 @pytest.mark.parametrize("stored,greeting", [
     ("linda maher", "Hi Linda Maher,"),
     ("SKYLAR VERCHES", "Hi Skylar Verches,"),
@@ -22,6 +32,7 @@ def test_the_greeting_capitalises_the_stored_name(monkeypatch, stored, greeting)
     cap = _capture_send_email(monkeypatch)
     oid = O.upsert_order(cx, source="in-house", external_ref="INH-1", status="new",
                          total_cents=100, email="a@b.com", name=stored)
+    _rae_approves(cx, oid)
     O._send_invoice_exec({"order_id": oid}, {"cx": cx})
     assert cap["plain"].startswith(greeting)
 
@@ -32,6 +43,7 @@ def test_a_name_is_escaped_in_the_html(monkeypatch):
     cap = _capture_send_email(monkeypatch)
     oid = O.upsert_order(cx, source="in-house", external_ref="INH-2", status="new",
                          total_cents=100, email="a@b.com", name="<b>bob</b>")
+    _rae_approves(cx, oid)
     O._send_invoice_exec({"order_id": oid}, {"cx": cx})
     assert "<b>bob" not in cap["html"].lower() and "&lt;b&gt;" in cap["html"].lower()
 
@@ -46,6 +58,7 @@ def test_a_name_that_is_not_text_still_sends(monkeypatch, odd):
                          total_cents=100, email="a@b.com")
     real = O.get_order
     monkeypatch.setattr(O, "get_order", lambda c, i: {**real(c, i), "name": odd})
+    _rae_approves(cx, oid)
     O._send_invoice_exec({"order_id": oid}, {"cx": cx})
     assert cap["plain"].startswith("Hi there,")
 

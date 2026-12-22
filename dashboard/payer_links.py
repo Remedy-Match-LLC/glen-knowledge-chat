@@ -40,22 +40,23 @@ def _norm(e):
 
 def group_orders(cx, order):
     """Open, unpaid orders that ship or hold with this one, including itself."""
+    from dashboard import invoice_approval as _ia
+    # Rae's approval is read in the same SELECT and decided from this content.
+    cols = ("SELECT id, email, name, total_cents, invoice_token, invoice_sent_at, "
+            "status, pay_status, " + _ia.approval_sql() + " FROM orders ")
     for col in ("group_shipment_id", "hold_group_id"):
         gid = order.get(col)
         if gid is not None:
-            rows = cx.execute(
-                f"SELECT id, email, name, total_cents, invoice_token, invoice_sent_at, "
-                f"status, pay_status FROM orders WHERE {col}=? ORDER BY id", (gid,)).fetchall()
+            rows = cx.execute(cols + f"WHERE {col}=? ORDER BY id", (gid,)).fetchall()
             break
     else:
-        rows = cx.execute(
-            "SELECT id, email, name, total_cents, invoice_token, invoice_sent_at, "
-            "status, pay_status FROM orders WHERE id=?", (order["id"],)).fetchall()
+        rows = cx.execute(cols + "WHERE id=?", (order["id"],)).fetchall()
     out = []
     for r in rows:
         d = {"id": r[0], "email": _norm(r[1]), "name": r[2] or "", "total_cents": int(r[3] or 0),
              "invoice_token": r[4] or "", "invoice_sent_at": r[5] or "",
-             "status": r[6] or "", "pay_status": r[7] or "unpaid"}
+             "status": r[6] or "", "pay_status": r[7] or "unpaid",
+             "rae_approved": _ia.approved_row(tuple(r)[8:])}
         if d["status"] in _CLOSED or d["pay_status"] == "paid":
             continue
         out.append(d)
@@ -68,6 +69,11 @@ def plan(cx, order):
     from dashboard import household as _hh
     orders = group_orders(cx, order)
     if not orders or any(not (o["invoice_sent_at"] and o["invoice_token"]) for o in orders):
+        return []
+    # Rae approves every invoice before it goes out (Glen, 2026-12-21). An invoice
+    # changed after it was sent waits for her again, so it is left out of the email.
+    orders = [o for o in orders if o["rae_approved"]]
+    if not orders:
         return []
     _hh.init_household_tables(cx)
     init_table(cx)

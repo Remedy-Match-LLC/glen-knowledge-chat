@@ -1367,7 +1367,7 @@ function invSendStatus(btn, text, kind){
 // Replies that prove no email was attempted: the route or the dispatcher refused, or
 // _send_invoice_exec raised one of its checks that run before send_email. Any other
 // failure may follow a send that went, so it is reported as uncertain.
-const INV_PRE_SEND = /^(no db connection|invoice pay-link is disabled|order #\d+ (not found|is '|has no customer email|was paid automatically at \$0|is a GrooveKart store order))/;
+const INV_PRE_SEND = /^(no db connection|invoice pay-link is disabled|order #\d+ (not found|is '|has no customer email|was paid automatically at \$0|is a GrooveKart store order)|Rae has not approved this invoice yet)/;
 function invRefusedBeforeEmail(j){
   if (!j) return null;
   if (j.ok === false && j.error === "unauthorized") return "the page's access key was refused. Reopen this page from the console.";

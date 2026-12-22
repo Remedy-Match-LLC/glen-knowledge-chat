@@ -131,6 +131,12 @@ def _app(tmp_path, monkeypatch, *, orders, earn=5000, referral=0, ledger=None):
                 if pay == "paid" and pts:
                     P.redeem(cx, EMAIL, value_cents=pts, order_ref=ref)
         cx.commit()
+        # Rae approved these invoices (2026-12-21). They are raised after the rule's
+        # cutoff, so the import-time grandfather does not stamp them.
+        from dashboard import invoice_approval as _ia
+        cx.row_factory = sqlite3.Row
+        for _r in cx.execute("SELECT id FROM orders").fetchall():
+            _ia.approve(cx, _r[0], by="rae", via="test")
     repo = Path(__file__).resolve().parent.parent
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))

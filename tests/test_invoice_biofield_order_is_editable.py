@@ -34,6 +34,12 @@ def inv(tmp_path, monkeypatch):
                        email="biofield-test@example.com", name="Test Client", items=items,
                        total_cents=89700, status="confirmed")
         cx.commit()
+        # Rae approved these invoices (2026-12-21). They are raised after the rule's
+        # cutoff, so the import-time grandfather does not stamp them.
+        from dashboard import invoice_approval as _ia
+        cx.row_factory = sqlite3.Row
+        for _r in cx.execute("SELECT id FROM orders").fetchall():
+            _ia.approve(cx, _r[0], by="rae", via="test")
     repo = Path(__file__).resolve().parent.parent
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))

@@ -215,7 +215,8 @@ def test_the_pre_send_list_matches_the_servers_checks_and_nothing_after():
     raised = re.findall(r'raise ValueError\(f?"([^"]*)"', before)
     # 6 since 2026-11-16: an auto-paid $0 order has no invoice to send.
     # 7 since 2026-12-02: a GrooveKart store order was charged at the store checkout.
-    assert len(raised) == 7, raised
+    # 8 since 2026-12-21: Rae approves every invoice before it is sent.
+    assert len(raised) == 8, raised
     for msg in raised:
         example = re.sub(r"\{oid\}", "196", msg)
         example = re.sub(r"\{[^}]*\}", "done", example)

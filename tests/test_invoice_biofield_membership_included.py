@@ -34,6 +34,12 @@ def _client(tmp_path, monkeypatch, *, biofield=True, membership_line=False, biof
                        email="bf-nonmember@example.com", name="Bio Tester", items=items,
                        total_cents=sum(i["line_cents"] for i in items), status="confirmed")
         cx.commit()
+        # Rae approved these invoices (2026-12-21). They are raised after the rule's
+        # cutoff, so the import-time grandfather does not stamp them.
+        from dashboard import invoice_approval as _ia
+        cx.row_factory = sqlite3.Row
+        for _r in cx.execute("SELECT id FROM orders").fetchall():
+            _ia.approve(cx, _r[0], by="rae", via="test")
     repo = Path(__file__).resolve().parent.parent
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))
@@ -160,6 +166,8 @@ def test_removing_the_membership_line_keeps_zero_lines_at_zero(tmp_path, monkeyp
                                "qty": 0, "unit_cents": 5600, "line_cents": 0}]
         cx.execute("UPDATE orders SET items_json=? WHERE id=1", (json.dumps(items),))
         cx.commit()
+        from dashboard import invoice_approval as _ia
+        _ia.approve(cx, 1, by="rae", via="test")   # Rae approved it (2026-12-21)
     r = client.post(f"/api/invoice/{token}/membership", json={"action": "remove"})
     assert r.status_code == 200, r.get_json()
     j = r.get_json()["order"]

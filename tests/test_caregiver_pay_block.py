@@ -2,6 +2,22 @@ import sqlite3
 from dashboard import portal_view as pv
 from dashboard import household as hh
 
+
+def _rae_approves_all(cx):
+    """Rae approved these invoices (Glen, 2026-12-21): stamp each row's fingerprint."""
+    from dashboard import invoice_approval as _ia
+    cols = [r[1] for r in cx.execute("PRAGMA table_info(orders)").fetchall()]
+    for c in _ia.APPROVAL_COLUMNS:          # the block reads these in its own SELECT
+        if c not in cols:
+            cx.execute(f"ALTER TABLE orders ADD COLUMN {c} "
+                       f"{'TEXT' if c in ('rae_approved_fp', 'source', 'email', 'items_json') else 'INTEGER'}")
+    cur = cx.execute("SELECT * FROM orders")
+    names = [d[0] for d in cur.description]
+    for r in cur.fetchall():
+        o = dict(zip(names, tuple(r)))
+        cx.execute("UPDATE orders SET rae_approved_fp=? WHERE id=?", (_ia.fingerprint(o), o["id"]))
+    cx.commit()
+
 def _cx():
     cx = sqlite3.connect(":memory:"); cx.row_factory = sqlite3.Row
     hh.init_household_tables(cx)
@@ -9,6 +25,7 @@ def _cx():
                "invoice_token TEXT, items_json TEXT, pay_status TEXT, status TEXT, "
                "source TEXT)")   # source: the block skips store orders (2026-12-02)
     cx.execute("INSERT INTO orders VALUES (1,'michael@x.com',5000,'tok1','[{\"slug\":\"a\"}]','','open','in-house')")
+    _rae_approves_all(cx)
     return cx
 
 def test_block_hides_items_when_amount_only():

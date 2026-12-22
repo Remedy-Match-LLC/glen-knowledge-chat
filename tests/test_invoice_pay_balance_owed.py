@@ -78,6 +78,9 @@ def env(tmp_path, monkeypatch):
         if sets:
             cx.execute(f"UPDATE orders SET {sets} WHERE id=?", (*kw.values(), oid))
         cx.commit()
+        # Rae approves every staff invoice before it is shown or paid (2026-12-21).
+        from dashboard import invoice_approval as _ia
+        _ia.approve(cx, oid, by="rae", via="test")
         return oid, PP.create_order_invoice_token(oid, db_path=db)
 
     return dict(app=app_module, c=app_module.app.test_client(), cx=cx, O=O, OP=OP,

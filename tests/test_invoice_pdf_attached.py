@@ -11,6 +11,15 @@ from dashboard import invoice_pdf as P
 from tests.test_phase3_paylink import _orders_db, _capture_send_email
 
 
+
+def _rae_approves(cx, oid):
+    """Rae approves the invoice (Glen, 2026-12-21). Without it an in-house invoice is
+    never sent, shown to the client, paid or printed (tests/test_rae_invoice_approval.py)."""
+    import sqlite3 as _sq
+    from dashboard import invoice_approval as _ia
+    cx.row_factory = _sq.Row
+    _ia.approve(cx, oid, by="rae", via="test")
+
 def _summary(**kw):
     o = {"name": "Advanced Eyecare & Therapies", "external_ref": "INH-ABC",
          "created_at": "2026-10-30T01:36:12+00:00", "pay_status": "unpaid",
@@ -75,6 +84,7 @@ def _send(monkeypatch, **order):
     cap = _capture_send_email(monkeypatch)
     oid = O.upsert_order(cx, source="in-house", external_ref="INH-PDF", status="proposed",
                          total_cents=5000, email="a@b.com", **order)
+    _rae_approves(cx, oid)
     O._send_invoice_exec({"order_id": oid}, {"cx": cx})
     return O, cx, oid, cap
 
