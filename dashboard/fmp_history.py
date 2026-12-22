@@ -50,6 +50,34 @@ def slug_for_line(slug_map, line_id, product_id):
     return str((m.get("resolved") or {}).get(pid) or "").strip()
 
 
+def zero_unit_slugs(cx, email, slug_map, resolve=None):
+    """Slugs whose every FileMaker invoice line for this email sold nothing
+    (qty <= 0). Read only. Used to explain a repertoire row that no purchase
+    supports. Mirrors rebuild_from_fmp's mapping, so a slug here is one the
+    rebuild would have written had the line sold something."""
+    from dashboard.db import column_exists
+    if not column_exists(cx, "fmp_invoice_items", "qty"):
+        return set()
+    if resolve is None:
+        resolve = _ph._default_resolve
+    exclude = set(str(x) for x in ((slug_map or {}).get("exclude") or []))
+    zero, sold = set(), set()
+    q = cx.execute(
+        "SELECT it.id_pk, it.id_fk_product, it.qty FROM fmp_invoice_items it "
+        "JOIN fmp_invoices inv ON inv.id_pk = it.id_fk_invoice "
+        "JOIN fmp_clients cl ON cl.id_pk = inv.id_fk_client "
+        "WHERE lower(trim(cl.email))=?", ((email or "").strip().lower(),))
+    for item_id, product_id, qty in q.fetchall():
+        pid = str(product_id or "")
+        if pid in exclude and not is_legacy_line(item_id):
+            continue
+        slug = slug_for_line(slug_map, item_id, pid)
+        if slug:
+            (zero if no_units(qty) else sold).add(resolve(slug) or slug)
+    # A product with any line that sold something is not zero-quantity only.
+    return zero - sold
+
+
 def rebuild_from_fmp(cx, slug_map):
     """Rebuild the 'fmp' slice of `purchase_history` from the FMP projection
     tables already loaded into `cx` (fmp_clients / fmp_invoices /

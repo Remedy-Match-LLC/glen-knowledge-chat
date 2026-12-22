@@ -53,6 +53,12 @@ def replace_source(cx, source, rows, *, resolve=None, allow_empty=False):
     cx.commit()
     return n
 
+def last_purchased(cx, email):
+    """{slug: latest purchased_at} for this email, all dates. Read only."""
+    return {r[0]: r[1] for r in cx.execute(
+        "SELECT slug, MAX(purchased_at) FROM purchase_history WHERE email=? GROUP BY slug",
+        (_norm(email),))}
+
 def slugs_since(cx, email, window_days):
     cutoff = (datetime.now(timezone.utc) - timedelta(days=int(window_days))).isoformat()
     return {r[0] for r in cx.execute(
