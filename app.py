@@ -58968,8 +58968,8 @@ import dashboard.rbac as _kb_rbac
 # Namespaces a scoped VA may search — marketing/clinical reference only, no PHI.
 # Glen, card #1414 (2026-12-22): `business` (named client reports among the notes) and
 # `training` (class calls where histories may remain) left this list, as they left the
-# public chat (#1356). A client is identified only inside their own record; an assistant
-# who works on one client's case reads that client's record, never a search across stores.
+# public chat (#1356). A client is identified only inside their own record, so a search
+# across stores is no place to meet one.
 _KB_VA_NAMESPACES = [
     "clinical-qa", "glen-authored-works",
     "specific-formulations", "ingredients", "mentors",
@@ -59021,9 +59021,11 @@ def _kb_namespaces_for(actor):
     """Namespace whitelist for a KB search, scoped by caller role. A scoped VA
     gets content/marketing namespaces only — never PHI-bearing client records.
     Owner/Ops get the full set."""
-    if getattr(actor, "role", None) == _kb_rbac.VA:
-        return list(_KB_VA_NAMESPACES)
-    return list(_KB_FULL_NAMESPACES)
+    # Fail closed (review, card #1414): only Owner and Ops get the full set. A VA, an agent,
+    # a system actor or a missing role gets the short list.
+    if getattr(actor, "role", None) in (_kb_rbac.OWNER, _kb_rbac.OPS):
+        return list(_KB_FULL_NAMESPACES)
+    return list(_KB_VA_NAMESPACES)
 
 
 def _kb_search(query, actor, top_k=3, max_results=6):

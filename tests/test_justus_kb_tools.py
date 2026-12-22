@@ -4,6 +4,8 @@ Focus is the security-critical surface: a scoped VA (Shaira) must NEVER be able
 to reach PHI-bearing client-record namespaces through the KB search tool, and
 fetch_url must refuse non-public / internal targets (SSRF guard).
 """
+import pytest
+
 import app
 from dashboard.rbac import Actor, VA, OWNER, OPS
 
@@ -50,6 +52,12 @@ def test_a_va_search_returns_no_passage_from_business_or_training(monkeypatch):
     owner_out = str(app._kb_search("client report", Actor(role=OWNER), max_results=50))
     assert "business" in asked and "training" in asked   # owner search keeps them
     assert "passage from business" in owner_out
+
+
+@pytest.mark.parametrize("role", [None, "agent", "system", "something-new"])
+def test_any_other_role_gets_the_short_list(role):
+    assert set(app._kb_namespaces_for(Actor(role=role))) == set(app._KB_VA_NAMESPACES)
+    assert app._kb_namespaces_for(None) == list(app._KB_VA_NAMESPACES)
 
 
 def test_owner_and_ops_get_full_namespace_set():
