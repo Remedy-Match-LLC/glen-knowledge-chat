@@ -205,15 +205,34 @@ def approve(cx, order_id, *, by, via, now=None, seen_fp=None):
 NO_APPROVAL_NEEDED = ("This order does not need Rae's approval: it was placed and paid "
                       "at a checkout, so there is no invoice to put in her queue.")
 NOT_SETTLED = "The one-time before-rule stamp has not run yet. Try again after a restart."
-APPROVED_SINCE = "Rae has approved it since; nothing changed"
+APPROVED_SINCE = "The approval changed since you read it; nothing changed"
+MISSING_AT = "Send the approval time you read (rae_approved_at)"
+NOT_SENDABLE = ("This order is cancelled or replaced, so nothing of it would be sent. "
+                "Nothing changed.")
 
 
-class ApprovedSince(ValueError):
+class AskRefused(ValueError):
+    """ask_again refused the request and changed nothing. str(e) is the reason."""
+
+
+class ApprovedSince(AskRefused):
     """The approval the caller saw is no longer the one on the order."""
 
 
-class ApprovalNotNeeded(ValueError):
+class MissingApprovalTime(AskRefused):
+    """The caller sent no readable rae_approved_at."""
+
+
+class ApprovalNotNeeded(AskRefused):
     """The order is not one Rae approves (a customer checkout order)."""
+
+
+class NotSendable(AskRefused):
+    """The order is cancelled or replaced: nothing of it would be sent."""
+
+
+class NotSettled(AskRefused):
+    """grandfather() has not run, so it could stamp the cleared order again."""
 
 
 def ask_again(cx, order_id, *, by, seen_at):
@@ -239,14 +258,18 @@ def ask_again(cx, order_id, *, by, seen_at):
         raise LookupError(f"order #{order_id} not found")
     if not needs_approval(order):
         raise ApprovalNotNeeded(NO_APPROVAL_NEEDED)
+    if (order.get("status") or "") == "cancelled" or order.get("superseded_by_order_id"):
+        raise NotSendable(NOT_SENDABLE)
+    if not seen_at or _parse_when(seen_at) is None:
+        raise MissingApprovalTime(MISSING_AT)
     if not is_approved(order):
         return False
-    if not seen_at or str(seen_at) != str(order.get("rae_approved_at") or ""):
+    if str(seen_at) != str(order.get("rae_approved_at") or ""):
         raise ApprovedSince(APPROVED_SINCE)
     _init_marks(cx)
     if not cx.execute("SELECT 1 FROM invoice_approval_marks WHERE name=?",
                       (_MARK,)).fetchone():
-        raise RuntimeError(NOT_SETTLED)
+        raise NotSettled(NOT_SETTLED)
     init_notice_table(cx)
     # Conditional on the approval just read: a concurrent second click clears nothing.
     cur = cx.execute("UPDATE orders SET rae_approved_fp=NULL, rae_approved_at=NULL, "
@@ -263,6 +286,14 @@ def ask_again(cx, order_id, *, by, seen_at):
           f"cleared (was via={order.get('rae_approved_via')!s} "
           f"by={order.get('rae_approved_by')!s})", flush=True)
     return True
+
+
+def notice_sent_this_spell(cx, order):
+    """True when a waiting notice row exists for the order's current spell, whoever
+    wrote it (this request, the sweep, or another route)."""
+    init_notice_table(cx)
+    return cx.execute("SELECT 1 FROM rae_invoice_notices WHERE order_id=? AND spell=?",
+                      (int(order["id"]), spell(order))).fetchone() is not None
 
 
 def only_known_lines(before, after):
