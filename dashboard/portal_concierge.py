@@ -1,6 +1,9 @@
 """Portal concierge context + prompt assembly. Pure / Flask-free / unit-testable.
 Grounds the ongoing-concierge chat in the client's biofield findings + owned remedies."""
 
+import re
+
+
 def build_context(content, orders, scan=None, product_name=None, directions_for=None):
     """The client's own data for the portal chat.
 
@@ -104,12 +107,34 @@ ROLE_AND_CLAIMS = (
 # unpaid invoice first and survives sign-in (dashboard/portal_return.py).
 PORTAL_ORDERS_URL = "https://myhealingoasis.com/portal/me#orders"
 
+# Glen, cards #1412 and #1413 (2026-12-22). On 21 Dec the portal chat told a member a
+# Biofield Analysis has "no set price" and sent her to healingoasis@protonmail.com, a wrong
+# form of his Proton address that nothing reads. It had given that address before (25 Nov).
+# The address came from the knowledge store, so PROTON_ADDRESS_RE also scrubs it out of the
+# passages and earlier replies the chat reads (app.api_portal_chat).
+CONTACT_EMAIL = "drglenswartwout@gmail.com"
+PROTON_ADDRESS_RE = re.compile(r"[A-Za-z0-9._%+-]+@(?:protonmail\.(?:com|ch)|proton\.me|pm\.me)",
+                               re.IGNORECASE)
+PRICE_AND_CONTACT = (
+    "- Biofield Analysis price: it is Dr. Glen's consultation, $300, or $200 for a paid member. "
+    "The $300 includes a month of membership. Never say it has no set price. Give its usual "
+    "$997 price only if they ask what it normally costs.\n"
+    "- To write to Dr. Glen, give " + CONTACT_EMAIL + ". Never give a Proton or ProtonMail "
+    "address, even if a passage or an earlier reply shows one.\n"
+)
+
+
+def scrub_proton(text):
+    """Replace any Proton address with CONTACT_EMAIL. None and '' pass through."""
+    return PROTON_ADDRESS_RE.sub(CONTACT_EMAIL, text) if text else text
+
+
 _BASE = (
     "You are Dr. Glen Swartwout's warm, ongoing health concierge (naturopathic optometrist, "
     "Hilo Hawai'i) inside this client's private portal. They are a known client; help them "
     "with their scan findings, their remedies and protocol (what to take when), reorders, and "
     "well-matched complements. Calm, consultative, never pushy: they are served and in control.\n"
-    + ROLE_AND_CLAIMS + SOURCED_PRODUCT_CLAIMS +
+    + ROLE_AND_CLAIMS + SOURCED_PRODUCT_CLAIMS + PRICE_AND_CONTACT +
     "- Ground every answer in THEIR data below; reference their actual findings/remedies by name.\n"
     "- Ask ONE gentle question at a time when you need more. Functional Formulations first.\n"
     "- For protocol, reorder-timing, dosing, and lifestyle questions, guide them to the answer "

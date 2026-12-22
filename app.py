@@ -40232,7 +40232,7 @@ def api_portal_chat(token):
         if not c:
             continue  # Anthropic rejects empty content strings
         r = "user" if m.get("role") == "user" else "assistant"
-        messages.append({"role": r, "content": c[:2000]})
+        messages.append({"role": r, "content": _pcz.scrub_proton(c[:2000])})
     # Files sent in this conversation (Glen, 2026-11-20). Best effort: a failed
     # read leaves the chat answering as before.
     _files_sec, _file_names = "", []
@@ -40245,6 +40245,9 @@ def api_portal_chat(token):
         # Before the passages: their header says no person below is the visitor, and these
         # are the member's own files.
         context_str = _files_sec + ("\n\n" + context_str if context_str else "")
+    # Cards #1412/#1413: a wrong Proton address sits in the knowledge store; the chat
+    # never reads one, so it cannot repeat it.
+    context_str = _pcz.scrub_proton(context_str)
     user_block = ((f"CONTEXT:\n{context_str}\n\n" if context_str else "") + query
                   + _approved_wording_reminder(context_str))
     messages.append({"role": "user", "content": user_block})
