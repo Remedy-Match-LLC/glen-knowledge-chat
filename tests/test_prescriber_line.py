@@ -28,10 +28,15 @@ def test_brief_asks_for_the_sentence_only_when_a_medicine_comes_up(appmod):  # n
     assert instr.count(PRESCRIBER) == 1
     rule = appmod._PRESCRIBER_RULE
     assert rule in instr
-    assert "when the answer touches a medicine the visitor takes" in rule
-    assert "When no medicine of theirs comes up, leave the sentence out." in rule
-    assert "Never\n  tell them to stop, reduce or change a medicine" in rule
-    assert "never imply that Dr. Glen treats\n  or prescribes" in rule
+    flat = " ".join(rule.split())
+    assert "touches a prescribed medicine the visitor, or someone they are asking for, takes" in flat
+    assert "An over-the-counter product alone does not call for it." in flat
+    assert "When no prescribed medicine comes up, leave the sentence out." in flat
+    assert "tell them to stop, reduce or change a medicine" in flat
+    assert "never imply that Dr. Glen treats or prescribes" in flat
+    # Before beat 5, so the brief still ends on its tease.
+    assert "immediately before beat 5, so the brief still ends on beat 5" in flat
+    assert "end its main text" not in flat
 
 
 def test_five_beats_unchanged(appmod):  # noqa: F811
@@ -48,6 +53,22 @@ def test_doctor_sentence_not_added_twice():
     assert doctor_line.line(q, with_it) == ""
     # Rewrapped by the stream, it is still the same sentence.
     assert doctor_line.line(q, with_it.replace(" any changes", "\nany changes")) == ""
+
+
+@pytest.mark.parametrize("said", [
+    "**" + PRESCRIBER + "**",
+    "_Please consult your **prescribing\ndoctor** before you add anything._",
+    "Talk it over with the [prescribing doctor](https://example.com/x) who manages your Plavix.",
+    "Your Prescribing  Doctor should hear about any additions.",
+])
+def test_doctor_sentence_skipped_for_marked_up_or_reworded(said):
+    q = "I have a stent and take Plavix, what helps my circulation?"
+    assert doctor_line.line(q, "Try Circulation Formula.\n\n" + said) == ""
+
+
+def test_doctor_sentence_kept_when_only_a_doctor_is_named():
+    q = "I have a stent and take Plavix, what helps my circulation?"
+    assert doctor_line.line(q, "Ask your doctor about it.") == "\n\n" + SENTENCE
 
 
 def test_closing_lines_say_it_once(appmod):  # noqa: F811
@@ -95,8 +116,11 @@ def _long_form_synth_instr(is_logged_in):
 def test_long_form_carries_the_rule_and_is_otherwise_unchanged(appmod, logged_in):  # noqa: F811
     got = appmod._long_form_synth_instr(logged_in)
     assert got.count(PRESCRIBER) == 1
-    assert got.endswith("\n\n" + appmod._PRESCRIBER_RULE)
-    before = got[:-len("\n\n" + appmod._PRESCRIBER_RULE)]
+    rule = appmod._PRESCRIBER_RULE_BREAK_REBUILD if logged_in else appmod._PRESCRIBER_RULE_EXTENDED
+    assert got.endswith("\n\n" + rule)
+    if logged_in:
+        assert "immediately before the closing step" in " ".join(rule.split())
+    before = got[:-len("\n\n" + rule)]
     assert before == _origin_long_form(logged_in, appmod._SOURCED_PRODUCT_NOTE)
 
 
@@ -106,14 +130,15 @@ def test_caution_answer_carries_the_rule(appmod, monkeypatch, long_form):  # noq
     for name in ("_caution_openings", "_not_on_label_lines", "_label_caffeine_lines"):
         monkeypatch.setattr(appmod, name, lambda *a, **k: [])
     got = appmod._caution_synth_instr("I take warfarin, what helps sleep?", [], long_form=long_form)
-    assert appmod._PRESCRIBER_RULE in got and got.count(PRESCRIBER) == 1
+    assert appmod._PRESCRIBER_RULE_CLOSING_STEP in got and got.count(PRESCRIBER) == 1
+    assert "immediately before the closing next step" in " ".join(got.split())
 
 
 @pytest.mark.parametrize("long_form", [True, False])
 def test_protocol_answer_carries_the_rule(appmod, monkeypatch, long_form):  # noqa: F811
     monkeypatch.setattr(appmod, "_has_protocol_source", lambda *a, **k: True)
     got = appmod._protocol_synth_instr(["x"], long_form=long_form)
-    assert appmod._PRESCRIBER_RULE in got and got.count(PRESCRIBER) == 1
+    assert appmod._PRESCRIBER_RULE_CLOSING_STEP in got and got.count(PRESCRIBER) == 1
 
 
 def test_every_form_routes_through_one_rule(appmod):  # noqa: F811

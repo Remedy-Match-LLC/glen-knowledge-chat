@@ -12,8 +12,16 @@ from dashboard.scoped_answers import norm
 SENTENCE = "Please check with your doctor before using any product or device for this."
 # Card #1315 (Glen, 2026-12-22, "approved with changes"): an answer that touches a medicine the
 # visitor takes ends with this. The brief instruction asks the model for it (app.py). An answer
-# that has it already sends them to their doctor, so SENTENCE is not added on top.
+# that has it already sends them to their doctor, so SENTENCE is not added on top. The model
+# may bold it, link it or reword it, so the phrase is matched, not the sentence.
 PRESCRIBER = "Please consult your prescribing doctor about any changes or additions to your plan for self-healing."
+_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+
+
+def names_prescriber(text):
+    """The text sends them to their prescribing doctor, however it is marked up."""
+    plain = _LINK.sub(r"\1", str(text or "")).replace("**", " ").replace("__", " ").replace("_", " ").replace("*", " ")
+    return "prescribing doctor" in " ".join(plain.lower().split())
 
 # Worn, implanted, or run at home for a condition. Read on norm(text): words, no marks.
 DEVICE = re.compile(
@@ -95,6 +103,6 @@ def caution_touched(query, warning):
 def line(query, answer):
     """"\\n\\n" and the sentence, or "" when it does not apply or the answer has it."""
     said = " ".join((answer or "").split())
-    if not said or SENTENCE in said or PRESCRIBER in said or not mentioned(query or ""):
+    if not said or SENTENCE in said or names_prescriber(said) or not mentioned(query or ""):
         return ""
     return "\n\n" + SENTENCE

@@ -4882,7 +4882,7 @@ def _caution_synth_instr(query_text: str, prior_user_turns=None, long_form=False
                  "the caffeine amount: " + " ".join(_label) + "\n")
     rules = (head + "Keep every other rule: product links only from the "
              "injection table, and product claims only from sources ("
-             + _SOURCED_PRODUCT_NOTE + ").\n" + _PRESCRIBER_RULE + "\n")
+             + _SOURCED_PRODUCT_NOTE + ").\n" + _PRESCRIBER_RULE_CLOSING_STEP + "\n")
     if long_form:
         return rules + "List sources at the end.\n\n"
     return (rules
@@ -6384,7 +6384,7 @@ def _protocol_synth_instr(sources_list, long_form=False):
         return None
     rules = (_PROTOCOL_ANSWER_RULES + "Keep every other rule: product links only from "
              "the injection table, and product claims only from sources ("
-             + _SOURCED_PRODUCT_NOTE + ").\n" + _PRESCRIBER_RULE + "\n")
+             + _SOURCED_PRODUCT_NOTE + ").\n" + _PRESCRIBER_RULE_CLOSING_STEP + "\n")
     if long_form:
         return rules + "List sources at the end.\n\n"
     return (rules
@@ -7081,16 +7081,31 @@ _CTA_DIRECTIVE_SPEC = (
 # Card #1315 (Glen, 2026-12-22, "approved with changes"): the 5 beats stay as they are, and an
 # answer that touches a medicine the visitor takes also tells them to consult the prescriber.
 # Every answer form carries it: the brief, the long form, the caution and protocol answers.
+# Prescribed only, the visitor's or the person they ask for (review of 98e25128).
 # His words: "adding a statement that they should consult with the prescribing doctor on any
 # changes or additions to their plan for self-healing." doctor_line.line() does not add its own
 # doctor sentence to an answer that already has this one, so the reply says it once.
-_PRESCRIBER_RULE = (
-    "- PRESCRIBING DOCTOR: when the answer touches a medicine the visitor takes, or a\n"
-    "  condition they are being treated for with one, keep the rest of the answer as it is\n"
-    "  and end its main text with this sentence, word for word: \"" + _doctor_line_mod.PRESCRIBER + "\"\n"
-    "  It goes before the Sources line and does not count toward any word cap. Never\n"
-    "  tell them to stop, reduce or change a medicine, and never imply that Dr. Glen treats\n"
-    "  or prescribes. When no medicine of theirs comes up, leave the sentence out.\n")
+def _prescriber_rule(place):
+    """The rule, with where the sentence goes in this answer form."""
+    return (
+        "- PRESCRIBING DOCTOR: when the answer touches a prescribed medicine the visitor, or\n"
+        "  someone they are asking for, takes, or a condition being treated with one, add this\n"
+        "  sentence, word for word: \"" + _doctor_line_mod.PRESCRIBER + "\"\n"
+        "  " + place + " Keep the rest of the answer as it is. The sentence does not count\n"
+        "  toward any word cap. An over-the-counter product alone does not call for it. Never\n"
+        "  tell them to stop, reduce or change a medicine, and never imply that Dr. Glen treats\n"
+        "  or prescribes. When no prescribed medicine comes up, leave the sentence out.\n")
+
+
+# Where it goes: just before the closing beat or step, so each form still ends as it did.
+_PRESCRIBER_RULE = _prescriber_rule(
+    "Put it immediately before beat 5, so the brief still ends on beat 5.")
+_PRESCRIBER_RULE_BREAK_REBUILD = _prescriber_rule(
+    "Put it immediately before the closing step (the one thing + next step), so the answer\n"
+    "  still ends on that step.")
+_PRESCRIBER_RULE_EXTENDED = _prescriber_rule("Put it at the end of the main text, before the Sources.")
+_PRESCRIBER_RULE_CLOSING_STEP = _prescriber_rule(
+    "Put it immediately before the closing next step, so the answer still ends on that step.")
 
 
 def _brief_synth_instruction() -> str:
@@ -7229,7 +7244,7 @@ def _long_form_synth_instr(is_logged_in: bool) -> str:
             "If the question implies a single hidden assumption a brief answer would "
             "credit-then-question, make breaking THAT assumption the central belief "
             "you break and rebuild."
-            "\n\n" + _PRESCRIBER_RULE
+            "\n\n" + _PRESCRIBER_RULE_BREAK_REBUILD
         )
     return (
         "Produce the EXTENDED FORMAT response — full clinical depth, "
@@ -7239,7 +7254,7 @@ def _long_form_synth_instr(is_logged_in: bool) -> str:
         "If the question implies a single hidden assumption a brief answer would "
         "credit-then-question, make breaking THAT assumption the central belief "
         "you break and rebuild."
-        "\n\n" + _PRESCRIBER_RULE
+        "\n\n" + _PRESCRIBER_RULE_EXTENDED
     )
 
 
