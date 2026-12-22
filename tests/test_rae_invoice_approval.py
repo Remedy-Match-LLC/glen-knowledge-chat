@@ -341,14 +341,59 @@ def test_an_edit_clears_the_approval_and_rae_hears_again(env):
 
 
 def test_a_client_edit_on_their_own_page_keeps_the_approval(env):
+    # Card #1407: a client cutting their own order keeps Rae's approval.
     oid = env["create"]()
     _approve(env, oid)
+    before = env["order"](oid)
+    tok = env["token"](oid)
+    r = env["c"].post(f"/api/invoice/{tok}/update", json={"lines": [{"slug": "mix", "qty": 1}]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    o = env["order"](oid)
+    assert o["total_cents"] < before["total_cents"]
+    assert IA.is_approved(o) and o["rae_approved_via"] == "client-edit"
+    assert o["rae_approved_by"] == "rae"
+    assert len(env["rae"]) == 1   # Rae is not told again
+
+
+def test_1407_a_client_edit_that_raises_the_total_goes_back_to_rae(env):
+    oid = env["create"]()
+    _approve(env, oid)
+    before = env["order"](oid)
     tok = env["token"](oid)
     r = env["c"].post(f"/api/invoice/{tok}/update", json={"lines": [{"slug": "mix", "qty": 3}]})
     assert r.status_code == 200, r.get_data(as_text=True)
     o = env["order"](oid)
-    assert IA.is_approved(o) and o["rae_approved_via"] == "client-edit"
-    assert o["rae_approved_by"] == "rae"
+    assert o["total_cents"] > before["total_cents"]
+    assert not IA.is_approved(o)
+    assert len(env["rae"]) == 2   # she is told it waits again
+    _paths_closed(env, oid)
+
+
+def test_1407_points_follow_the_same_direction_test(env):
+    """Applying points lowers total_cents, removing them raises it: one test for both."""
+    oid = env["create"]()
+    _approve(env, oid)
+    before = env["order"](oid)
+    for delta, kept in ((-500, True), (0, True), (+500, False)):
+        with _cx(env["db"]) as cx:
+            prior = O.get_order(cx, oid)["rae_approved_fp"]
+            cx.execute("UPDATE orders SET total_cents=?, points_redeemed_cents=? WHERE id=?",
+                       (before["total_cents"] + delta, max(0, -delta), oid))
+            cx.commit()
+            exp = IA.fingerprint(O.get_order(cx, oid))
+            got = IA.carry(cx, oid, prior_fp=prior, expected_fp=exp, via="client-edit",
+                           before=before)
+        assert got is kept, (delta, got)
+        if not kept:
+            assert not IA.is_approved(env["order"](oid))
+
+
+def test_1407_total_rose_reads_doubt_as_risen():
+    assert IA.total_rose({"total_cents": 100}, {"total_cents": 101}) is True
+    assert IA.total_rose({"total_cents": 100}, {"total_cents": 100}) is False
+    assert IA.total_rose({"total_cents": 100}, {"total_cents": 99}) is False
+    assert IA.total_rose({"total_cents": 100}, {"total_cents": None}) is True
+    assert IA.total_rose({}, {"total_cents": 5}) is True
 
 
 def test_a_paid_receipt_stays_viewable(env):

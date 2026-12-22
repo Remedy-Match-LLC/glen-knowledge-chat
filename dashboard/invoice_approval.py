@@ -314,12 +314,24 @@ def only_known_lines(before, after):
     return True
 
 
+def total_rose(before, after):
+    """True when the client's change raised what they will pay. Glen, card #1407
+    (2026-12-22): a client's change keeps Rae's approval only when the total does not
+    rise; a rising total is the figure she approves. total_cents is already net of points,
+    so applying points lowers it and removing them raises it, by the same test. An
+    unreadable total counts as risen, so a doubt sends the invoice back to her."""
+    try:
+        return int((after or {}).get("total_cents")) > int((before or {}).get("total_cents"))
+    except (TypeError, ValueError):
+        return True
+
+
 def carry(cx, order_id, *, prior_fp, expected_fp, via, before=None):
     """Carry an approval across a change the client made on their own invoice page.
     Carries only when Rae's approval still names the pre-edit content (prior_fp), the
     invoice now holds exactly what the client's update produced (expected_fp), and
     (given `before`, the pre-edit order) the client added no product that was not on
-    the invoice Rae approved. Anything else, such as a staff edit in between or a new
+    the invoice Rae approved and the total did not rise (card #1407). Anything else, such as a staff edit in between or a new
     product, is not carried. Returns True when the approval moved to the new content.
     Keeps who approved it."""
     from dashboard import orders as _orders
@@ -329,6 +341,8 @@ def carry(cx, order_id, *, prior_fp, expected_fp, via, before=None):
     if not order or fingerprint(order) != expected_fp:
         return False
     if before is not None and not only_known_lines(before, order):
+        return False
+    if before is not None and total_rose(before, order):
         return False
     cur = cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, "
                      "rae_approved_via=? WHERE id=? AND rae_approved_fp=?",
