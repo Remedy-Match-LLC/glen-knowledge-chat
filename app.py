@@ -617,6 +617,21 @@ def _migrate_orders_rae_approval():
 _migrate_orders_rae_approval()
 
 
+def _record_paid_order_rejudge_cutoff():
+    """Store, once, the moment the paid-order re-judge began (card #1415). Orders raised
+    before it are never re-judged. The first re-judge records it too if this fails."""
+    try:
+        with _db_lock, db.connect(LOG_DB) as cx:
+            if db.column_exists(cx, "orders", "id"):
+                from dashboard import orders as _o_cut
+                _o_cut.record_rejudge_cutoff(cx)
+    except Exception as e:  # noqa: BLE001 - startup must not die on this
+        print(f"[points] re-judge cutoff not recorded at startup: {e!r}", flush=True)
+
+
+_record_paid_order_rejudge_cutoff()
+
+
 def _notifies_rae(view):
     """Route decorator: after a successful create or edit, email Rae about the invoice
     it touched if that invoice now waits for her. Reads order_id (or order_ref) from the
@@ -14777,6 +14792,8 @@ def _rejudge_paid_order_earn(order):
                 return 0
             if fresh.get("pay_status") != "paid" or fresh.get("status") == "cancelled":
                 return 0
+            if not _bos_orders.rejudge_allowed(cx, fresh):
+                return 0          # raised before the re-judge began: left as settled
             email = (fresh.get("email") or "").strip().lower()
             order_ref = (fresh.get("external_ref") or "").strip()
             if not email or not order_ref:

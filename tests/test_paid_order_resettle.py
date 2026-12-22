@@ -25,6 +25,7 @@ from dashboard import orders, points, referrals as rf, rewards
 
 EMAIL = "buyer@x.com"
 UNIT = 7000          # liver-support's store price, so a line at UNIT is full price
+CUTOFF = "2026-12-22T00:00:00+00:00"
 
 
 @pytest.fixture
@@ -42,6 +43,9 @@ def cx(tmp_path, monkeypatch):
     c.execute("CREATE TABLE affiliate_signups (slug TEXT UNIQUE, email TEXT, status TEXT)")
     c.execute("CREATE TABLE referral_events (received_at TEXT, email TEXT, utm_source TEXT)")
     c.commit()
+    # The re-judge reaches only orders raised after its cutoff. Every order in these
+    # tests is raised after this one, except where a test sets its own created_at.
+    orders.record_rejudge_cutoff(c, now=CUTOFF)
     monkeypatch.setattr(appmod._pp, "modules_completed_for_email", lambda e: None)
     monkeypatch.setattr(appmod, "_REFERRALS", False)
     # No email may leave this change: any send fails the test.
@@ -435,3 +439,204 @@ def test_earn_base_fails_closed_when_the_affiliate_lookup_fails(cx, affiliate):
 def test_earn_base_without_a_referrer_earns(cx, affiliate):
     affiliate["slug"] = None
     assert _base(cx, _order(cx, ref="EB11")) == UNIT
+
+
+# ── Review round 3: scope, fee-free netting, legacy rows, the first-row race ──
+
+def test_an_order_raised_before_the_cutoff_is_never_rejudged(cx):
+    oid = _order(cx, ref="INH-OLD")
+    cx.execute("UPDATE orders SET created_at=? WHERE id=?", ("2026-10-01T00:00:00+00:00", oid))
+    cx.commit()
+    op.add_payment(cx, oid, UNIT, "card")
+    before = _all_ledger(cx)
+    _amend(cx, oid, qty=2)
+    op.add_payment(cx, oid, UNIT, "Zelle")
+    appmod._rejudge_after_amend(oid)
+    assert _all_ledger(cx) == before
+
+
+def test_an_order_with_no_readable_creation_time_is_left_alone(cx):
+    oid = _order(cx, ref="INH-NODATE")
+    cx.execute("UPDATE orders SET created_at='' WHERE id=?", (oid,))
+    cx.commit()
+    assert orders.rejudge_allowed(cx, orders.get_order(cx, oid)) is False
+
+
+def test_the_cutoff_is_written_once(cx):
+    orders.record_rejudge_cutoff(cx, now="2030-01-01T00:00:00+00:00")
+    assert orders.rejudge_cutoff(cx) == CUTOFF
+
+
+def test_a_duplicate_payment_reference_rejudges_nothing(cx, monkeypatch):
+    oid = _order(cx, ref="INH-DUP")
+    op.add_payment(cx, oid, UNIT, "card", external_ref="pi_1")
+    seen = []
+    monkeypatch.setattr(op, "resettle_paid_order", lambda c, i, **k: seen.append(i))
+    monkeypatch.setattr(orders, "rejudge_points_on_paid_order",
+                        lambda c, o: seen.append(o["id"]))
+    op.add_payment(cx, oid, UNIT, "card", external_ref="pi_1")    # webhook redelivery
+    assert seen == []
+    op.add_payment(cx, oid, 100, "Zelle", external_ref="z-new")   # new money
+    assert seen == [oid]
+
+
+def test_a_refunded_zelle_paid_again_counts_once(cx):
+    oid = _order(cx, ref="INH-REPAY", qty=2)
+    op.add_payment(cx, oid, UNIT, "card")
+    z = op.add_payment(cx, oid, UNIT, "Zelle")
+    op.add_refund(cx, oid, UNIT, "Zelle", refunds_payment_id=z["id"])
+    op.add_payment(cx, oid, UNIT, "Zelle")
+    assert orders.fee_free_paid_cents(cx, orders.get_order(cx, oid)) == UNIT
+    assert _total(cx, "INH-REPAY", points.FEE_FREE_REASON) == int(round(UNIT * 0.035))
+
+
+def test_a_duplicate_zelle_on_a_card_paid_order_earns_nothing(cx):
+    oid = _order(cx, ref="INH-DUPZ")
+    op.add_payment(cx, oid, UNIT, "card")
+    op.add_payment(cx, oid, UNIT, "Zelle")          # paid twice by mistake
+    assert orders.fee_free_paid_cents(cx, orders.get_order(cx, oid)) == 0
+    assert _total(cx, "INH-DUPZ", points.FEE_FREE_REASON) == 0
+
+
+def test_a_legacy_order_with_no_ledger_rows_gets_no_fee_free_rejudge(cx):
+    oid = _order(cx, ref="INH-LEG", status="new")
+    cx.execute("UPDATE orders SET pay_status='paid', pay_method='Zelle', paid_cents=? "
+               "WHERE id=?", (UNIT, oid))
+    cx.commit()
+    _amend(cx, oid, qty=2)                           # raised, never paid
+    orders.rejudge_points_on_paid_order(cx, orders.get_order(cx, oid))
+    assert _total(cx, "INH-LEG", points.FEE_FREE_REASON) == 0
+    # The first settlement still reads the order row, as before.
+    assert orders.fee_free_paid_cents(cx, orders.get_order(cx, oid)) == UNIT
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "cancelled"},
+    {"pay_method": orders.NO_CHARGE_METHOD},
+    {"pay_status": "unpaid"},
+])
+def test_rejudge_guards(cx, monkeypatch, change):
+    oid = _order(cx, ref="INH-GUARD", status="new")
+    cx.execute("UPDATE orders SET pay_status='paid', pay_method='Zelle' WHERE id=?", (oid,))
+    for k, v in change.items():
+        cx.execute(f"UPDATE orders SET {k}=? WHERE id=?", (v, oid))
+    cx.commit()
+    seen = []
+    monkeypatch.setattr(orders, "credit_fee_free_on_payment",
+                        lambda *a, **k: seen.append("ff"))
+    monkeypatch.setattr(orders, "_points_rejudge_hook", lambda c, o: seen.append("earn"))
+    orders.rejudge_points_on_paid_order(cx, {"id": oid, "pay_status": "paid"})
+    assert seen == []
+
+
+def test_a_first_settlement_landing_mid_call_is_not_paid_twice(cx, monkeypatch):
+    """The first settlement writes its row after this call read zero credited. The call
+    still uses the plain key, so it collides instead of writing a second row."""
+    points.credit(cx, EMAIL, value_cents=350, reason="earn", order_ref="INH-MID")
+    monkeypatch.setattr(points, "order_credited_cents", lambda *a, **k: 0)
+    assert points.credit_shortfall(cx, EMAIL, owed_cents=400, reason="earn",
+                                   order_ref="INH-MID") == 0
+    monkeypatch.undo()
+    assert _rows(cx, "INH-MID", "earn") == [("INH-MID", 350)]
+
+
+# ── The re-judge call in each amendment route ───────────────────────────────
+
+_PRICED = {"total_cents": 2 * UNIT, "subtotal_cents": 2 * UNIT, "discount_cents": 0,
+           "adjustment_cents": 0, "shipping_cents": 0, "get_cents": 0,
+           "points_redeemed_cents": 0, "items_rec": [], "price_capped": []}
+
+
+@pytest.fixture
+def route(cx, monkeypatch):
+    from dashboard import rbac as _rbac, inbox as _inbox
+    monkeypatch.setattr(appmod, "_bos_actor", lambda: _rbac.Actor(role="owner", name="glen"))
+    monkeypatch.setattr(appmod, "_push_invoice_edit_to_qbo", lambda *a, **k: {})
+    monkeypatch.setattr(_inbox, "send_email", lambda *a, **k: None)
+    seen = []
+    monkeypatch.setattr(appmod, "_rejudge_after_amend", lambda i: seen.append(int(i)))
+    return seen
+
+
+def _stub_reprice(monkeypatch, was_paid=True):
+    monkeypatch.setattr(appmod, "_reprice_and_persist_invoice",
+                        lambda *a, **k: (dict(_PRICED), was_paid))
+
+
+def test_route_grant_member_access_rejudges(cx, monkeypatch, route):
+    oid = _order(cx, ref="INH-GMA", status="new")
+    cx.execute("UPDATE orders SET pay_status='paid' WHERE id=?", (oid,))
+    cx.commit()
+    _stub_reprice(monkeypatch)
+    monkeypatch.setattr(appmod, "_active_membership_for_email", lambda e: {"id": 1})
+    r = appmod.app.test_client().post(f"/api/orders/{oid}/grant-member-access")
+    assert r.status_code == 200, r.get_json()
+    assert route == [oid]
+
+
+def test_route_caregiver_billing_rejudges_its_target(cx, monkeypatch, route):
+    from dashboard import household as _hh, family_plan as _fp
+    target = _order(cx, ref="INH-CARER")
+    _stub_reprice(monkeypatch)
+    monkeypatch.setattr(_hh, "can_pay", lambda *a: True)
+    monkeypatch.setattr(_hh, "init_household_tables", lambda *a: None)
+    monkeypatch.setattr(_fp, "init_family_plan_table", lambda *a: None)
+    monkeypatch.setattr(_fp, "is_active", lambda *a: True)
+    monkeypatch.setattr(appmod, "_caregiver_open_order",
+                        lambda c, e: orders.get_order(cx, target))
+    appmod._bill_lines_to_caregiver(member_email="m@x.com", member_name="M",
+                                    caregiver_email=EMAIL,
+                                    lines_in=[{"slug": "liver-support", "qty": 1}],
+                                    remember=False)
+    assert route == [target]
+
+
+def _token_route(cx, monkeypatch, ref, *, pay_status, status):
+    oid = _order(cx, ref=ref, status=status)
+    cx.execute("UPDATE orders SET pay_status=? WHERE id=?", (pay_status, oid))
+    cx.commit()
+    monkeypatch.setattr(appmod, "_invoice_order_for_token",
+                        lambda t: orders.get_order(cx, oid))
+    monkeypatch.setattr(appmod, "_invoice_held_response", lambda o, code=200: None)
+    monkeypatch.setattr(appmod, "_carry_client_approval", lambda *a: None)
+    monkeypatch.setattr(appmod, "_client_edit_fp", lambda *a: "fp")
+    monkeypatch.setattr(appmod, "api_invoice_get", lambda t: "ok")
+    return oid
+
+
+def test_route_customer_update_rejudges_a_paid_order(cx, monkeypatch, route):
+    oid = _token_route(cx, monkeypatch, "INH-UPD", pay_status="paid", status="confirmed")
+    _stub_reprice(monkeypatch)
+    r = appmod.app.test_client().post("/api/invoice/tok/update", json={
+        "lines": [{"slug": "liver-support", "qty": 2, "i": 0}]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert route == [oid]
+
+
+def test_route_customer_update_leaves_an_unpaid_order_alone(cx, monkeypatch, route):
+    _token_route(cx, monkeypatch, "INH-UPD2", pay_status="unpaid", status="confirmed")
+    _stub_reprice(monkeypatch, was_paid=False)
+    r = appmod.app.test_client().post("/api/invoice/tok/update", json={
+        "lines": [{"slug": "liver-support", "qty": 2, "i": 0}]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert route == []
+
+
+def test_route_customer_membership_refuses_a_paid_order_first(cx, monkeypatch, route):
+    """The membership route rejects a paid invoice before any reprice, so its
+    re-judge call is only reached on an unpaid order, where it does nothing."""
+    _token_route(cx, monkeypatch, "INH-MEM", pay_status="paid", status="new")
+    monkeypatch.setattr(appmod, "_reprice_and_persist_invoice",
+                        lambda *a, **k: pytest.fail("repriced a paid invoice"))
+    r = appmod.app.test_client().post("/api/invoice/tok/membership", json={"action": "remove"})
+    assert r.status_code == 409
+    assert route == []
+
+
+def test_route_customer_membership_rejudges_when_the_reprice_says_paid(cx, monkeypatch,
+                                                                       route):
+    oid = _token_route(cx, monkeypatch, "INH-MEM2", pay_status="unpaid", status="proposed")
+    _stub_reprice(monkeypatch, was_paid=True)
+    r = appmod.app.test_client().post("/api/invoice/tok/membership", json={"action": "remove"})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert route == [oid]

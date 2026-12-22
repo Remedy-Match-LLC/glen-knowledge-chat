@@ -144,9 +144,9 @@ def credit_shortfall(cx, email, *, owed_cents, reason, order_ref, scope="rm"):
     short = owed - credited
     if short <= 0:
         return 0
-    first = credited == 0 and not has_entry(cx, order_ref=order_ref, reason=reason,
-                                            scope=scope)
-    key = order_ref if first else topup_ref(order_ref, reason, credited)
+    # Nothing credited yet: always the plain order_ref, the key the first settlement
+    # uses, so a call racing the first settlement collides with it (review round 3).
+    key = order_ref if credited == 0 else topup_ref(order_ref, reason, credited)
     credit(cx, email, value_cents=short, reason=reason, order_ref=key, scope=scope)
     row = cx.execute("SELECT delta_cents FROM points_ledger WHERE order_ref=? AND reason=? "
                      "AND scope=? AND email=?", (key, reason, scope, email)).fetchone()

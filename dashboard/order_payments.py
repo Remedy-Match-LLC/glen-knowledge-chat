@@ -277,11 +277,13 @@ def _push_payment(cx, pid):
     _mark_sync(cx, pid, state="synced")
 
 
-def _sync_fully_paid_order(cx, order_id, method):
+def _sync_fully_paid_order(cx, order_id, method, *, rejudge=True):
     """Project a settled ledger balance onto the order/fulfillment state.
 
     Kept separate so an idempotent retry of an existing external_ref can repair
     a prior run interrupted after the ledger insert but before the order update.
+    That retry passes rejudge=False: a duplicate payment is not new money, so it never
+    re-judges a paid order's credits (card #1415, review round 3).
     """
     # Ledger-only maintenance can intentionally run without an orders table.
     # Payment durability must not depend on that optional projection.
@@ -292,7 +294,8 @@ def _sync_fully_paid_order(cx, order_id, method):
         # credits the buyer anything now owed (card #1415, 2026-12-22: order 381 was
         # topped up by Zelle and got no points and no Zelle credit).
         if existing_order.get("pay_status") == "paid":
-            resettle_paid_order(cx, order_id)
+            if rejudge:
+                resettle_paid_order(cx, order_id)
             return
         bal = balance(cx, order_id)
     except Exception:
@@ -364,7 +367,7 @@ def add_payment(cx, order_id, amount_cents, method, *, source="manual",
             (order_id, external_ref)).fetchone()
         if dup:
             row = _row(cx, dup[0])
-            _sync_fully_paid_order(cx, order_id, row.get("method") or method)
+            _sync_fully_paid_order(cx, order_id, row.get("method") or method, rejudge=False)
             return _row(cx, dup[0])
     # A paid pre-ledger order that still owes: put its earlier payment in the ledger
     # first, whoever records this one (card return, webhook, Edit Invoice, import).
