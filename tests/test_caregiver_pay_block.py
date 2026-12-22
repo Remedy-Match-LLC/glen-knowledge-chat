@@ -7,8 +7,10 @@ def _rae_approves_all(cx):
     """Rae approved these invoices (Glen, 2026-12-21): stamp each row's fingerprint."""
     from dashboard import invoice_approval as _ia
     cols = [r[1] for r in cx.execute("PRAGMA table_info(orders)").fetchall()]
-    if "rae_approved_fp" not in cols:
-        cx.execute("ALTER TABLE orders ADD COLUMN rae_approved_fp TEXT")
+    for c in _ia.APPROVAL_COLUMNS:          # the block reads these in its own SELECT
+        if c not in cols:
+            cx.execute(f"ALTER TABLE orders ADD COLUMN {c} "
+                       f"{'TEXT' if c in ('rae_approved_fp', 'source', 'email', 'items_json') else 'INTEGER'}")
     cur = cx.execute("SELECT * FROM orders")
     names = [d[0] for d in cur.description]
     for r in cur.fetchall():

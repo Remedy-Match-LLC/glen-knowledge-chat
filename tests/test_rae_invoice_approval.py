@@ -855,3 +855,138 @@ def test_J_the_fifteen_minute_tick_runs_the_sweep(env, monkeypatch):
     _raw_order(env, "RAW-TICK2")
     env["c"].post("/api/cron/sequence-tick?dry_run=1", headers={"X-Cron-Secret": "cron-k"})
     assert len(env["rae"]) == 1
+
+
+# ── final pass ──────────────────────────────────────────────────────────────
+
+class _CountOrderReads:
+    """A connection that counts its reads of the orders table."""
+
+    def __init__(self, cx):
+        self.cx, self.reads = cx, 0
+
+    def execute(self, sql, *a):
+        if "FROM orders" in sql:
+            self.reads += 1
+        return self.cx.execute(sql, *a)
+
+    def __getattr__(self, name):
+        return getattr(self.cx, name)
+
+
+def test_final1_the_caregiver_block_decides_from_the_row_it_fetched(env, monkeypatch):
+    from dashboard import portal_view as PV
+    payer = _caregiver(env, monkeypatch)
+    oid = env["create"]()
+    tok = env["token"](oid)
+    with _cx(env["db"]) as cx:
+        cx.execute("UPDATE orders SET invoice_token=? WHERE id=?", (tok, oid))
+        cx.commit()
+    _approve(env, oid)
+    monkeypatch.setattr(IA, "is_approved", _only_from_fetched_rows(IA.is_approved))
+    with _cx(env["db"]) as cx:
+        proxy = _CountOrderReads(cx)
+        got = PV._caregiver_pay_block(proxy, payer, True)["orders"]
+    assert [o["order_id"] for o in got] == [oid]
+    assert proxy.reads == 1          # one SELECT per member; no second lookup by id
+
+
+def _only_from_fetched_rows(real):
+    """is_approved that refuses a full order dict (a second lookup by id would build
+    one with 'items' and 'address'); a fetched approval row has neither."""
+    def check(o):
+        assert "address" not in (o or {}), "approval read from a second lookup"
+        return real(o)
+    return check
+
+
+def test_final1_the_payer_plan_decides_from_the_row_it_fetched(monkeypatch):
+    from dashboard import payer_links as PL, household as HH
+    cx = _mem()
+    HH.init_household_tables(cx)
+    HH.add_member(cx, "steve@x.com", "michael@x.com", "Michael Hill", "partner")
+    HH.set_pay_consent(cx, "steve@x.com", "michael@x.com", 1)
+    oid = _inhouse(cx, ref="M1", email="michael@x.com")
+    cx.execute("UPDATE orders SET invoice_token='t', invoice_sent_at='2026-12-21' WHERE id=?",
+               (oid,))
+    cx.commit()
+    IA.approve(cx, oid, by="rae", via="test")
+    monkeypatch.setattr(IA, "is_approved", _only_from_fetched_rows(IA.is_approved))
+    order = O.get_order(cx, oid)
+    proxy = _CountOrderReads(cx)
+    got = PL.plan(proxy, order)
+    assert [[o["id"] for o in listed] for _p, listed, _k in got] == [[oid]]
+    assert proxy.reads == 1
+    # Changed after Rae approved it: the same single read now leaves it out.
+    cx.execute("UPDATE orders SET total_cents=total_cents+100 WHERE id=?", (oid,))
+    cx.commit()
+    assert PL.plan(cx, order) == []
+
+
+def _no_invoice_content(j):
+    assert j["ok"] is False and j["held"] is True
+    assert j["message"] == IA.HOLDING
+    assert set(j) == {"ok", "held", "error", "message"}, j
+
+
+def _carry_lost(env):
+    """The carry did not hold: a staff edit landed in between, so the invoice no
+    longer matches what Rae approved."""
+    def lost(order_before, expected_fp):
+        with _cx(env["db"]) as cx:
+            cx.execute("UPDATE orders SET rae_approved_fp='an-older-approval' WHERE id=?",
+                       (order_before["id"],))
+            cx.commit()
+    return lost
+
+
+def test_final2_apply_points_returns_the_held_answer_when_the_carry_fails(env, monkeypatch):
+    oid = env["create"]()
+    _approve(env, oid)
+    tok = env["token"](oid)
+    monkeypatch.setattr(env["app"], "_carry_client_approval", _carry_lost(env))
+    r = env["c"].post(f"/api/invoice/{tok}/apply-points", json={"cents": 0})
+    _no_invoice_content(r.get_json())
+
+
+def test_final2_apply_plan_returns_the_held_answer_when_the_carry_fails(env, monkeypatch):
+    from dashboard import cohorts as C
+    oid = env["create"]()
+    with _cx(env["db"]) as cx:
+        C.init_tables(cx)
+        C.upsert_cohort(cx, key="save", name="Save",
+                        policy={"type": "per_sku", "prices": {"mix": 5000}})
+        cx.commit()
+    _approve(env, oid)
+    tok = env["token"](oid)
+    monkeypatch.setattr(env["app"], "_carry_client_approval", _carry_lost(env))
+    r = env["c"].post(f"/api/invoice/{tok}/apply-plan", json={"cohort_key": "save"})
+    _no_invoice_content(r.get_json())
+
+
+def test_final2_update_returns_the_held_answer_when_the_carry_is_refused(env):
+    oid = env["create"]()
+    _approve(env, oid)
+    tok = env["token"](oid)
+    # A product that was not on the approved invoice: the carry is refused (round 3, H).
+    env["app"]._get_product.__self__["tea"] = {"slug": "tea", "price_cents": 500,
+                                               "name": "Tea", "bottle_type": "50 g"}
+    try:
+        r = env["c"].post(f"/api/invoice/{tok}/update",
+                          json={"lines": [{"slug": "mix", "qty": 2}, {"slug": "tea", "qty": 1}]})
+    finally:
+        _CAT.pop("tea", None)
+    j = r.get_json()
+    if j.get("ok") is False and not j.get("held"):
+        pytest.skip(f"the update route refused the new product itself: {j.get('error')}")
+    _no_invoice_content(j)
+    assert not IA.is_approved(env["order"](oid))
+
+
+def test_final2_a_carried_client_edit_still_returns_the_invoice(env):
+    oid = env["create"]()
+    _approve(env, oid)
+    tok = env["token"](oid)
+    r = env["c"].post(f"/api/invoice/{tok}/apply-points", json={"cents": 0})
+    j = r.get_json()
+    assert j["ok"] is True and j["order"]

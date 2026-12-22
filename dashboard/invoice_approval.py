@@ -149,19 +149,21 @@ def is_paid(order):
     return ((order or {}).get("pay_status") or "") == "paid"
 
 
-def approved_by_id(cx, order_id):
-    """is_approved for an order read by id, on any connection (tuple or named rows,
-    SQLite or Postgres). An order that cannot be read is not approved."""
-    try:
-        cur = cx.execute("SELECT * FROM orders WHERE id=?", (int(order_id),))
-        cols = [d[0] for d in (cur.description or ())]
-        row = cur.fetchone()
-    except Exception:  # noqa: BLE001
-        _safe_rollback(cx)
-        return False
-    if row is None:
-        return False
-    return is_approved(dict(zip(cols, tuple(row))))
+# The columns is_approved reads. A caller that lists invoices selects these in the
+# same SELECT, so approval is decided from the content it actually fetched.
+APPROVAL_COLUMNS = ("source", "email", "items_json", "rae_approved_fp") + _MONEY_KEYS
+
+
+def approval_sql(alias=""):
+    """'source, email, ...' for a SELECT; with alias 'o', 'o.source, o.email, ...'."""
+    pre = f"{alias}." if alias else ""
+    return ", ".join(pre + c for c in APPROVAL_COLUMNS)
+
+
+def approved_row(values):
+    """is_approved for the APPROVAL_COLUMNS values of one fetched row, in that
+    order: the row's own content against the row's own rae_approved_fp."""
+    return is_approved(dict(zip(APPROVAL_COLUMNS, tuple(values))))
 
 
 def held_from_client(order):

@@ -464,11 +464,6 @@ def _journey_block(cx, email, paid_member=False):
         return {"phases": []}
 
 
-def _approved_for_pay(cx, order_id):
-    from dashboard import invoice_approval as _ia
-    return _ia.approved_by_id(cx, order_id)
-
-
 def _caregiver_pay_block(cx, email, enabled):
     """Orders this person may pay for household members who granted pay-consent.
     Thin + firewall-safe: amounts/status only, line items only when the member's
@@ -487,12 +482,16 @@ def _caregiver_pay_block(cx, email, enabled):
             members = _hh.payable_members_for(cx, email)
         except Exception:
             return {"members": [], "orders": []}
+    from dashboard import invoice_approval as _ia
+    # Rae's approval is read in the same SELECT and decided from this content.
+    _approval_cols = _ia.approval_sql()
     orders = []
     for mem in members:
         scope = mem["pay_share_scope"]
         try:
             rows = cx.execute(
-                "SELECT id, total_cents, COALESCE(invoice_token,''), COALESCE(items_json,'[]') "
+                "SELECT id, total_cents, COALESCE(invoice_token,''), COALESCE(items_json,'[]'), "
+                + _approval_cols + " "
                 "FROM orders WHERE lower(coalesce(email,''))=? "
                 "AND coalesce(pay_status,'')<>'paid' AND coalesce(invoice_token,'')<>'' "
                 "AND coalesce(status,'') NOT IN ('cancelled','delivered','done') "
@@ -502,7 +501,8 @@ def _caregiver_pay_block(cx, email, enabled):
             try:
                 cx.rollback()
                 rows = cx.execute(
-                    "SELECT id, total_cents, COALESCE(invoice_token,''), COALESCE(items_json,'[]') "
+                    "SELECT id, total_cents, COALESCE(invoice_token,''), COALESCE(items_json,'[]'), "
+                    + _approval_cols + " "
                     "FROM orders WHERE lower(coalesce(email,''))=? "
                     "AND coalesce(pay_status,'')<>'paid' AND coalesce(invoice_token,'')<>'' "
                     "AND coalesce(status,'') NOT IN ('cancelled','delivered','done') "
@@ -510,9 +510,10 @@ def _caregiver_pay_block(cx, email, enabled):
                     "ORDER BY id DESC", (mem["member_email"],)).fetchall()
             except Exception:
                 rows = []
-        for oid, tc, tok, items in rows:
+        for r in rows:
+            oid, tc, tok, items = tuple(r)[:4]
             # Rae approves every invoice before it is shown or paid (Glen, 2026-12-21).
-            if not _approved_for_pay(cx, oid):
+            if not _ia.approved_row(tuple(r)[4:]):
                 continue
             orders.append({
                 "order_id": oid,

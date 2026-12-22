@@ -696,7 +696,9 @@ def test_caregiver_block_fallback_query_skips_store_orders():
     c.execute("INSERT INTO orders VALUES (2,'m@x.com',700,'t2','[]','','new','in-house')")
     # Rae approved the in-house invoice (Glen, 2026-12-21).
     from dashboard import invoice_approval as _ia
-    c.execute("ALTER TABLE orders ADD COLUMN rae_approved_fp TEXT")
+    for _c in ("rae_approved_fp",) + _ia.APPROVAL_COLUMNS[5:]:   # read by the block
+        c.execute(f"ALTER TABLE orders ADD COLUMN {_c} "
+                  f"{'TEXT' if _c == 'rae_approved_fp' else 'INTEGER'}")
     _o2 = dict(c.execute("SELECT * FROM orders WHERE id=2").fetchone())
     c.execute("UPDATE orders SET rae_approved_fp=? WHERE id=2", (_ia.fingerprint(_o2),))
     HH.add_member(c, "p@x.com", "m@x.com", relationship="partner")

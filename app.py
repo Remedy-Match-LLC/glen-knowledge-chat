@@ -66864,6 +66864,19 @@ def _invoice_held_response(order, code=200):
     return None
 
 
+def _held_after_client_edit(order_id):
+    """After a client's own edit and its carry: the GET route's held answer when the
+    invoice is no longer approved (the carry failed or was refused), else None. The
+    edited content is never returned to the client then."""
+    cx = db.connect(LOG_DB)
+    cx.row_factory = _sqlite3.Row
+    try:
+        now = _bos_orders.get_order(cx, int(order_id))
+    finally:
+        cx.close()
+    return _invoice_held_response(now)
+
+
 def _client_edit_fp(cx, order_id):
     """The fingerprint of what a client's own update just wrote, read on the same
     connection straight after the write. None when it cannot be read."""
@@ -72209,6 +72222,9 @@ def api_invoice_apply_plan(token):
     finally:
         cx.close()
     _carry_client_approval(order, _after_fp)
+    _held = _held_after_client_edit(order["id"])
+    if _held:
+        return _held
     return jsonify({"ok": True, "switched_forever": bool(forever and email),
                     "order": _invoice_summary(updated)})
 
@@ -72294,6 +72310,9 @@ def api_invoice_update(token):
                           f"new total ${priced['total_cents']/100:,.2f}.{_ship_line}")
     except Exception as _e:
         print(f"[invoice] owner notify skipped: {_e!r}", flush=True)
+    _held = _held_after_client_edit(order["id"])
+    if _held:
+        return _held
     return jsonify({"ok": True, "order": _invoice_summary(updated)})
 
 
@@ -72380,6 +72399,9 @@ def api_invoice_apply_points(token):
     finally:
         cx.close()
     _carry_client_approval(order, _after_fp)
+    _held = _held_after_client_edit(order["id"])
+    if _held:
+        return _held
     return jsonify({"ok": True, "order": _invoice_summary(updated)})
 
 
