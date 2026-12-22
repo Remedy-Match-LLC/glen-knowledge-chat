@@ -66801,25 +66801,45 @@ def _invoice_held_response(order, code=200):
     return None
 
 
-def _carry_client_approval(order_before):
+def _client_edit_fp(cx, order_id):
+    """The fingerprint of what a client's own update just wrote, read on the same
+    connection straight after the write. None when it cannot be read."""
+    from dashboard import invoice_approval as _ia
+    try:
+        o = _bos_orders.get_order(cx, int(order_id))
+        return _ia.fingerprint(o) if o else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _carry_client_approval(order_before, expected_fp):
     """A change the client made on their own approved invoice page keeps Rae's
     approval: she approved what was sent, and the page lets them change only
-    quantities, points, plan and membership at the prices the server sets."""
+    quantities, points, plan and membership at the prices the server sets.
+
+    Carried only when the approval named the pre-edit content and the invoice now
+    holds exactly what this client update produced (expected_fp), by a conditional
+    write. When it is not carried, the invoice waits for Rae and she is told."""
     from dashboard import invoice_approval as _ia
     if not order_before or not _ia.needs_approval(order_before):
         return
     if not _ia.is_approved(order_before):
         return
+    carried = False
     try:
         cx = db.connect(LOG_DB)
         cx.row_factory = _sqlite3.Row
         try:
-            _ia.restamp(cx, order_before["id"], via="client-edit")
+            carried = _ia.carry(cx, order_before["id"],
+                                prior_fp=order_before.get("rae_approved_fp"),
+                                expected_fp=expected_fp, via="client-edit")
         finally:
             cx.close()
     except Exception as e:  # noqa: BLE001
         print(f"[rae-approval] client-edit carry for #{order_before.get('id')}: {e!r}",
               flush=True)
+    if not carried:
+        _notify_rae_waiting([order_before["id"]])
 
 
 @app.route("/api/console/order/<int:oid>/approve", methods=["GET", "POST"])
@@ -66841,7 +66861,13 @@ def console_order_approve(oid):
         who = _rae_identity()
         if who is None:
             return jsonify({"ok": False, "error": _ia.ONLY_RAE}), 403
-        _ia.approve(cx, oid, by=who, via="console-button")
+        # Rae approves the content she was shown: the console sends back the
+        # fingerprint it displayed. Missing or different -> refused.
+        seen = str((request.get_json(silent=True) or {}).get("fingerprint") or "")
+        try:
+            _ia.approve(cx, oid, by=who, via="console-button", seen_fp=seen)
+        except _ia.StaleApproval:
+            return jsonify({"ok": False, "error": _ia.STALE}), 409
         order = _bos_orders.get_order(cx, oid)
         return jsonify({"ok": True, "order_id": oid, **_ia.state(order)})
     finally:
@@ -71988,6 +72014,7 @@ def api_invoice_membership(token):
             keep_hand_set=True,
             # The order's own lines: a held not-ready line never blocks (2026-10-20).
             allow_waitlist=True)
+        _after_fp = _client_edit_fp(cx, order["id"])
     except CheckoutError as e:
         return jsonify({"ok": False, "error": str(e), **_wl_fields(e)}), 400
     finally:
@@ -71997,7 +72024,7 @@ def api_invoice_membership(token):
         # persisted. Don't fall through to api_invoice_get, which would return the
         # STALE pre-edit summary with a 200 and mask the failure.
         return jsonify({"ok": False, "error": "no valid products"}), 400
-    _carry_client_approval(order)
+    _carry_client_approval(order, _after_fp)
     return api_invoice_get(token)     # return the fresh summary (same shape as GET)
 
 
@@ -72108,9 +72135,10 @@ def api_invoice_apply_plan(token):
         if forever and email:
             _co.add_member(cx, email, key, source="switch-to-save")
         updated = _bos_orders.get_order(cx, order["id"])
+        _after_fp = _client_edit_fp(cx, order["id"])
     finally:
         cx.close()
-    _carry_client_approval(order)
+    _carry_client_approval(order, _after_fp)
     return jsonify({"ok": True, "switched_forever": bool(forever and email),
                     "order": _invoice_summary(updated)})
 
@@ -72178,11 +72206,12 @@ def api_invoice_update(token):
         if priced is None:
             return jsonify({"ok": False, "error": "no valid items"}), 400
         updated = _bos_orders.get_order(cx, order["id"])
+        _after_fp = _client_edit_fp(cx, order["id"])
     except CheckoutError as e:
         return jsonify({"ok": False, "error": str(e), **_wl_fields(e)}), 400
     finally:
         cx.close()
-    _carry_client_approval(order)
+    _carry_client_approval(order, _after_fp)
     try:
         from dashboard import inbox as _inbox
         _ship_after = int(priced.get("shipping_cents") or 0)
@@ -72277,9 +72306,10 @@ def api_invoice_apply_points(token):
             # Carried, never reset: new_total already includes it (money-6a, 2026-12-04).
             adjustment_cents=int(order.get("adjustment_cents") or 0))
         updated = _bos_orders.get_order(cx, order["id"])
+        _after_fp = _client_edit_fp(cx, order["id"])
     finally:
         cx.close()
-    _carry_client_approval(order)
+    _carry_client_approval(order, _after_fp)
     return jsonify({"ok": True, "order": _invoice_summary(updated)})
 
 

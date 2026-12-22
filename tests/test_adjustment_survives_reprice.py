@@ -23,6 +23,11 @@ def test_applying_points_keeps_the_adjustment(tmp_path, monkeypatch):
     appmod, client, db = _app(tmp_path, monkeypatch,
                               orders=[("INH-1", "evox-session", 0, "unpaid")])
     _set_adjustment(db, 1, -1000)
+    # Glen's credit changed the invoice, so Rae approves it again (2026-12-21).
+    with sqlite3.connect(db) as cx:
+        cx.row_factory = sqlite3.Row
+        from dashboard import invoice_approval as _ia
+        _ia.approve(cx, 1, by="rae", via="test")
     before = _order(db, 1)["total_cents"]
     assert _apply(appmod, client, db, 1, 2000).status_code == 200
     o = _order(db, 1)

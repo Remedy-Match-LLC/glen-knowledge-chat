@@ -94,10 +94,20 @@ def test_a_row_without_the_column_is_not_approved():
     assert not IA.is_approved(o)
 
 
+_BEFORE = "2026-12-01T00:00:00+00:00"
+
+
+def _backdate(cx, oid, when=_BEFORE):
+    """An order raised before the rule shipped (init_orders_table records the cutoff)."""
+    cx.execute("UPDATE orders SET created_at=? WHERE id=?", (when, oid))
+    cx.commit()
+
+
 def test_grandfather_stamps_existing_orders_once(tmp_path):
     cx = _cx(str(tmp_path / "g.db"))
     O.init_orders_table(cx)
     old = _inhouse(cx, ref="OLD")
+    _backdate(cx, old)
     assert IA.grandfather(cx) == 1
     o = O.get_order(cx, old)
     assert IA.is_approved(o) and o["rae_approved_via"] == "before-rule"
@@ -125,6 +135,7 @@ def test_the_app_migration_grandfathers_the_live_db(tmp_path, monkeypatch):
     with _cx(db) as cx:
         O.init_orders_table(cx)
         oid = _inhouse(cx, ref="LIVE-OLD")
+        _backdate(cx, oid)
     monkeypatch.setattr(app, "LOG_DB", db)
     app._migrate_orders_rae_approval()
     with _cx(db) as cx:
@@ -208,7 +219,10 @@ def _send(env, oid):
 
 
 def _approve(env, oid):
-    r = env["as_rae"]("post", f"/api/console/order/{oid}/approve")
+    """Rae approves what the console showed her: the order list's fingerprint."""
+    rows = env["staff"]("get", "/api/orders").get_json()["data"]
+    fp = next(r for r in rows if r["id"] == oid)["rae_fingerprint"]
+    r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={"fingerprint": fp})
     assert r.status_code == 200, r.get_data(as_text=True)
     assert r.get_json()["rae_approved"] is True
     return r
@@ -369,3 +383,169 @@ def test_a_failed_email_to_rae_never_fails_the_create(env, monkeypatch):
     monkeypatch.setattr(env["app"], "_rae_waiting_send", lambda *a: env["rae"].append(a))
     env["app"]._notify_rae_waiting([oid])
     assert len(env["rae"]) == 1
+
+
+# ── Round 2 review fixes ────────────────────────────────────────────────────
+
+def test_fix1_rae_cannot_approve_content_she_never_saw(env):
+    oid = env["create"]()
+    rows = env["staff"]("get", "/api/orders").get_json()["data"]
+    seen = next(r for r in rows if r["id"] == oid)["rae_fingerprint"]
+    assert seen == IA.fingerprint(env["order"](oid))
+    # Staff change the invoice while Rae has it open.
+    r = env["staff"]("post", f"/api/orders/{oid}/edit", json={"lines": [{"slug": "mix", "qty": 7}]})
+    assert r.status_code == 200
+    r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={"fingerprint": seen})
+    assert r.status_code == 409
+    assert r.get_json()["error"] == ("This invoice changed after you opened it. "
+                                     "Reload and check it again.")
+    # No fingerprint at all is refused the same way.
+    r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={})
+    assert r.status_code == 409
+    assert not IA.is_approved(env["order"](oid))
+    _approve(env, oid)          # after a reload, the current content is approved
+
+
+def test_fix2_a_staff_edit_during_a_client_edit_is_not_laundered(env, monkeypatch):
+    oid = env["create"]()
+    _approve(env, oid)
+    before = len(env["rae"])
+    real = env["app"]._carry_client_approval
+
+    def staff_edit_first(order_before, expected_fp):
+        # A staff edit lands between the client's write and the carry.
+        with _cx(env["db"]) as cx:
+            cx.execute("UPDATE orders SET adjustment_cents=-2500, total_cents=total_cents-2500 "
+                       "WHERE id=?", (oid,))
+            cx.commit()
+        return real(order_before, expected_fp)
+    monkeypatch.setattr(env["app"], "_carry_client_approval", staff_edit_first)
+    tok = env["token"](oid)
+    r = env["c"].post(f"/api/invoice/{tok}/update", json={"lines": [{"slug": "mix", "qty": 3}]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert not IA.is_approved(env["order"](oid))
+    # Fix 6: the invoice is held, so Rae hears about it.
+    assert len(env["rae"]) == before + 1
+
+
+def test_fix2_carry_needs_the_approval_rae_gave_and_the_clients_content():
+    cx = _mem()
+    oid = _inhouse(cx)
+    prior = IA.approve(cx, oid, by="rae", via="test")
+    _inhouse(cx, total=8000)                                  # the client's update
+    produced = IA.fingerprint(O.get_order(cx, oid))
+    assert not IA.carry(cx, oid, prior_fp="not-what-rae-approved", expected_fp=produced,
+                        via="client-edit")
+    assert not IA.carry(cx, oid, prior_fp=prior, expected_fp="other-content",
+                        via="client-edit")
+    assert not IA.is_approved(O.get_order(cx, oid))
+    assert IA.carry(cx, oid, prior_fp=prior, expected_fp=produced, via="client-edit")
+    o = O.get_order(cx, oid)
+    assert IA.is_approved(o) and o["rae_approved_by"] == "rae"
+
+
+def test_fix6_a_failed_carry_tells_rae(env, monkeypatch):
+    oid = env["create"]()
+    _approve(env, oid)
+    before = len(env["rae"])
+
+    def boom(*a, **k):
+        raise RuntimeError("db hiccup")
+    monkeypatch.setattr(IA, "carry", boom)
+    tok = env["token"](oid)
+    r = env["c"].post(f"/api/invoice/{tok}/apply-points", json={"cents": 0})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    r = env["c"].post(f"/api/invoice/{tok}/update", json={"lines": [{"slug": "mix", "qty": 4}]})
+    assert r.status_code == 200
+    assert not IA.is_approved(env["order"](oid))
+    assert len(env["rae"]) == before + 1
+
+
+def test_fix3_a_retry_never_stamps_an_invoice_raised_after_the_cutoff(tmp_path):
+    cx = _cx(str(tmp_path / "c.db"))
+    O.init_orders_table(cx)                 # adds the columns: the cutoff is stored now
+    cut = IA.cutoff(cx)
+    assert cut
+    old = _inhouse(cx, ref="OLD")
+    _backdate(cx, old)
+    new = _inhouse(cx, ref="NEW")           # raised after the rule shipped
+    assert IA.grandfather(cx) == 1
+    # A grandfather that failed partway leaves no done marker; the retry runs again.
+    cx.execute("DELETE FROM invoice_approval_marks WHERE name='grandfather-before-rule'")
+    cx.execute("UPDATE orders SET rae_approved_fp=NULL WHERE id=?", (old,))
+    cx.commit()
+    O.init_orders_table(cx)                 # a restart re-runs the schema step
+    assert IA.cutoff(cx) == cut             # the stored cutoff is reused
+    assert IA.grandfather(cx) == 1
+    assert IA.is_approved(O.get_order(cx, old))
+    assert not IA.is_approved(O.get_order(cx, new))
+
+
+def test_fix3_the_cutoff_is_stored_before_the_columns(tmp_path):
+    cx = _cx(str(tmp_path / "d.db"))
+    cx.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, created_at TEXT, source TEXT)")
+    cx.commit()
+    assert IA.cutoff(cx) is None
+    IA.ensure_columns(cx)
+    assert IA.cutoff(cx)
+
+
+def test_fix5_only_the_worker_that_inserted_the_notice_sends(env, monkeypatch):
+    oid = env["create"]()
+    assert len(env["rae"]) == 1
+    with _cx(env["db"]) as cx:
+        o = O.get_order(cx, oid)
+        fp = IA.fingerprint(o)
+        assert IA._claim_notice(cx, oid, fp) is False      # already claimed by the create
+        assert IA._claim_notice(cx, oid, "another") is True
+        cx.commit()
+    # Two workers both saw "not yet sent": the one whose insert lost sends nothing.
+    _inhouse_edit = env["staff"]("post", f"/api/orders/{oid}/edit",
+                                 json={"lines": [{"slug": "mix", "qty": 9}]})
+    assert _inhouse_edit.status_code == 200
+    assert len(env["rae"]) == 2
+    monkeypatch.setattr(IA, "notice_due", lambda cx, order: True)
+    env["app"]._notify_rae_waiting([oid])
+    assert len(env["rae"]) == 2
+
+
+def test_fix7_a_held_answer_clears_a_drawn_invoice():
+    import json
+    import re
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    html = (repo / "static" / "invoice.html").read_text()
+    held = re.search(r"function showHeld\(msg\) \{.*?\n\}\n", html, re.S).group(0)
+    load = html[html.index("async function load() {"):]
+    load = load[:load.index("\n}\n") + 3]
+    js = ("const els={};function $(id){return els[id]||(els[id]={style:{display:'block'},"
+          "textContent:'shown',innerHTML:'<b>shown</b>'});}\n"
+          "let ORDER={total_cents:7000,name:'Tess'}, LINES=[{slug:'mix'}];\n"
+          "const API='/api/invoice/t';\n"
+          "async function fetch(){return {ok:true,json:async()=>({ok:false,held:true,"
+          "message:'This invoice is being finalised. You will receive it shortly.'})};}\n"
+          + held + load +
+          "\nload().then(()=>console.log(JSON.stringify({order:ORDER,lines:LINES,"
+          "els:Object.fromEntries(Object.entries(els).map(([k,v])=>[k,"
+          "[v.style.display,v.textContent,v.innerHTML]]))})));")
+    out = json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True,
+                                    check=True).stdout)
+    assert out["order"] is None and out["lines"] == []
+    els = out["els"]
+    assert els["ref"][1] == "This invoice is being finalised. You will receive it shortly."
+    for k in ("billto-nm", "billto-ph", "shipto-v", "lines", "totals", "pay-due",
+              "pay-msg", "note-text", "payments-list"):
+        assert els[k][1] == "" and els[k][2] == "", k
+    for k in ("billto", "shipto", "pay-card", "print-btn", "paid-banner", "items-card",
+              "summary-card", "payments-card", "note-card", "membership-offer", "savings"):
+        assert els[k][0] == "none", k
+
+
+def test_fix1_the_console_sends_back_the_fingerprint_it_showed():
+    page = (repo / "static" / "console-orders.html").read_text()
+    btn = page[page.index("function approveBtn(o)"):page.index("function editBtn(")]
+    assert "o.rae_fingerprint" in btn
+    assert "JSON.stringify({fingerprint: fp})" in btn

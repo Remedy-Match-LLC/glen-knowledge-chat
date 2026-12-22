@@ -23,6 +23,12 @@ def _client(tmp_path, monkeypatch, *, email="toggle-nonmember@example.com"):
                        email=email, name="Toggle Tester", items=items,
                        total_cents=6 * 6997, status="proposed")
         cx.commit()
+        # Rae approved these invoices (2026-12-21). They are raised after the rule's
+        # cutoff, so the import-time grandfather does not stamp them.
+        from dashboard import invoice_approval as _ia
+        cx.row_factory = sqlite3.Row
+        for _r in cx.execute("SELECT id FROM orders").fetchall():
+            _ia.approve(cx, _r[0], by="rae", via="test")
     repo = Path(__file__).resolve().parent.parent
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))

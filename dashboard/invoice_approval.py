@@ -31,8 +31,14 @@ COLUMNS = ("rae_approved_fp", "rae_approved_at", "rae_approved_by", "rae_approve
 NOT_APPROVED = "Rae has not approved this invoice yet."
 HOLDING = "This invoice is being finalised. You will receive it shortly."
 ONLY_RAE = "Only Rae can approve an invoice."
+STALE = "This invoice changed after you opened it. Reload and check it again."
 
 _MARK = "grandfather-before-rule"
+_CUTOFF = "grandfather-cutoff"
+
+
+class StaleApproval(ValueError):
+    """Rae was shown different content from what the invoice holds now."""
 
 _LINE_KEYS = ("slug", "name", "qty", "unit_cents", "line_cents")
 _MONEY_KEYS = ("total_cents", "discount_cents", "adjustment_cents", "shipping_cents",
@@ -44,11 +50,48 @@ def _now():
 
 
 def ensure_columns(cx):
-    """Additive: the four approval columns on orders. Safe on both backends."""
-    for col in COLUMNS:
-        if not db.column_exists(cx, "orders", col):
-            cx.execute(f"ALTER TABLE orders ADD COLUMN {col} TEXT")
+    """Additive: the four approval columns on orders. Safe on both backends.
+    The grandfather cutoff is recorded first, before any column exists, so every
+    order raised after the rule shipped is later than it."""
+    missing = [c for c in COLUMNS if not db.column_exists(cx, "orders", c)]
+    if missing:
+        record_cutoff(cx)
+    for col in missing:
+        cx.execute(f"ALTER TABLE orders ADD COLUMN {col} TEXT")
     cx.commit()
+
+
+def record_cutoff(cx, now=None):
+    """Store the moment the rule took effect, once. A later call keeps the first."""
+    _init_marks(cx)
+    dbwrite.insert_or_ignore(cx, "invoice_approval_marks", ("name", "done_at"),
+                             (_CUTOFF, now or datetime.now(timezone.utc).isoformat()),
+                             conflict_cols=("name",))
+    cx.commit()
+
+
+def cutoff(cx):
+    _init_marks(cx)
+    row = cx.execute("SELECT done_at FROM invoice_approval_marks WHERE name=?",
+                     (_CUTOFF,)).fetchone()
+    return row[0] if row else None
+
+
+def _parse_when(s):
+    try:
+        d = datetime.fromisoformat(str(s).strip().replace("Z", "+00:00").replace(" ", "T"))
+    except (TypeError, ValueError):
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def _created_before(created_at, cut):
+    """True when an order was raised before the cutoff. A creation time that cannot be
+    read is a legacy row, and legacy rows all predate the rule."""
+    c, k = _parse_when(created_at), _parse_when(cut)
+    if k is None:
+        return False
+    return True if c is None else c < k
 
 
 def needs_approval(order):
@@ -116,18 +159,24 @@ def state(order):
     o = order or {}
     return {"needs_rae_approval": needs_approval(o),
             "rae_approved": is_approved(o),
+            # What the console shows; the approve button sends it back (seen_fp).
+            "rae_fingerprint": fingerprint(o) if needs_approval(o) else None,
             "rae_approved_at": o.get("rae_approved_at"),
             "rae_approved_by": o.get("rae_approved_by"),
             "rae_approved_via": o.get("rae_approved_via")}
 
 
-def approve(cx, order_id, *, by, via, now=None):
-    """Stamp the order's current content as approved. Returns the fingerprint."""
+def approve(cx, order_id, *, by, via, now=None, seen_fp=None):
+    """Stamp the order's current content as approved. Returns the fingerprint.
+    With seen_fp, refuses (StaleApproval) unless it is the content now held: Rae
+    approves only what she was shown."""
     from dashboard import orders as _orders
     order = _orders.get_order(cx, int(order_id))
     if not order:
         raise ValueError(f"order #{order_id} not found")
     fp = fingerprint(order)
+    if seen_fp is not None and seen_fp != fp:
+        raise StaleApproval(STALE)
     cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, rae_approved_by=?, "
                "rae_approved_via=? WHERE id=?",
                (fp, now or _now(), str(by or ""), str(via or ""), int(order_id)))
@@ -135,18 +184,24 @@ def approve(cx, order_id, *, by, via, now=None):
     return fp
 
 
-def restamp(cx, order_id, *, via):
+def carry(cx, order_id, *, prior_fp, expected_fp, via):
     """Carry an approval across a change the client made on their own invoice page.
-    Keeps who approved it; records the new content and how it changed."""
+    Carries only when Rae's approval still names the pre-edit content (prior_fp) and
+    the invoice now holds exactly what the client's update produced (expected_fp).
+    Anything else, such as a staff edit in between, is not carried. Returns True when
+    the approval moved to the new content. Keeps who approved it."""
     from dashboard import orders as _orders
+    if not prior_fp or not expected_fp:
+        return False
     order = _orders.get_order(cx, int(order_id))
-    if not order:
-        return None
-    fp = fingerprint(order)
-    cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, rae_approved_via=? "
-               "WHERE id=?", (fp, _now(), str(via or ""), int(order_id)))
+    if not order or fingerprint(order) != expected_fp:
+        return False
+    cur = cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, "
+                     "rae_approved_via=? WHERE id=? AND rae_approved_fp=?",
+                     (expected_fp, _now(), str(via or ""), int(order_id), prior_fp))
+    n = cur.rowcount
     cx.commit()
-    return fp
+    return n == 1
 
 
 def _init_marks(cx):
@@ -164,12 +219,17 @@ def grandfather(cx):
         return 0
     n = 0
     rows = []
+    cut = None
     if db.column_exists(cx, "orders", "id"):
         if not db.column_exists(cx, "orders", "rae_approved_fp"):
             # The column could not be added. Leave the marker unset so the next start
             # tries again, rather than recording old invoices as never approved.
             print("[rae-approval] grandfather skipped: no rae_approved_fp column", flush=True)
             return 0
+        # Normally stored when the columns were added; a retry reuses it.
+        if cutoff(cx) is None:
+            record_cutoff(cx)
+        cut = cutoff(cx)
         rows = cx.execute("SELECT * FROM orders WHERE rae_approved_fp IS NULL").fetchall()
     # With no orders table nothing existed before the rule, so the marker is still set.
     if rows:
@@ -177,6 +237,8 @@ def grandfather(cx):
         at = _now()
         for r in rows:
             o = _orders._row_to_dict(r)
+            if not _created_before(o.get("created_at"), cut):
+                continue        # raised after the rule: it waits for Rae
             cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, "
                        "rae_approved_via='before-rule' WHERE id=? AND rae_approved_fp IS NULL",
                        (fingerprint(o), at, o["id"]))
@@ -240,10 +302,10 @@ def send_notices(cx, order_ids, *, send, link_for):
             if not notice_due(cx, order):
                 continue
             fp = fingerprint(order)
-            dbwrite.insert_or_ignore(cx, "rae_invoice_notices",
-                                     ("order_id", "fingerprint", "sent_at"),
-                                     (oid, fp, _now()), conflict_cols=("order_id", "fingerprint"))
+            claimed = _claim_notice(cx, oid, fp)
             cx.commit()
+            if not claimed:
+                continue        # another worker claimed this notice first
             try:
                 send(*notice_text(order, link_for(oid)))
                 told.append(oid)
@@ -257,6 +319,18 @@ def send_notices(cx, order_ids, *, send, link_for):
             print(f"[rae-approval] notice for #{oid} skipped: {e!r}", flush=True)
             _safe_rollback(cx)
     return told
+
+
+def _claim_notice(cx, oid, fp):
+    """Insert the notice row; True only when THIS call inserted it. Two workers
+    racing on the same order and content: exactly one gets True."""
+    if db.backend_of(cx) == "postgres":
+        sql = ("INSERT INTO rae_invoice_notices (order_id, fingerprint, sent_at) "
+               "VALUES (?,?,?) ON CONFLICT (order_id, fingerprint) DO NOTHING")
+    else:
+        sql = ("INSERT OR IGNORE INTO rae_invoice_notices (order_id, fingerprint, sent_at) "
+               "VALUES (?,?,?)")
+    return cx.execute(sql, (int(oid), fp, _now())).rowcount == 1
 
 
 def _safe_rollback(cx):

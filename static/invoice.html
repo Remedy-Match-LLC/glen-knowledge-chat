@@ -118,7 +118,7 @@
 
   <div id="paid-banner" class="paid" style="display:none">This invoice is paid. Mahalo! 🌿</div>
 
-  <div class="card">
+  <div class="card" id="items-card">
     <h2>Items</h2>
     <div id="lines"></div>
     <div class="row-add" id="add-row" style="display:none">
@@ -127,7 +127,7 @@
     </div>
   </div>
 
-  <div class="card">
+  <div class="card" id="summary-card">
     <h2>Summary</h2>
     <div class="totals" id="totals"></div>
   </div>
@@ -220,6 +220,20 @@ function totalSavings(lines){
 function svcFirst(lines){ return lines.map((x,i)=>[x,i])
   .sort((a,b)=>((b[0]&&b[0].service?1:0)-(a[0]&&a[0].service?1:0))||(a[1]-b[1])); }
 
+// Rae has not approved this invoice: nothing of a previously drawn invoice may stay
+// on screen (names, lines, amounts, pay controls). Only the holding line shows.
+function showHeld(msg) {
+  ORDER = null; LINES = [];
+  ['billto-nm','billto-ph','shipto-k','shipto-v','lines','totals','payments-list','pay-due',
+   'pay-notice','pay-instr','order-notes','pay-msg','cancel-msg','note-text','savings',
+   'membership-offer','print-root'].forEach(function(id){
+    const el = $(id); if (el) { el.innerHTML = ''; el.textContent = ''; } });
+  ['billto','billto-ph','shipto','print-btn','paid-banner','add-row','payments-card',
+   'membership-offer','savings','pay-card','note-card','items-card','summary-card'].forEach(function(id){
+    const el = $(id); if (el) el.style.display = 'none'; });
+  $('ref').textContent = msg || 'This invoice is being finalised. You will receive it shortly.';
+}
+
 async function load() {
   // Invoice tokens are stable while the underlying order remains editable.
   // Never reuse an older response after the owner saves invoice changes.
@@ -227,7 +241,8 @@ async function load() {
   if (!r.ok) { $('ref').textContent = 'This invoice link is invalid or expired.'; return; }
   const j = await r.json();
   // Rae has not approved this invoice yet (2026-12-21): show the holding line only.
-  if (j.held) { $('ref').textContent = j.message || 'This invoice is being finalised.'; return; }
+  if (j.held) { showHeld(j.message); return; }
+  $('items-card').style.display = ''; $('summary-card').style.display = '';
   ORDER = j.order;
   if (ORDER.name){ $('billto-nm').textContent = ORDER.name; $('billto').style.display = ''; }
   // The client's main phone, under their name (Glen, 2026-11-25). Left out when none is on file.
