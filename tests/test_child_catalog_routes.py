@@ -5,6 +5,15 @@ import pytest
 import app
 
 
+@pytest.fixture(autouse=True)
+def _every_product_cleared(monkeypatch):
+    """Card #1444 put an ingredient allow-list in front of these cautions, and ships it
+    empty. These tests read the card #1311 layer behind it, so here every product is
+    cleared. tests/test_child_nursing_gate.py reads the allow-list itself."""
+    monkeypatch.setattr(app._allowlist, "allowed_for",
+                        lambda audiences, connect, path=None: set((app._PRODUCTS or {}).get("products") or {}))
+
+
 @pytest.mark.parametrize("route", ["client", "invoice"])
 def test_the_model_is_not_offered_them(monkeypatch, route):
     offered = []

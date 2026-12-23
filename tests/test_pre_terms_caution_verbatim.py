@@ -80,7 +80,9 @@ def test_anonymous_blood_cleanse_breastfeeding_gets_the_caution_verbatim(post):
     assert not streamed and MODEL_TEXT not in answer
     assert gate
     assert done["next_question"] == ""
-    assert done["cta"]["target"].endswith("/blood-cleanse#caution")
+    # A breastfeeding visitor: the caution stays, the button to the product page does not
+    # (card #1444, the allow-list ships empty).
+    assert done["cta"] is None
 
 
 def test_an_anonymous_non_safety_question_is_unchanged(post):

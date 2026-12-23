@@ -19,6 +19,16 @@ P = json.loads((pathlib.Path(app.__file__).parent / "data/products.json").read_t
 W = {s: p.get("warning") or "" for s, p in P.items()}
 
 
+@pytest.fixture(autouse=True)
+def _every_product_cleared(monkeypatch):
+    """Card #1444 put an ingredient allow-list in front of these cautions, and ships it
+    empty, so every product is barred for a child or while nursing. These tests read the
+    caution layer behind it, so here every product is cleared. tests/test_child_nursing_gate.py
+    reads the allow-list itself."""
+    monkeypatch.setattr(app._allowlist, "allowed_for",
+                        lambda audiences, connect, path=None: set((app._PRODUCTS or {}).get("products") or {}))
+
+
 @pytest.mark.parametrize("q,slug,shown", [
     ("I take warfarin, what helps me sleep?", "brain-cleanse", True),
     ("My husband is on Eliquis. Sleep ideas?", "sleep-syntropy", True),
@@ -206,7 +216,9 @@ def test_the_list_holds_bundles_and_leaves_out_what_they_asked_about():
     assert app._barred_pick("is Brain Cleanse ok for my son?", [], "Brain Cleanse", "brain-cleanse")   # no button
 
 
-BARRED = app._not_for_children("my son sleeps badly")
+def _barred():
+    """The child list, read inside a test, where every product is cleared (card #1444)."""
+    return app._not_for_children("my son sleeps badly")
 
 
 @pytest.mark.parametrize("text,named", [
@@ -219,7 +231,7 @@ BARRED = app._not_for_children("my son sleeps badly")
     ("Neuro Magnesium cleanses the brain.", False), ("vitamin D from sunshine", False),
 ])
 def test_names_one_of(text, named):
-    assert app._names_one_of(text, BARRED) is named
+    assert app._names_one_of(text, _barred()) is named
 
 
 @pytest.mark.parametrize("text,left", [
@@ -243,7 +255,8 @@ def test_names_one_of(text, named):
     ("Rest.\n\n⟦CTA⟧ action | /begin/buy/brain-cleanse | Order", "Rest."),
 ])
 def test_what_is_taken_out_goes_whole(text, left):
-    assert cm.without(text, lambda t: app._names_one_of(t, BARRED)) == left
+    barred = _barred()
+    assert cm.without(text, lambda t: app._names_one_of(t, barred)) == left
 
 
 class _Model:

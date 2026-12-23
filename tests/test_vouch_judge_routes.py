@@ -105,7 +105,8 @@ def test_a_barred_product_is_still_taken_out(monkeypatch):
     monkeypatch.setattr(app, "_cl", cl)
     out = "".join(app._client_tokens("I'm breastfeeding, what helps me sleep?", [], **dict(CALL)))
     assert "Sleep A" not in out and "safe while" not in out and "Rest helps." in out
-    assert app._caution_match.NURSING_WHY in out and all(_is_judge(c) for c in calls)
+    # Card #1444: the empty allow-list bars it, and its sentence waits on card #1468.
+    assert app._caution_match.NURSING_WHY not in out and all(_is_judge(c) for c in calls)
 
 
 def _streaming(monkeypatch, parts, judge):
