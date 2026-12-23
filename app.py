@@ -5133,11 +5133,11 @@ def _doctor_line(query, answer, prior_user_turns=None) -> str:
     gets Glen's approved prescriber line at the very end too (card #1430)."""
     turns = [*(prior_user_turns or []), query or ""]
     try:
-        rx = _doctor_line_mod.prescriber_applies(
+        rx = _doctor_line_mod.prescriber_reader(
             turns, _caution_match.prescribed("\n".join(str(t or "") for t in turns)))
     except Exception as e:  # noqa: BLE001 - a doubt adds the line; it costs little
         print(f"[chat] prescriber check failed: {type(e).__name__}", flush=True)
-        rx = True
+        rx = "self"
     try:
         # Card #1297's sentence for a child, a pregnancy or a device keeps its place.
         out = _doctor_line_mod.line(query, answer)
@@ -5145,7 +5145,8 @@ def _doctor_line(query, answer, prior_user_turns=None) -> str:
         print(f"[chat] doctor line skipped: {e!r}", flush=True)
         out = ""
     # The prescriber line always comes last.
-    return out + (_doctor_line_mod.prescriber_line((answer or "") + out) if rx else "")
+    # Card #1457: someone asking for another person gets the caregiver form.
+    return out + (_doctor_line_mod.prescriber_line((answer or "") + out, rx) if rx else "")
 
 
 def _last_reply(history) -> str:

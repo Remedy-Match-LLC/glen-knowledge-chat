@@ -193,6 +193,9 @@ def prescribed(text):
             continue                                                                           # not now
         q = re.sub(r" (?:over the counter|otc) (?:\w+ )?(?:medications?|meds|medicines?|drugs|pills) ", " ", q)
         q = re.sub(r" insulin (?=resistan|sensitiv|levels? |spikes? |response )", " ", q)   # a condition's name
+        from dashboard.doctor_line import general_question
+        if general_question(q):   # "what does insulin do": nobody is said to take it
+            continue
         if any(drug and k not in _OTC_TOPICS and drug.search(q) for k, drug, _p, _ in _TOPICS):
             return True
         if re.search(r" (?:prescri\w*|(?:my|his|her|their|on|take|takes|taking) (?:\w+ ){0,2}(?:medications?|meds)) ", q) and not re.search(

@@ -14,6 +14,10 @@ SENTENCE = "Please check with your doctor before using any product or device for
 # prescribed treatment, here or in an earlier message, or asks about stopping, reducing or
 # replacing one, code adds this line at the very end of the answer, word for word, after
 # SENTENCE when that applies too. The model never writes it.
+# Card #1457: when the visitor asks for someone else. Glen's exact words; do not paraphrase.
+CAREGIVER = ("Please talk with their prescribing doctor before making any changes or additions to their "
+             "plan for self-healing. Any change to what the doctor prescribed is for the doctor to decide "
+             "with them, or with the person legally able to decide for them.")
 PRESCRIBER = ("Please talk with your prescribing doctor before making any changes or additions to your "
               "plan for self-healing. Any change to what they prescribed is for you and your doctor to "
               "decide together.")
@@ -97,15 +101,28 @@ def caution_touched(query, warning):
 # A prescribed treatment the medicine lists in caution_match do not name.
 PRESCRIBED_TREATMENT = re.compile(
     r" (?:prescri\w*|chemo\w*|radiation (?:therapy|treatment)|dialysis|hormone (?:therapy|replacement)|hrt "
-    r"|insulin|statins?|blood thinn\w+|warfarin|coumadin|eliquis|apixaban|xarelto|rivaroxaban|plavix|clopidogrel"
+    r"|insulin (?:pump|shots?|injections?|pens?)|statins?|blood thinn\w+|warfarin|coumadin|eliquis|apixaban|xarelto|rivaroxaban|plavix|clopidogrel"
     r"|levothyroxine|synthroid|metformin|antidepressants?|ssris? |beta blockers?|immunosuppress\w+|gabapentin"
-    r"|prednisone|steroids?|epipen|thyroid (?:hormone|medicine|medication)"
+    r"|prednisone|epipen|thyroid (?:hormone|medicine|medication)"
+    # Prescription drug families by their endings: lisinopril, losartan, metoprolol, amlodipine...
+    r"|[a-z]{3,}(?:pril|sartan|olol|vastatin|dipine|gliflozin|gliptin|oxetine|azepam|xaban|lukast|thiazide|semide) "
     r"|(?:doctor|dr|physician|cardiologist|oncologist|specialist) (?:\w+ ){0,2}(?:has|had|put|keeps) (?:me|him|her|them|us) (?:on|doing) )")
 # Not a prescribed treatment: said to be absent, over the counter, or a condition's name.
 _NOT_PRESCRIBED = re.compile(
     r" (?:not|no|never|dont|do not|doesnt|does not|nor|without) (?:\w+ ){0,3}(?:any |other )?(?:prescri\w*|medications?|meds|medicines?|drugs|pills)"
     r"| (?:over the counter|otc) (?:\w+ )?(?:medications?|meds|medicines?|drugs|pills)"
     r"| insulin (?:resistan\w+|sensitiv\w+|levels?|spikes?|response)")
+# Medicine for a passing complaint, bought over the counter.
+_OTC_CONTEXT = re.compile(r" (?:from the (?:pharmacy|drugstore|store)|for (?:a |the )?(?:cold|flu|cough|headache|hangover)) ")
+# A general question about a medicine, naming nobody and no combination: "what does insulin do".
+_PERSON = re.compile(r" (?:i|im|me|my|we|our|us|he|she|they|him|her|his|their|them|mom|mother|dad|father|son|daughter|"
+                     r"child|kid|husband|wife|patient|client) ")
+_TOGETHER = re.compile(r" (?:with|while|alongside|together|interact\w*|combine\w*|and) ")
+
+
+def general_question(q):
+    """q is normalised and space-padded."""
+    return not _PERSON.search(q) and not _TOGETHER.search(q)
 # Someone's own prescribed treatment, not the word in general ("what medications interact").
 _OWN = r"(?:my|his|her|their|your|our|the|these|those|this|that|its) (?:\w+ ){0,2}"
 _TREATMENT = (r"(?:" + _OWN + r"(?:medications?|medicines?|meds|prescriptions?|treatments?|therapy|drugs?|pills|tablets|"
@@ -121,7 +138,9 @@ STOP_TREATMENT = re.compile(
 # On or taking a medicine of some kind: "I'm on thyroid medicine", "I take blood pressure pills".
 _ON_MEDICINE = re.compile(
     r" (?:im on|i am on|on|take|takes|taking|uses|using|use|prescribed) (?:my |his |her |a |an |some )?(?:\w+ ){0,2}"
-    r"(?:medications?|medicines?|meds|pills|tablets|hormone|inhalers?|epipen|injections?) ")
+    r"(?:medications?|medicines?|meds|pills|tablets|hormone|inhalers?|epipen|injections?|insulin|steroids?) ")
+# Someone's own medicine, named by what it is for: "my blood pressure pills".
+_OWN_MEDICINE = re.compile(r" (?:my|his|her|their|our) (?:\w+ ){0,2}(?:medications?|medicines?|meds|pills|prescriptions?) ")
 # Past use, or a supplement: not a prescribed treatment now.
 _NOT_NOW = re.compile(r" (?:used to (?:take|be on)|stopped taking|no longer (?:take|on)|years ago|in the past) "
                       r"| (?:\w+ ){0,2}(?:vitamin|magnesium|melatonin|supplements?|herbs?|zinc|fish oil|probiotics?|"
@@ -136,21 +155,54 @@ def prescriber_applies(turns, medicine_found=False):
         return True
     for t in turns or ():
         q = " " + norm(str(t or "")).strip() + " "
-        if _NOT_NOW.search(q) and not PRESCRIBED_TREATMENT.search(_NOT_NOW.sub(" ", _NOT_PRESCRIBED.sub(" ", q))):
-            continue
+        if _NOT_NOW.search(q):
+            rest = _NOT_NOW.sub(" ", _NOT_PRESCRIBED.sub(" ", q))
+            if not (PRESCRIBED_TREATMENT.search(rest) or _OWN_MEDICINE.search(rest)):
+                continue
         if STOP_TREATMENT.search(q):
             return True
         q = _NOT_PRESCRIBED.sub(" ", q)
-        if PRESCRIBED_TREATMENT.search(q) or _ON_MEDICINE.search(q):
+        if general_question(q):
+            continue
+        if PRESCRIBED_TREATMENT.search(q) or _OWN_MEDICINE.search(q):
+            return True
+        if _ON_MEDICINE.search(q) and not _OTC_CONTEXT.search(q):
             return True
     return False
 
 
-def prescriber_line(answer):
-    """"\\n\\n" and PRESCRIBER, or "" when the answer already ends with it."""
+# Asking for someone else (card #1457): a relative, friend or patient, or he, she or they.
+_OTHER = re.compile(
+    r" (?:my|our) (?:\w+ )?(?:son|daughter|child|children|kids?|baby|babies|boy|girl|toddler|infant|teen\w*|"
+    r"mom|mother|mum|dad|father|parents?|husband|wife|spouse|partner|boyfriend|girlfriend|fiance\w*|"
+    r"grandma|grandmother|grandpa|grandfather|grandson|granddaughter|grandchild\w*|brother|sister|sibling|"
+    r"aunt|uncle|niece|nephew|cousin|friend|neighbou?r|patient|client|relative|loved one)s? "
+    r"| (?:he|she|they)(?: is| are| s| re)? (?:\w+ ){0,2}(?:on|takes?|taking|uses?|using|prescribed) "
+    r"| for (?:him|her|them) ")
+# The visitor's own treatment.
+_SELF = re.compile(r" (?:i|im|i am|ive|i have been|i ve) (?:\w+ ){0,2}(?:on|take|taking|use|using|prescribed|started|stopped) "
+                   r"| (?:my|me) (?:own )?(?:\w+ ){0,1}(?:medications?|medicines?|meds|pills|prescriptions?|insulin|dose) ")
+
+
+def prescriber_reader(turns, medicine_found=False):
+    """Which approved line applies: "self" (card #1430), "other" (card #1457) or "".
+    The visitor's own treatment wins when both are named."""
+    if not prescriber_applies(turns, medicine_found):
+        return ""
+    hits = [t for t in turns or () if prescriber_applies([t])] or [t for t in turns or ()]
+    qs = [" " + norm(str(t or "")).strip() + " " for t in hits]
+    if any(_SELF.search(q) for q in qs):
+        return "self"
+    return "other" if any(_OTHER.search(q) for q in qs) else "self"
+
+
+def prescriber_line(answer, reader="self"):
+    """"\\n\\n" and the approved line for this reader, or "" when either line is present."""
     said = " ".join(str(answer or "").replace("**", "").replace("__", "").split())
     # Present already (the model was told not to write it): never a second copy.
-    return "" if not said or PRESCRIBER in said else "\n\n" + PRESCRIBER
+    if not said or PRESCRIBER in said or CAREGIVER in said:
+        return ""
+    return "\n\n" + (CAREGIVER if reader == "other" else PRESCRIBER)
 
 
 def line(query, answer):

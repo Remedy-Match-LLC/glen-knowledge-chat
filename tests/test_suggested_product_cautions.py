@@ -6,9 +6,10 @@ import pathlib
 import pytest
 
 import app
-from dashboard.doctor_line import PRESCRIBER, SENTENCE
-# PUMP is a child on insulin: card #1297's sentence, then Glen's prescriber line (card #1430).
-DOCTOR = SENTENCE + "\n\n" + PRESCRIBER
+from dashboard.doctor_line import CAREGIVER, SENTENCE
+# PUMP is a child on insulin: card #1297's sentence, then Glen's caregiver line (cards #1430, #1457).
+DOCTOR = SENTENCE + "\n\n" + CAREGIVER
+PRESCRIBER = CAREGIVER
 
 P = json.loads((pathlib.Path(app.__file__).parent / "data/products.json").read_text())["products"]
 PUMP = "my son wears an insulin pump and sleeps badly. what helps?"

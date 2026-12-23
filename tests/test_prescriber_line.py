@@ -187,3 +187,40 @@ def test_every_form_routes_through_one_rule(appmod):  # noqa: F811
     q = "I take Plavix, what helps circulation?"
     for mode, logged in (("brief", False), ("full", False), ("full", True)):
         assert appmod._PRESCRIBER_RULE in appmod._chat_synth_instr(q, [], mode, logged)
+
+
+# ---- Card #1457: the caregiver form, Glen's exact words ----
+from dashboard.doctor_line import CAREGIVER  # noqa: E402
+
+
+def test_caregiver_wording_is_exact():
+    assert CAREGIVER == (
+        "Please talk with their prescribing doctor before making any changes or additions to their "
+        "plan for self-healing. Any change to what the doctor prescribed is for the doctor to decide "
+        "with them, or with the person legally able to decide for them.")
+
+
+@pytest.mark.parametrize("q,who", [
+    ("my mom takes lisinopril", "other"), ("my son wears an insulin pump", "other"),
+    ("she is on eliquis", "other"), ("can my dad come off his statin?", "other"),
+    ("I am on Eliquis", "self"), ("I take metformin and my husband takes warfarin", "self"),
+    ("I stopped taking my lisinopril last week, is that ok?", "self"),
+    ("Can I take turmeric with my blood pressure pills?", "self"),
+    ("Is Brain Cleanse ok with metformin?", "self"),
+    ("do steroids hurt the eyes?", ""), ("what does insulin do", ""),
+    ("should I take medicines from the pharmacy for a cold", ""),
+])
+def test_who_the_line_is_for(q, who):
+    from dashboard import caution_match
+    assert doctor_line.prescriber_reader([q], caution_match.prescribed(q)) == who
+
+
+def test_a_caregiver_gets_the_caregiver_line_last_and_only_once(appmod):
+    tail = appmod._closing_lines("my mom takes lisinopril, what helps her sleep?", "Try chamomile.")
+    assert tail.endswith("\n\n" + CAREGIVER) and PRESCRIBER not in tail
+    assert appmod._doctor_line("my mom takes lisinopril", "A.\n\n" + CAREGIVER) == ""
+
+
+def test_an_earlier_turn_about_someone_else_carries_the_caregiver_line(appmod):
+    tail = appmod._doctor_line("what about sleep?", "Try chamomile.", ["my dad is on warfarin"])
+    assert tail == "\n\n" + CAREGIVER

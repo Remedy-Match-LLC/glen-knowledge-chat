@@ -44,7 +44,7 @@ def chat(appmod, monkeypatch):
 def test_who_gets_the_sentence(appmod):
     assert [q for q in HIT if not appmod._doctor_line(q, ANSWER)] == []
     assert [q for q in MISS if appmod._doctor_line(q, ANSWER)] == []
-    from dashboard.doctor_line import PRESCRIBER
+    from dashboard.doctor_line import CAREGIVER as PRESCRIBER   # a child: the caregiver form (card #1457)
     # HIT[0] is a child on insulin: the prescriber line still follows (card #1430).
     assert appmod._doctor_line(HIT[0], ANSWER + " " + SENTENCE) == "\n\n" + PRESCRIBER
     assert appmod._doctor_line(HIT[1], ANSWER + " " + SENTENCE) == "" == appmod._doctor_line(HIT[0], "")
@@ -63,7 +63,7 @@ def test_no_route_suggests_a_not_for_children_product_for_a_child(chat, route):
     text, _ = _events(_post(chat, route, HIT[0]))
     assert "Brain Cleanse" not in text and "brain-cleanse" not in text
     # A child on insulin: card #1297's sentence, then Glen's prescriber line last (card #1430).
-    from dashboard.doctor_line import PRESCRIBER
+    from dashboard.doctor_line import CAREGIVER as PRESCRIBER   # a child: the caregiver form (card #1457)
     assert text.count(WHY) == 1 and text.count(SENTENCE) == 1 and text.rstrip().endswith(PRESCRIBER)
 
 
@@ -113,7 +113,7 @@ def test_the_emailed_report_and_the_scan_chat(chat, monkeypatch):
     for said in (chat._generate_full_answer(HIT[0], "self-healing")[0],
                  chat.app.test_client().post("/member/scan-analysis/chat", json={"query": HIT[0]}).get_json()["answer"]):
         # HIT[0] is a child on insulin: the prescriber line comes last (card #1430).
-        from dashboard.doctor_line import PRESCRIBER
+        from dashboard.doctor_line import CAREGIVER as PRESCRIBER   # a child: the caregiver form (card #1457)
         assert "Brain Cleanse" not in said and SENTENCE in said and said.endswith(PRESCRIBER)
 
 
