@@ -43,3 +43,13 @@ def test_the_page_serves_it(monkeypatch):
     got = {s["id"]: (s["body"] if isinstance(s["body"], str) else s["body"].get("how_it_works"))
            for s in j["sections"] if s["id"] in AFTER}
     assert got == AFTER
+
+
+def test_a_catalog_rebuild_keeps_it():
+    from scripts.apply_enrichment import apply_corrections
+    corr = json.loads((ROOT / "data/products-manual-corrections.json").read_text())["macular-wellness-astaxanthin"]
+    p = json.loads(json.dumps(P))
+    for k in ("page_text", "content_since"):
+        p.pop(k)
+    apply_corrections({"macular-wellness-astaxanthin": p}, {"macular-wellness-astaxanthin": corr})
+    assert p["page_text"] == AFTER and p["content_since"] == P["content_since"]
