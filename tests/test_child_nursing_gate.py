@@ -231,3 +231,22 @@ def test_recipes_are_read_from_the_formulations_tables():
         INSERT INTO formulation_items VALUES (1, 1, NULL, 'Magnesium Glycinate'), (2, 1, 7, NULL), (3, 2, NULL, 'Maca');
     """)
     assert al.read_recipes(cx) == {"brain-cleanse": ["Magnesium Glycinate", "Lemon Balm"]}
+
+
+def test_only_a_caution_that_bars_the_visitor_is_quoted(appmod, monkeypatch):
+    """Coordinator, 2026-12-23: a caution reads as permission unless it itself says no."""
+    a = appmod
+    monkeypatch.setattr(a, "_PRODUCTS", {"products": {
+        "says-no": {"name": "Says No", "warning": "Do not use if breastfeeding. It is not for children."},
+        "says-ask": {"name": "Says Ask", "warning": "Consult your doctor before use in children or while nursing."},
+    }})
+    barred = a._Barred({"says-no": ["Says No"], "says-ask": ["Says Ask"]})
+    barred.kind, barred.gate = "nursing", True
+    barred.rules = (a._caution_match.not_for_children, a._caution_match.not_while_breastfeeding)
+    no = "Do not use if breastfeeding. It is not for children."
+    ask = "Consult your doctor before use in children or while nursing."
+    lead = a._PRE_TERMS_CAUTION_LEAD
+    # Named by the visitor and its caution says no: the quote and its lead line stay.
+    assert not a._gate_names(lead.format(name="Says No"), barred, {"says-no"})
+    # Named by the visitor but its caution only says ask a doctor: it goes.
+    assert a._gate_names(lead.format(name="Says Ask"), barred, {"says-ask"})

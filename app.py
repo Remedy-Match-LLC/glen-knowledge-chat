@@ -5461,6 +5461,7 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
         cautioned = {s: n for s, n in cautioned.items() if s not in _with_bundle_parts(asked, products)}
     out = _Barred({**gate, **cautioned})
     out.kind = kind
+    out.rules = tuple(rules)
     # Only when the allow-list itself bars something. With every product cleared the
     # cautions alone decide, in the words cards #1311 and #1353 approved.
     out.gate = bool(gate)
@@ -5475,6 +5476,7 @@ class _Barred(dict):
     kind = "child"
     gate = False
     allowed = ()
+    rules = ()
 
 
 def _bar_wording(barred):
@@ -5526,6 +5528,14 @@ def _gate_names(text, barred, asked=()) -> bool:
     #1353). Every other line that names a barred product goes."""
     if not _names_one_of(text, barred):
         return False
+    if getattr(barred, "gate", False):
+        # Card #1444 (coordinator, 2026-12-23): under the allow-list a caution is quoted only
+        # when it itself bars this visitor ("It is not for children", "do not use if ...
+        # breastfeeding", the tests of cards #1311 and #1353). Any other caution reads as
+        # permission ("consult your doctor before use in children" implies a children's use),
+        # and no product has a basis for a child or a nursing mother, so it goes. What she is
+        # told instead waits on card #1468.
+        asked = {s for s in asked if _bars_this_visitor(s, barred)}
     if _CAUTION_LEAD_LINE.match(str(text)):
         return _names_one_of(text, {s: n for s, n in barred.items() if s not in asked})
     if not asked:
@@ -5534,6 +5544,17 @@ def _gate_names(text, barred, asked=()) -> bool:
     for w in _caution_sentences(asked):
         rest = rest.replace(w, " ")
     return _names_one_of(rest, barred)
+
+
+def _bars_this_visitor(slug, barred) -> bool:
+    """Does this product's own caution say it is not for this visitor (cards #1311, #1353)?"""
+    products = (_PRODUCTS or {}).get("products", {}) or {}
+    rules = getattr(barred, "rules", ()) or ()
+    try:
+        return any(r((products.get(x) or {}).get("warning"))
+                   for r in rules for x in _with_bundle_parts([slug], products))
+    except Exception:  # noqa: BLE001 - a failed check quotes nothing
+        return False
 
 
 def _caution_sentences(slugs):
