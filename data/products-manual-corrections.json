@@ -4822,7 +4822,7 @@
   },
   "macular-wellness-safranal": {
     "ingredients_source": "db-formulations-2026-06-25",
-    "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. The ginkgo in this formula has been linked to bleeding when taken with aspirin or clopidogrel (Plavix). Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true,
     "directions": "1 to 3 capsules daily with meals away from other carotenoids, or as guided.",
     "copy_pinned": [
