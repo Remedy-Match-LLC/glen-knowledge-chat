@@ -19,6 +19,10 @@ off the page until production says whether it is a real line or a recipe duplica
 
 import copy
 import json
+import os
+
+import pytest
+import json
 import pathlib
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -91,3 +95,16 @@ def test_the_replay_restores_the_list_over_a_stale_one():
     assert SLUG in ae.apply_corrections(products, _load("products-manual-corrections.json"))
     assert _pairs(products[SLUG]["ingredients"]) == FILEMAKER_469
     assert products[SLUG]["ingredients_source"] == "fmp-bom-2026-12-21"
+
+
+PURITY = {"Vitamin D3": 1.25, "Elderberry": 25.0, "Ginsenosides": 80.0, "Allicin": 25.0, "Maitake": 50.0,
+          "Thymoquinone": 20.0, "Andrographolide": 98.0, "EMIQ": 98.0, "Reishi": 10.0, "*Gingerols": 10.0}
+
+
+@pytest.mark.parametrize("name", ["products.json", "products-manual-corrections.json"])
+def test_each_purity_matches_its_name(name):
+    """Review: the D3 line once read 25% from "1.25%"."""
+    d = json.load(open(os.path.join(os.path.dirname(__file__), "..", "data", name)))
+    rows = d.get("products", d)["shields-up"]["ingredients"]
+    got = {k: r.get("purity_pct") for r in rows for k in PURITY if r["name"].startswith(k)}
+    assert got == PURITY
