@@ -4,6 +4,11 @@ Every visitor-facing string is his approved wording, checked here character for 
 The page sells nothing, hides the 2023 ingredient panel, and offers the list in place of
 the out-of-stock line. The record itself is read from data/products.json, not patched, so
 the test fails if the catalog loses the switch.
+
+At reformulation the new formula's panel goes up in the same change that takes the list
+off: remove `waitlist_only`, and replace `ingredients` and drop `hide_sections` in both
+data/products.json and data/products-manual-corrections.json. Sign-ups stay for the launch
+email.
 """
 import json
 import sqlite3
@@ -77,27 +82,43 @@ def test_the_buy_page_data_sells_nothing(client):
     assert d["waitlist"]["intro"] == WORDS["intro"]
 
 
-def test_checkout_refuses_it():
+def test_checkout_refuses_it(client, monkeypatch):
     assert app._waitlist_block(SLUG) is not None
     assert not app._is_orderable(SLUG)
+    c, _ = client
+    calls = []
+    for name in ("_stripe_checkout_url_for_order", "_ingest_order"):
+        if hasattr(app, name):
+            monkeypatch.setattr(app, name, lambda *a, _n=name, **k: calls.append(_n) or "")
+    r = c.post(f"/begin/checkout/{SLUG}", json={"email": "a@x.com", "method": "card"})
+    assert r.status_code == 400 and calls == []
+    r = c.get(f"/begin/buy/{SLUG}")
+    assert r.status_code == 302 and r.headers["Location"].endswith(f"/begin/product/{SLUG}")
 
 
 def test_sign_up_email_confirm_and_the_stored_consent(client):
     c, sent = client
     assert c.post(f"/api/waitlist/{SLUG}", json={"email": "s@x.com", "first_name": "Sam"}).status_code == 200
+    assert len(sent) == 1
     to, subject, body = sent[0]
-    assert subject == WORDS["subject"]
+    assert to == "s@x.com" and subject == WORDS["subject"]
     assert body.startswith(f"Hi Sam,\n\n{WORDS['body_lead']}\n")
     assert body.rstrip().endswith(CLOSING)
     assert "on the waiting list" not in body                 # not true until they confirm
     with sqlite3.connect(app.LOG_DB) as db:
-        stored = db.execute("SELECT consent_text FROM product_waitlist WHERE email='s@x.com'").fetchone()[0]
+        rows = db.execute("SELECT product_slug, consent_text FROM product_waitlist WHERE email='s@x.com'").fetchall()
+    assert len(rows) == 1 and rows[0][0] == SLUG
+    stored = rows[0][1]
     assert stored == WORDS["consent"] and stored.encode() == WORDS["consent"].encode()
     token = [ln for ln in body.splitlines() if "/begin/waitlist/confirm/" in ln][0].rsplit("/", 1)[1]
     page = c.get(f"/begin/waitlist/confirm/{token}").get_data(as_text=True)
     assert f"<h1>{WORDS['page_title']}</h1>" in page
     r = c.post(f"/begin/waitlist/confirm/{token}")
     assert r.headers["Location"].endswith(f"/begin/product/{SLUG}?waitlist=confirmed")
+    with sqlite3.connect(app.LOG_DB) as db:
+        assert pw.token_status(db, token) == (SLUG, "confirmed")
+    # The page they land on carries his opening as the confirmed note.
+    assert c.get(f"/begin/product-page-data/{SLUG}").get_json()["waitlist"]["success"] == WORDS["success"]
 
 
 def test_every_list_closes_with_the_new_line(client, monkeypatch):
