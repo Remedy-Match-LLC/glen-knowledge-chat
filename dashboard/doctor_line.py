@@ -227,8 +227,11 @@ _SELF = re.compile(
 
 
 _FIRST = re.compile(r" (?:i|im|ive|id|me|my|mine) ")
-# A child is someone else, unless the visitor gives their own age ("I am 15").
-_OWN_AGE = re.compile(r" (?:im|i am|i m) (?:only |just )?(?:[1-9]|1[0-7]) ")
+# A child is someone else, unless the visitor gives their own age ("I am 15", "I'm a 15 year old").
+_OWN_AGE = re.compile(r" (?:im|i am|i m) (?:only |just )?(?:a )?(?:[1-9]|1[0-7]) ?(?:y|yr|yrs|year|years|yo)?(?: ?olds?)? ")
+# He, she or they before a mention: someone else. "I'm" right before it: the visitor.
+_THIRD = re.compile(r" (?:he|she|they|hes|shes|theyre|him|her|his|their|them)(?: is| are| s| re| has| have)? ")
+_I_AM = re.compile(r" (?:i|im|i am|i m|ive|i have|i ve) ")
 
 
 def prescriber_reader(turns, medicine_found=False):
@@ -264,18 +267,33 @@ def prescriber_line(answer, reader="self"):
 def asked_for(text):
     """Whose child, pregnancy or device the question is about (card #1506): "other" or "self".
 
-    Read clause by clause, and only in the clauses that name a child, a pregnancy or a
-    device. "Other" needs another person there (my son, her baby, my wife is expecting, for
-    him). Any first-person clause of its own ("I am pregnant", "I have a pacemaker") keeps
-    "self": a tie goes to the visitor, who is the one reading, as with the prescriber line."""
+    Each mention is read with the few words before it: "my daughter is pregnant", "my wife
+    while pregnant" and "my husband has a pacemaker" are someone else; "I am pregnant" and
+    "I have a pacemaker" are the visitor. A child is someone else unless the visitor gives
+    their own age. When mentions differ, the visitor wins ("I am pregnant; my husband has a
+    pacemaker"), as with the prescriber line: the one reading is the one who can act."""
     q = " " + norm(str(text or "")).strip() + " "
-    parts = [" " + c.strip() + " " for c in re.split(r" (?:and|but|so|while|because|also) ", q)]
-    hits = [c for c in parts if kinds(c)] or ([q] if kinds(q) else [])
-    if not hits:
+    found = []
+    for pat, t in ((DEVICE, q), (PREGNANT, _PARCEL.sub(" ", q)), (CHILD, _GROWN.sub(" ", q))):
+        for m in pat.finditer(t):
+            before = " " + " ".join(t[:m.start()].split()[-6:]) + " "
+            near = " " + " ".join((before + m.group(0)).split()) + " "   # "my wife is expecting"
+            if pat is CHILD:
+                found.append("self" if _OWN_AGE.search(" " + " ".join((near + t[m.end():][:20]).split()) + " ")
+                             else "other")
+            elif _OTHER.search(near) or _THIRD.search(near):
+                found.append("other")
+            elif _FIRST.search(before) or _I_AM.search(near):
+                found.append("self")
+            else:
+                found.append("")
+    if not found:
         return "self"
-    other = [c for c in hits if _OTHER.search(c) or ("child" in kinds(c) and not _OWN_AGE.search(c))]
-    own = [c for c in hits if c not in other and (_FIRST.search(c) or _SELF.search(c))]
-    return "other" if other and not own else "self"
+    if "self" in found:
+        return "self"
+    if "other" in found:
+        return "other"
+    return "other" if _OTHER.search(q) or _THIRD.search(q) else "self"
 
 
 def sentence(query):
