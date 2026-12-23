@@ -5713,7 +5713,15 @@ def _gate_payload(payload, barred, picks):
 def _gate_barred(query, prior_user_turns):
     """(barred for text, barred for offers), or ({}, {}) when the gate is off."""
     barred = _not_for_children(query, prior_user_turns)
-    return (barred, _not_for_children(query, prior_user_turns, offers=True)) if barred else ({}, {})
+    picks = _not_for_children(query, prior_user_turns, offers=True)
+    # Read on its own: a product left out of the text list because the visitor asked about
+    # it is still barred from every card and button (review round 2).
+    if not barred and not picks:
+        return {}, {}
+    if not barred:
+        barred = _Barred()
+        barred.kind = getattr(picks, "kind", "child")
+    return barred, picks
 
 
 def _gate_text(text, query, prior_user_turns) -> str:
@@ -5725,11 +5733,11 @@ def _gate_text(text, query, prior_user_turns) -> str:
 def _gate_json(payload, query, prior_user_turns):
     """A JSON reply with no product the gate bars (card #1444)."""
     barred, picks = _gate_barred(query, prior_user_turns)
-    if not barred or not isinstance(payload, dict):
+    if (not barred and not picks) or not isinstance(payload, dict):
         return payload
     out = _gate_payload(payload, barred, picks) or {}
     for k in ("answer", "reply"):
-        if isinstance(out.get(k), str) and isinstance(payload.get(k), str):
+        if barred and isinstance(out.get(k), str) and isinstance(payload.get(k), str):
             out[k] = _without_barred(payload[k], barred, query)
     return out
 
@@ -5741,11 +5749,16 @@ def _gate_events(events, query, prior_user_turns):
     may be a callable, read when the stream starts."""
     try:
         prior = prior_user_turns() if callable(prior_user_turns) else prior_user_turns
+    except Exception as e:  # noqa: BLE001 - never break chat
+        # A failed history read still gates on the question itself (review round 2).
+        print(f"[chat] gate history not read: {e!r}", flush=True)
+        prior = []
+    try:
         barred, picks = _gate_barred(query, prior)
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] gate not read: {e!r}", flush=True)
         barred, picks = {}, {}
-    if not barred:
+    if not barred and not picks:
         yield from events
         return
     held = []
@@ -5755,7 +5768,7 @@ def _gate_events(events, query, prior_user_turns):
             return None
         text = "".join(held)
         held.clear()
-        clean = _without_barred(text, barred, query)
+        clean = _without_barred(text, barred, query) if barred else text
         return sse({"token": clean}) if clean.strip() else None
 
     for ev in events:
@@ -50042,6 +50055,26 @@ _SCAN_CHAT_SYSTEM = (
     "prevent any disease.'")
 
 
+_SCAN_CHAT_TURNS = collections.OrderedDict()
+
+
+def _scan_chat_turns(email, q) -> list:
+    """This member's earlier scan-chat questions, newest last, then `q` is remembered.
+
+    The scan chat sends no history, so without this a child or nursing named on one turn
+    was forgotten on the next (review round 2, card #1444). Kept in this process only: a
+    request served by another worker sees fewer turns, never a wrong one."""
+    key = str(email or "").strip().lower()
+    if not key:
+        return []
+    earlier = list(_SCAN_CHAT_TURNS.get(key) or [])
+    _SCAN_CHAT_TURNS[key] = (earlier + [str(q or "")])[-20:]
+    _SCAN_CHAT_TURNS.move_to_end(key)
+    while len(_SCAN_CHAT_TURNS) > 2000:
+        _SCAN_CHAT_TURNS.popitem(last=False)
+    return earlier
+
+
 @app.route("/member/scan-analysis/chat", methods=["POST"])
 def member_scan_analysis_chat():
     """Tiered chat for the longitudinal analysis page (SP2 slice 2). full-access
@@ -50089,7 +50122,7 @@ def member_scan_analysis_chat():
             if not answer:
                 raise ValueError("empty answer")
         answer += _closing_lines(q, answer)
-        answer = _gate_text(answer, q, [])          # card #1444
+        answer = _gate_text(answer, q, _scan_chat_turns(email, q))   # card #1444
     except Exception as e:
         print(f"[scan-chat] llm failed: {e!r}", flush=True)
         return jsonify({"error": "unavailable"}), 503

@@ -308,3 +308,23 @@ def test_an_off_catalog_suggestion_card_goes_under_the_gate(appmod):
     assert out["suggestions"] == []
     picks.gate = False                      # cautions alone: the card is not the list's to bar
     assert a._gate_payload({"suggestions": [card]}, picks, picks)["suggestions"] == [card]
+
+
+
+def test_a_failed_history_read_still_gates_the_question(appmod, monkeypatch):
+    a = appmod
+    monkeypatch.setattr(a, "_about_a_child", a._caution_match.about_a_child)
+
+    def broken():
+        raise RuntimeError("db down")
+    ev = [a.sse({"token": "Try Brain Cleanse."}), a.sse({"done": True})]
+    out = "".join(a._gate_events(iter(ev), "what helps my 6 year old sleep?", broken))
+    assert "Brain Cleanse" not in out
+
+
+def test_the_scan_chat_remembers_a_child_named_earlier(appmod):
+    a = appmod
+    a._SCAN_CHAT_TURNS.clear()
+    assert a._scan_chat_turns("m@example.com", "my 6 year old has eczema") == []
+    assert a._scan_chat_turns("m@example.com", "what else helps?") == ["my 6 year old has eczema"]
+    assert a._scan_chat_turns("", "anything") == []
