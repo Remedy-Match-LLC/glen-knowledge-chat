@@ -4230,7 +4230,66 @@
     "ingredients_source": "t33",
     "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true,
-    "content_since": "2026-11-10T17:19:24+00:00"
+    "content_since": "2026-11-10T17:19:24+00:00",
+    "ingredients": [
+      {
+        "name": "Hydrolyzed Amino Acids (from White Fish)",
+        "dose": "250 mg"
+      },
+      {
+        "name": "Ashitaba 10:1 (Angelica Keiskei Koidzumi)",
+        "dose": "35 mg"
+      },
+      {
+        "name": "Rosmarinic Acid 8% (Melissa officinalis)",
+        "dose": "35 mg"
+      },
+      {
+        "name": "EGb 761 (Ginkgo biloba) (24% Flavone Glycosides, 6% Lactones, <0.0005% Ginkgolic Acid)",
+        "dose": "13 mg"
+      },
+      {
+        "name": "Vitamin B3 (as Niacin)",
+        "dose": "8 mg"
+      },
+      {
+        "name": "Moringa 100:1 (Moringa oleifera)",
+        "dose": "5 mg"
+      },
+      {
+        "name": "Licorice Omnipotent (Glycyrrhiza glabra)",
+        "dose": "3 mg"
+      },
+      {
+        "name": "Gingerols 10% (Zingiber officinale)",
+        "dose": "0.5 mg"
+      },
+      {
+        "name": "Piperine 95% (Piper nigrum)",
+        "dose": "0.5 mg"
+      },
+      {
+        "name": "Vinpocetine 99% (Vinca minor)",
+        "dose": "1 mg"
+      },
+      {
+        "name": "Vitamin B13: Phosphatides 30% (Helianthus annua)",
+        "dose": ""
+      },
+      {
+        "name": "Fulvic Acid",
+        "dose": ""
+      },
+      {
+        "name": "Humic Acid",
+        "dose": ""
+      },
+      {
+        "name": "11 Spirit Minerals",
+        "dose": ""
+      }
+    ],
+    "note_card_1501": "Card #1501: the blend's three itemised parts at their FileMaker grades and doses (production, 2026-12-23): gingerols 10% 0.5 mg, piperine 95% 0.5 mg, vinpocetine 99% 1 mg."
   },
   "stone-solvent": {
     "ingredients_source": "t33",
