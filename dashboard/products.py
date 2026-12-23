@@ -16,7 +16,14 @@ _FIXED_CACHE = None
 _ZERO_DOSE = re.compile(r"^\s*0(?:\.0+)?\s*(?:mg|mcg|µg|g|iu)?\s*$", re.I)
 # FileMaker 5122, the enteric capsule shell. Glen, 2026-10-03: "hide the capsule
 # shell". Microbiome spells it "Enteric acid-resistant vegicap 00".
-_CAPSULE_SHELL = re.compile(r"^\s*enteric\s+acid[\s-]+resistant\s+veg(?:i\s*cap(?:sule)?|icap)\s+00\s*$", re.I)
+# The capsule shell, whatever it is made of (Glen, 2026-10-03: "hide the capsule shell"; it gets
+# its own paragraph from dashboard/capsule_copy.py). Card 1493 widened this from the enteric
+# shell alone after "Pullulan 00 vegi capsule" showed as an ingredient line.
+_CAPSULE_SHELL = re.compile(
+    r"^\s*(?:(?:enteric|acid|resistant|pullulan|chlorophyll|hypromellose|delayed|release|plant|"
+    r"vegetarian|vegan|size|00|0|[-\s])+)?"
+    r"(?:veg(?:i|e|gie)?\s*cap(?:sule)?s?|vegicaps?|plant\s*caps?|plantcaps?|drcaps|capsules?|capsule\s+shell)"
+    r"(?:\s*(?:00|0|shell|size\s*00))?\s*[®™]?\s*$", re.I)
 
 
 # The page-copy scraper (02 Skills/scrape-remedymatch.py, chunk()) writes each
