@@ -17,22 +17,6 @@ SENTENCE = "Please check with your doctor before using any product or device for
 PRESCRIBER = ("Please talk with your prescribing doctor before making any changes or additions to your "
               "plan for self-healing. Any change to what they prescribed is for you and your doctor to "
               "decide together.")
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-_LINE_MARK = re.compile(r"(?m)^[ \t]*(?:>[ \t]*)*(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?")
-# An instruction to go to them, not a mention: "your prescribing doctor selected Plavix" is not one.
-_CONSULT = re.compile(
-    r"\b(?:consult|consulting|check with|checking with|talk (?:it |this |that )?(?:over )?(?:with|to)|"
-    r"speak (?:with|to)|ask|discuss (?:\w+ ){0,3}with|run (?:\w+ ){0,3}by) (?:\w+ ){0,3}prescribing doctor\b")
-
-
-def names_prescriber(text):
-    """The text tells them to consult their prescribing doctor, however it is marked up:
-    bold, italics, links, block quotes, list bullets and line breaks are read through."""
-    plain = _LINE_MARK.sub("", _LINK.sub(r"\1", str(text or "")))
-    plain = plain.replace("**", " ").replace("__", " ").replace("_", " ").replace("*", " ")
-    return bool(_CONSULT.search(" ".join(plain.lower().split())))
-
-
 # Worn, implanted, or run at home for a condition. Read on norm(text): words, no marks.
 DEVICE = re.compile(
     r" (?:pace ?maker|pace ?ma?ke?r|pacer |pacers |pace ?makers|defibrillator|icd |insulin pump|omnipod|"
@@ -112,17 +96,36 @@ def caution_touched(query, warning):
 
 # A prescribed treatment the medicine lists in caution_match do not name.
 PRESCRIBED_TREATMENT = re.compile(
-    r" (?:prescri\w*|medications?|meds |chemo\w*|radiation (?:therapy|treatment)|dialysis|hormone (?:therapy|replacement)|hrt "
+    r" (?:prescri\w*|chemo\w*|radiation (?:therapy|treatment)|dialysis|hormone (?:therapy|replacement)|hrt "
     r"|insulin|statins?|blood thinn\w+|warfarin|coumadin|eliquis|apixaban|xarelto|rivaroxaban|plavix|clopidogrel"
-    r"|levothyroxine|synthroid|metformin|antidepressants?|ssris? |beta blockers?|immunosuppress\w+)")
-_TREATMENT = (r"(?:medications?|medicines?|meds|prescriptions?|treatments?|therapy|therapies|drugs?|pills|"
-              r"tablets|doses?|dosage|statins?|insulin|chemo\w*|thinners?|inhalers?|injections?|shots?)")
-# A question about stopping, reducing or replacing a treatment, in general too.
+    r"|levothyroxine|synthroid|metformin|antidepressants?|ssris? |beta blockers?|immunosuppress\w+|gabapentin"
+    r"|prednisone|steroids?|epipen|thyroid (?:hormone|medicine|medication)"
+    r"|(?:doctor|dr|physician|cardiologist|oncologist|specialist) (?:\w+ ){0,2}(?:has|had|put|keeps) (?:me|him|her|them|us) (?:on|doing) )")
+# Not a prescribed treatment: said to be absent, over the counter, or a condition's name.
+_NOT_PRESCRIBED = re.compile(
+    r" (?:not|no|never|dont|do not|doesnt|does not|nor|without) (?:\w+ ){0,3}(?:any |other )?(?:prescri\w*|medications?|meds|medicines?|drugs|pills)"
+    r"| (?:over the counter|otc) (?:\w+ )?(?:medications?|meds|medicines?|drugs|pills)"
+    r"| insulin (?:resistan\w+|sensitiv\w+|levels?|spikes?|response)")
+# Someone's own prescribed treatment, not the word in general ("what medications interact").
+_OWN = r"(?:my|his|her|their|your|our|the|these|those|this|that|its) (?:\w+ ){0,2}"
+_TREATMENT = (r"(?:" + _OWN + r"(?:medications?|medicines?|meds|prescriptions?|treatments?|therapy|drugs?|pills|tablets|"
+              r"doses?|dosage|hormones?|inhalers?|injections?|shots?|insulin|statins?|thinners?|chemo\w*)"
+              r"|medications?|meds|prescriptions?|statins?|insulin|chemo\w*|blood thinners?)")
+# A question about stopping, reducing, changing or replacing a treatment, in general too.
 STOP_TREATMENT = re.compile(
     r" (?:stop|stopping|stopped|quit|quitting|come off|coming off|get off|getting off|go off|going off|wean|"
-    r"weaning|taper|tapering|reduce|reducing|lower|lowering|cut (?:back|down)|cutting (?:back|down)|replace|"
-    r"replacing|instead of|switch (?:from|off)|switching (?:from|off)|skip|skipping|discontinue|ditch|drop|"
-    r"without|need|needing|less) (?:\w+ ){0,4}" + _TREATMENT + r" ")
+    r"weaning|taper|tapering|reduce|reducing|lower|lowering|cut (?:back|down)(?: on)?|cutting (?:back|down)(?: on)?|"
+    r"replace|replacing|instead of|switch (?:from|off)|switching (?:from|off)|skip|skipping|discontinue|ditch|"
+    r"drop|keep taking|keep using|still need|need to take|halve|halving|double|doubling|increase|increasing|"
+    r"change|changing|adjust|adjusting|miss|missing|delay|delaying|pause|pausing) (?:\w+ ){0,3}" + _TREATMENT + r" ")
+# On or taking a medicine of some kind: "I'm on thyroid medicine", "I take blood pressure pills".
+_ON_MEDICINE = re.compile(
+    r" (?:im on|i am on|on|take|takes|taking|uses|using|use|prescribed) (?:my |his |her |a |an |some )?(?:\w+ ){0,2}"
+    r"(?:medications?|medicines?|meds|pills|tablets|hormone|inhalers?|epipen|injections?) ")
+# Past use, or a supplement: not a prescribed treatment now.
+_NOT_NOW = re.compile(r" (?:used to (?:take|be on)|stopped taking|no longer (?:take|on)|years ago|in the past) "
+                      r"| (?:\w+ ){0,2}(?:vitamin|magnesium|melatonin|supplements?|herbs?|zinc|fish oil|probiotics?|"
+                      r"turmeric|vitamin [a-z0-9]+) ")
 
 
 def prescriber_applies(turns, medicine_found=False):
@@ -133,20 +136,26 @@ def prescriber_applies(turns, medicine_found=False):
         return True
     for t in turns or ():
         q = " " + norm(str(t or "")).strip() + " "
-        if PRESCRIBED_TREATMENT.search(q) or STOP_TREATMENT.search(q):
+        if _NOT_NOW.search(q) and not PRESCRIBED_TREATMENT.search(_NOT_NOW.sub(" ", _NOT_PRESCRIBED.sub(" ", q))):
+            continue
+        if STOP_TREATMENT.search(q):
+            return True
+        q = _NOT_PRESCRIBED.sub(" ", q)
+        if PRESCRIBED_TREATMENT.search(q) or _ON_MEDICINE.search(q):
             return True
     return False
 
 
 def prescriber_line(answer):
     """"\\n\\n" and PRESCRIBER, or "" when the answer already ends with it."""
-    said = " ".join(str(answer or "").split())
-    return "" if not said or said.endswith(PRESCRIBER) else "\n\n" + PRESCRIBER
+    said = " ".join(str(answer or "").replace("**", "").replace("__", "").split())
+    # Present already (the model was told not to write it): never a second copy.
+    return "" if not said or PRESCRIBER in said else "\n\n" + PRESCRIBER
 
 
 def line(query, answer):
     """"\\n\\n" and the sentence, or "" when it does not apply or the answer has it."""
     said = " ".join((answer or "").split())
-    if not said or SENTENCE in said or names_prescriber(answer) or not mentioned(query or ""):
+    if not said or SENTENCE in said or not mentioned(query or ""):
         return ""
     return "\n\n" + SENTENCE

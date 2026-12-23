@@ -40447,9 +40447,7 @@ def api_portal_chat(token):
         _mtail = _closing_lines(query, answer, [
             str(m.get("content") or "") for m in history if isinstance(m, dict) and m.get("role") == "user"],
             _last_reply(history))
-        if _mtail:
-            answer += _mtail
-            yield sse({"token": _mtail})
+        # Card #1430: before the closing lines, so the prescriber line stays last.
         # Tell the client it was passed on only when the warning item was stored
         # (before the stream). A client who disconnected first misses the line.
         if _warning_item_id:
@@ -40459,9 +40457,12 @@ def api_portal_chat(token):
             try:
                 from dashboard import portal_triage as _pt_ws
                 with _db_lock, db.connect(LOG_DB) as _acx:
-                    _pt_ws.set_answer(_acx, _warning_item_id, answer)
+                    _pt_ws.set_answer(_acx, _warning_item_id, answer + _mtail)
             except Exception as e:
                 print(f"[triage] answer update failed: {e!r}", flush=True)
+        if _mtail:
+            answer += _mtail
+            yield sse({"token": _mtail})
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,

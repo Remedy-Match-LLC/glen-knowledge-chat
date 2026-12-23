@@ -32,9 +32,12 @@ def test_the_caution_is_the_whole_reply(q):
     assert r.startswith("The caution on the product page for Kloud PEMF Mat (Mini) is:") and r.count(W) == 1
     # Card #1430: a prescribed medicine adds Glen's prescriber line at the very end.
     from dashboard.doctor_line import PRESCRIBER
-    if PRESCRIBER in r:
+    from dashboard import caution_match
+    if caution_match.prescribed(q):
         assert r.endswith(PRESCRIBER) and r.count(PRESCRIBER) == 1
         r = r[:-len(PRESCRIBER)]
+    else:
+        assert PRESCRIBER not in r
     assert len(r) < len(W) + 170
 
 

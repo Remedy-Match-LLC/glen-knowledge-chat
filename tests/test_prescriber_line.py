@@ -25,10 +25,31 @@ def test_sentence_is_glens_wording():
                           "prescribed is for you and your doctor to decide together.")
 
 
-def test_the_approved_line_counts_as_sending_them_to_the_doctor():
-    from dashboard.doctor_line import names_prescriber
-    assert names_prescriber(PRESCRIBER)
-    assert names_prescriber("**" + PRESCRIBER + "**")
+@pytest.mark.parametrize("q", [
+    "My doctor has me doing physical therapy twice a week", "Can I halve my dose?",
+    "my mom takes lisinopril", "can I come off prednisone", "I am on Eliquis", "I take insulin",
+    "I take medications for my heart", "I'm on gabapentin", "I'm on thyroid medicine",
+    "I take blood pressure pills", "should I keep taking my pills?", "can I come off my thyroid hormone",
+    "my kid uses an EpiPen", "could this replace my medication?"])
+def test_more_ways_to_say_a_prescribed_treatment(q):
+    from dashboard import caution_match
+    assert caution_match.prescribed(q) or doctor_line.prescriber_applies([q])
+
+
+@pytest.mark.parametrize("q", [
+    "I am not taking any medication", "I only take over-the-counter medication",
+    "What is insulin resistance?", "is baby aspirin ok", "I take ibuprofen", "how do I stop snacking",
+    "I eat less sugar now", "What medications interact with turmeric?", "Do any medications deplete magnesium?",
+    "I need some treatments for acne", "I need therapy for my knee", "can I sleep without pills",
+    "should I drop my daily dose of vitamin D", "skip a dose of magnesium?",
+    "how do I increase my dose of vitamin C", "I take melatonin"])
+def test_not_a_prescribed_treatment(q):
+    from dashboard import caution_match
+    assert not (caution_match.prescribed(q) or doctor_line.prescriber_applies([q]))
+
+
+def test_the_line_is_never_added_twice_even_bolded():
+    assert doctor_line.prescriber_line("A.\n\n**" + PRESCRIBER + "**\n\nSources: x") == ""
 
 
 def test_every_form_carries_the_guard_and_never_the_line(appmod):  # noqa: F811
@@ -49,33 +70,11 @@ def test_five_beats_unchanged(appmod):  # noqa: F811
     assert PRESCRIBER not in beats
 
 
-def test_doctor_sentence_not_added_twice():
+def test_card_1297_sentence_keeps_its_place_beside_the_prescriber_line():
+    """Review round 2: the earlier approved sentence is not dropped for the new line."""
     q = "I have a stent and take Plavix, what helps my circulation?"
-    assert doctor_line.mentioned(q)
     assert doctor_line.line(q, "Try Circulation Formula.") == "\n\n" + SENTENCE
-    with_it = "Try Circulation Formula.\n\n" + PRESCRIBER
-    assert doctor_line.line(q, with_it) == ""
-    # Rewrapped by the stream, it is still the same sentence.
-    assert doctor_line.line(q, with_it.replace(" any changes", "\nany changes")) == ""
-
-
-@pytest.mark.parametrize("said", [
-    "**" + PRESCRIBER + "**",
-    "_Please consult your **prescribing\ndoctor** before you add anything._",
-    "Talk it over with the [prescribing doctor](https://example.com/x) who manages your Plavix.",
-    "Please check with your Prescribing  Doctor before any additions.",
-    "> Please talk with your prescribing\n> doctor before making any changes or additions to your plan for self-healing.",
-    "- **Please consult your\n  prescribing doctor** about any changes.",
-])
-def test_doctor_sentence_skipped_for_marked_up_or_reworded(said):
-    q = "I have a stent and take Plavix, what helps my circulation?"
-    assert doctor_line.line(q, "Try Circulation Formula.\n\n" + said) == ""
-
-
-def test_a_mere_mention_does_not_skip_the_doctor_sentence():
-    q = "I have a stent and take Plavix, what helps my circulation?"
-    said = "Your prescribing doctor selected Plavix to keep the stent open. Try Circulation Formula."
-    assert doctor_line.line(q, said) == "\n\n" + SENTENCE
+    assert doctor_line.line(q, "Try Circulation Formula.\n\n" + PRESCRIBER) == "\n\n" + SENTENCE
 
 
 def test_doctor_sentence_kept_when_only_a_doctor_is_named():

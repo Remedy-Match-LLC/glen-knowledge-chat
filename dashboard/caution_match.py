@@ -188,9 +188,15 @@ def prescribed(text):
         q = " ".join(c if " yet " in c else _DENIED.sub(" ", c) for c in map(_respelled, _clauses(t)))
         q = " " + " ".join(q.split()) + " "
         q = re.sub(r" (?:(?:baby|low dose|low-dose|an|a daily|daily) )?aspirins? ", " ", q)   # over the counter
+        q = re.sub(r" melatonin ", " ", q)                                                     # a supplement
+        if re.search(r" (?:used to (?:take|be on)|stopped taking|no longer (?:take|on)|years ago) ", q):
+            continue                                                                           # not now
+        q = re.sub(r" (?:over the counter|otc) (?:\w+ )?(?:medications?|meds|medicines?|drugs|pills) ", " ", q)
+        q = re.sub(r" insulin (?=resistan|sensitiv|levels? |spikes? |response )", " ", q)   # a condition's name
         if any(drug and k not in _OTC_TOPICS and drug.search(q) for k, drug, _p, _ in _TOPICS):
             return True
-        if re.search(r" (?:prescri\w*|medications?|meds) ", q):
+        if re.search(r" (?:prescri\w*|(?:my|his|her|their|on|take|takes|taking) (?:\w+ ){0,2}(?:medications?|meds)) ", q) and not re.search(
+                r" (?:not|no|never|dont|do not|without) (?:\w+ ){0,3}(?:any |other )?(?:prescri\w*|medications?|meds) ", q):
             return True
     return False
 
