@@ -700,52 +700,81 @@
   "shields-up": {
     "ingredients": [
       {
-        "name": "Vitamin D3 (Cholecalciferol)",
-        "dose": "1.3 mg"
+        "name": "Vitamin D3: Cholecalciferol 500,000 IU/g (1.25%)",
+        "dose": "1.3 mg",
+        "purity_pct": 1.25,
+        "compound_mg": 1.3
       },
       {
-        "name": "N-Acetyl Cysteine (NAC)",
-        "dose": "200 mg"
+        "name": "NAC (N-Acetyl Cysteine)",
+        "dose": "200 mg",
+        "compound_mg": 200.0
       },
       {
-        "name": "Anthocyanins",
-        "dose": "60 mg"
+        "name": "Elderberry Anthocyanins 25% (Sambucus nigra)",
+        "dose": "60 mg",
+        "purity_pct": 25.0,
+        "compound_mg": 60.0
       },
       {
-        "name": "Ginsenosides",
-        "dose": "3.3 mg"
+        "name": "Ginsenosides 80% (Panax ginseng)",
+        "dose": "3.3 mg",
+        "purity_pct": 80.0,
+        "compound_mg": 3.3
       },
       {
         "name": "Allicin 25% (Allium sativum)",
-        "dose": "2.6 mg"
+        "dose": "2.6 mg",
+        "purity_pct": 25.0,
+        "compound_mg": 2.6
       },
       {
-        "name": "Polysaccharide",
-        "dose": "100 mg"
+        "name": "Maitake Polysaccharides 50% (Grifola frondosa)",
+        "dose": "100 mg",
+        "purity_pct": 50.0,
+        "compound_mg": 100.0
       },
       {
-        "name": "Thymoquinone",
-        "dose": "8 mg"
+        "name": "Thymoquinone 20% (Nigella sativa)",
+        "dose": "8 mg",
+        "purity_pct": 20.0,
+        "compound_mg": 8.0
       },
       {
-        "name": "Zinc Glycinate",
-        "dose": "25 mg"
+        "name": "Zinc Bisglycinate (20% Zn)",
+        "dose": "25 mg",
+        "standardized_pct": 20.0,
+        "standardized_as": "Zn",
+        "compound_mg": 25.0,
+        "active_mg": 5.0
       },
       {
-        "name": "Andrographolide",
-        "dose": "16.7 mg"
+        "name": "Andrographolide 98% (Andrographis paniculata)",
+        "dose": "16.7 mg",
+        "purity_pct": 98.0,
+        "compound_mg": 16.7
       },
       {
-        "name": "Enzymatically Modified Isoquercetrin",
-        "dose": "33 mg"
+        "name": "EMIQ 98% (Enzymatically Modified Isoquercetrin) (Sophorae japonica)",
+        "dose": "33 mg",
+        "purity_pct": 98.0,
+        "compound_mg": 33.0
       },
       {
-        "name": "Gingerols (Zingiber officinalis)",
-        "dose": "20 mg"
+        "name": "Reishi Triterpenoids 10%, Polysaccharides 50% (Ganoderma lucidum)",
+        "dose": "33 mg",
+        "purity_pct": 10.0,
+        "compound_mg": 33.0
+      },
+      {
+        "name": "*Gingerols 10% (Zingiber officinalis)",
+        "dose": "20 mg",
+        "purity_pct": 10.0,
+        "compound_mg": 20.0
       }
     ],
-    "ingredients_source": "fmp_new",
-    "note": "Garlic raw named as the label says (#1628, 2026-09-10); pinned here so a rerun of apply_enrichment cannot revert it."
+    "ingredients_source": "fmp-bom-2026-12-21",
+    "note": "Ingredients are FileMaker record 469 (BOM extract 2026-12-21), the live product's record; the second Gingerols 20% line has no dose in FileMaker and is held until production says whether it is real. Garlic raw named as the label says (#1628, 2026-09-10); pinned here so a rerun of apply_enrichment cannot revert it."
   },
   "virex": {
     "ingredients": [

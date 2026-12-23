@@ -179,6 +179,8 @@ def test_no_other_product_or_key_changes(name):
               "spike-shield", "vitreous-vitality", "stress-release", "b17-max"):
         later.setdefault(s, set()).update({"warning", "chat_caution"})
     later["bioavailability-blend"] = {"ingredients", "content_since"}   # two amounts, held just below that test
+    # FileMaker 469's list, held by tests/test_shields_up_filemaker_469.py.
+    later["shields-up"] = {"ingredients", "ingredients_source", "enrichment_note", "note"}
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])
