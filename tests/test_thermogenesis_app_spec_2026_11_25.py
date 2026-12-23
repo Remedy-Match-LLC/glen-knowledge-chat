@@ -184,7 +184,9 @@ def test_no_other_product_or_key_changes(name):
     # Held by tests/test_card_1512_lycopene_astaxanthin_rows.py.
     later.setdefault("macular-wellness-lycopene", set()).update({"ingredients", "note_card_1512"})
     later.setdefault("macular-wellness-astaxanthin", set()).update(
-        {"ingredients", "ingredients_source", "note_card_1512"})
+        {"ingredients", "ingredients_source", "note_card_1512",
+         # Card #1519: page text pinned (tests/test_card_1519_astaxanthin_page_text.py).
+         "content_since", "page_text", "page_text_note"})
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])
