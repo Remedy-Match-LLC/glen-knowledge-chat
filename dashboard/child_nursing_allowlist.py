@@ -32,7 +32,9 @@ AUDIENCES = ("child", "nursing")
 # Glen for this sentence. Until he approves one it stays empty, and the chat adds no
 # sentence of its own about it.
 # TODO(card #1468): set the approved visitor-facing sentence here, word for word.
-NO_PRODUCT_LINE = os.environ.get("CHILD_NURSING_NO_PRODUCT_LINE", "")
+# Set here in code, never from the environment: a sentence a visitor reads goes through
+# review and Glen's card (#1468), not a secrets store.
+NO_PRODUCT_LINE = ""
 
 _FILE = Path(__file__).resolve().parent.parent / "data" / "child_nursing_allowlist.json"
 _CACHE = {"at": 0.0, "path": None, "cleared": None, "recipes_at": 0.0, "recipes": None}

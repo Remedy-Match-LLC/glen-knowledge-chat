@@ -5678,6 +5678,10 @@ def _gate_mentions(obj, barred) -> bool:
     if isinstance(obj, str):
         return obj.strip().lower() in barred or _names_one_of(obj, barred) or (len(obj) <= 120 and _names_one_of(f"**{obj}**", barred))
     if isinstance(obj, dict):
+        # A suggestion card for something outside the catalog (_resolve_complement sets
+        # in_catalog False) names nothing the list knows, so under the allow-list it goes whole.
+        if getattr(barred, "gate", False) and obj.get("in_catalog") is False:
+            return True
         return any(_gate_mentions(v, barred) for v in obj.values())
     if isinstance(obj, (list, tuple)):
         return any(_gate_mentions(v, barred) for v in obj)

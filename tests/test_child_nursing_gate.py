@@ -296,3 +296,15 @@ def test_an_unanswered_model_leaves_the_word_lists_standing(appmod, monkeypatch)
     monkeypatch.setattr(a, "_cl", _Says(""))
     monkeypatch.setattr(a, "_NURSING_SEEN", a.collections.OrderedDict())
     assert a._not_for_children("what helps my energy?", ["I'm breastfeeding"])
+
+
+
+def test_an_off_catalog_suggestion_card_goes_under_the_gate(appmod):
+    a = appmod
+    picks = a._Barred({"brain-cleanse": ["Brain Cleanse"]})
+    picks.gate = True
+    card = {"name": "Plate ionizer", "url": "https://example.com/ionizer", "in_catalog": False}
+    out = a._gate_payload({"suggestions": [card], "answer": "Here you go."}, picks, picks)
+    assert out["suggestions"] == []
+    picks.gate = False                      # cautions alone: the card is not the list's to bar
+    assert a._gate_payload({"suggestions": [card]}, picks, picks)["suggestions"] == [card]
