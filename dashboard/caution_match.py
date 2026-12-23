@@ -196,6 +196,9 @@ def prescribed(text):
         from dashboard.doctor_line import general_question
         if general_question(q):   # "what does insulin do": nobody is said to take it
             continue
+        # "I am not on chemotherapy", "I used to take warfarin": not a treatment now.
+        q = re.sub(r" (?:not|never|no longer) (?:on|taking|take|having|doing|using|had) (?:any )?\w+", " ", q)
+        q = re.sub(r" used to (?:take|be on) (?:\w+ ){0,3}", " ", q)
         if any(drug and k not in _OTC_TOPICS and drug.search(q) for k, drug, _p, _ in _TOPICS):
             return True
         if re.search(r" (?:prescri\w*|(?:my|his|her|their|on|take|takes|taking) (?:\w+ ){0,2}(?:medications?|meds)) ", q) and not re.search(

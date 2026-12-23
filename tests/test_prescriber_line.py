@@ -6,7 +6,7 @@ import hashlib
 import pytest
 
 from dashboard import doctor_line
-from dashboard.doctor_line import PRESCRIBER, SENTENCE
+from dashboard.doctor_line import CAREGIVER, PRESCRIBER, SENTENCE
 from tests.test_scoped_answers import appmod  # noqa: F401
 
 # Beats 1-5 of _brief_synth_instruction() on origin/main b51d9fd3, before this change.
@@ -49,7 +49,33 @@ def test_not_a_prescribed_treatment(q):
 
 
 def test_the_line_is_never_added_twice_even_bolded():
-    assert doctor_line.prescriber_line("A.\n\n**" + PRESCRIBER + "**\n\nSources: x") == ""
+    assert doctor_line.prescriber_line("A.\n\n**" + PRESCRIBER + "**") == ""
+    assert doctor_line.prescriber_line("A.\n\n" + CAREGIVER, "other") == ""
+
+
+def test_a_line_written_mid_answer_still_gets_the_line_last():
+    """Review: present but not last is not enough; the approved line must end the answer."""
+    assert doctor_line.prescriber_line("A.\n\n" + PRESCRIBER + "\n\nCaution: x") == "\n\n" + PRESCRIBER
+
+
+@pytest.mark.parametrize("q,who", [
+    ("Can someone stop dialysis?", "self"), ("Can I halve my dose? I take vitamin D.", "self"),
+    ("I take vitamin D and my mom takes lisinopril", "other"),
+    ("My chemotherapy is ongoing; my mom takes warfarin", "self"),
+    ("Can I reduce my dose of ibuprofen?", ""), ("Should I stop my OTC medication?", ""),
+    ("What are chemotherapy and radiation therapy?", ""), ("I am not on chemotherapy", ""),
+    ("I used to take gabapentin", ""), ("should I drop my daily dose of vitamin D", ""),
+])
+def test_review_round_two_cases(q, who):
+    from dashboard import caution_match
+    assert doctor_line.prescriber_reader([q], caution_match.prescribed(q)) == who
+
+
+def test_a_failed_medicine_list_still_picks_the_caregiver_form(appmod, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(appmod._caution_match, "prescribed", boom)
+    assert appmod._doctor_line("My mom takes lisinopril", "A.").endswith(CAREGIVER)
 
 
 def test_every_form_carries_the_guard_and_never_the_line(appmod):  # noqa: F811
@@ -119,7 +145,7 @@ def test_the_line_repeats_on_a_later_turn(appmod):  # noqa: F811
 def test_a_failed_check_adds_the_line(appmod, monkeypatch):  # noqa: F811
     def boom(*a, **k):
         raise RuntimeError("x")
-    monkeypatch.setattr(appmod._caution_match, "prescribed", boom)
+    monkeypatch.setattr(appmod._doctor_line_mod, "prescriber_reader", boom)
     assert appmod._doctor_line("anything", "Some answer.").endswith(PRESCRIBER)
 
 
@@ -190,7 +216,6 @@ def test_every_form_routes_through_one_rule(appmod):  # noqa: F811
 
 
 # ---- Card #1457: the caregiver form, Glen's exact words ----
-from dashboard.doctor_line import CAREGIVER  # noqa: E402
 
 
 def test_caregiver_wording_is_exact():
@@ -209,6 +234,16 @@ def test_caregiver_wording_is_exact():
     ("Is Brain Cleanse ok with metformin?", "self"),
     ("do steroids hurt the eyes?", ""), ("what does insulin do", ""),
     ("should I take medicines from the pharmacy for a cold", ""),
+    # Review round 3.
+    ("I've been on Lexapro for two years", "self"), ("Grandpa is on Coumadin", "other"),
+    ("I take care of my mother who is on Eliquis", "other"),
+    ("my mom's medications include lisinopril", "other"),
+    ("I'm asking for a friend who takes Zoloft", "other"), ("my 8 year old is on Ritalin", "other"),
+    ("She's on chemo, what can help her nausea?", "other"),
+    ("I'm on Eliquis and my husband takes metformin", "self"), ("my wife and I both take statins", "self"),
+    ("which medications cause hair loss?", ""), ("do statins deplete CoQ10?", ""),
+    ("what is prednisone used for", ""), ("I take Advil for my back", ""),
+    ("my son takes Tylenol for fever", ""), ("my mom wants to stop snacking", ""),
 ])
 def test_who_the_line_is_for(q, who):
     from dashboard import caution_match

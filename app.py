@@ -5133,8 +5133,12 @@ def _doctor_line(query, answer, prior_user_turns=None) -> str:
     gets Glen's approved prescriber line at the very end too (card #1430)."""
     turns = [*(prior_user_turns or []), query or ""]
     try:
-        rx = _doctor_line_mod.prescriber_reader(
-            turns, _caution_match.prescribed("\n".join(str(t or "") for t in turns)))
+        med = _caution_match.prescribed("\n".join(str(t or "") for t in turns))
+    except Exception as e:  # noqa: BLE001 - the medicine list failed; the line's own check still runs
+        print(f"[chat] medicine check failed: {type(e).__name__}", flush=True)
+        med = False
+    try:
+        rx = _doctor_line_mod.prescriber_reader(turns, med)
     except Exception as e:  # noqa: BLE001 - a doubt adds the line; it costs little
         print(f"[chat] prescriber check failed: {type(e).__name__}", flush=True)
         rx = "self"
