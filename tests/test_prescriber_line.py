@@ -273,3 +273,14 @@ def test_clinical_rules_of_23_december(q, who):
     """A stopping question always gets a line; a tie goes to the client line."""
     from dashboard import caution_match
     assert doctor_line.prescriber_reader([q], caution_match.prescribed(q)) == who
+
+
+@pytest.mark.parametrize("q,who", [
+    ("should I stop my baby aspirin", "self"), ("can I stop taking aspirin after my stent", "self"),
+    ("can I cut back on my 81 mg aspirin", "self"), ("can my dad come off his low dose aspirin", "other"),
+    ("I take aspirin for a headache", ""), ("should I stop my fish oil", ""), ("is baby aspirin ok", ""),
+])
+def test_stopping_aspirin_is_a_prescribed_treatment_question(q, who):
+    """Clinical, 23 Dec: after a stent, daily low-dose aspirin is prescribed treatment."""
+    from dashboard import caution_match
+    assert doctor_line.prescriber_reader([q], caution_match.prescribed(q)) == who

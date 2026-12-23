@@ -124,7 +124,7 @@ _PERSON = re.compile(r" (?:i|im|ive|id|me|my|we|our|us|he|she|they|hes|shes|they
                      r"grandfather|nana|papa|friend|partner|brother|sister) ")
 _TOGETHER = re.compile(r" (?:with|while|alongside|together|interact\w*|combine\w*) ")
 # Over the counter or a supplement, right after a stop or dose word: not a prescription.
-_NOT_RX_WORD = (r"(?:ibuprofen|advil|motrin|tylenol|acetaminophen|aspirin|aleve|naproxen|"
+_NOT_RX_WORD = (r"(?:ibuprofen|advil|motrin|tylenol|acetaminophen|aleve|naproxen|"
                           r"benadryl|claritin|zyrtec|otc|over the counter|vitamin|magnesium|melatonin|supplements?|"
                           r"herbs?|zinc|fish oil|probiotics?|turmeric|iron|calcium)\b")
 _NOT_RX_IN = re.compile(r" " + _NOT_RX_WORD)
@@ -166,7 +166,10 @@ _STOP_ANY = re.compile(
     r"reducing|cut (?:back|down)(?: on)?|halve|halving|replace|replacing|discontinue|discontinuing|skip|skipping|"
     r"instead of) (?:\w+ ){0,4}?(?:treatments?|therapy|therapies|medications?|medicines?|meds|prescriptions?|"
     r"drugs?|pills|tablets|doses?|dosage|chemo\w*|dialysis|radiation\w*|insulin|statins?|inhalers?|injections?|"
-    r"blood thinners?|hormones?)\b")
+    r"blood thinners?|hormones?|"
+    # Clinical, 23 Dec: daily low-dose aspirin is prescribed treatment after a stent, so a stop
+    # or a reduction of any aspirin gets the line. Taking it for a headache does not.
+    r"(?:(?:baby|low dose|low-dose|daily|81 ?mg|81 milligram) )?aspirins?)\b")
 
 
 def stop_question(q):
@@ -230,7 +233,8 @@ def prescriber_reader(turns, medicine_found=False):
         return ""
     qs = []
     for t in turns or ():
-        q = " " + norm(str(t or "")).strip() + " "
+        # "baby aspirin" is a dose, not a baby.
+        q = (" " + norm(str(t or "")).strip() + " ").replace(" baby aspirin", " aspirin")
         if prescriber_applies([q]):
             # The clause that names the treatment says whose it is.
             parts = [" " + c.strip() + " " for c in re.split(r" (?:and|but|so|while|because|also) ", q)]
