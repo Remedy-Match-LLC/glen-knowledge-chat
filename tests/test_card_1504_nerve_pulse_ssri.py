@@ -45,3 +45,17 @@ def test_a_stated_medicine_still_holds_the_dose_back(q):
 def test_an_unrelated_message_does_not(q):
     import app
     assert not app._stated_do_not_use(app._PRODUCTS["products"]["nerve-pulse"]["warning"], q)
+
+
+
+@pytest.mark.parametrize("warning,q,held", [
+    # A dose limit is not a do-not-use sentence, and "these capsules" is not the medicine.
+    ("Consult your doctor if taking antidepressants; do not take more than the recommended dose.", "I take sertraline", False),
+    ("Ask your doctor about use alongside antidepressants. Do not take more than two of these capsules daily.", "I take Zoloft", False),
+    # A warning that names the drug, not the class.
+    ("Do not take this formula with sertraline.", "I take sertraline", True),
+    ("Do not use it with Zoloft or other SSRIs.", "I'm on an SSRI", True),
+])
+def test_review_cases_on_other_warnings(warning, q, held):
+    import app
+    assert app._stated_do_not_use(warning, q) is held

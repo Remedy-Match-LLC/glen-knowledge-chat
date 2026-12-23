@@ -4552,7 +4552,7 @@ def _pre_terms_caution_reply(query_text: str, prior_user_turns=None) -> str:
 # Live cautions also say "Avoid in pregnancy", "Avoid during pregnancy" and "Not for use
 # with anticoagulant" (review round 1), so any "avoid" or "not for" sentence is read, and
 # "Do not give it to anyone under 18" and "Do not combine with a blood thinner" (round 3).
-_DO_NOT_USE_SENTENCE = re.compile(r"\bdo not (?:use|give|combine|take)\b|\bavoid\b|\bnot for\b",
+_DO_NOT_USE_SENTENCE = re.compile(r"\bdo not (?:use|give|combine)\b|\bdo not take (?:this|it)\b|\bavoid\b|\bnot for\b",
                                   re.IGNORECASE)
 _INJURY_SENTENCE_WORDS = ("wound", "tissue injury", "fracture", "sprain", " burn ")
 _INJURY_PAST = (" years ago", " months ago", " long ago", " last year", " old scar",
@@ -4563,6 +4563,11 @@ _INJURY_PAST = (" years ago", " months ago", " long ago", " last year", " old sc
 # asked next (review round 3).
 _MINOR_SENTENCE_WORDS = ("18 or under", "under 18", "children", " child ")
 _ADULT_CHILD = re.compile(r" my (?:son|daughter)(?= is (?:1[89]|[2-9]\d) | is an adult | is grown )")
+# A warning may name the class or a drug in it (review, card #1504).
+_ANTIDEPRESSANTS = ("antidepressant", " ssri", " snri", "sertraline", "zoloft", "fluoxetine",
+                    "prozac", "escitalopram", "lexapro", "citalopram", "celexa", "paroxetine",
+                    "paxil", "venlafaxine", "effexor", "duloxetine", "cymbalta", "bupropion",
+                    "wellbutrin", "mirtazapine", "trazodone", "amitriptyline")
 _DO_NOT_USE_SITUATIONS = (
     # (words in the do-not-use sentence, words in the visitor's message, words to ignore)
     (("pregnan",), (" pregnan", "expecting a baby", "trying to conceive", " we re expecting",
@@ -4606,7 +4611,7 @@ _DO_NOT_USE_SITUATIONS = (
       " cut myself", " cut my "),
      (" broken blood vessel", " broken capillar", " broken vessel")),
     # Card #1504: Nerve Pulse's "Do not take this formula if you take an antidepressant".
-    (("antidepressant",),
+    (_ANTIDEPRESSANTS,
      ("antidepressant", " ssri", " snri", "sertraline", "zoloft", "fluoxetine", "prozac",
       "escitalopram", "lexapro", "citalopram", "celexa", "paroxetine", "paxil", "venlafaxine",
       "effexor", "desvenlafaxine", "pristiq", "duloxetine", "cymbalta", "bupropion",
@@ -4630,7 +4635,7 @@ def _do_not_use_sentences(warning: str) -> list:
         if _DO_NOT_USE_SENTENCE.search(s):
             # "Do not use it with these…" names its subjects in the sentence before
             # (Nerve Pulse, card #1504), so that sentence is read with it.
-            if i and re.search(r"\b(?:these|them|those|any of these)\b", s, re.IGNORECASE):
+            if i and re.search(r"\bwith (?:these|them|those|any of these)\b", s, re.IGNORECASE):
                 s = sentences[i - 1] + " " + s
             out.append(_subject_text(s))
     return out
