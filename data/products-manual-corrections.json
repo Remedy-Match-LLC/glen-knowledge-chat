@@ -6102,5 +6102,21 @@
     "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true,
     "ingredients_source": "fmp-bom-2026-05-23, corrected by Glen 2026-08-10 (32 species/34 strains; Bioavailability Blend removed)"
+  },
+  "seaaminos": {
+    "ingredients": [
+      {
+        "name": "Amino Acids (from White Fish)",
+        "dose": "500 mg"
+      }
+    ],
+    "ingredients_source": "label-2025-11-glen-2026-12-23",
+    "intro": "SeaAminos delivers hydrolyzed white fish protein as small peptides.\n\nYour digestive system recognises peptides that size and absorbs them readily.\n\nThat makes it useful if protein digestion is hard work, or if holding a healthy weight is.\n\nOne scoop supplies 500 mg of amino acids from white fish, and nothing else.\n\nBetter absorption means your cells receive the building blocks they need, without the digestive burden whole protein creates.",
+    "description": "SeaAminos is a pure powder with one ingredient.\n\nEach excipient-free scoop supplies Amino Acids (from White Fish) 500 mg.\n\nThe jar holds 80 g, which is 160 scoops.\n\nTake one to two scoops, one to three times daily, in food or drinks.\n\nIt supports digestive and cellular enzyme function.\n\nIt is also valued by those who find protein hard to digest, and by those working to gain or hold a healthy weight.\n\nHydrolysis breaks the protein into smaller peptides, so less digestive work stands between the jar and the amino acids themselves.",
+    "copy_pinned": [
+      "intro",
+      "description"
+    ],
+    "note": "Glen, 2026-12-23, card 1542 (approved, no changes): the page matches the jar, a pure powder with one ingredient. Panel from the November 2025 label: Amino Acids (from White Fish) 500 mg; 80 g, 160 scoops. Intro (What this does) and description (Overview) are his approved words, one sentence per paragraph."
   }
 }

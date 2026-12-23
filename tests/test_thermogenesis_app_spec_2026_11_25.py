@@ -124,7 +124,7 @@ def test_no_other_product_or_key_changes(name):
         mats = {"kloud-pemf-mini", "kloud-pemf-maxi", "cinnamon-blue-drops",
                 "spleen-support", "macular-wellness-crocin", "immune-intelligence-powder"}  # card #1288
         # Card #1512, 2026-12-23: Astaxanthin's list pinned (tests/test_card_1512_lycopene_astaxanthin_rows.py).
-        assert added <= seven | dhea | mats | {"macular-wellness-astaxanthin"}, added
+        assert added <= seven | dhea | mats | {"macular-wellness-astaxanthin", "seaaminos"}, added
         for s in dhea:
             assert set(new[s]) == {"warning", "chat_caution", "ingredients_source"}, s
         for s in seven:
@@ -174,6 +174,9 @@ def test_no_other_product_or_key_changes(name):
     # SeaAmino Syntropy's waiting list (cards #1526 and #1528, 2026-12-23), held by
     # tests/test_seaamino_syntropy_waitlist.py.
     later.setdefault("seaamino-syntropy", set()).update({"waitlist_only", "hide_sections", "out_of_stock"})
+    # SeaAmino Powder is one ingredient (Glen 2026-12-23), held by
+    # tests/test_seaamino_powder_one_ingredient.py.
+    later.setdefault("seaaminos", set()).update({"ingredients", "ingredients_source", "intro", "description", "copy_pinned"})
     from tests.test_dhea_sport_caution import WANT as _DHEA
     from tests.test_kloud_and_cinnamon_cautions import WANT as _MATS  # cards #1292, #1294
     for s in [*_DHEA, *_MATS]:

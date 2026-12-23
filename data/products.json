@@ -12713,20 +12713,14 @@
    "legacy_store_url": "https://remedymatch.com/remedies/forms/powders/pure-simple-singles/410-seaaminos",
    "ingredients": [
     {
-     "name": "Fish Protein Hydrolyzed",
-     "dose": "250 mg"
-    },
-    {
-     "name": "Chalcones (Xanthoangelol & 4-Hydroxyderricin)",
-     "dose": "35 mg"
-    },
-    {
-     "name": "Rosmarinic Acid",
-     "dose": "35 mg"
+     "name": "Amino Acids (from White Fish)",
+     "dose": "500 mg"
     }
    ],
-   "ingredients_source": "fmp_new",
-   "description": "SeaAminos . SeaAminos SeaAminos SeaAminos are especially helpful for restoring digestive and cellular enzyme function. It is also prized by those who have difficulty digesting and gaining or maintaining healthy weight levels. Each excipient-free scoop of pure SeaAminos supplies: Amino Acids (Peptides from White Fish) 500 mg * Take SeaAminos powder with a capsule of SeaAmino Syntropy for maximum synergistic benefits. 1. High Bioavailability and Digestibility Smaller peptide size : The hydrolysis process breaks down protein into smaller peptides, making them easier to digest and absorb....",
+   "ingredients_source": "label-2025-11-glen-2026-12-23",
+   "intro": "SeaAminos delivers hydrolyzed white fish protein as small peptides.\n\nYour digestive system recognises peptides that size and absorbs them readily.\n\nThat makes it useful if protein digestion is hard work, or if holding a healthy weight is.\n\nOne scoop supplies 500 mg of amino acids from white fish, and nothing else.\n\nBetter absorption means your cells receive the building blocks they need, without the digestive burden whole protein creates.",
+   "copy_pinned": ["intro", "description"],
+   "description": "SeaAminos is a pure powder with one ingredient.\n\nEach excipient-free scoop supplies Amino Acids (from White Fish) 500 mg.\n\nThe jar holds 80 g, which is 160 scoops.\n\nTake one to two scoops, one to three times daily, in food or drinks.\n\nIt supports digestive and cellular enzyme function.\n\nIt is also valued by those who find protein hard to digest, and by those working to gain or hold a healthy weight.\n\nHydrolysis breaks the protein into smaller peptides, so less digestive work stands between the jar and the amino acids themselves.",
    "gk_stale": true,
    "gk_stale_reason": "GK page missing: Chalcones (Xanthoangelol & 4-Hydroxyderricin), Rosmarinic Acid",
    "bottle_type": "120 caps",
