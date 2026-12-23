@@ -15808,6 +15808,14 @@ def _learn_held(p):
             and "research" not in _pinned_copy(p))
 
 
+def _learn_link_held(p):
+    """No Learn more page or link. Wider than _learn_held only by the record flag
+    `learn_held` (Cinnamon Blue Drops, Glen card #1313, 2026-12-23), which holds the Learn
+    more text alone: that product's research draft and How it works stay (blind review)."""
+    return _learn_held(p) or ((p or {}).get("learn_held") is True
+                              and "research" not in _pinned_copy(p))
+
+
 def _product_how(product):
     """Cached 'How it works' mechanism text for a product (best-effort)."""
     if not _product_content:
@@ -16342,7 +16350,7 @@ def begin_product_data(slug):
         "info_only": bool(p.get("info_only")), "affiliate_url": p.get("affiliate_url", ""),
         "payments_active": _QBO_PAYMENTS_ACTIVE or _STRIPE_ACTIVE,
         "group_bundle_enabled": bool(os.environ.get("GROUP_BUNDLE_ENABLED")),
-        "learn_url": "" if _research_hidden or _learn_held(p) else f"/begin/learn/{slug}",
+        "learn_url": "" if _research_hidden or _learn_link_held(p) else f"/begin/learn/{slug}",
         # The buy page drops its research section, and shows an approved description's
         # line breaks as the product page does (Dental Powder v12, review rounds 1 and 3).
         **({"research_hidden": True} if _research_hidden or _learn_held(p) else {}),
@@ -16544,7 +16552,7 @@ def _research_body(p, pin, how, slug):
     `links`: each is a label that appears in that text plus an https URL, and the page
     turns the label into a link with text nodes only (Clarity, Glen 2026-10-23)."""
     body = {"how_it_works": how, "learn_url": f"/begin/learn/{slug}"}
-    if _learn_held(p):
+    if _learn_link_held(p):
         body = {"how_it_works": how, "learn_url": "", "learn_hidden": True}
     if "research" in pin:
         links = [{"label": lk["label"], "url": lk["url"]}
@@ -18862,7 +18870,7 @@ def begin_learn_page(slug):
         return ("", 404)
     # A record that hides its research has no research page: it goes to the product page
     # (Dental Powder v12, review round 1).
-    if "research" in _hidden_sections(_lp) or _learn_held(_lp):
+    if "research" in _hidden_sections(_lp) or _learn_link_held(_lp):
         return redirect(f"/begin/product/{_lp['slug']}", code=302)
     resp = send_from_directory(STATIC, "begin-learn.html")
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"

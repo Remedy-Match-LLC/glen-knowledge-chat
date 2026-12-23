@@ -15727,6 +15727,7 @@
    ]
   },
   "cinnamon-blue-drops": {
+   "learn_held": true,
    "warning": "This formula contains methylene blue. Do not use it with antidepressants, triptans for migraine, dextromethorphan, St. John's wort, 5-HTP or other serotonin-raising products, unless your physician approves. Combining them can cause a serious reaction. Do not use it if you have G6PD deficiency, or if you may be pregnant or are breastfeeding. Consult your physician and pharmacist before use with any prescription medicine. Methylene blue turns urine blue or green, which is expected and harmless. Start at the lowest amount.",
    "chat_caution": true,
    "name": "Cinnamon Blue Drops",

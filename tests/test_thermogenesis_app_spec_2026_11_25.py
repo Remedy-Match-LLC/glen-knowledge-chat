@@ -193,6 +193,8 @@ def test_no_other_product_or_key_changes(name):
         {"ingredients", "ingredients_source", "note_card_1512", "note_card_1512_panel",
          # Card #1519: page text pinned (tests/test_card_1519_astaxanthin_page_text.py).
          "page_text", "note_card_1519"})
+    # Card #1313: Cinnamon Blue Drops' Learn more held (tests/test_cinnamon_blue_learn_held.py).
+    later.setdefault("cinnamon-blue-drops", set()).update({"learn_held", "note_card_1313"})
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])
