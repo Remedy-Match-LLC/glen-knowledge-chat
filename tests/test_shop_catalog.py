@@ -103,3 +103,37 @@ def test_a_solution_page_card_shows_no_price_for_a_waiting_list():
     assert "sol-price" not in sp._card_html({"url": "/x", "name": "X", "price_cents": None, "image": ""})
     assert '<div class="sol-price">$70.00</div>' in sp._card_html(
         {"url": "/x", "name": "X", "price_cents": 7000, "image": ""})
+
+
+def test_portal_search_gives_a_waiting_list_product_no_price():
+    from dashboard import portal_search as ps
+    prods = {"w": {"slug": "w", "name": "W", "price_cents": 7000, "waitlist_only": True},
+             "o": {"slug": "o", "name": "O", "price_cents": 7000}}
+    docs = {d["slug"]: d for d in ps.product_docs(
+        prods, lambda s: prods.get(s), lambda s, p=None: not (p or prods[s]).get("waitlist_only"))}
+    assert docs["w"]["price"] == "" and docs["o"]["price"] == "$70.00"
+
+
+def test_the_shop_renderer_runs_with_and_without_a_price():
+    """Runs shop.html's own renderCards in node: a null price leaves no price span and no
+    "$0.00"; an ordinary product keeps "from $70.00"."""
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+    node = shutil.which("node")
+    if not node:
+        import pytest
+        pytest.skip("node not installed")
+    page = (Path(__file__).resolve().parent.parent / "static" / "shop.html").read_text()
+    money = re.search(r"function money\(c\)\{[^}]*\}", page).group(0)
+    esc = re.search(r"function esc\(s\)\{.*?\n    \}", page, re.S) or re.search(r"function esc\([^)]*\)\s*\{[^}]*\}", page)
+    render = re.search(r"function renderCards\(products\)\{.*?\n    \}", page, re.S).group(0)
+    js = ("var status={}, grid={};" + money + "\n" + (esc.group(0) if esc else "function esc(s){return String(s);}") +
+          "\n" + render + "\nrenderCards([{name:'W',url:'/w',price_cents:null,image:''},"
+          "{name:'O',url:'/o',price_cents:7000,image:''}]);console.log(grid.innerHTML);")
+    out = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    w, o = out.stdout.split("</a>")[:2]
+    assert 'class="pr"' not in w and "$0.00" not in w
+    assert '<span class="pr">from $70.00</span>' in o
