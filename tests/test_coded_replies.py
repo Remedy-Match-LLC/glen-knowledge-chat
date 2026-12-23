@@ -180,7 +180,7 @@ def test_an_encoded_caution_inside_the_description_is_given_once(monkeypatch):
     monkeypatch.setitem(app._PRODUCTS["products"], "nerve-pulse", np)
     r = app._coded_compare_reply(Q_CMP)
     assert r.count("Huperzine") <= 1
-    assert r.count("interacts with many medicines") == 1
+    assert r.count("makes many other medicines work less well") == 1   # card #1504 wording
 
 
 def test_a_button_failure_means_no_coded_reply(monkeypatch):

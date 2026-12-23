@@ -1,0 +1,28 @@
+"""Card #1504 (Glen approved 2026-12-23): Nerve Pulse's warning opens with marketing's v5 text,
+word for word from marketing/04 Copy/nerve-pulse-ssri-2026-12-23/change.md, in its order.
+Everything from "Do not use if you are pregnant or breastfeeding" is unchanged."""
+import json
+import os
+
+import pytest
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+PARAS = [
+    "This formula contains St. John's wort.",
+    "Do not take this formula if you take an antidepressant, including one prescribed for pain, sleep, anxiety or quitting smoking. St. John's wort together with an antidepressant can cause serotonin syndrome, which can be dangerous. This includes an antidepressant you stopped in the past five weeks, because some stay active that long.",
+    "Do not take it with triptans, tramadol, dextromethorphan, 5-HTP or other serotonin-raising products either. If you are not sure about a product, ask your pharmacist.",
+    "If you have already taken this formula with any of these, stop this formula now. If you feel agitated, confused, shaky, sweaty or feverish, or have muscle twitching or stiffness, or a racing heart, get emergency help.",
+    "If you take an antidepressant, do not stop or change it to make room for this formula. Any change to what you were prescribed is for you and your prescribing doctor to decide together.",
+    "St. John's wort also makes many other medicines work less well. These include birth control pills, blood thinners such as warfarin, apixaban, rivaroxaban and dabigatran, and HIV and transplant medicines. Do not use it with these or other prescription medicines unless your prescribing doctor approves. That exception never applies to antidepressants or the serotonin-raising products above.",
+    "If you already take this formula with one of these other medicines, ask your prescriber before stopping it, because stopping can raise the medicine's level too high. Its effect on other medicines can last about two weeks after you stop it, so tell any prescriber you have taken it.",
+    "If you also take an antidepressant, stop this formula now anyway. Then tell the prescriber of your other medicine today, because its level may rise.",
+]
+
+
+@pytest.mark.parametrize("name", ["products.json", "products-manual-corrections.json"])
+def test_the_warning_opens_with_the_approved_text_in_order(name):
+    d = json.load(open(os.path.join(ROOT, "data", name)))
+    w = d.get("products", d)["nerve-pulse"]["warning"]
+    assert w.startswith("\n\n".join(PARAS) + "\n\nDo not use if you are pregnant or breastfeeding.")
+    assert "interacts with many medicines" not in w and "unless your physician approves" not in w
+    assert w.count("That exception never applies to antidepressants or the serotonin-raising products above.") == 1

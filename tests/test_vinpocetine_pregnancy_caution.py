@@ -366,7 +366,7 @@ def test_nerve_pulse_carries_no_vinpocetine_line():
         d = json.load(open(os.path.join(ROOT, "data", f)))
         p = (d["products"] if f == "products.json" else d)["nerve-pulse"]
         assert "vinpocetine" not in p["warning"].lower(), f
-        assert p["warning"].startswith("St. John's wort interacts with many medicines."), f
+        assert p["warning"].startswith("This formula contains St. John's wort."), f   # card #1504
         assert "Lion's Mane" not in p["description"] and "ALCAR" not in p["description"], f
 
 
