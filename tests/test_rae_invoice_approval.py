@@ -460,9 +460,9 @@ def test_1419_a_product_rise_after_a_membership_add_still_goes_back_to_rae(env):
 
 def test_1419_add_update_readd_cannot_add_up_past_what_rae_approved(env):
     """Round 3: add a membership, raise a product through the update route (which drops
-    the membership line), then add the membership again. Each step alone looks allowed
+    the membership line), then add the membership again. The middle step looks allowed
     against the step before; against what Rae approved the product rose, so the
-    approval does not survive and Rae is told."""
+    approval does not survive there and Rae is told."""
     _membership_tables(env)
     oid = env["create"]()
     _approve(env, oid)
@@ -476,13 +476,42 @@ def test_1419_add_update_readd_cannot_add_up_past_what_rae_approved(env):
     lines = [{"slug": l["slug"], "qty": (l["qty"] + 1 if l["slug"] == "mix" else l["qty"])}
              for l in IA._items(env["order"](oid))
              if not str(l["slug"]).startswith("membership:")]
-    assert c.post(f"/api/invoice/{tok}/update", json={"lines": lines}).status_code == 200
-    c.post(f"/api/invoice/{tok}/membership", json={"action": "add", "tier": "month"})
+    step1 = env["order"](oid)
+    r = c.post(f"/api/invoice/{tok}/update", json={"lines": lines})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    # The fee dropped is larger than the product added, so the step-before check alone
+    # would carry this; only the baseline catches it.
+    assert env["order"](oid)["total_cents"] <= step1["total_cents"]
+    # Against the step before (membership and all) the total fell; against what Rae
+    # approved, one more product is a rise. So it waits here already.
+    assert r.get_json().get("held") is True
+    assert not IA.is_approved(env["order"](oid))
+    # And a held invoice cannot be edited further, so the re-add is refused.
+    r = c.post(f"/api/invoice/{tok}/membership", json={"action": "add", "tier": "month"})
+    assert r.status_code == 409 and r.get_json().get("held") is True
     o = env["order"](oid)
     mix = sum(l["qty"] for l in IA._items(o) if l["slug"] == "mix")
     assert mix > sum(l["qty"] for l in IA._items(approved) if l["slug"] == "mix")
     assert not IA.is_approved(o)
     assert len(env["rae"]) >= 2   # she is told it waits again
+
+
+def test_1419_a_carry_never_overwrites_a_newer_rae_approval():
+    """Rae approves again while a client edit is in flight: same content, new time and
+    baseline. The edit's carry must not replace her approval with the older baseline."""
+    cx = _mem()
+    oid = _inhouse(cx)
+    prior = IA.approve(cx, oid, by="rae", via="test", now="2026-12-22T01:00:00+00:00")
+    before = O.get_order(cx, oid)
+    IA.approve(cx, oid, by="rae", via="test", now="2026-12-22T02:00:00+00:00")
+    newer = O.get_order(cx, oid)
+    _inhouse(cx, total=6000)
+    produced = IA.fingerprint(O.get_order(cx, oid))
+    assert not IA.carry(cx, oid, prior_fp=prior, expected_fp=produced, via="client-edit",
+                        before=before)
+    after = O.get_order(cx, oid)
+    assert after["rae_approved_at"] == newer["rae_approved_at"]
+    assert after[IA.BASE_COL] == newer[IA.BASE_COL]
 
 
 def test_1419_the_baseline_is_rae_s_and_ask_again_clears_it():
@@ -534,6 +563,11 @@ def test_1419_total_rose_sets_the_membership_part_aside():
     refill = dict(_pline(6300), format="refill")
     assert IA.total_rose(before, {"total_cents": 6300 + 10000,
                                   "items": [refill, _mline(10000)]}) is True
+    # A membership line whose figures disagree or cannot be read: back to Rae.
+    for bad in ({"qty": "x"}, {"unit_cents": None}, {"line_cents": 9999}, {"qty": -1}):
+        after = {"total_cents": 6300 + 10000,
+                 "items": [_pline(6300), dict(_mline(10000), **bad)]}
+        assert IA.total_rose(before, after) is True, bad
     # An unreadable line beside a membership add: back to Rae.
     after = {"total_cents": 6300 + 10000, "items": [_pline(6300), _mline(10000), "junk"]}
     assert IA.total_rose(before, after) is True

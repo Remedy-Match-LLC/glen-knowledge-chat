@@ -389,6 +389,8 @@ def total_rose(before, after):
     # the membership part rose, and nothing else the client controls did.
     if any(not isinstance(it, dict) for it in _items(after or {})):
         return True                     # an unreadable line: a doubt goes to Rae
+    if not _membership_lines_readable(after):
+        return True                     # a membership line whose figures disagree
     if _membership_slugs(before) or not _membership_slugs(after):
         return True                     # no membership added: a price rise or a tier
                                         # change on one already there is not an add
@@ -405,6 +407,30 @@ def total_rose(before, after):
     rest_after = t_after - _membership_cents(after)
     rest_before = t_before - _membership_cents(before)
     return rest_after > rest_before
+
+
+def _membership_lines_readable(order):
+    """True when every membership line has a whole quantity and unit price, and its
+    line total (when given) is their product."""
+    for it in _items(order or {}):
+        if not isinstance(it, dict):
+            return False
+        if not str(it.get("slug") or "").strip().lower().startswith("membership:"):
+            continue
+        try:
+            q, u = int(it.get("qty")), int(it.get("unit_cents"))
+        except (TypeError, ValueError):
+            return False
+        if q < 0 or u < 0:
+            return False
+        lc = it.get("line_cents")
+        if lc is not None:
+            try:
+                if int(lc) != q * u:
+                    return False
+            except (TypeError, ValueError):
+                return False
+    return True
 
 
 def _membership_slugs(order):
@@ -456,11 +482,17 @@ def carry(cx, order_id, *, prior_fp, expected_fp, via, before):
     for ref in (before, base):
         if not only_known_lines(ref, order) or total_rose(ref, order):
             return False
+    seen_at = before.get("rae_approved_at")
+    if not seen_at:
+        return False
+    # Conditional on the approval the edit started from: if Rae approved again in
+    # between (same content, new time and baseline), her new approval is left alone.
     cur = cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, "
-                     f"rae_approved_via=?, {BASE_COL}=? WHERE id=? AND rae_approved_fp=?",
+                     f"rae_approved_via=?, {BASE_COL}=? WHERE id=? AND rae_approved_fp=? "
+                     "AND rae_approved_at=?",
                      (expected_fp, _now(), str(via or ""), json.dumps(
                          base, sort_keys=True, separators=(",", ":"), default=str),
-                      int(order_id), prior_fp))
+                      int(order_id), prior_fp, str(seen_at)))
     n = cur.rowcount
     cx.commit()
     return n == 1
