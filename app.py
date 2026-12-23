@@ -4512,6 +4512,20 @@ def _verbatim_caution_paras(query_text: str, prior_user_turns=None, slugs=None) 
     return out
 
 
+def _pre_terms_prescriber_line(query_text, prior_user_turns, body) -> str:
+    """The prescriber or caregiver line for a pre-Terms reply, or "" (card #1430)."""
+    turns = [*(prior_user_turns or []), query_text or ""]
+    try:
+        med = _caution_match.prescribed("\n".join(str(t or "") for t in turns))
+    except Exception:  # noqa: BLE001 - the line's own check still runs
+        med = False
+    try:
+        rx = _doctor_line_mod.prescriber_reader(turns, med)
+    except Exception:  # noqa: BLE001 - a doubt adds the line
+        rx = "self"
+    return _doctor_line_mod.prescriber_line(body, rx).strip() if rx else ""
+
+
 def _pre_terms_caution_reply(query_text: str, prior_user_turns=None) -> str:
     """The whole reply for a visitor who has not agreed to the Terms when the question
     touches an opted-in caution (_caution_link_slugs): each caution verbatim from its
@@ -4524,10 +4538,14 @@ def _pre_terms_caution_reply(query_text: str, prior_user_turns=None) -> str:
                                                        slugs=slugs)]
         if not paras:
             return ""
-        return "\n\n".join(_caution_openings(query_text, prior_user_turns)
-                            + _not_on_label_lines(query_text) + paras
-                            + _label_caffeine_lines(query_text)
-                            + [_PRE_TERMS_CAUTION_INVITE])
+        body = "\n\n".join(_caution_openings(query_text, prior_user_turns)
+                             + _not_on_label_lines(query_text) + paras
+                             + _label_caffeine_lines(query_text))
+        # Card #1430's prescriber line goes before the Terms invitation, so the invitation
+        # still closes the reply (Glen, 2026-10-31). Clinical's ruling, 2026-12-23: the
+        # visitor asking before the Terms is the one who most needs it.
+        rx_line = _pre_terms_prescriber_line(query_text, prior_user_turns, body)
+        return "\n\n".join([body] + ([rx_line] if rx_line else []) + [_PRE_TERMS_CAUTION_INVITE])
     except Exception as e:
         print(f"[chat] pre-Terms caution reply skipped: {e!r}", flush=True)
         return ""
@@ -5150,6 +5168,9 @@ def _doctor_line(query, answer, prior_user_turns=None) -> str:
         out = ""
     # The prescriber line always comes last.
     # Card #1457: someone asking for another person gets the caregiver form.
+    # A pre-Terms caution reply carries the line before its Terms invitation, which closes it.
+    if str(answer or "").rstrip().endswith(_PRE_TERMS_CAUTION_INVITE):
+        rx = ""
     tail = out + (_doctor_line_mod.prescriber_line((answer or "") + out, rx) if rx else "")
     said = " ".join(((answer or "") + tail).replace("**", "").split())
     if said.count(_doctor_line_mod.PRESCRIBER) + said.count(_doctor_line_mod.CAREGIVER) > 1:
