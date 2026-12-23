@@ -43,9 +43,11 @@ def test_lycopene_loses_only_the_two_rows_with_no_amount(src):
 def test_astaxanthin_names_no_salvianolic_acid(src):
     r = rows("macular-wellness-astaxanthin", src)
     assert not [n for n, _ in r if "salvianolic" in n.lower()]
-    # Card 1512 follow-up: the July 2026 label, ten rows, every one with an amount, and no
-    # sesamin (Glen, 24 Oct 2026). The warning keeps its wording (test below).
-    assert len(r) == 10 and all(d for _, d in r)
+    # Card 1512 follow-up: the July 2026 label, every row with an amount, and no sesamin
+    # (Glen, 24 Oct 2026). Less the C3G: Glen, 23 Dec 2026, "the C3G is not in the current
+    # formula since ... there was not an amount on the production sheet". Nine rows.
+    assert len(r) == 9 and all(d for _, d in r)
+    assert not [n for n, _ in r if "c3g" in n.lower() or "cyanidin" in n.lower()]
     assert not [n for n, _ in r if "sesamin" in n.lower() or "tetrahydro" in n.lower()]
     assert [n for n, _ in r].count("Astaxanthin (Haematococcus pluvialis)") == 1
 
@@ -122,10 +124,6 @@ ASTAXANTHIN_ROWS = [
         "50 mg"
     ],
     [
-        "Forbidden Rice C3G 40% (Cyanidin-3-O-Glycoside) (Oryza sativa)",
-        "50 mg"
-    ],
-    [
         "Turmeric Curcumin (Curcuma longa)",
         "100 mg"
     ],
@@ -166,7 +164,6 @@ def test_lycopene_warning_exactly_unchanged():
 
 # Renamed label lines keep the ingredient pages they had (blind review; Fibrolysis precedent).
 AST_PAGE_SLUGS = {"NAC (N-Acetyl Cysteine)": "nac", "Astaxanthin (Haematococcus pluvialis)": "astaxanthin",
-                  "Forbidden Rice C3G 40% (Cyanidin-3-O-Glycoside) (Oryza sativa)": "c3g-40-black-rice-cyanidin-3-glucosides-",
                   "Turmeric Curcumin (Curcuma longa)": "curcumin-95-hplc",
                   "Japanese Knotweed Trans-Resveratrol (Polygonum cuspidatum)": "trans-resveratrol",
                   "Vitamin B9 (Folate as 5-MTHF)": "5-mthf",
