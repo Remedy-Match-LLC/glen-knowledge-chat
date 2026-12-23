@@ -14,6 +14,7 @@ from contextlib import redirect_stdout
 import pytest
 
 import app
+from tests.card_1452_stop_sentence import card_1452
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 APPROVED = {
@@ -75,6 +76,7 @@ APPROVED = {
         "to 2 weeks before surgery or dental work. Resume only when your surgeon "
         "approves. If you take a blood thinner, consult your physician before use."),
 }
+APPROVED = {k: card_1452(v) for k, v in APPROVED.items()}   # card #1452
 
 
 def _data(name):

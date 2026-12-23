@@ -12,6 +12,7 @@ import os
 import sqlite3
 
 import pytest
+from tests.card_1452_stop_sentence import card_1452
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLUG = "angiostasis"
@@ -34,6 +35,7 @@ WARNING = ("May cause drowsiness. Avoid use while healing a wound or any other t
            "surgeon approves. If you "
            "take a blood thinner, consult your physician before use. If you are under medical "
            "treatment, consult your physician before use.")
+WARNING = card_1452(WARNING)   # card #1452
 DESCRIPTION = "\n\n".join([
     "Each vegicap supplies 200 mg silymarin 80%, 71 mg green tea extract (EGCG 98%), 75 mg "
     "pterostilbene, 50 mg rice tocotrienols, 50 mg honokiol, 19 mg curcumin and 205 mcg selenium "
