@@ -69,6 +69,10 @@ CAPSULE_BY_SLUG = {
 # Capsule type not yet confirmed: no paragraph until Glen answers. Empty since 2026-10-03.
 UNCONFIRMED = frozenset()
 
+# Not a capsule, though its jar's bottle_type is "120 caps" (that jar also holds pure
+# powders). Glen, 2026-12-23: SeaAmino Powder "is a pure powder. It has one ingredient."
+NOT_CAPSULES = frozenset({"seaaminos"})
+
 # Glen, 2026-10-03: the pullulan paragraph goes on every product in the pullulan
 # capsule, and the label studio rule makes pullulan the standard capsule. So any
 # capsule bottle not listed above is pullulan.
@@ -80,7 +84,7 @@ def capsule_kind(slug, product=None):
     slug = slug or ""
     if slug in CAPSULE_BY_SLUG:
         return CAPSULE_BY_SLUG[slug]
-    if slug in UNCONFIRMED:
+    if slug in UNCONFIRMED or slug in NOT_CAPSULES:
         return None
     bottle = str((product or {}).get("bottle_type") or "").strip().lower()
     return "pullulan" if bottle in CAPSULE_BOTTLES else None

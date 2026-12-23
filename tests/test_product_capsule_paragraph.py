@@ -52,7 +52,10 @@ def test_which_products_carry_which_paragraph():
             in ("30 caps", "120 caps")}
     pinned_pullulan = {s for s, k in C.CAPSULE_BY_SLUG.items() if k == "pullulan"}
     assert {s for s in caps if kinds[s] == "pullulan"} == (
-        (caps - set(C.CAPSULE_BY_SLUG) - set(C.UNCONFIRMED)) | (pinned_pullulan & caps))
+        (caps - set(C.CAPSULE_BY_SLUG) - set(C.UNCONFIRMED) - set(C.NOT_CAPSULES))
+        | (pinned_pullulan & caps))
+    # SeaAmino Powder is a pure powder in the 120-cap jar (Glen, 2026-12-23).
+    assert kinds["seaaminos"] is None
     # Glen, 2026-10-03: chlorophyll vegicaps until their next production run.
     for s in ("appestat", "migrafree", "iron-syntropy"):
         assert kinds[s] == "chlorophyll"
