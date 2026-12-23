@@ -51887,7 +51887,8 @@ def _waitlist_confirm_body(first_name, token, slug="neuro-magnesium"):
     link = f"{PUBLIC_BASE_URL.rstrip('/')}/begin/waitlist/confirm/{token}"
     greet = f"Hi {first_name}," if first_name else "Hi,"
     return (f"{greet}\n\n{_pwb.TEXTS[slug]['body_lead']}\n{link}\n\n"
-            "If you didn't ask for this, ignore this email and nothing more will be sent.\n\n"
+            # Glen, card #1528 (2026-12-23): most readers are already on the mailing list.
+            "If you didn't ask for this, ignore this email and you will not be added.\n\n"
             "Dr. Glen Swartwout\n")
 
 

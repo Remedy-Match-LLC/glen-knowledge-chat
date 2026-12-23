@@ -78,7 +78,7 @@ def test_the_catalog_file_marks_only_the_two_out_of_stock():
     assert not p.get("inactive") and not p.get("waitlist_only")
     assert [s for s, q in _real().items()
             if isinstance(q, dict) and "out_of_stock" in q] == [
-                "seaamino-syntropy", "cds-water-purifier--activator",
+                "cds-water-purifier--activator",
                 "wild-sweet-pea-flower-essence-in-terrain-restore",
                 "star-of-bethlehem-flower-essence-in-terrain-restore"]
 
@@ -215,12 +215,14 @@ def test_the_two_client_pages_print_the_line_when_it_is_given():
 
 def test_an_unpinned_out_of_stock_product_gets_the_never_available_line():
     """An unpinned out-of-stock product brings the refusal line and no dose (review round 1
-    on #2136, 2026-10-25, found with Night Vision)."""
-    b = app._named_product_facts("Can I order SeaAmino Syntropy?")
-    assert "### SeaAmino Syntropy" in b
-    assert "Availability: SeaAmino Syntropy is out of stock." in b
+    on #2136, 2026-10-25, found with Night Vision). SeaAmino Syntropy was the example until
+    it moved to a waiting list (cards #1526 and #1528, 2026-12-23)."""
+    name = "Wild Sweet Pea Flower Essence in Terrain Restore"
+    b = app._named_product_facts(f"Can I order {name}?")
+    assert f"### {name}" in b
+    assert f"Availability: {name} is out of stock." in b
     assert "Give none, and do not take one from the snippets." in b
-    assert "SeaAmino Syntropy cannot be ordered now. Never say it is available to order or in stock." in b
+    assert f"{name} cannot be ordered now. Never say it is available to order or in stock." in b
 
 
 def test_the_chat_is_not_told_night_vision_is_out_of_stock():
@@ -249,31 +251,33 @@ def test_a_bundle_holding_it_carries_its_own_name(catalog, monkeypatch):
     assert "\nTest VD Bundle cannot be ordered now." in b
 
 
+SEA_LINE = "SeaAmino Syntropy is not ready to order yet. Join the waiting list on its page."
+
+
 def test_the_product_table_gives_no_price_for_it():
     hint = app._alias_price_hint("SeaAmino Syntropy", "seaamino-syntropy")
-    assert "$" not in hint and "cannot be ordered now: SeaAmino Syntropy is out of stock." in hint
+    assert "$" not in hint and f"cannot be ordered now: {SEA_LINE}" in hint
     assert app._product_guidance_hint("seaamino-syntropy") == ""
     assert app._alias_price_hint("Night Vision", "night-vision").startswith(" — $")
     assert app._alias_price_hint("Scar Silk", "scar-silk").startswith(" — $")
 
 
-def test_seaamino_is_out_of_stock_with_no_date(client):
-    """Glen, 2026-10-25, formulation tab: "zero in stock", then "yes" to marking it out of
-    stock as with Night Vision (since back in stock). No restock date is known."""
-    assert _real()["seaamino-syntropy"]["out_of_stock"] is True
+def test_seaamino_waits_on_its_reformulation(client):
+    """Out of stock from 2026-10-25 (Glen, "zero in stock"). Since 2026-12-23 it is being
+    reformulated and takes a waiting list instead (cards #1526 and #1528)."""
+    rec = _real()["seaamino-syntropy"]
+    assert "out_of_stock" not in rec and rec["waitlist_only"] is True
     products = app._PRODUCTS["products"]
     assert pp.is_orderable("seaamino-syntropy", products) is False
-    line = "SeaAmino Syntropy is out of stock."
-    assert pp.waitlist_refusal(pp.waitlist_block("seaamino-syntropy", products)) == line
     d = client.get("/begin/product-page-data/seaamino-syntropy").get_json()
-    assert d["out_of_stock_line"] == line
+    assert "out_of_stock_line" not in d and d["waitlist_only"] is True
     assert d["price_cents"] is None and "cta_url" not in d
 
 
-def test_the_chat_is_told_seaamino_is_out_of_stock():
+def test_the_chat_is_told_seaamino_cannot_be_ordered():
     b = app._named_product_facts("Can I order SeaAmino Syntropy?")
     assert "### SeaAmino Syntropy" in b
-    assert "Availability: SeaAmino Syntropy is out of stock." in b
+    assert f"Availability: {SEA_LINE}" in b
     assert "SeaAmino Syntropy cannot be ordered now." in b
     assert "$" not in app._alias_price_hint("SeaAmino Syntropy", "seaamino-syntropy")
 

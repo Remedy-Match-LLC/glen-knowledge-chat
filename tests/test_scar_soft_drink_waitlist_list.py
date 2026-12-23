@@ -127,7 +127,7 @@ def test_a_scar_sign_up_sends_the_scar_email(client):
     assert subject == SCAR_WORDS["subject"]
     assert body.startswith(f"Hi Sam,\n\n{SCAR_WORDS['body_lead']}\n")
     assert body.rstrip().endswith(
-        "If you didn't ask for this, ignore this email and nothing more will be sent.\n\n"
+        "If you didn't ask for this, ignore this email and you will not be added.\n\n"
         "Dr. Glen Swartwout")
     assert "Retina" not in subject + body
     with sqlite3.connect(app.LOG_DB) as db:

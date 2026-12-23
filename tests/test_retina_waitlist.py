@@ -407,7 +407,7 @@ def test_the_confirmation_email_carries_the_approved_words(client, monkeypatch):
     (to, subject, body), = sent
     assert to == "m@x.com" and subject == "Confirm your Retina Renew launch email"
     assert body.startswith("Hi Mia,\n\nPlease confirm you'd like an email when Retina Renew launches:\n")
-    assert "If you didn't ask for this, ignore this email and nothing more will be sent." in body
+    assert "If you didn't ask for this, ignore this email and you will not be added." in body
     assert body.rstrip().endswith("Dr. Glen Swartwout")
     link = [ln for ln in body.splitlines() if "/begin/waitlist/confirm/" in ln][0].strip()
     token = link.rsplit("/", 1)[1]
