@@ -230,14 +230,18 @@ _FIRST = re.compile(r" (?:i|im|ive|id|me|my|mine) ")
 # A child is someone else, unless the visitor gives their own age ("I am 15", "I'm a 15 year old").
 _OWN_AGE = re.compile(r" (?:im|i am|i m) (?:only |just )?(?:a )?(?:[1-9]|1[0-7]) ?(?:y|yr|yrs|year|years|yo)?(?: ?olds?)? ")
 # He, she or they: someone else.
-_THIRD = re.compile(r" (?:he|she|they|hes|shes|theyre|him|her|his|their|them) ")
+# Not "they": "they recommended it" names a recommender, not a patient (review round 2).
+_THIRD = re.compile(r" (?:he|she|hes|shes)(?: is| s| has| wears?| uses?| takes?| had| was) | for (?:him|her) "
+                    r"| (?:his|her) (?:\w+ )?(?:pacemaker|pump|baby|insulin|cgm|device|monitor|implant|pregnan\w*) ")
 # A relative named with no "my": "wife is pregnant", "husband has a pacemaker".
 _BARE_REL = re.compile(r"(?:^| )" + _REL + r"(?: is| s| has| have| had| wears?| uses?) ")
 # The visitor themselves. "I" as the one giving it to someone else does not count.
 _ME = re.compile(r" (?:i|im|i m|ive|i ve|id|i d|me|myself|mine|my own) ")
 _GIVER = re.compile(r" (?:can|could|should|may|do|would|will|how (?:do|can|should|much should)|what (?:can|should)) (?:i|we) "
                     r"(?:\w+ ){0,2}?(?:give|giving|get|buy|use it on|use this on|use on|put|start|try it on|try this on) "
-                    r"| (?:i|we) (?:want|need|would like|d like) to (?:give|get|buy|start) | i give | i gave | i am giving | im giving ")
+                    r"| (?:i|we) (?:want|need|would like|d like) to (?:give|get|buy|start) | i give | i gave | i am giving | im giving "
+                    r"| (?:can|could|should|may) (?:i|we) use (?:it |this |these )?(?:for|on|with) "
+                    r"| (?:i am|im|i m) (?:asking|writing|inquiring) (?:for|about|on behalf of) ")
 # Nursing or an unborn baby is the visitor's, unless a woman is named as nursing.
 _HERS = re.compile(r" (?:unborn|nursing|breastfeeding|breast feeding|breastfeed|pregnant with) ")
 _HER_NURSING = re.compile(r" (?:she|shes|she is|wife|daughter|sister|partner|girlfriend|mom|mum|mother|daughter in law)"

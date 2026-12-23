@@ -35,6 +35,9 @@ def test_the_two_sentences_differ_by_one_word():
     "my daugter is pregnant",
     "can I give this to my son, he has an insulin pump",
     "how much should I give my 5 year old?",
+    # Review round 2, second pass.
+    "I am asking for my daughter who is pregnant",
+    "Can I use this for my son who has an insulin pump?",
 ])
 def test_someone_else_gets_their_doctor(q):
     assert d.asked_for(q) == "other"
@@ -66,6 +69,7 @@ def test_someone_else_gets_their_doctor(q):
     "my husband and i both have pacemakers",
     "me and my husband both have pacemakers",
     "my mom has a pacemaker, I am pregnant",
+    "Is this safe with my pacemaker? They recommended it",
 ])
 def test_the_visitor_themselves_gets_your_doctor(q):
     assert d.asked_for(q) == "self"
@@ -89,7 +93,7 @@ def test_an_answer_left_empty_says_their_doctor_for_someone_else():
     assert no_vouching.clean("Yes, magnesium is perfectly safe for you.").startswith(YOURS)
     judge = lambda *a, **k: None
     out = vouch_judge.careful("Yes, it is perfectly safe.", judge, None, fallback=THEIRS, judge_again=False)
-    assert out in (THEIRS, "Yes, it is perfectly safe.")
+    assert out == THEIRS
 
 
 def test_the_app_passes_the_question_to_the_fallback(monkeypatch):
