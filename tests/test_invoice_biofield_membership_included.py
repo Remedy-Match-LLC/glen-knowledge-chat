@@ -170,8 +170,13 @@ def test_removing_the_membership_line_keeps_zero_lines_at_zero(tmp_path, monkeyp
         _ia.approve(cx, 1, by="rae", via="test")   # Rae approved it (2026-12-21)
     r = client.post(f"/api/invoice/{token}/membership", json={"action": "remove"})
     assert r.status_code == 200, r.get_json()
-    j = r.get_json()["order"]
-    qty = {l["slug"]: l["qty"] for l in j["lines"]}
+    # Taking the separate $29 line off reprices the remedies at list, so the total rises
+    # ($497 to $501). Any rise but a client's own membership add waits for Rae
+    # (cards #1407, #1419), so the client sees the holding answer. The saved lines:
+    assert r.get_json().get("held") is True
+    with sqlite3.connect(db) as cx:
+        cx.row_factory = sqlite3.Row
+        saved = O.get_order(cx, 1)
+    qty = {l["slug"]: l["qty"] for l in saved["items"]}
     assert "membership:month" not in qty
     assert qty["immune-modulation"] == 0
-    assert j["membership_offer"]["included"] is True and j["membership_offer"]["has_line"] is False

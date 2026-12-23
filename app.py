@@ -67028,8 +67028,10 @@ def _client_edit_fp(cx, order_id):
 def _carry_client_approval(order_before, expected_fp):
     """A change the client made on their own approved invoice page keeps Rae's
     approval when it only changes quantities, points, plan or membership on lines
-    already on the invoice she approved, at the prices the server sets. Adding a
-    product that was not on it is new content, so the approval is not carried.
+    already on the invoice she approved, at the prices the server sets, and the total
+    does not rise (Glen, card #1407, 2026-12-22). A membership the client adds is the one
+    rise that keeps it (card #1419). Adding a product that was not on it is new content,
+    and any other rising total is the figure she approves, so neither is carried.
 
     Carried only when the approval named the pre-edit content and the invoice now
     holds exactly what this client update produced (expected_fp), by a conditional

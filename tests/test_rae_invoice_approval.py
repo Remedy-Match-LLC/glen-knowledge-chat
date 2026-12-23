@@ -341,14 +341,239 @@ def test_an_edit_clears_the_approval_and_rae_hears_again(env):
 
 
 def test_a_client_edit_on_their_own_page_keeps_the_approval(env):
+    # Card #1407: a client cutting their own order keeps Rae's approval.
     oid = env["create"]()
     _approve(env, oid)
+    before = env["order"](oid)
+    tok = env["token"](oid)
+    r = env["c"].post(f"/api/invoice/{tok}/update", json={"lines": [{"slug": "mix", "qty": 1}]})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    o = env["order"](oid)
+    assert o["total_cents"] < before["total_cents"]
+    assert IA.is_approved(o) and o["rae_approved_via"] == "client-edit"
+    assert o["rae_approved_by"] == "rae"
+    assert len(env["rae"]) == 1   # Rae is not told again
+
+
+def test_1407_a_client_edit_that_raises_the_total_goes_back_to_rae(env):
+    oid = env["create"]()
+    _approve(env, oid)
+    before = env["order"](oid)
     tok = env["token"](oid)
     r = env["c"].post(f"/api/invoice/{tok}/update", json={"lines": [{"slug": "mix", "qty": 3}]})
     assert r.status_code == 200, r.get_data(as_text=True)
     o = env["order"](oid)
+    assert o["total_cents"] > before["total_cents"]
+    assert not IA.is_approved(o)
+    assert len(env["rae"]) == 2   # she is told it waits again
+    _paths_closed(env, oid)
+
+
+def test_1407_points_follow_the_same_direction_test(env):
+    """Applying points lowers total_cents and keeps the approval; removing them, judged
+    against the approved invoice just before, raises it and does not."""
+    oid = env["create"]()
+    _approve(env, oid)
+
+    def step(total, points):
+        with _cx(env["db"]) as cx:
+            prev = O.get_order(cx, oid)
+            cx.execute("UPDATE orders SET total_cents=?, points_redeemed_cents=? WHERE id=?",
+                       (total, points, oid))
+            cx.commit()
+            exp = IA.fingerprint(O.get_order(cx, oid))
+            return IA.carry(cx, oid, prior_fp=prev["rae_approved_fp"], expected_fp=exp,
+                            via="client-edit", before=prev)
+
+    t0 = env["order"](oid)["total_cents"]
+    assert step(t0 - 500, 500) is True                  # points applied: kept
+    assert IA.is_approved(env["order"](oid))
+    assert step(t0, 0) is False                         # the same points removed: waits
+    assert not IA.is_approved(env["order"](oid))
+
+
+def test_1407_total_rose_reads_doubt_as_risen():
+    assert IA.total_rose({"total_cents": 100}, {"total_cents": 101}) is True
+    assert IA.total_rose({"total_cents": 100}, {"total_cents": 100}) is False
+    assert IA.total_rose({"total_cents": 100}, {"total_cents": 99}) is False
+    assert IA.total_rose({"total_cents": 100}, {"total_cents": None}) is True
+    assert IA.total_rose({}, {"total_cents": 5}) is True
+
+
+def _membership_tables(env):
+    app = importlib.import_module("app")
+    with _cx(env["db"]) as cx:
+        app.init_membership_tables(cx)
+        cx.commit()
+
+
+def test_1419_a_client_adding_a_membership_keeps_the_approval(env):
+    """Glen, card #1419: a membership the client adds to their own invoice goes through
+    and carries Rae's approval. She is not emailed again."""
+    _membership_tables(env)
+    oid = env["create"]()
+    _approve(env, oid)
+    before = env["order"](oid)
+    tok = env["token"](oid)
+    r = env["c"].post(f"/api/invoice/{tok}/membership", json={"action": "add", "tier": "month"})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    o = env["order"](oid)
+    assert any(str(l.get("slug")).startswith("membership:") for l in IA._items(o))
+    assert o["total_cents"] > before["total_cents"]      # the add raised the total
     assert IA.is_approved(o) and o["rae_approved_via"] == "client-edit"
     assert o["rae_approved_by"] == "rae"
+    assert len(env["rae"]) == 1   # Rae is not told again
+
+
+def test_1419_a_product_rise_after_a_membership_add_still_goes_back_to_rae(env):
+    """The membership exemption covers the membership only: a quantity rise on a product
+    is not carried, membership or not. (That a held client edit emails Rae is
+    test_1407_a_client_edit_that_raises_the_total_goes_back_to_rae.)"""
+    _membership_tables(env)
+    oid = env["create"]()
+    _approve(env, oid)
+    tok = env["token"](oid)
+    r = env["c"].post(f"/api/invoice/{tok}/membership", json={"action": "add", "tier": "month"})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert IA.is_approved(env["order"](oid))
+    # One more unit of the product on top of the membership, written the way a client
+    # update would, then carried: the rise is not the membership's, so it waits.
+    import json as _json
+    mid = env["order"](oid)
+    items = IA._items(mid)
+    for it in items:
+        if it["slug"] == "mix":
+            it["qty"] += 1
+            it["line_cents"] = it["qty"] * it["unit_cents"]
+            extra = it["unit_cents"]
+    with _cx(env["db"]) as cx:
+        cx.execute("UPDATE orders SET items_json=?, total_cents=? WHERE id=?",
+                   (_json.dumps(items), mid["total_cents"] + extra, oid))
+        cx.commit()
+        exp = IA.fingerprint(O.get_order(cx, oid))
+        got = IA.carry(cx, oid, prior_fp=mid["rae_approved_fp"], expected_fp=exp,
+                       via="client-edit", before=mid)
+    assert got is False
+    assert not IA.is_approved(env["order"](oid))
+    _paths_closed(env, oid)
+
+
+def test_1419_add_update_readd_cannot_add_up_past_what_rae_approved(env):
+    """Round 3: add a membership, raise a product through the update route (which drops
+    the membership line), then add the membership again. The middle step looks allowed
+    against the step before; against what Rae approved the product rose, so the
+    approval does not survive there and Rae is told."""
+    _membership_tables(env)
+    oid = env["create"]()
+    _approve(env, oid)
+    approved = env["order"](oid)
+    assert IA.base_of(approved) is not None
+    tok = env["token"](oid)
+    c = env["c"]
+    assert c.post(f"/api/invoice/{tok}/membership",
+                  json={"action": "add", "tier": "month"}).status_code == 200
+    assert IA.is_approved(env["order"](oid))
+    lines = [{"slug": l["slug"], "qty": (l["qty"] + 1 if l["slug"] == "mix" else l["qty"])}
+             for l in IA._items(env["order"](oid))
+             if not str(l["slug"]).startswith("membership:")]
+    step1 = env["order"](oid)
+    r = c.post(f"/api/invoice/{tok}/update", json={"lines": lines})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    # The fee dropped is larger than the product added, so the step-before check alone
+    # would carry this; only the baseline catches it.
+    assert env["order"](oid)["total_cents"] <= step1["total_cents"]
+    # Against the step before (membership and all) the total fell; against what Rae
+    # approved, one more product is a rise. So it waits here already.
+    assert r.get_json().get("held") is True
+    assert not IA.is_approved(env["order"](oid))
+    # And a held invoice cannot be edited further, so the re-add is refused.
+    r = c.post(f"/api/invoice/{tok}/membership", json={"action": "add", "tier": "month"})
+    assert r.status_code == 409 and r.get_json().get("held") is True
+    o = env["order"](oid)
+    mix = sum(l["qty"] for l in IA._items(o) if l["slug"] == "mix")
+    assert mix > sum(l["qty"] for l in IA._items(approved) if l["slug"] == "mix")
+    assert not IA.is_approved(o)
+    assert len(env["rae"]) >= 2   # she is told it waits again
+
+
+def test_1419_a_carry_never_overwrites_a_newer_rae_approval():
+    """Rae approves again while a client edit is in flight: same content, new time and
+    baseline. The edit's carry must not replace her approval with the older baseline."""
+    cx = _mem()
+    oid = _inhouse(cx)
+    prior = IA.approve(cx, oid, by="rae", via="test", now="2026-12-22T01:00:00+00:00")
+    before = O.get_order(cx, oid)
+    IA.approve(cx, oid, by="rae", via="test", now="2026-12-22T02:00:00+00:00")
+    newer = O.get_order(cx, oid)
+    _inhouse(cx, total=6000)
+    produced = IA.fingerprint(O.get_order(cx, oid))
+    assert not IA.carry(cx, oid, prior_fp=prior, expected_fp=produced, via="client-edit",
+                        before=before)
+    after = O.get_order(cx, oid)
+    assert after["rae_approved_at"] == newer["rae_approved_at"]
+    assert after[IA.BASE_COL] == newer[IA.BASE_COL]
+
+
+def test_1419_the_baseline_is_rae_s_and_ask_again_clears_it():
+    cx = _mem()
+    oid = _inhouse(cx)
+    IA.approve(cx, oid, by="rae", via="test")
+    o = O.get_order(cx, oid)
+    assert IA.base_of(o)["total_cents"] == o["total_cents"]
+
+
+def _mline(cents):
+    return {"slug": "membership:month", "qty": 1, "unit_cents": cents, "line_cents": cents}
+
+
+def _pline(cents, qty=1):
+    return {"slug": "mix", "qty": qty, "unit_cents": cents, "line_cents": cents * qty}
+
+
+def test_1419_total_rose_sets_the_membership_part_aside():
+    before = {"total_cents": 7000, "items": [_pline(7000)]}
+    # Membership added, products drop to member price: kept.
+    after = {"total_cents": 6300 + 10000, "items": [_pline(6300), _mline(10000)]}
+    assert IA.total_rose(before, after) is False
+    # Membership added and a product quantity raised: back to Rae.
+    after = {"total_cents": 12600 + 10000, "items": [_pline(6300, 2), _mline(10000)]}
+    assert IA.total_rose(before, after) is True
+    # Membership added and points removed (the rest rises): back to Rae.
+    before_pts = {"total_cents": 6500, "points_redeemed_cents": 500, "items": [_pline(7000)]}
+    after = {"total_cents": 6300 + 10000, "items": [_pline(6300), _mline(10000)]}
+    assert IA.total_rose(before_pts, after) is True
+    # Membership added and one more unit of a product, offset by member prices: back to Rae.
+    after = {"total_cents": 6300 * 2 - 6000 + 10000,
+             "items": [_pline(3300, 2), _mline(10000)]}
+    assert IA.total_rose({"total_cents": 7000, "items": [_pline(7000)]}, after) is True
+    # A membership line with no line_cents is read from qty times unit price.
+    after = {"total_cents": 6300 + 10000,
+             "items": [_pline(6300), {"slug": "membership:month", "qty": 1, "unit_cents": 10000}]}
+    assert IA.total_rose(before, after) is False
+    # The same membership at a higher charge is a price rise, not an add: back to Rae.
+    assert IA.total_rose({"total_cents": 17000, "items": [_pline(7000), _mline(10000)]},
+                         {"total_cents": 19000, "items": [_pline(7000), _mline(12000)]}) is True
+    # A membership staff already put on the invoice, switched to another tier: not an add.
+    assert IA.total_rose({"total_cents": 17000, "items": [_pline(7000), _mline(10000)]},
+                         {"total_cents": 6300 + 99900,
+                          "items": [_pline(6300), {"slug": "membership:year", "qty": 1,
+                                                   "unit_cents": 99900,
+                                                   "line_cents": 99900}]}) is True
+    # A format change on a product beside a membership add counts as more of that format.
+    refill = dict(_pline(6300), format="refill")
+    assert IA.total_rose(before, {"total_cents": 6300 + 10000,
+                                  "items": [refill, _mline(10000)]}) is True
+    # A membership line whose figures disagree or cannot be read: back to Rae.
+    for bad in ({"qty": "x"}, {"unit_cents": None}, {"line_cents": 9999}, {"qty": -1}):
+        after = {"total_cents": 6300 + 10000,
+                 "items": [_pline(6300), dict(_mline(10000), **bad)]}
+        assert IA.total_rose(before, after) is True, bad
+    # An unreadable line beside a membership add: back to Rae.
+    after = {"total_cents": 6300 + 10000, "items": [_pline(6300), _mline(10000), "junk"]}
+    assert IA.total_rose(before, after) is True
+    # Removing a membership that lowers the total keeps the approval.
+    assert IA.total_rose({"total_cents": 16300, "items": [_pline(6300), _mline(10000)]},
+                         {"total_cents": 7000, "items": [_pline(7000)]}) is False
 
 
 def test_a_paid_receipt_stays_viewable(env):
@@ -434,14 +659,18 @@ def test_fix2_carry_needs_the_approval_rae_gave_and_the_clients_content():
     cx = _mem()
     oid = _inhouse(cx)
     prior = IA.approve(cx, oid, by="rae", via="test")
-    _inhouse(cx, total=8000)                                  # the client's update
+    before = O.get_order(cx, oid)
+    _inhouse(cx, total=6000)                                  # the client's update (a cut)
     produced = IA.fingerprint(O.get_order(cx, oid))
     assert not IA.carry(cx, oid, prior_fp="not-what-rae-approved", expected_fp=produced,
-                        via="client-edit")
+                        via="client-edit", before=before)
     assert not IA.carry(cx, oid, prior_fp=prior, expected_fp="other-content",
-                        via="client-edit")
+                        via="client-edit", before=before)
+    assert not IA.carry(cx, oid, prior_fp=prior, expected_fp=produced,
+                        via="client-edit", before=None)       # no snapshot: refused
     assert not IA.is_approved(O.get_order(cx, oid))
-    assert IA.carry(cx, oid, prior_fp=prior, expected_fp=produced, via="client-edit")
+    assert IA.carry(cx, oid, prior_fp=prior, expected_fp=produced, via="client-edit",
+                    before=before)
     o = O.get_order(cx, oid)
     assert IA.is_approved(o) and o["rae_approved_by"] == "rae"
 
