@@ -18,11 +18,14 @@ PARAS = [
     "If you also take an antidepressant, stop this formula now anyway. Then tell the prescriber of your other medicine today, because its level may rise.",
 ]
 
+# The retained part, frozen from the live warning before card #1504. Not one byte may change.
+TAIL = "Do not use if you are pregnant or breastfeeding. Consult your health professional before use if you take memory medicines such as donepezil, rivastigmine or galantamine, prescription eye drops for eye pressure, or beta-blockers. Also consult first if you have a slow heart rate, asthma, seizures, a stomach ulcer, or a bowel or urinary blockage. R-lipoate may lower blood sugar. Consult first if you have diabetes or episodes of low blood sugar, or take diabetes medicines. If you feel shaky, sweaty or confused, stop use. If you are alert and can swallow, take something sugary. Seek medical help if symptoms persist or return. Get emergency help for fainting, a seizure or severe confusion. St. John's wort may trigger mania in some people. Consult first if you have bipolar disorder or a history of mania. Stop use and seek medical advice if your mood becomes unusually high or irritable, or you need much less sleep than usual. St. John's wort may increase sensitivity to sunlight. Stop 2 weeks before planned surgery. Keep out of reach of children."
+
 
 @pytest.mark.parametrize("name", ["products.json", "products-manual-corrections.json"])
 def test_the_warning_opens_with_the_approved_text_in_order(name):
     d = json.load(open(os.path.join(ROOT, "data", name)))
     w = d.get("products", d)["nerve-pulse"]["warning"]
-    assert w.startswith("\n\n".join(PARAS) + "\n\nDo not use if you are pregnant or breastfeeding.")
+    assert w == "\n\n".join(PARAS) + "\n\n" + TAIL
     assert "interacts with many medicines" not in w and "unless your physician approves" not in w
     assert w.count("That exception never applies to antidepressants or the serotonin-raising products above.") == 1
