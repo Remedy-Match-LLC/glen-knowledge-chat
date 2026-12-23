@@ -36,7 +36,6 @@ FILEMAKER_469 = [
     ("Allicin 25% (Allium sativum)", "2.6 mg"),
     ("Maitake Polysaccharides 50% (Grifola frondosa)", "100 mg"),
     ("Thymoquinone 20% (Nigella sativa)", "8 mg"),
-    ("Pullulan 00 vegi capsule", "1 ea."),   # FileMaker: 1 ea.
     ("Zinc Bisglycinate (20% Zn)", "25 mg"),
     ("Andrographolide 98% (Andrographis paniculata)", "16.7 mg"),
     ("EMIQ 98% (Enzymatically Modified Isoquercetrin) (Sophorae japonica)", "33 mg"),
@@ -121,5 +120,5 @@ def test_each_compound_mg_matches_filemaker(name):
     rows = d.get("products", d)["shields-up"]["ingredients"]
     got = {k: r.get("compound_mg") for r in rows for k in COMPOUND_MG if r["name"].startswith(k)}
     assert got == COMPOUND_MG
-    cap = [r for r in rows if r["name"].startswith("Pullulan")]
-    assert len(cap) == 1 and cap[0]["dose"] == "1 ea."
+    # Glen, 3 Oct: the capsule shell is never an ingredient row; it gets its own sentence.
+    assert not [r for r in rows if "capsule" in r["name"].lower()]
