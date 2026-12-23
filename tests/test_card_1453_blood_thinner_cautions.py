@@ -1,4 +1,4 @@
-"""Card #1453: each of the nine approved cautions is live, and survives the corrections replay."""
+"""Card #1453: each of the ten approved cautions is live, and survives the corrections replay."""
 import copy
 import json
 import os
@@ -15,8 +15,8 @@ def _load(name):
     return d.get("products", d)
 
 
-def test_nine_slugs_and_safranal_held_out():
-    assert len(WARNINGS) == 9 and "macular-wellness-safranal" not in WARNINGS
+def test_all_ten_slugs():
+    assert len(WARNINGS) == 10 and "macular-wellness-safranal" in WARNINGS
 
 
 @pytest.mark.parametrize("slug", sorted(WARNINGS))
