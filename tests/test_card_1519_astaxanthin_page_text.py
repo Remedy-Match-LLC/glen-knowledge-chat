@@ -37,12 +37,43 @@ def test_no_salvianolic_name_and_nothing_else_moved(sec):
     assert BEFORE[sec].replace(*removed) == AFTER[sec]
 
 
-def test_the_page_serves_it(monkeypatch):
+DRAFT = "Astaxanthin pairs with salvianolic acid B for broad antioxidant support."
+
+
+@pytest.fixture
+def served(monkeypatch, tmp_path):
+    """The page with AI copy on and an old salvianolic draft cached for every section."""
+    import sqlite3
+
     import app
-    j = app.app.test_client().get("/begin/product-page-data/macular-wellness-astaxanthin").get_json()
-    got = {s["id"]: (s["body"] if isinstance(s["body"], str) else s["body"].get("how_it_works"))
-           for s in j["sections"] if s["id"] in AFTER}
-    assert got == AFTER
+    from dashboard import sales_pages
+    log = str(tmp_path / "log.db")
+    monkeypatch.setattr(app, "LOG_DB", log)
+    monkeypatch.setattr(app, "_SALES_AI_COPY_ENABLED", True)
+    with sqlite3.connect(log) as cx:
+        sales_pages.init_table(cx)
+        for s in AFTER:
+            sales_pages.upsert_section(cx, SLUG, s, DRAFT)
+        cx.execute("UPDATE sales_pages SET generated_at='2099-01-01T00:00:00+00:00'")
+    return app.app.test_client()
+
+
+SLUG = "macular-wellness-astaxanthin"
+
+
+def test_the_page_serves_it_over_a_cached_draft(served):
+    for _ in range(2):
+        j = served.get(f"/begin/product-page-data/{SLUG}").get_json()
+        secs = {s["id"]: s for s in j["sections"]}
+        got = {k: (secs[k]["body"] if isinstance(secs[k]["body"], str) else secs[k]["body"]["how_it_works"])
+               for k in AFTER}
+        assert got == AFTER
+        assert DRAFT not in json.dumps(j) and "salvian" not in json.dumps(j).lower()
+
+
+def test_no_draft_can_be_generated_for_it(served):
+    for s in AFTER:
+        assert served.get(f"/begin/product-page-gen/{SLUG}/{s}").status_code == 404, s
 
 
 def test_a_catalog_rebuild_keeps_it():
