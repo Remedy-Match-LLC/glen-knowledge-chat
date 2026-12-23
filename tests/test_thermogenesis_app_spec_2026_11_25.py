@@ -123,7 +123,8 @@ def test_no_other_product_or_key_changes(name):
         # Cards #1292 and #1294, 2026-12-16 (tests/test_kloud_and_cinnamon_cautions.py).
         mats = {"kloud-pemf-mini", "kloud-pemf-maxi", "cinnamon-blue-drops",
                 "spleen-support", "macular-wellness-crocin", "immune-intelligence-powder"}  # card #1288
-        assert added <= seven | dhea | mats, added
+        # Card #1512, 2026-12-23: Astaxanthin's list pinned (tests/test_card_1512_lycopene_astaxanthin_rows.py).
+        assert added <= seven | dhea | mats | {"macular-wellness-astaxanthin"}, added
         for s in dhea:
             assert set(new[s]) == {"warning", "chat_caution", "ingredients_source"}, s
         for s in seven:
@@ -179,6 +180,11 @@ def test_no_other_product_or_key_changes(name):
               "spike-shield", "vitreous-vitality", "stress-release", "b17-max"):
         later.setdefault(s, set()).update({"warning", "chat_caution"})
     later["bioavailability-blend"] = {"ingredients", "content_since"}   # two amounts, held just below that test
+    # Card #1512 (Glen approved 2026-12-23T18:07:48Z): rows only, warnings unchanged.
+    # Held by tests/test_card_1512_lycopene_astaxanthin_rows.py.
+    later.setdefault("macular-wellness-lycopene", set()).update({"ingredients", "note_card_1512"})
+    later.setdefault("macular-wellness-astaxanthin", set()).update(
+        {"ingredients", "ingredients_source", "note_card_1512"})
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])

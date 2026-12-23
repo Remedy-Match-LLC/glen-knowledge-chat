@@ -4553,7 +4553,58 @@
     "warning": "Do not use if you are pregnant or breastfeeding. Consult your health professional before use if you take prescription medications, especially blood thinners or hormone therapies. Also consult first if you have a bleeding disorder, liver concerns or a hormone-sensitive condition, or are planning surgery. Stop use and consult your physician if you notice yellowing of the skin or eyes, or dark urine. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
     "chat_caution": true
   },
+  "macular-wellness-astaxanthin": {
+    "ingredients": [
+      {
+        "name": "5-MTHF",
+        "dose": "200 mcg"
+      },
+      {
+        "name": "Adenosyl 90% & Methyl 10% Cobalamin",
+        "dose": "1 mg"
+      },
+      {
+        "name": "Coenzyme Q10, CoQ10, Ubiquinone",
+        "dose": "50 mg"
+      },
+      {
+        "name": "NAC",
+        "dose": "200 mg"
+      },
+      {
+        "name": "Tetrahydrocurcumin, water soluble Curcuminoid",
+        "dose": ""
+      },
+      {
+        "name": "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa",
+        "dose": ""
+      },
+      {
+        "name": "Trans-Resveratrol",
+        "dose": "50 mg"
+      },
+      {
+        "name": "Sesamin 98% (Sesamum indicum)",
+        "dose": "17 mg"
+      },
+      {
+        "name": "Astaxanthin 98% Haematococcus pluvialis",
+        "dose": ""
+      },
+      {
+        "name": "Astaxanthin",
+        "dose": "12 mg"
+      },
+      {
+        "name": "Curcumin 95% HPLC",
+        "dose": "100 mg"
+      }
+    ],
+    "ingredients_source": "db-formulations-2026-06-25",
+    "note_card_1512": "Glen read the bottle on 2026-10-24: no salvianolic acid B. Card 1512 (approved 2026-12-23T18:07:48Z) removed both salvianolic rows, the dosed 50 mg one and the quantity-less one. Warning unchanged. Pinned here so a FileMaker replay cannot restore them."
+  },
   "macular-wellness-lycopene": {
+    "note_card_1512": "Card 1512 (approved 2026-12-23T18:07:48Z), Glen's 2026-09-09 ruling: the quantity-less 'Salvianolic Acid B' row and the 0 mg Tetrahydrocurcumin row removed. The dosed Salvianolic Acid B 20% 50 mg row stays (the June 2026 label lists it). Warning unchanged.",
     "ingredients_source": "db-formulations-2026-06-25; lycopene 30 mg from the 2026-10-30 label read (production)",
     "warning": "Avoid use in pregnancy or while nursing. Stop taking this formula 1 to 2 weeks before surgery or dental work. Resume it only when the surgeon or dentist for the procedure approves. If you take a blood thinner or daily aspirin, consult your physician before use. The danshen in this formula can strengthen the effect of warfarin. Ask your pharmacist if you take any prescription medicine. Avoid use if you have gallstones or a bile duct problem. If you receive eye injections, tell your eye doctor that you take this. Stop use and seek care if you notice dark urine or yellow skin.",
     "intro": "Macular Wellness Lycopene supports the health of the macula. It combines lycopene with CoQ10 and NAC. It also contains curcumin, resveratrol and pterostilbene. Salvianolic acid B and black rice C3G add more plant compounds. Folate as 5-MTHF and vitamin B12 complete the formula.",
@@ -4590,10 +4641,6 @@
         "dose": "100 mg"
       },
       {
-        "name": "Tetrahydrocurcumin, water soluble Curcuminoid",
-        "dose": "0 mg"
-      },
-      {
         "name": "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa",
         "dose": "25 mg"
       },
@@ -4604,10 +4651,6 @@
       {
         "name": "Lycopene",
         "dose": "30 mg"
-      },
-      {
-        "name": "Salvianolic Acid B",
-        "dose": ""
       },
       {
         "name": "Pterostilbene; Trans Pterostilbene",
