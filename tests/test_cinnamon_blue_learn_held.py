@@ -33,17 +33,32 @@ def test_no_learn_more_text_and_none_is_written(writer):
     assert writer == []
 
 
-def test_the_product_page_keeps_its_warning_and_drops_the_link():
+def test_the_product_page_keeps_its_warning_research_and_order():
+    """Only the Learn more text is held (card #1313). The warning, the Order section, the
+    research section and its draft stay (blind review: the ruling is narrower than the
+    Infoceutical hold)."""
     c = app.app.test_client()
+    P = json.loads((ROOT / "data/products.json").read_text())["products"][SLUG]
     d = c.get(f"/begin/product-page-data/{SLUG}").get_json()
-    ids = [s["id"] for s in d["sections"]]
-    assert "caution" in ids or any(i.startswith("caution") for i in ids)
-    for s in d["sections"]:
-        if s["id"] == "research":
-            assert s["body"].get("learn_url") == "" and s["body"].get("learn_hidden") is True
+    secs = {s["id"]: s for s in d["sections"]}
+    assert secs["caution"]["body"] == P["warning"]
+    assert "cta" in secs and "research" in secs
+    assert secs["research"]["body"]["learn_url"] == ""
+    assert secs["research"]["body"]["learn_hidden"] is True
+    assert not app._learn_held(app._get_product(SLUG))        # research draft not held
     b = c.get(f"/begin/product-data/{SLUG}").get_json()
-    assert b["learn_url"] == ""
-    assert "methylene blue" in json.dumps(d).lower()
+    assert b["learn_url"] == "" and "research_hidden" not in b
+
+
+def test_a_cache_miss_writes_nothing(monkeypatch, writer):
+    monkeypatch.setattr(pc, "_cache_get", lambda slug, t: None)
+    d = app.app.test_client().get(f"/begin/learn-data/{SLUG}").get_json()
+    assert d["markdown"] == "" and writer == []
+
+
+def test_only_this_record_is_held():
+    P = json.loads((ROOT / "data/products.json").read_text())["products"]
+    assert [s for s, p in P.items() if isinstance(p, dict) and "learn_held" in p] == [SLUG]
 
 
 def test_the_twin_and_other_products_are_untouched(writer):
