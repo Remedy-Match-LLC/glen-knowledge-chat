@@ -1,7 +1,7 @@
 """Card #1519 (Glen approved 2026-12-23T18:18:30Z): Astaxanthin's page text names no
 salvianolic acid (his 2026-10-24 bottle reading). Route (b): the live AI text with only its
 three salvianolic acid B mentions taken out, read and approved word for word, pinned in
-page_text so it is never redrafted. content_since drops the old cached drafts."""
+page_text so it is never redrafted. The pin keeps every cached or new draft off these three sections."""
 import json
 from pathlib import Path
 
@@ -24,7 +24,9 @@ AFTER = {
 
 def test_page_text_is_the_approved_wording():
     assert P["page_text"] == AFTER
-    assert P["content_since"] == "2026-12-23T18:30:00Z"
+    # No content_since (blind review): it would also redraft the buy page's "How it works"
+    # and the Learn more page with unreviewed AI text. The pin alone holds these three.
+    assert "content_since" not in P
 
 
 @pytest.mark.parametrize("sec", ["intro", "description", "research"])
@@ -80,7 +82,6 @@ def test_a_catalog_rebuild_keeps_it():
     from scripts.apply_enrichment import apply_corrections
     corr = json.loads((ROOT / "data/products-manual-corrections.json").read_text())["macular-wellness-astaxanthin"]
     p = json.loads(json.dumps(P))
-    for k in ("page_text", "content_since"):
-        p.pop(k)
+    p.pop("page_text")
     apply_corrections({"macular-wellness-astaxanthin": p}, {"macular-wellness-astaxanthin": corr})
-    assert p["page_text"] == AFTER and p["content_since"] == P["content_since"]
+    assert p["page_text"] == AFTER and "content_since" not in p
