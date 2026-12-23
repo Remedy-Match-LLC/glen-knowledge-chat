@@ -36,7 +36,7 @@ FILEMAKER_469 = [
     ("Allicin 25% (Allium sativum)", "2.6 mg"),
     ("Maitake Polysaccharides 50% (Grifola frondosa)", "100 mg"),
     ("Thymoquinone 20% (Nigella sativa)", "8 mg"),
-    ("Pullulan 00 vegi capsule", ""),
+    ("Pullulan 00 vegi capsule", "1 ea."),   # FileMaker: 1 ea.
     ("Zinc Bisglycinate (20% Zn)", "25 mg"),
     ("Andrographolide 98% (Andrographis paniculata)", "16.7 mg"),
     ("EMIQ 98% (Enzymatically Modified Isoquercetrin) (Sophorae japonica)", "33 mg"),
@@ -108,3 +108,18 @@ def test_each_purity_matches_its_name(name):
     rows = d.get("products", d)["shields-up"]["ingredients"]
     got = {k: r.get("purity_pct") for r in rows for k in PURITY if r["name"].startswith(k)}
     assert got == PURITY
+
+
+COMPOUND_MG = {"Vitamin D3": 1.3, "NAC": 200.0, "Elderberry": 60.0, "Ginsenosides": 3.3, "Allicin": 2.6,
+               "Maitake": 100.0, "Thymoquinone": 8.0, "Zinc": 25.0, "Andrographolide": 16.7, "EMIQ": 33.0,
+               "Reishi": 33.0, "*Gingerols": 20.0}
+
+
+@pytest.mark.parametrize("name", ["products.json", "products-manual-corrections.json"])
+def test_each_compound_mg_matches_filemaker(name):
+    d = json.load(open(os.path.join(os.path.dirname(__file__), "..", "data", name)))
+    rows = d.get("products", d)["shields-up"]["ingredients"]
+    got = {k: r.get("compound_mg") for r in rows for k in COMPOUND_MG if r["name"].startswith(k)}
+    assert got == COMPOUND_MG
+    cap = [r for r in rows if r["name"].startswith("Pullulan")]
+    assert len(cap) == 1 and cap[0]["dose"] == "1 ea."
