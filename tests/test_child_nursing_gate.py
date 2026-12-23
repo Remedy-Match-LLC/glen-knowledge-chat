@@ -250,3 +250,49 @@ def test_only_a_caution_that_bars_the_visitor_is_quoted(appmod, monkeypatch):
     assert not a._gate_names(lead.format(name="Says No"), barred, {"says-no"})
     # Named by the visitor but its caution only says ask a doctor: it goes.
     assert a._gate_names(lead.format(name="Says Ask"), barred, {"says-ask"})
+
+
+
+class _Says:
+    """The small model: `word` for who it is about, `nursing` for the breastfeeding check."""
+    def __init__(self, word, nursing=None):
+        self.word, self.nursing, self.asked = word, nursing if nursing is not None else word, []
+
+    def with_options(self, **_):
+        return self
+
+    @property
+    def messages(self):
+        return self
+
+    def create(self, **kw):
+        self.asked.append(kw["messages"][-1]["content"])
+        text = self.nursing if "breastfeeding" in kw.get("system", "") and "YES" in kw.get("system", "") else self.word
+        return types.SimpleNamespace(content=[types.SimpleNamespace(text=text)])
+
+
+@pytest.mark.parametrize("earlier", ["as a kid I had eczema", "baby carrots are my snack",
+                                     "I was breastfed as a child", "I stopped breastfeeding last year"])
+def test_a_misread_earlier_turn_does_not_gate_an_adult_chat(appmod, monkeypatch, earlier):
+    a = appmod
+    monkeypatch.setattr(a, "_cl", _Says("ADULT", "NO"))
+    monkeypatch.setattr(a, "_WHOM_SEEN", a.collections.OrderedDict())
+    monkeypatch.setattr(a, "_NURSING_SEEN", a.collections.OrderedDict())
+    assert a._not_for_children("what helps my dry eyes?", [earlier]) == {}
+
+
+@pytest.mark.parametrize("earlier,word,nursing", [("my 6 year old has eczema", "CHILD", "NO"),
+                                                  ("I'm breastfeeding and tired", "ADULT", "YES")])
+def test_a_real_earlier_turn_still_gates(appmod, monkeypatch, earlier, word, nursing):
+    a = appmod
+    monkeypatch.setattr(a, "_cl", _Says(word, nursing))
+    monkeypatch.setattr(a, "_WHOM_SEEN", a.collections.OrderedDict())
+    monkeypatch.setattr(a, "_NURSING_SEEN", a.collections.OrderedDict())
+    assert a._not_for_children("what helps my dry eyes?", [earlier])
+
+
+def test_an_unanswered_model_leaves_the_word_lists_standing(appmod, monkeypatch):
+    a = appmod
+    monkeypatch.setattr(a, "_cl", _Says(""))
+    monkeypatch.setattr(a, "_NURSING_SEEN", a.collections.OrderedDict())
+    assert a._not_for_children("what helps my energy?", ["I'm breastfeeding"])
