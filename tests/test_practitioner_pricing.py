@@ -134,7 +134,7 @@ def _global():
 
 def test_ceilings_open_total_uses_program_total_curve():
     c = pp.ceilings(_global())
-    # program_total default maxes at 29 (qty 18); open_total ceiling mirrors it
+    # program_total default maxes at 29 (qty 12, flat beyond); open_total ceiling mirrors it
     assert c["program_total"] == 29.0
     assert c["open_total"] == 29.0
     assert c["same_sku"] == 29.0

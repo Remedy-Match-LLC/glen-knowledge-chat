@@ -25,7 +25,9 @@ DEFAULTS = {
     # conflicts with the public store; inherits legacy volume_anchors on back-compat).
     "discounts": {
         "same_sku":      {"enabled": True,  "anchors": [[1, 0], [12, 29]]},
-        "program_total": {"enabled": True,  "anchors": [[1, 0], [18, 29]]},
+        # Member order-total curve reaches the $50 floor at 12 bottles, the curve Rae's
+        # invoices run (volume_anchors): $65 at 4, $61 at 6, $56 at 9 (card #1467).
+        "program_total": {"enabled": True,  "anchors": [[1, 0], [12, 29]]},
         "open_total":    {"enabled": False, "anchors": [[1, 0], [12, 0]]},
     },
 }

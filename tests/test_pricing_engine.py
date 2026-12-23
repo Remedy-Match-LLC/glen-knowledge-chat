@@ -123,7 +123,7 @@ def test_open_total_pct_default_off_then_on_via_override():
 
 def test_program_total_pct_gated_on_membership():
     s = pricing.load_settings({})
-    # default program_total ramp now maxes at 18 FFs (29%).
+    # default program_total ramp maxes at 12 FFs (29%), flat beyond (card #1467).
     assert pricing.program_total_pct(18, s, program_member=False) == 0
     assert pricing.program_total_pct(18, s, program_member=True) == 29
 
