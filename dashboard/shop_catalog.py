@@ -35,9 +35,11 @@ def _first_gallery_image(product):
 
 
 def card(product):
+    """A waiting-list product carries no price: its page takes no order (Glen, card #1546,
+    2026-12-23, "Fix the shop listing now")."""
     slug = product["slug"]
     return {"slug": slug, "name": (product.get("name") or slug).strip(),
-            "price_cents": int(product.get("price_cents") or 0),
+            "price_cents": None if product.get("waitlist_only") else int(product.get("price_cents") or 0),
             "image": product.get("image") or _first_gallery_image(product),
             "url": destination_for(slug)}
 

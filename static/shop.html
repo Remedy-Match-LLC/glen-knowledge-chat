@@ -146,7 +146,7 @@
         var img = p.image ? '<img src="' + esc(p.image) + '" alt="" loading="lazy">'
                           : '<div class="ph" aria-hidden="true">' + esc(p.name.charAt(0)) + '</div>';
         return '<a class="card" href="' + esc(p.url) + '">' + img + '<span class="nm">' + esc(p.name) +
-          '</span><span class="pr">from ' + money(p.price_cents) + '</span></a>';
+          '</span>' + (p.price_cents == null ? '' : '<span class="pr">from ' + money(p.price_cents) + '</span>') + '</a>';
       }).join("");
     }
     function load(){
