@@ -56,10 +56,112 @@ def test_astaxanthin_warning_unchanged():
 
 def test_lycopene_warning_and_copy_unchanged():
     v = P["macular-wellness-lycopene"]
-    assert "danshen" in v["warning"].lower()
     assert "It has 50 mg salvianolic acid B 20%" in json.dumps(v, ensure_ascii=False)
 
 
 @pytest.mark.parametrize("slug", ["macular-wellness-crocin", "macular-wellness-safranal"])
 def test_crocin_and_safranal_keep_their_only_salvianolic_row(slug):
     assert ("Salvianolic Acid B", "") in rows(slug)
+
+
+# Exact rows after the change, in order (review round 2: counts and names alone let a dose drift).
+LYCOPENE_ROWS = [
+    [
+        "5-MTHF",
+        "200 mcg"
+    ],
+    [
+        "Adenosyl 90% & Methyl 10% Cobalamin",
+        "1 mg"
+    ],
+    [
+        "Coenzyme Q10, CoQ10, Ubiquinone",
+        "50 mg"
+    ],
+    [
+        "NAC",
+        "100 mg"
+    ],
+    [
+        "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa",
+        "25 mg"
+    ],
+    [
+        "Trans-Resveratrol",
+        "50 mg"
+    ],
+    [
+        "Lycopene",
+        "30 mg"
+    ],
+    [
+        "Pterostilbene; Trans Pterostilbene",
+        "50 mg"
+    ],
+    [
+        "Curcumin 95% HPLC",
+        "100 mg"
+    ],
+    [
+        "Salvianolic Acid B 20%",
+        "50 mg"
+    ]
+]
+ASTAXANTHIN_ROWS = [
+    [
+        "5-MTHF",
+        "200 mcg"
+    ],
+    [
+        "Adenosyl 90% & Methyl 10% Cobalamin",
+        "1 mg"
+    ],
+    [
+        "Coenzyme Q10, CoQ10, Ubiquinone",
+        "50 mg"
+    ],
+    [
+        "NAC",
+        "200 mg"
+    ],
+    [
+        "Tetrahydrocurcumin, water soluble Curcuminoid",
+        ""
+    ],
+    [
+        "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa",
+        ""
+    ],
+    [
+        "Trans-Resveratrol",
+        "50 mg"
+    ],
+    [
+        "Sesamin 98% (Sesamum indicum)",
+        "17 mg"
+    ],
+    [
+        "Astaxanthin 98% Haematococcus pluvialis",
+        ""
+    ],
+    [
+        "Astaxanthin",
+        "12 mg"
+    ],
+    [
+        "Curcumin 95% HPLC",
+        "100 mg"
+    ]
+]
+# Every warning frozen as it was on main before the change.
+LYCOPENE_WARNING = "Avoid use in pregnancy or while nursing. Stop taking this formula 1 to 2 weeks before surgery or dental work. Resume it only when the surgeon or dentist for the procedure approves. If you take a blood thinner or daily aspirin, consult your physician before use. The danshen in this formula can strengthen the effect of warfarin. Ask your pharmacist if you take any prescription medicine. Avoid use if you have gallstones or a bile duct problem. If you receive eye injections, tell your eye doctor that you take this. Stop use and seek care if you notice dark urine or yellow skin."
+
+
+@pytest.mark.parametrize("src", [P, C], ids=["products", "corrections"])
+def test_exact_rows(src):
+    assert [list(r) for r in rows("macular-wellness-lycopene", src)] == LYCOPENE_ROWS
+    assert [list(r) for r in rows("macular-wellness-astaxanthin", src)] == ASTAXANTHIN_ROWS
+
+
+def test_lycopene_warning_exactly_unchanged():
+    assert P["macular-wellness-lycopene"]["warning"] == LYCOPENE_WARNING
