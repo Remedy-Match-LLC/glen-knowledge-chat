@@ -96,8 +96,9 @@ _MARKER = "⟦"
 class Filter:
     """Takes text as it streams and hands back whole sentences, without those that vouch."""
 
-    def __init__(self):
+    def __init__(self, sentence=None):
         self.held, self.kept, self.dropped = "", False, 0
+        self.sentence = sentence or doctor_line.SENTENCE   # card #1506: the reader's form
         self.heading, self.lost = "", False      # a heading waits until something under it stays
 
     def _pass(self, piece):
@@ -139,12 +140,12 @@ class Filter:
         if self.heading and not self.lost:
             rest, self.heading = rest + self.heading, ""
         if self.dropped and not self.kept:
-            rest = doctor_line.SENTENCE + ("\n\n" if rest.strip() else "") + rest
+            rest = self.sentence + ("\n\n" if rest.strip() else "") + rest
         return rest
 
 
-def clean(text):
-    f = Filter()
+def clean(text, sentence=None):
+    f = Filter(sentence)
     body = f.feed(str(text or ""))
     return body + f.close() if f.dropped == 0 else _tidy(body + f.close())
 

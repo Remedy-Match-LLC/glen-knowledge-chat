@@ -28,6 +28,13 @@ def test_the_two_sentences_differ_by_one_word():
     "my 3yo has a cough",
     "for my mom, she has a pacemaker",
     "my daughter is 14 and pregnant",
+    # Blind review.
+    "sister is pregnant",
+    "husband has a pacemaker",
+    "my pregnant wife",
+    "my daugter is pregnant",
+    "can I give this to my son, he has an insulin pump",
+    "how much should I give my 5 year old?",
 ])
 def test_someone_else_gets_their_doctor(q):
     assert d.asked_for(q) == "other"
@@ -48,6 +55,17 @@ def test_someone_else_gets_their_doctor(q):
     "I am pregnant; my husband has a pacemaker. Can I take this?",
     "I'm 7 months pregnant",
     "I have a pacemaker and so does my dad",
+    # Blind review: a pregnant or nursing visitor is never told "their doctor".
+    "will it hurt my baby, im pregnant",
+    "is it safe for my unborn baby",
+    "can i take this while nursing my baby",
+    "im breastfeeding my 4 month old can i take it",
+    "is it ok while breastfeeding my son",
+    "my son is 7 i am pregnant can we use it",
+    "my dad has a pacemaker and so do I",
+    "my husband and i both have pacemakers",
+    "me and my husband both have pacemakers",
+    "my mom has a pacemaker, I am pregnant",
 ])
 def test_the_visitor_themselves_gets_your_doctor(q):
     assert d.asked_for(q) == "self"
@@ -63,3 +81,24 @@ def test_never_a_second_copy_in_either_form(already):
 def test_no_child_pregnancy_or_device_adds_nothing():
     assert d.line("what helps my husband sleep?", "Some answer.") == ""
     assert d.sentence("what helps my husband sleep?") == YOURS
+
+
+def test_an_answer_left_empty_says_their_doctor_for_someone_else():
+    from dashboard import no_vouching, vouch_judge
+    assert no_vouching.clean("Yes, magnesium is perfectly safe for him.", THEIRS).startswith(THEIRS)
+    assert no_vouching.clean("Yes, magnesium is perfectly safe for you.").startswith(YOURS)
+    judge = lambda *a, **k: None
+    out = vouch_judge.careful("Yes, it is perfectly safe.", judge, None, fallback=THEIRS, judge_again=False)
+    assert out in (THEIRS, "Yes, it is perfectly safe.")
+
+
+def test_the_app_passes_the_question_to_the_fallback(monkeypatch):
+    import app
+    seen = {}
+    def fake(text, *a, **k):
+        seen["fallback"] = k.get("fallback")
+        return k.get("fallback")
+    monkeypatch.setattr(app._vouch_judge, "careful", fake)
+    assert app._careful("Yes, safe for him.", query="my son has an insulin pump, is magnesium ok?") == THEIRS
+    assert app._careful("Yes, safe.", query="I have a pacemaker, is magnesium ok?") == YOURS
+    assert app._careful("Yes, safe.") is True     # no question: unchanged behaviour

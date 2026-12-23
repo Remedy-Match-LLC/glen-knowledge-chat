@@ -262,4 +262,6 @@ def careful(text, ask_judge, ask_again=None, keep=lambda piece: False, judge_aga
     if gone or mixed:
         print(f"[chat] vouching taken out: {len(gone)} line(s), {len(mixed)} clause(s)", flush=True)
     out = without(text, gone + mixed, tidy={li for li, _, _ in mixed})
-    return out if re.search(r"\w", out) else (doctor_line.SENTENCE if fallback else "")
+    # Card #1506: a caller that knows the question passes the sentence in the reader's form.
+    return out if re.search(r"\w", out) else ((fallback if isinstance(fallback, str) else doctor_line.SENTENCE)
+                                              if fallback else "")

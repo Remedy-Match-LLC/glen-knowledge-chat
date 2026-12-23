@@ -229,9 +229,19 @@ _SELF = re.compile(
 _FIRST = re.compile(r" (?:i|im|ive|id|me|my|mine) ")
 # A child is someone else, unless the visitor gives their own age ("I am 15", "I'm a 15 year old").
 _OWN_AGE = re.compile(r" (?:im|i am|i m) (?:only |just )?(?:a )?(?:[1-9]|1[0-7]) ?(?:y|yr|yrs|year|years|yo)?(?: ?olds?)? ")
-# He, she or they before a mention: someone else. "I'm" right before it: the visitor.
-_THIRD = re.compile(r" (?:he|she|they|hes|shes|theyre|him|her|his|their|them)(?: is| are| s| re| has| have)? ")
-_I_AM = re.compile(r" (?:i|im|i am|i m|ive|i have|i ve) ")
+# He, she or they: someone else.
+_THIRD = re.compile(r" (?:he|she|they|hes|shes|theyre|him|her|his|their|them) ")
+# A relative named with no "my": "wife is pregnant", "husband has a pacemaker".
+_BARE_REL = re.compile(r"(?:^| )" + _REL + r"(?: is| s| has| have| had| wears?| uses?) ")
+# The visitor themselves. "I" as the one giving it to someone else does not count.
+_ME = re.compile(r" (?:i|im|i m|ive|i ve|id|i d|me|myself|mine|my own) ")
+_GIVER = re.compile(r" (?:can|could|should|may|do|would|will|how (?:do|can|should|much should)|what (?:can|should)) (?:i|we) "
+                    r"(?:\w+ ){0,2}?(?:give|giving|get|buy|use it on|use this on|use on|put|start|try it on|try this on) "
+                    r"| (?:i|we) (?:want|need|would like|d like) to (?:give|get|buy|start) | i give | i gave | i am giving | im giving ")
+# Nursing or an unborn baby is the visitor's, unless a woman is named as nursing.
+_HERS = re.compile(r" (?:unborn|nursing|breastfeeding|breast feeding|breastfeed|pregnant with) ")
+_HER_NURSING = re.compile(r" (?:she|shes|she is|wife|daughter|sister|partner|girlfriend|mom|mum|mother|daughter in law)"
+                          r"(?: is| s)? (?:\w+ )?(?:nursing|breastfeeding|breast feeding|pregnant with) ")
 
 
 def prescriber_reader(turns, medicine_found=False):
@@ -267,33 +277,21 @@ def prescriber_line(answer, reader="self"):
 def asked_for(text):
     """Whose child, pregnancy or device the question is about (card #1506): "other" or "self".
 
-    Each mention is read with the few words before it: "my daughter is pregnant", "my wife
-    while pregnant" and "my husband has a pacemaker" are someone else; "I am pregnant" and
-    "I have a pacemaker" are the visitor. A child is someone else unless the visitor gives
-    their own age. When mentions differ, the visitor wins ("I am pregnant; my husband has a
-    pacemaker"), as with the prescriber line: the one reading is the one who can act."""
+    "Other" only when someone else is named and the visitor says nothing of themselves. Any
+    "I", "me" or "myself" keeps "self" ("will it hurt my baby, im pregnant", "my dad has a
+    pacemaker and so do I"), except as the one giving it ("can I give this to my son").
+    Nursing and an unborn baby are the visitor's own, unless she or a named woman is said
+    to be nursing. Wrong toward "self" costs the old approved wording; wrong toward "other"
+    tells a pregnant visitor her own doctor is someone else's, so the tie goes to "self"."""
     q = " " + norm(str(text or "")).strip() + " "
-    found = []
-    for pat, t in ((DEVICE, q), (PREGNANT, _PARCEL.sub(" ", q)), (CHILD, _GROWN.sub(" ", q))):
-        for m in pat.finditer(t):
-            before = " " + " ".join(t[:m.start()].split()[-6:]) + " "
-            near = " " + " ".join((before + m.group(0)).split()) + " "   # "my wife is expecting"
-            if pat is CHILD:
-                found.append("self" if _OWN_AGE.search(" " + " ".join((near + t[m.end():][:20]).split()) + " ")
-                             else "other")
-            elif _OTHER.search(near) or _THIRD.search(near):
-                found.append("other")
-            elif _FIRST.search(before) or _I_AM.search(near):
-                found.append("self")
-            else:
-                found.append("")
-    if not found:
+    if not kinds(q):
         return "self"
-    if "self" in found:
+    me = _GIVER.sub(" ", q)
+    if _ME.search(me) or (_HERS.search(q) and not _HER_NURSING.search(q)):
         return "self"
-    if "other" in found:
-        return "other"
-    return "other" if _OTHER.search(q) or _THIRD.search(q) else "self"
+    named = _OTHER.search(q) or _THIRD.search(q) or _BARE_REL.search(q)
+    child = CHILD.search(_GROWN.sub(" ", q)) and not _OWN_AGE.search(q)
+    return "other" if named or child else "self"
 
 
 def sentence(query):
