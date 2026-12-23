@@ -20,34 +20,12 @@ VITAMIN_A = {"name": "Vitamin A (retinyl acetate)",
              "dose": "8,520 mcg RAE (28,400 IU), 947% of the Daily Value"}
 CAUTION_START = "Each capsule supplies 8,520 mcg RAE (28,400 IU) of preformed vitamin A."
 PREGNANCY = "Do not use if you are pregnant, may become pregnant or are breastfeeding."
-CAUTION_END = "Consult first too if you have a bleeding disorder, or before planned surgery. Keep out of reach of children."
-# Word for word from remedymatch.com 315 (marketing apply-long.html, 2026-10-26).
-CAUTION = (
-    "Each capsule supplies 8,520 mcg RAE (28,400 IU) of preformed vitamin A. "
-    "That is nearly 3 times the adult daily upper limit of 3,000 mcg RAE (10,000 IU). "
-    "The limit counts preformed vitamin A from food and supplements together. "
-    "The jar label says retinyl palmitate 2,500 IU and up to 3 capsules a day. "
-    "That label is wrong for this batch. "
-    "Follow this page instead. "
-    "Take no more than 1 capsule a day, and only as guided by your health professional. "
-    "Do not take it for longer than 6 months unless your health professional advises it. "
-    "Do not add other sources of preformed vitamin A. "
-    "These include multivitamins, cod liver oil, liver and other formulas that list vitamin A, including our own. "
-    "Do not use with retinoid medicines such as isotretinoin or acitretin. "
-    "Do not use with tetracycline antibiotics such as doxycycline or minocycline. "
-    "Do not use if you are pregnant, may become pregnant or are breastfeeding. "
-    "Do not give it to anyone under 18. "
-    "Stop and seek advice if you notice headache, blurred vision, nausea, dizziness, bone or joint pain, or dry, peeling skin. "
-    "Do not use if you have Stargardt disease or another ABCA4 retinal condition. "
-    "Do not use if you are allergic to pineapple. "
-    "Consult your health professional before use if you have liver or kidney disease or drink alcohol daily. "
-    "Consult your health professional before long-term use if you have osteoporosis or low bone density. "
-    "Also consult first if you take any medicine, especially blood-thinning or blood-sugar medicines. "
-    "This includes aspirin and ibuprofen. "
-    "Consult first too if you have a bleeding disorder, or before planned surgery. "
-    "Keep out of reach of children."
-           # Card #1288, 2026-12-16.
-           " This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.")
+CAUTION_END = "Keep out of reach of children."   # card #1453 moved the surgery sentence up
+# Word for word from remedymatch.com 315 (2026-10-26), with card #1288's vinpocetine line
+# (2026-12-16), as rewritten by Glen's card #1453 (2026-12-23).
+from tests.card_1453_warnings import WARNINGS as _CARD_1453
+CAUTION = _CARD_1453[SLUG]
+assert CAUTION.startswith(CAUTION_START) and PREGNANCY in CAUTION
 DATA = os.path.join(os.path.dirname(__file__), "..", "data")
 
 

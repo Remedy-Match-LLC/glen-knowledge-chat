@@ -12,6 +12,7 @@ import shutil
 import pytest
 
 import app
+from tests.card_1453_warnings import WARNINGS as CARD_1453
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 LINE = ("This formula contains vinpocetine, so do not use it if you are pregnant or could "
@@ -129,7 +130,9 @@ def test_each_record_and_its_correction_carry_the_line(slug):
     p, c = _products()[slug], _data("products-manual-corrections.json")[slug]
     assert p["chat_caution"] is True and c["chat_caution"] is True
     assert c["warning"] == p["warning"]
-    if slug in APPENDED:
+    if slug in CARD_1453:   # card #1453 rewrote these; the vinpocetine line stays in them
+        assert p["warning"] == CARD_1453[slug] and LINE in p["warning"]
+    elif slug in APPENDED:
         before = APPENDED[slug] or p["warning"][:-len(LINE) - 1]
         assert before and p["warning"] == _expected(slug, before)
     elif slug in FOLLOWED:
