@@ -28,7 +28,8 @@ from dashboard import people as _pe
 LISTS = {"neuro-magnesium": "retina-renew-waitlist",
          "scar-soft-drink": "scar-soft-drink-waitlist",
          "fungal-nail-repair": "fungal-nail-repair-waitlist",
-         "alkalize-bicarbonate-blend": "alkalize-bicarbonate-blend-waitlist"}
+         "alkalize-bicarbonate-blend": "alkalize-bicarbonate-blend-waitlist",
+         "seaamino-syntropy": "seaamino-syntropy-waitlist"}
 
 # Every string a person sees, per list. Retina Renew's are Glen's approved wording of
 # 2026-09-29, word for word, except the consent (Glen, 2026-10-09: "fix Retina Renew also";
@@ -95,6 +96,24 @@ TEXTS = {
                       "ready to order:"),
         "page_title": "Confirm your Alkalize Bicarbonate Blend email",
         "success": "We'll email you when Alkalize Bicarbonate Blend is ready.",
+    },
+    # Fifth list, 2026-12-23: SeaAmino Syntropy is being reformulated (Glen: "put a note that
+    # it's in reformulation and that people can sign up on a waiting list rather than
+    # order"). Every string is Glen's approved wording, cards #1526 and #1528. The intro is
+    # his four page lines, shown as one paragraph. `success` is his original email opening,
+    # moved to the page they reach after confirming, where it is true.
+    "seaamino-syntropy": {
+        "product": "SeaAmino Syntropy",
+        "consent": "Yes, email me when SeaAmino Syntropy is ready. This consent covers that email only.",
+        "intro": ("SeaAmino Syntropy is being reformulated. It is not available to order while that "
+                  "work is under way. Join the waiting list and we will email you when the new "
+                  "formulation is ready. No card, no charge."),
+        "reserve_line": "",
+        "subject": "Confirm your SeaAmino Syntropy email",
+        "body_lead": "Please confirm you'd like an email when SeaAmino Syntropy is ready:",
+        "page_title": "Confirm your SeaAmino Syntropy email",
+        "success": ("Thank you. You are on the waiting list for SeaAmino Syntropy. We will email you "
+                    "when the new formulation is ready."),
     },
 }
 # Retina Renew's consent, kept as the module constant earlier code and tests import.

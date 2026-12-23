@@ -171,6 +171,9 @@ def test_no_other_product_or_key_changes(name):
                              "enrichment_note", "note", "gk_stale", "gk_stale_reason",
                              # Page words (card #1275), held by test_bone_builder_page_wording.py.
                              "page_text"}
+    # SeaAmino Syntropy's waiting list (cards #1526 and #1528, 2026-12-23), held by
+    # tests/test_seaamino_syntropy_waitlist.py.
+    later.setdefault("seaamino-syntropy", set()).update({"waitlist_only", "hide_sections", "out_of_stock"})
     from tests.test_dhea_sport_caution import WANT as _DHEA
     from tests.test_kloud_and_cinnamon_cautions import WANT as _MATS  # cards #1292, #1294
     for s in [*_DHEA, *_MATS]:
