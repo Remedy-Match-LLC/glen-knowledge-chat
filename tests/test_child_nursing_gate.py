@@ -328,3 +328,44 @@ def test_the_scan_chat_remembers_a_child_named_earlier(appmod):
     assert a._scan_chat_turns("m@example.com", "my 6 year old has eczema") == []
     assert a._scan_chat_turns("m@example.com", "what else helps?") == ["my 6 year old has eczema"]
     assert a._scan_chat_turns("", "anything") == []
+
+
+
+def test_an_unkept_caution_on_its_own_line_goes_too(appmod, monkeypatch):
+    """Round 3: the lead line names the product; the caution under it names nothing."""
+    a = appmod
+    monkeypatch.setattr(a, "_PRODUCTS", {"products": {
+        "says-no": {"name": "Says No", "warning": "Do not use if breastfeeding. It is not for children."},
+        "says-ask": {"name": "Says Ask", "warning": "Consult your doctor before use in children or while nursing."},
+    }})
+    barred = a._Barred({"says-no": ["Says No"], "says-ask": ["Says Ask"]})
+    barred.kind, barred.gate = "nursing", True
+    barred.rules = (a._caution_match.not_for_children, a._caution_match.not_while_breastfeeding)
+    lead = a._PRE_TERMS_CAUTION_LEAD
+    text = (lead.format(name="Says Ask") + "\n\nConsult your doctor before use in children or while nursing.\n\n"
+            + lead.format(name="Says No") + "\n\nDo not use if breastfeeding. It is not for children.")
+    out = a._without_barred(text, barred, "can I take Says Ask or Says No while breastfeeding?")
+    assert "Consult your doctor" not in out
+    assert "Do not use if breastfeeding" in out
+
+
+def test_a_model_that_is_down_is_asked_once_per_message(appmod, monkeypatch):
+    a = appmod
+    calls = []
+
+    class Down:
+        def with_options(self, **_):
+            return self
+
+        @property
+        def messages(self):
+            return self
+
+        def create(self, **kw):
+            calls.append(1)
+            raise RuntimeError("down")
+    monkeypatch.setattr(a, "_cl", Down())
+    monkeypatch.setattr(a, "_NURSING_SEEN", a.collections.OrderedDict())
+    for _ in range(4):
+        assert a._nursing_now("I'm breastfeeding, what helps my energy?", [])
+    assert len(calls) == 1

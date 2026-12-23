@@ -5377,10 +5377,11 @@ def _nursing_turn(text):
         verdict = {"yes": True, "no": False}.get(word[0].strip(".").lower()) if word else None
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] breastfeeding check not answered: {type(e).__name__}", flush=True)
-    if verdict is not None:
-        _NURSING_SEEN[key] = verdict
-        while len(_NURSING_SEEN) > 500:
-            _NURSING_SEEN.popitem(last=False)
+    # Kept either way, so a model that is down is asked once per message, not once per
+    # check (round 3: 8 calls on one /chat turn). None keeps the word lists standing.
+    _NURSING_SEEN[key] = verdict
+    while len(_NURSING_SEEN) > 500:
+        _NURSING_SEEN.popitem(last=False)
     return verdict
 
 
@@ -5620,6 +5621,15 @@ def _without_barred(text, barred, query) -> str:
     if _names_one_of(text, barred):
         print(f"[chat] barred product ({getattr(barred, 'kind', 'child')}) taken out of an answer", flush=True)
         asked = {s for s, n in barred.items() if _names_one_of(query, {s: n})}
+        if getattr(barred, "gate", False):
+            # A quoted caution sits on its own line under the lead line that names the
+            # product, so it names nothing itself. Take out the caution text of every barred
+            # product not kept, except words a kept caution also says (round 3, card #1444).
+            kept = {s for s in asked if _bars_this_visitor(s, barred)}
+            keep_words = set(_caution_sentences(kept))
+            for w in _caution_sentences(set(barred) - kept):
+                if w not in keep_words:
+                    text = text.replace(w, "")
         text = _caution_match.without(text, lambda t: _gate_names(t, barred, asked))
     elif not why_line or why_line in text or not _caution_match.asks_for_something(query, text):
         return text

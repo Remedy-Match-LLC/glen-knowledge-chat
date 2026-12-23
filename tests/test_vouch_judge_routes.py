@@ -46,7 +46,10 @@ def test_a_products_own_caution_is_kept(monkeypatch):
     app._CAUTION_TEXTS["at"] = 0.0
     cl, _ = _client("X supports rest. Caution: Avoid in pregnancy or while breastfeeding; safe for most adults.", ("safe",), again="")
     monkeypatch.setattr(app, "_cl", cl)
-    out = "".join(app._client_tokens("I'm breastfeeding", [], **dict(CALL)))
+    # The judge leaves a product's own caution alone. Asked by an adult: a nursing mother
+    # is under the card #1444 gate, which takes out X and its caution with it
+    # (test_child_nursing_gate.py).
+    out = "".join(app._client_tokens("What helps me rest?", [], **dict(CALL)))
     assert "Avoid in pregnancy or while breastfeeding; safe for most adults." in out
 
 
