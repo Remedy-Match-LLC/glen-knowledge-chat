@@ -84,7 +84,7 @@ def test_a_typed_pure_powder_follows_the_pure_powder_rules():
     recs = _recs(_priced({"slug": it["slug"], "qty": 3},
                          {"slug": "pterostilbene-pure-powder", "qty": 3}))
     assert recs[it["slug"]]["unit_cents"] == 4000
-    assert recs["pterostilbene-pure-powder"]["unit_cents"] == 4000
+    assert recs["pterostilbene-pure-powder"]["unit_cents"] == 5000   # card 1553
 
 
 def test_the_preview_shows_the_typed_price(monkeypatch):

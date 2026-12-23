@@ -33,7 +33,7 @@ def test_the_key_is_what_the_store_makes_from_the_name():
 def test_the_entry_carries_the_approved_fields_and_no_prose():
     p = _product()
     assert (p["name"], p["price_cents"], p["fmp_id"], p["bottle_type"]) == (
-        NAME, 4000, "1194", "30 g")
+        NAME, 5000, "1194", "30 g")   # $50 from 1 Jan 2027 (card 1553)
     assert p["ingredients"] == [{"name": "Melissa (Melissa officinalis) 20:1 extract",
                                  "dose": "500 mg"}]
     assert p["directions"] == "Take 1 scoop 2 times daily in a drink, or as guided."

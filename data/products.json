@@ -6071,7 +6071,7 @@
   },
   "msm-powder": {
    "name": "MSM Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "MSM Powder",
    "url": "https://myhealingoasis.com/begin/product/msm-powder",
    "legacy_store_url": "https://remedymatch.com/remedies/forms/powders/pure-simple-singles/361-msm-powder",
@@ -6811,7 +6811,7 @@
   },
   "hydrolyzed-collagen": {
    "name": "Hydrolyzed Collagen Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "Hydrolyzed Collagen",
    "url": "https://myhealingoasis.com/begin/product/hydrolyzed-collagen",
    "legacy_store_url": "https://remedymatch.com/remedies/forms/powders/pure-simple-singles/417-hydrolyzed-collagen",
@@ -11674,7 +11674,7 @@
   },
   "sumac-bran-501-pure-powder": {
    "name": "Sumac Bran 50:1 Pure Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "Sumac Bran 50:1 Pure Powder",
    "url": "https://myhealingoasis.com/begin/product/sumac-bran-501-pure-powder",
    "legacy_store_url": "https://remedymatch.com/remedies/forms/powders/pure-simple-singles/329-sumac-bran-501-pure-powder"
@@ -11822,7 +11822,7 @@
   },
   "cilantro-juice-powder": {
    "name": "Cilantro Juice Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "Cilantro Juice Powder",
    "url": "https://myhealingoasis.com/begin/product/cilantro-juice-powder",
    "legacy_store_url": "https://remedymatch.com/remedies/forms/powders/pure-simple-singles/406-cilantro-juice-powder",
@@ -12374,7 +12374,7 @@
   },
   "chlorella-powder": {
    "name": "Chlorella Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "Chlorella Powder",
    "url": "https://myhealingoasis.com/begin/product/chlorella-powder",
    "legacy_store_url": "https://remedymatch.com/remedies/forms/powders/pure-simple-singles/407-chlorella-powder",
@@ -12704,7 +12704,7 @@
   },
   "seaaminos": {
    "name": "SeaAmino Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "SeaAminos",
    "aliases": [
     "SeaAmino"
@@ -13741,7 +13741,7 @@
   },
   "melissa-20-1-extract-powder": {
    "name": "Melissa 20:1 Extract Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "fmp_id": "1194",
    "bottle_type": "30 g",
    "ingredients": [
@@ -13767,7 +13767,7 @@
   },
   "pterostilbene-pure-powder": {
    "name": "Pterostilbene Pure Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "fmp_id": "1204",
    "bottle_type": "30 g",
    "ingredients": [
@@ -19807,7 +19807,7 @@
   },
   "bitter-melon-tea-powder-momordica-charantia": {
    "name": "Bitter Melon Tea Powder (Momordica charantia)",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "Bitter Melon Tea Powder (Momordica charantia)",
    "qty_pricing": false,
    "fmp_id": "873",
@@ -25141,7 +25141,7 @@
   },
   "bone-broth-powder": {
    "name": "Bone Broth powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "Bone Broth powder",
    "qty_pricing": false,
    "fmp_id": "458",
@@ -25193,7 +25193,7 @@
   },
   "hydrolyzed-pea-protein-powder": {
    "name": "Hydrolyzed Pea Protein Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "Hydrolyzed Pea Protein Powder",
    "qty_pricing": false,
    "fmp_id": "523",
@@ -25244,7 +25244,7 @@
   },
   "hydrolyzed-whey-protein-powder": {
    "name": "Hydrolyzed Whey Protein Powder",
-   "price_cents": 4000,
+   "price_cents": 5000,
    "pinecone_title": "Hydrolyzed Whey Protein Powder",
    "qty_pricing": false,
    "fmp_id": "583",

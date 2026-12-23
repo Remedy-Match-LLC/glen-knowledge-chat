@@ -45,7 +45,7 @@ def test_msm_powder_keeps_its_identity():
     """The ruling changes what is in the jar, not what the jar is or costs."""
     p = _catalog()["msm-powder"]
     assert p["name"] == "MSM Powder"
-    assert p["price_cents"] == 4000
+    assert p["price_cents"] == 5000   # Pure Powders $50 from 1 Jan 2027 (card 1553)
     assert p["fmp_id"] == "90"
 
 

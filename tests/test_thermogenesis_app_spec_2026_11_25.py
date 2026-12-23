@@ -195,6 +195,11 @@ def test_no_other_product_or_key_changes(name):
          "page_text", "note_card_1519"})
     # Card #1313: Cinnamon Blue Drops' Learn more held (tests/test_cinnamon_blue_learn_held.py).
     later.setdefault("cinnamon-blue-drops", set()).update({"learn_held", "note_card_1313"})
+    # Pure Powders $40 -> $50 on 1 Jan 2027 (Glen, cards 1552 and 1553), held by
+    # tests/test_pure_powders_fifty_dollars.py.
+    from tests.test_pure_powders_fifty_dollars import TWELVE as _POWDERS
+    for s in _POWDERS:
+        later.setdefault(s, set()).add("price_cents")
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])

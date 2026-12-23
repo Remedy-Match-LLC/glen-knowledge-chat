@@ -34,7 +34,7 @@ def test_the_key_is_what_the_store_makes_from_the_name():
 def test_the_entry_carries_the_label_fields_and_the_approved_copy():
     p = _product()
     assert (p["name"], p["price_cents"], p["fmp_id"], p["bottle_type"]) == (
-        NAME, 4000, "1204", "30 g")
+        NAME, 5000, "1204", "30 g")   # $50 from 1 Jan 2027 (card 1553)
     # The words on the jar label Glen printed 2026-10-26.
     assert p["ingredients"] == [{"name": "Pterostilbene 98% (trans-Pterostilbene)",
                                  "dose": "48 mg"}]
@@ -107,7 +107,7 @@ def test_the_order_forms_product_list_offers_it_at_forty_dollars(appmod, monkeyp
     assert r.status_code == 200
     by = {p["slug"]: p for p in r.get_json()["products"]}
     assert by[KEY]["name"] == NAME
-    assert by[KEY]["price_cents"] == 4000
+    assert by[KEY]["price_cents"] == 5000   # $50 from 1 Jan 2027 (card 1553)
 
 
 def test_the_page_shows_the_approved_copy_and_never_the_card(appmod, monkeypatch):
