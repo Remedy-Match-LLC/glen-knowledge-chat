@@ -175,6 +175,26 @@ def subjects(text):
     return found
 
 
+# Over the counter: a mention alone is not a prescribed treatment (card #1430).
+_OTC_TOPICS = {"aspirin or pain reliever", "cough suppressant"}
+
+
+def prescribed(text):
+    """True when one of the visitor's messages (one a line) names a medicine from the topic
+    lists that is not over the counter, or a prescription, medication or meds (card #1430)."""
+    for t in str(text or "").split("\n"):
+        if not t.strip():
+            continue
+        q = " ".join(c if " yet " in c else _DENIED.sub(" ", c) for c in map(_respelled, _clauses(t)))
+        q = " " + " ".join(q.split()) + " "
+        q = re.sub(r" (?:(?:baby|low dose|low-dose|an|a daily|daily) )?aspirins? ", " ", q)   # over the counter
+        if any(drug and k not in _OTC_TOPICS and drug.search(q) for k, drug, _p, _ in _TOPICS):
+            return True
+        if re.search(r" (?:prescri\w*|medications?|meds) ", q):
+            return True
+    return False
+
+
 def _said_word(text, warning):
     """The caution holds the very word the visitor used: "glaucoma" where the list asks for
     "eye pressure"."""

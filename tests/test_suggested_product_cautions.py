@@ -6,7 +6,9 @@ import pathlib
 import pytest
 
 import app
-from dashboard.doctor_line import SENTENCE
+from dashboard.doctor_line import PRESCRIBER, SENTENCE
+# PUMP is a child on insulin: card #1297's sentence, then Glen's prescriber line (card #1430).
+DOCTOR = SENTENCE + "\n\n" + PRESCRIBER
 
 P = json.loads((pathlib.Path(app.__file__).parent / "data/products.json").read_text())["products"]
 PUMP = "my son wears an insulin pump and sleeps badly. what helps?"
@@ -21,14 +23,14 @@ def tail(q, a):
 def test_the_live_answer_gets_both_cautions_then_the_doctor_sentence():
     t = tail(PUMP, LIVE)
     b, s = P["brain-cleanse"]["warning"], P["sleep-syntropy"]["warning"]
-    assert t.count(b) == 1 and t.count(s) == 1 and t.index(b) < t.index(s) < t.index(SENTENCE)
+    assert t.count(b) == 1 and t.count(s) == 1 and t.index(b) < t.index(s) < t.index(SENTENCE) < t.index(PRESCRIBER)
     assert "The caution on the product page for Brain Cleanse is:" in t
-    assert t.endswith(SENTENCE)
+    assert t.endswith(DOCTOR)
 
 
 def test_a_caution_already_given_is_not_repeated_and_its_other_names_suggest_nothing():
     a = "The caution is:\n\n" + P["brain-cleanse"]["warning"]
-    assert tail(PUMP, a) == "\n\n" + SENTENCE
+    assert tail(PUMP, a) == "\n\n" + DOCTOR
 
 
 @pytest.mark.parametrize("q,a,slug,shown", [
@@ -68,7 +70,7 @@ def test_when_it_shows(q, a, slug, shown):
 
 def test_a_failure_never_breaks_the_answer(monkeypatch):
     monkeypatch.setattr(app, "_suggested_product_slugs", lambda a: 1 / 0)
-    assert tail(PUMP, LIVE) == "\n\n" + SENTENCE
+    assert tail(PUMP, LIVE) == "\n\n" + DOCTOR
 
 
 def test_what_was_said_earlier_counts_and_a_shown_caution_is_not_repeated():

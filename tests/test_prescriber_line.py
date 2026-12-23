@@ -19,24 +19,28 @@ def _beats(text):
 
 
 def test_sentence_is_glens_wording():
-    assert PRESCRIBER == ("Please consult your prescribing doctor about any changes or additions "
-                          "to your plan for self-healing.")
+    # Card #1430 (approved 2026-12-23): clinical's two sentences, word for word.
+    assert PRESCRIBER == ("Please talk with your prescribing doctor before making any changes or "
+                          "additions to your plan for self-healing. Any change to what they "
+                          "prescribed is for you and your doctor to decide together.")
 
 
-def test_brief_asks_for_the_sentence_only_when_a_medicine_comes_up(appmod):  # noqa: F811
-    instr = appmod._brief_synth_instruction()
-    assert instr.count(PRESCRIBER) == 1
+def test_the_approved_line_counts_as_sending_them_to_the_doctor():
+    from dashboard.doctor_line import names_prescriber
+    assert names_prescriber(PRESCRIBER)
+    assert names_prescriber("**" + PRESCRIBER + "**")
+
+
+def test_every_form_carries_the_guard_and_never_the_line(appmod):  # noqa: F811
+    """Card #1430: code adds the line, so the model never sees it. It is told the guard."""
     rule = appmod._PRESCRIBER_RULE
-    assert rule in instr
     flat = " ".join(rule.split())
-    assert "touches a prescribed medicine the visitor, or someone they are asking for, takes" in flat
-    assert "An over-the-counter product alone does not call for it." in flat
-    assert "When no prescribed medicine comes up, leave the sentence out." in flat
-    assert "tell them to stop, reduce or change a medicine" in flat
-    assert "never imply that Dr. Glen treats or prescribes" in flat
-    # Before beat 5, so the brief still ends on its tease.
-    assert "immediately before beat 5, so the brief still ends on beat 5" in flat
-    assert "end its main text" not in flat
+    assert "should stop, reduce, replace, skip or delay a prescribed medicine or treatment" in flat
+    assert "Never imply that Dr. Glen treats or prescribes." in flat
+    assert "Do not write a sentence sending them to their prescribing doctor" in flat
+    assert PRESCRIBER not in rule
+    instr = appmod._brief_synth_instruction()
+    assert rule in instr and PRESCRIBER not in instr
 
 
 def test_five_beats_unchanged(appmod):  # noqa: F811
@@ -60,7 +64,7 @@ def test_doctor_sentence_not_added_twice():
     "_Please consult your **prescribing\ndoctor** before you add anything._",
     "Talk it over with the [prescribing doctor](https://example.com/x) who manages your Plavix.",
     "Please check with your Prescribing  Doctor before any additions.",
-    "> Please consult your prescribing\n> doctor about any changes or additions to your plan for self-healing.",
+    "> Please talk with your prescribing\n> doctor before making any changes or additions to your plan for self-healing.",
     "- **Please consult your\n  prescribing doctor** about any changes.",
 ])
 def test_doctor_sentence_skipped_for_marked_up_or_reworded(said):
@@ -79,11 +83,45 @@ def test_doctor_sentence_kept_when_only_a_doctor_is_named():
     assert doctor_line.line(q, "Ask your doctor about it.") == "\n\n" + SENTENCE
 
 
-def test_closing_lines_say_it_once(appmod):  # noqa: F811
+def test_closing_lines_end_with_the_approved_line_for_a_medicine(appmod):  # noqa: F811
     q = "I have a stent and take Plavix, what helps my circulation?"
-    tail = appmod._closing_lines(q, "Try more greens.\n\n" + PRESCRIBER)
-    assert SENTENCE not in tail
-    assert appmod._closing_lines(q, "Try more greens.").endswith(SENTENCE)
+    tail = appmod._closing_lines(q, "Try more greens.")
+    # The stent keeps card #1297's sentence; the prescriber line comes last.
+    assert tail == "\n\n" + SENTENCE + "\n\n" + PRESCRIBER
+    # Already at the end: not added again.
+    assert PRESCRIBER not in appmod._closing_lines(q, "Try more greens.\n\n" + SENTENCE + "\n\n" + PRESCRIBER)
+
+
+@pytest.mark.parametrize("turns", [
+    ["I take metformin. What helps energy?"],
+    ["What helps energy?", "I'm on a statin by the way"],            # an earlier turn
+    ["Can I stop my blood pressure meds if I take this?"],            # stopping, in general
+    ["Could this replace my medication?"],
+    ["Is it ok to cut back on my insulin?"],
+    ["My doctor prescribed levothyroxine."],
+    ["I'm on chemo."],
+])
+def test_the_line_follows_a_prescribed_treatment_or_a_question_about_stopping(appmod, turns):  # noqa: F811
+    *prior, q = turns
+    assert appmod._closing_lines(q, "Some answer.", prior).endswith(PRESCRIBER)
+
+
+@pytest.mark.parametrize("q", ["What helps me sleep?", "Is magnesium good for cramps?",
+                               "How do I stop snacking at night?"])
+def test_no_line_without_a_prescribed_treatment(appmod, q):  # noqa: F811
+    assert PRESCRIBER not in appmod._closing_lines(q, "Some answer.", [])
+
+
+def test_the_line_repeats_on_a_later_turn(appmod):  # noqa: F811
+    prior = ["I take warfarin.", "Thanks."]
+    assert appmod._closing_lines("And should I stop it?", "Some answer.", prior).endswith(PRESCRIBER)
+
+
+def test_a_failed_check_adds_the_line(appmod, monkeypatch):  # noqa: F811
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(appmod._caution_match, "prescribed", boom)
+    assert appmod._doctor_line("anything", "Some answer.").endswith(PRESCRIBER)
 
 
 def _origin_long_form(is_logged_in, note):
@@ -123,15 +161,9 @@ def _long_form_synth_instr(is_logged_in):
 @pytest.mark.parametrize("logged_in", [True, False])
 def test_long_form_carries_the_rule_and_is_otherwise_unchanged(appmod, logged_in):  # noqa: F811
     got = appmod._long_form_synth_instr(logged_in)
-    assert got.count(PRESCRIBER) == 1
-    rule = appmod._PRESCRIBER_RULE_BREAK_REBUILD if logged_in else appmod._PRESCRIBER_RULE_EXTENDED
+    assert PRESCRIBER not in got
+    rule = appmod._PRESCRIBER_RULE
     assert got.endswith("\n\n" + rule)
-    flat = " ".join(rule.split())
-    if logged_in:
-        assert "immediately before the closing step" in flat
-    else:
-        assert "immediately before the closing next-step line, or at the end of the main text if there is none" in flat
-        assert "before the Sources." not in flat
     before = got[:-len("\n\n" + rule)]
     assert before == _origin_long_form(logged_in, appmod._SOURCED_PRODUCT_NOTE)
 
@@ -142,18 +174,17 @@ def test_caution_answer_carries_the_rule(appmod, monkeypatch, long_form):  # noq
     for name in ("_caution_openings", "_not_on_label_lines", "_label_caffeine_lines"):
         monkeypatch.setattr(appmod, name, lambda *a, **k: [])
     got = appmod._caution_synth_instr("I take warfarin, what helps sleep?", [], long_form=long_form)
-    assert appmod._PRESCRIBER_RULE_CLOSING_STEP in got and got.count(PRESCRIBER) == 1
-    assert "immediately before the closing next step" in " ".join(got.split())
+    assert appmod._PRESCRIBER_RULE in got and PRESCRIBER not in got
 
 
 @pytest.mark.parametrize("long_form", [True, False])
 def test_protocol_answer_carries_the_rule(appmod, monkeypatch, long_form):  # noqa: F811
     monkeypatch.setattr(appmod, "_has_protocol_source", lambda *a, **k: True)
     got = appmod._protocol_synth_instr(["x"], long_form=long_form)
-    assert appmod._PRESCRIBER_RULE_CLOSING_STEP in got and got.count(PRESCRIBER) == 1
+    assert appmod._PRESCRIBER_RULE in got and PRESCRIBER not in got
 
 
 def test_every_form_routes_through_one_rule(appmod):  # noqa: F811
     q = "I take Plavix, what helps circulation?"
     for mode, logged in (("brief", False), ("full", False), ("full", True)):
-        assert PRESCRIBER in appmod._chat_synth_instr(q, [], mode, logged)
+        assert appmod._PRESCRIBER_RULE in appmod._chat_synth_instr(q, [], mode, logged)

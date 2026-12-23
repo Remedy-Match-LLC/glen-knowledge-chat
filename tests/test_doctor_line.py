@@ -44,7 +44,10 @@ def chat(appmod, monkeypatch):
 def test_who_gets_the_sentence(appmod):
     assert [q for q in HIT if not appmod._doctor_line(q, ANSWER)] == []
     assert [q for q in MISS if appmod._doctor_line(q, ANSWER)] == []
-    assert appmod._doctor_line(HIT[0], ANSWER + " " + SENTENCE) == "" == appmod._doctor_line(HIT[0], "")
+    from dashboard.doctor_line import PRESCRIBER
+    # HIT[0] is a child on insulin: the prescriber line still follows (card #1430).
+    assert appmod._doctor_line(HIT[0], ANSWER + " " + SENTENCE) == "\n\n" + PRESCRIBER
+    assert appmod._doctor_line(HIT[1], ANSWER + " " + SENTENCE) == "" == appmod._doctor_line(HIT[0], "")
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -59,7 +62,9 @@ def test_no_route_suggests_a_not_for_children_product_for_a_child(chat, route):
     from dashboard.caution_match import WHY
     text, _ = _events(_post(chat, route, HIT[0]))
     assert "Brain Cleanse" not in text and "brain-cleanse" not in text
-    assert text.count(WHY) == 1 and text.rstrip().endswith(SENTENCE)
+    # A child on insulin: card #1297's sentence, then Glen's prescriber line last (card #1430).
+    from dashboard.doctor_line import PRESCRIBER
+    assert text.count(WHY) == 1 and text.count(SENTENCE) == 1 and text.rstrip().endswith(PRESCRIBER)
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -107,7 +112,9 @@ def test_the_emailed_report_and_the_scan_chat(chat, monkeypatch):
     assert r.get_json()["answer"] == want
     for said in (chat._generate_full_answer(HIT[0], "self-healing")[0],
                  chat.app.test_client().post("/member/scan-analysis/chat", json={"query": HIT[0]}).get_json()["answer"]):
-        assert "Brain Cleanse" not in said and said.endswith(SENTENCE)
+        # HIT[0] is a child on insulin: the prescriber line comes last (card #1430).
+        from dashboard.doctor_line import PRESCRIBER
+        assert "Brain Cleanse" not in said and SENTENCE in said and said.endswith(PRESCRIBER)
 
 
 def test_a_paused_subject_gets_it_too(appmod):

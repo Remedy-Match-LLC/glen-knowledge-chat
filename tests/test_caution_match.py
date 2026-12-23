@@ -101,7 +101,10 @@ def test_the_caution_names_what_they_said(q, slug, shown):
 def test_the_caution_comes_alone_for_a_medicine():
     """No doctor sentence, and nothing about the medicine: only the approved caution."""
     t = app._closing_lines("I take warfarin, what helps me sleep?", "Brain Cleanse at bedtime.")
-    assert t == "\n\n" + app._PRE_TERMS_CAUTION_LEAD.format(name="Brain Cleanse") + "\n\n" + W["brain-cleanse"]
+    # Card #1430: a visitor on a prescribed medicine also gets Glen's prescriber line, last.
+    from dashboard.doctor_line import PRESCRIBER
+    assert t == ("\n\n" + app._PRE_TERMS_CAUTION_LEAD.format(name="Brain Cleanse") + "\n\n"
+                 + W["brain-cleanse"] + "\n\n" + PRESCRIBER)
 
 
 def test_every_word_of_the_older_list_is_known_here():

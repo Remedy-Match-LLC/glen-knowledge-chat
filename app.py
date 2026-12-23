@@ -5127,13 +5127,25 @@ def _mat_caution_tail(query_text, answer_text, prior_user_turns=None, last_reply
     return "" if warn in " ".join(answer_text.split()) else "\n\n" + para
 
 
-def _doctor_line(query, answer) -> str:
-    """The doctor sentence for an answer (dashboard/doctor_line.py), else ""."""
+def _doctor_line(query, answer, prior_user_turns=None) -> str:
+    """The doctor sentence for an answer (dashboard/doctor_line.py), else "". A visitor on a
+    prescribed treatment, here or earlier, or asking about stopping, reducing or replacing one,
+    gets Glen's approved prescriber line at the very end too (card #1430)."""
+    turns = [*(prior_user_turns or []), query or ""]
     try:
-        return _doctor_line_mod.line(query, answer)
+        rx = _doctor_line_mod.prescriber_applies(
+            turns, _caution_match.prescribed("\n".join(str(t or "") for t in turns)))
+    except Exception as e:  # noqa: BLE001 - a doubt adds the line; it costs little
+        print(f"[chat] prescriber check failed: {type(e).__name__}", flush=True)
+        rx = True
+    try:
+        # Card #1297's sentence for a child, a pregnancy or a device keeps its place.
+        out = _doctor_line_mod.line(query, answer)
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] doctor line skipped: {e!r}", flush=True)
-        return ""
+        out = ""
+    # The prescriber line always comes last.
+    return out + (_doctor_line_mod.prescriber_line((answer or "") + out) if rx else "")
 
 
 def _last_reply(history) -> str:
@@ -5479,7 +5491,7 @@ def _closing_lines(query, answer, prior_user_turns=None, last_reply="", also=())
     suggests, then the doctor sentence."""
     tail = _mat_caution_tail(query, answer, prior_user_turns, last_reply)
     tail += _suggested_cautions_tail(query, (answer or "") + tail, prior_user_turns, last_reply, also)
-    return tail + _doctor_line(query, (answer or "") + tail)
+    return tail + _doctor_line(query, (answer or "") + tail, prior_user_turns)
 
 
 def _client_text(query, prior_user_turns, **call) -> str:
@@ -7078,36 +7090,25 @@ _CTA_DIRECTIVE_SPEC = (
 )
 
 
-# Card #1315 (Glen, 2026-12-22, "approved with changes"): the 5 beats stay as they are, and an
-# answer that touches a medicine the visitor takes also tells them to consult the prescriber.
-# Every answer form carries it: the brief, the long form, the caution and protocol answers.
-# Prescribed only, the visitor's or the person they ask for (review of 98e25128).
-# His words: "adding a statement that they should consult with the prescribing doctor on any
-# changes or additions to their plan for self-healing." doctor_line.line() does not add its own
-# doctor sentence to an answer that already has this one, so the reply says it once.
-def _prescriber_rule(place):
-    """The rule, with where the sentence goes in this answer form."""
+# Card #1315 (Glen, 2026-12-22) and card #1430 (approved 2026-12-23): the 5 beats stay as they
+# are. Code adds Glen's approved prescriber line at the very end of the answer when the visitor
+# is on a prescribed treatment or asks about stopping one (doctor_line.prescriber_applies). The
+# model never writes that line or its own version of it; it is told only the guard below, on
+# every answer form: the brief, the long form, the caution and protocol answers.
+def _prescriber_rule(place=None):
+    """The guard every answer form carries. `place` is kept for the callers; nothing is placed."""
     return (
-        "- PRESCRIBING DOCTOR: when the answer touches a prescribed medicine the visitor, or\n"
-        "  someone they are asking for, takes, or a condition being treated with one, add this\n"
-        "  sentence, word for word: \"" + _doctor_line_mod.PRESCRIBER + "\"\n"
-        "  " + place + " Keep the rest of the answer as it is. The sentence does not count\n"
-        "  toward any word cap. An over-the-counter product alone does not call for it. Never\n"
-        "  tell them to stop, reduce or change a medicine, and never imply that Dr. Glen treats\n"
-        "  or prescribes. When no prescribed medicine comes up, leave the sentence out.\n")
+        "- PRESCRIBED TREATMENT: no part of the answer may say or imply that the visitor, or\n"
+        "  someone they are asking for, should stop, reduce, replace, skip or delay a prescribed\n"
+        "  medicine or treatment, or that one is less needed. Never imply that Dr. Glen treats or\n"
+        "  prescribes. Do not write a sentence sending them to their prescribing doctor: the\n"
+        "  system adds Dr. Glen's own line for that after your answer.\n")
 
 
-# Where it goes: just before the closing beat or step, so each form still ends as it did.
-_PRESCRIBER_RULE = _prescriber_rule(
-    "Put it immediately before beat 5, so the brief still ends on beat 5.")
-_PRESCRIBER_RULE_BREAK_REBUILD = _prescriber_rule(
-    "Put it immediately before the closing step (the one thing + next step), so the answer\n"
-    "  still ends on that step.")
-_PRESCRIBER_RULE_EXTENDED = _prescriber_rule(
-    "Put it immediately before the closing next-step line, or at the end of the main text if\n"
-    "  there is none, so the answer still ends as it did.")
-_PRESCRIBER_RULE_CLOSING_STEP = _prescriber_rule(
-    "Put it immediately before the closing next step, so the answer still ends on that step.")
+_PRESCRIBER_RULE = _prescriber_rule()
+_PRESCRIBER_RULE_BREAK_REBUILD = _PRESCRIBER_RULE
+_PRESCRIBER_RULE_EXTENDED = _PRESCRIBER_RULE
+_PRESCRIBER_RULE_CLOSING_STEP = _PRESCRIBER_RULE
 
 
 def _brief_synth_instruction() -> str:
@@ -10733,13 +10734,12 @@ def chat():
             query, "".join(full_answer), _prior_user, cautions=_compare)
         _compare_tail += _closing_lines(query, "".join(full_answer) + _compare_tail, _prior_user,
                                          _last_reply(history))
-        if _compare_tail:
-            yield sse({"token": _compare_tail})
-
-        # Upgrade nudge when the registered ceiling was hit and we downgraded
-        # to brief — render as a trailing italic line before the done event.
+        # Upgrade nudge when the registered ceiling was hit and we downgraded to brief: an
+        # italic line before the closing lines, so the doctor line stays last (card #1430).
         if _ceiling_hit:
             yield sse({"token": "\n\n_You've reached this month's full-report limit — here's the summary. Members get unlimited full reports._"})
+        if _compare_tail:
+            yield sse({"token": _compare_tail})
 
         try:
             _clean, _cta = parse_cta(strip_leading_label_text("".join(full_answer)))

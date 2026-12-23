@@ -10,11 +10,13 @@ import re
 from dashboard.scoped_answers import norm
 
 SENTENCE = "Please check with your doctor before using any product or device for this."
-# Card #1315 (Glen, 2026-12-22, "approved with changes"): an answer that touches a medicine the
-# visitor takes ends with this. The brief instruction asks the model for it (app.py). An answer
-# that has it already sends them to their doctor, so SENTENCE is not added on top. The model
-# may bold it, link it or reword it, so the phrase is matched, not the sentence.
-PRESCRIBER = "Please consult your prescribing doctor about any changes or additions to your plan for self-healing."
+# Card #1315 (Glen, 2026-12-22) and card #1430 (approved 2026-12-23): when the visitor is on a
+# prescribed treatment, here or in an earlier message, or asks about stopping, reducing or
+# replacing one, code adds this line at the very end of the answer, word for word, after
+# SENTENCE when that applies too. The model never writes it.
+PRESCRIBER = ("Please talk with your prescribing doctor before making any changes or additions to your "
+              "plan for self-healing. Any change to what they prescribed is for you and your doctor to "
+              "decide together.")
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _LINE_MARK = re.compile(r"(?m)^[ \t]*(?:>[ \t]*)*(?:(?:[-*+\u2022]|\d+[.)])[ \t]+)?")
 # An instruction to go to them, not a mention: "your prescribing doctor selected Plavix" is not one.
@@ -106,6 +108,40 @@ def caution_touched(query, warning):
     said = [t for t in str(query or "").split("\n") if t.strip()]
     return (any(_IN_CAUTION[k].search(w) for t in said for k in kinds(t))
             or "blood sugar" in w.lower() and any(_INSULIN.search(norm(t)) and mentioned(t) for t in said))
+
+
+# A prescribed treatment the medicine lists in caution_match do not name.
+PRESCRIBED_TREATMENT = re.compile(
+    r" (?:prescri\w*|medications?|meds |chemo\w*|radiation (?:therapy|treatment)|dialysis|hormone (?:therapy|replacement)|hrt "
+    r"|insulin|statins?|blood thinn\w+|warfarin|coumadin|eliquis|apixaban|xarelto|rivaroxaban|plavix|clopidogrel"
+    r"|levothyroxine|synthroid|metformin|antidepressants?|ssris? |beta blockers?|immunosuppress\w+)")
+_TREATMENT = (r"(?:medications?|medicines?|meds|prescriptions?|treatments?|therapy|therapies|drugs?|pills|"
+              r"tablets|doses?|dosage|statins?|insulin|chemo\w*|thinners?|inhalers?|injections?|shots?)")
+# A question about stopping, reducing or replacing a treatment, in general too.
+STOP_TREATMENT = re.compile(
+    r" (?:stop|stopping|stopped|quit|quitting|come off|coming off|get off|getting off|go off|going off|wean|"
+    r"weaning|taper|tapering|reduce|reducing|lower|lowering|cut (?:back|down)|cutting (?:back|down)|replace|"
+    r"replacing|instead of|switch (?:from|off)|switching (?:from|off)|skip|skipping|discontinue|ditch|drop|"
+    r"without|need|needing|less) (?:\w+ ){0,4}" + _TREATMENT + r" ")
+
+
+def prescriber_applies(turns, medicine_found=False):
+    """The visitor is on a prescribed treatment, or asks about stopping, reducing or replacing
+    one, in any of `turns` (their messages). medicine_found: caution_match already named a
+    medicine in them."""
+    if medicine_found:
+        return True
+    for t in turns or ():
+        q = " " + norm(str(t or "")).strip() + " "
+        if PRESCRIBED_TREATMENT.search(q) or STOP_TREATMENT.search(q):
+            return True
+    return False
+
+
+def prescriber_line(answer):
+    """"\\n\\n" and PRESCRIBER, or "" when the answer already ends with it."""
+    said = " ".join(str(answer or "").split())
+    return "" if not said or said.endswith(PRESCRIBER) else "\n\n" + PRESCRIBER
 
 
 def line(query, answer):

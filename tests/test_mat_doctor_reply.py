@@ -30,6 +30,11 @@ def sorter(monkeypatch, request):
 def test_the_caution_is_the_whole_reply(q):
     r = app._scoped_reply(q, [], None)
     assert r.startswith("The caution on the product page for Kloud PEMF Mat (Mini) is:") and r.count(W) == 1
+    # Card #1430: a prescribed medicine adds Glen's prescriber line at the very end.
+    from dashboard.doctor_line import PRESCRIBER
+    if PRESCRIBER in r:
+        assert r.endswith(PRESCRIBER) and r.count(PRESCRIBER) == 1
+        r = r[:-len(PRESCRIBER)]
     assert len(r) < len(W) + 170
 
 
