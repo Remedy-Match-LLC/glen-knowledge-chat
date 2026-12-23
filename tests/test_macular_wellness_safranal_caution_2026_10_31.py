@@ -14,8 +14,10 @@ import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLUG = "macular-wellness-safranal"
-WARNING = ("This formula contains vinpocetine, so do not use it if you are pregnant or could "
-           "become pregnant.")
+from tests.card_1453_warnings import WARNINGS as _CARD_1453
+WARNING = _CARD_1453[SLUG]   # card #1453; it keeps the vinpocetine line below
+assert WARNING.endswith("This formula contains vinpocetine, so do not use it if you are pregnant or could "
+                        "become pregnant.")
 DIRECTIONS = "1 to 3 capsules daily with meals away from other carotenoids, or as guided."
 
 

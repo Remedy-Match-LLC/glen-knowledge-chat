@@ -14,6 +14,8 @@ import re
 
 import pytest
 
+from tests.card_1453_warnings import WARNINGS as CARD_1453
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUNDLE = "estrogen-fibrin-balance-program"
 THREE = ("fibrosolve", "fibrolysis-factors", "estro-clear")
@@ -70,7 +72,7 @@ def corrections():
 
 @pytest.mark.parametrize("slug,desc,directions,warning", [
     ("fibrosolve", FS_DESC, FS_DIR, FS_WARN),
-    ("fibrolysis-factors", FF_DESC, FF_DIR, None),
+    ("fibrolysis-factors", FF_DESC, FF_DIR, CARD_1453["fibrolysis-factors"]),   # card #1453
     ("estro-clear", EC_DESC, EC_DIR, EC_WARN),
 ])
 def test_label_texts_are_exact(products, slug, desc, directions, warning):
