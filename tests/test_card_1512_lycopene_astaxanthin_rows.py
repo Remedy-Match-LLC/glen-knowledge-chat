@@ -43,11 +43,13 @@ def test_lycopene_loses_only_the_two_rows_with_no_amount(src):
 def test_astaxanthin_names_no_salvianolic_acid(src):
     r = rows("macular-wellness-astaxanthin", src)
     assert not [n for n, _ in r if "salvianolic" in n.lower()]
-    assert len(r) == 11
-    # Rows the card did not name stay, quantity-less ones included.
-    for keep in ("Tetrahydrocurcumin, water soluble Curcuminoid", "Astaxanthin 98% Haematococcus pluvialis",
-                 "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa", "Sesamin 98% (Sesamum indicum)"):
-        assert keep in [n for n, _ in r]
+    # Card 1512 follow-up: the July 2026 label, every row with an amount, and no sesamin
+    # (Glen, 24 Oct 2026). Less the C3G: Glen, 23 Dec 2026, "the C3G is not in the current
+    # formula since ... there was not an amount on the production sheet". Nine rows.
+    assert len(r) == 9 and all(d for _, d in r)
+    assert not [n for n, _ in r if "c3g" in n.lower() or "cyanidin" in n.lower()]
+    assert not [n for n, _ in r if "sesamin" in n.lower() or "tetrahydro" in n.lower()]
+    assert [n for n, _ in r].count("Astaxanthin (Haematococcus pluvialis)") == 1
 
 
 def test_astaxanthin_warning_unchanged():
@@ -107,50 +109,43 @@ LYCOPENE_ROWS = [
         "50 mg"
     ]
 ]
+# The July 2026 label, row for row (card 1512 follow-up; see the corrections note).
 ASTAXANTHIN_ROWS = [
     [
-        "5-MTHF",
-        "200 mcg"
-    ],
-    [
-        "Adenosyl 90% & Methyl 10% Cobalamin",
-        "1 mg"
-    ],
-    [
-        "Coenzyme Q10, CoQ10, Ubiquinone",
-        "50 mg"
-    ],
-    [
-        "NAC",
+        "NAC (N-Acetyl Cysteine)",
         "200 mg"
     ],
     [
-        "Tetrahydrocurcumin, water soluble Curcuminoid",
-        ""
-    ],
-    [
-        "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa",
-        ""
-    ],
-    [
-        "Trans-Resveratrol",
-        "50 mg"
-    ],
-    [
-        "Sesamin 98% (Sesamum indicum)",
-        "17 mg"
-    ],
-    [
-        "Astaxanthin 98% Haematococcus pluvialis",
-        ""
-    ],
-    [
-        "Astaxanthin",
+        "Astaxanthin (Haematococcus pluvialis)",
         "12 mg"
     ],
     [
-        "Curcumin 95% HPLC",
+        "Pterostilbene",
+        "50 mg"
+    ],
+    [
+        "Turmeric Curcumin (Curcuma longa)",
         "100 mg"
+    ],
+    [
+        "Japanese Knotweed Trans-Resveratrol (Polygonum cuspidatum)",
+        "50 mg"
+    ],
+    [
+        "Coenzyme Q10 (CoQ10) (Ubiquinone)",
+        "50 mg"
+    ],
+    [
+        "Tocotrienols 98% (Oryza sativa)",
+        "20.4 mg"
+    ],
+    [
+        "Vitamin B9 (Folate as 5-MTHF)",
+        "200 mcg"
+    ],
+    [
+        "Vitamin B12 (Adenosyl & Methyl Cobalamin)",
+        "1 mg"
     ]
 ]
 # Every warning frozen as it was on main before the change.
@@ -165,3 +160,17 @@ def test_exact_rows(src):
 
 def test_lycopene_warning_exactly_unchanged():
     assert P["macular-wellness-lycopene"]["warning"] == LYCOPENE_WARNING
+
+
+# Renamed label lines keep the ingredient pages they had (blind review; Fibrolysis precedent).
+AST_PAGE_SLUGS = {"NAC (N-Acetyl Cysteine)": "nac", "Astaxanthin (Haematococcus pluvialis)": "astaxanthin",
+                  "Turmeric Curcumin (Curcuma longa)": "curcumin-95-hplc",
+                  "Japanese Knotweed Trans-Resveratrol (Polygonum cuspidatum)": "trans-resveratrol",
+                  "Vitamin B9 (Folate as 5-MTHF)": "5-mthf",
+                  "Vitamin B12 (Adenosyl & Methyl Cobalamin)": "adenosyl-90-methyl-10-cobalamin"}
+
+
+@pytest.mark.parametrize("src", [P, C], ids=["products", "corrections"])
+def test_renamed_rows_keep_their_ingredient_pages(src):
+    got = {r["name"]: r["page_slug"] for r in src["macular-wellness-astaxanthin"]["ingredients"] if r.get("page_slug")}
+    assert got == AST_PAGE_SLUGS
