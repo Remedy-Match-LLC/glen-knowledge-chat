@@ -29,3 +29,19 @@ def test_the_warning_opens_with_the_approved_text_in_order(name):
     assert w == "\n\n".join(PARAS) + "\n\n" + TAIL
     assert "interacts with many medicines" not in w and "unless your physician approves" not in w
     assert w.count("That exception never applies to antidepressants or the serotonin-raising products above.") == 1
+
+
+@pytest.mark.parametrize("q", ["I take warfarin", "I'm on Eliquis", "I take a blood thinner",
+                               "I take Zoloft", "I'm on an antidepressant", "I take sertraline"])
+def test_a_stated_medicine_still_holds_the_dose_back(q):
+    """Review: the blood thinners moved into a "These include" sentence, and the dose check
+    read only "do not use" sentences. A visitor on one must still get the caution, no dose."""
+    import app
+    w = app._PRODUCTS["products"]["nerve-pulse"]["warning"]
+    assert app._stated_do_not_use(w, q)
+
+
+@pytest.mark.parametrize("q", ["I'm tired", "I take vitamin D", "what helps nerve pain?"])
+def test_an_unrelated_message_does_not(q):
+    import app
+    assert not app._stated_do_not_use(app._PRODUCTS["products"]["nerve-pulse"]["warning"], q)

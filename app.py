@@ -4552,7 +4552,7 @@ def _pre_terms_caution_reply(query_text: str, prior_user_turns=None) -> str:
 # Live cautions also say "Avoid in pregnancy", "Avoid during pregnancy" and "Not for use
 # with anticoagulant" (review round 1), so any "avoid" or "not for" sentence is read, and
 # "Do not give it to anyone under 18" and "Do not combine with a blood thinner" (round 3).
-_DO_NOT_USE_SENTENCE = re.compile(r"\bdo not (?:use|give|combine)\b|\bavoid\b|\bnot for\b",
+_DO_NOT_USE_SENTENCE = re.compile(r"\bdo not (?:use|give|combine|take)\b|\bavoid\b|\bnot for\b",
                                   re.IGNORECASE)
 _INJURY_SENTENCE_WORDS = ("wound", "tissue injury", "fracture", "sprain", " burn ")
 _INJURY_PAST = (" years ago", " months ago", " long ago", " last year", " old scar",
@@ -4605,6 +4605,13 @@ _DO_NOT_USE_SITUATIONS = (
       " burned my", " i burned ", " got burned", " burned myself", " a fresh burn",
       " cut myself", " cut my "),
      (" broken blood vessel", " broken capillar", " broken vessel")),
+    # Card #1504: Nerve Pulse's "Do not take this formula if you take an antidepressant".
+    (("antidepressant",),
+     ("antidepressant", " ssri", " snri", "sertraline", "zoloft", "fluoxetine", "prozac",
+      "escitalopram", "lexapro", "citalopram", "celexa", "paroxetine", "paxil", "venlafaxine",
+      "effexor", "desvenlafaxine", "pristiq", "duloxetine", "cymbalta", "bupropion",
+      "wellbutrin", "mirtazapine", "remeron", "trazodone", "amitriptyline", "nortriptyline",
+      "vortioxetine", "trintellix", "vilazodone", "viibryd"), ()),
     (("anticoagulant", "antiplatelet", "blood thinner", "aspirin"),
      _CAUTION_SUBJECT_WORDS["blood thinner"] + ("antiplatelet", "clopidogrel", "plavix",
                                                 "aspirin", "ticagrelor", "brilinta",
@@ -4618,7 +4625,15 @@ _ARTICLE = re.compile(r"^(?:a|an|the|another|any|had|have)\s+")
 def _do_not_use_sentences(warning: str) -> list:
     """The caution's "do not use" and "Not for" sentences, each padded lower case."""
     sentences = re.split(r"(?<=[.!?])\s+", (warning or "").strip())
-    return [_subject_text(s) for s in sentences if _DO_NOT_USE_SENTENCE.search(s)]
+    out = []
+    for i, s in enumerate(sentences):
+        if _DO_NOT_USE_SENTENCE.search(s):
+            # "Do not use it with these…" names its subjects in the sentence before
+            # (Nerve Pulse, card #1504), so that sentence is read with it.
+            if i and re.search(r"\b(?:these|them|those|any of these)\b", s, re.IGNORECASE):
+                s = sentences[i - 1] + " " + s
+            out.append(_subject_text(s))
+    return out
 
 
 # "Not for people with epilepsy" names its condition as "do not use if you have" does
