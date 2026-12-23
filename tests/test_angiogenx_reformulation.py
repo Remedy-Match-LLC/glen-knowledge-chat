@@ -13,6 +13,7 @@ import os
 import sqlite3
 
 import pytest
+from tests.card_1452_stop_sentence import card_1452
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLUG = "angiogenx"
@@ -37,6 +38,7 @@ DESCRIPTION = "\n\n".join([
     "30 vegicaps per bottle.",
     "Caution: " + WARNING,
 ])
+DESCRIPTION = card_1452(DESCRIPTION)   # card #1452
 DIRECTIONS = "Take 1 capsule daily with food, or as guided."
 PHOTOS = ["/static/product-photos/angiogenx-1.webp",
           "/static/product-photos/angiogenx-2.webp",
@@ -70,6 +72,7 @@ OLD = ("Mistletoe", "Honokiol", "Wormwood", "Green Tea", "Saffron", "Vitamin D3"
        "EMIQ", "macular degeneration", "retinopathy", "malignanc", "glaucoma",
        # Condition words the approved source titles carry; our own copy names none.
        "diabetic", "edema", "maculopathy", "neovascularization")
+WARNING = card_1452(WARNING)   # card #1452
 
 
 def _entry(fname="products.json"):

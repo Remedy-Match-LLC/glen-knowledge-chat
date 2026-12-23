@@ -12,6 +12,7 @@ import json
 import pytest
 
 import app
+from tests.card_1452_stop_sentence import card_1452
 
 # Glen "approve", communication tab, 2026-10-30 (communication/drafts/
 # 2026-10-30-product-cautions/cautions.md). It replaced the 2026-10-21 caution.
@@ -26,6 +27,7 @@ APPROVED = (
     "injections, tell your eye doctor that you take this. Stop use and seek care at once if "
     "you notice unusual bleeding or black stools. Stop use and seek care if you notice dark "
     "urine or yellow skin.")
+APPROVED = card_1452(APPROVED)   # card #1452
 # Glen "approve", communication tab, 2026-10-31 (communication/drafts/2026-10-31-page-fixes/
 # changes.md): the same two sentences as the description, which match the label.
 DIRECTIONS = ("Take 1 vegicap a day between meals, or as guided. Up to 3 vegicaps a day may "
