@@ -4585,6 +4585,10 @@
       "dose": "20.4 mg"
      },
      {
+       "name": "Pyridoxal-5-Phosphate",
+       "dose": "10 mg, 365% Daily Value"
+     },
+     {
       "name": "Vitamin B9 (Folate as 5-MTHF)",
       "dose": "200 mcg", "page_slug": "5-mthf"
      },

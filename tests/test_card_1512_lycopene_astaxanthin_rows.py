@@ -45,8 +45,10 @@ def test_astaxanthin_names_no_salvianolic_acid(src):
     assert not [n for n, _ in r if "salvianolic" in n.lower()]
     # Card 1512 follow-up: the July 2026 label, every row with an amount, and no sesamin
     # (Glen, 24 Oct 2026). Less the C3G: Glen, 23 Dec 2026, "the C3G is not in the current
-    # formula since ... there was not an amount on the production sheet". Nine rows.
-    assert len(r) == 9 and all(d for _, d in r)
+    # formula since ... there was not an amount on the production sheet". Plus the P5P the
+    # label omits: Glen, card 1549, "material for mg, % for B6 DV" (6.2 mg B6 of 1.7 mg). Ten rows.
+    assert len(r) == 10 and all(d for _, d in r)
+    assert ("Pyridoxal-5-Phosphate", "10 mg, 365% Daily Value") in r
     assert not [n for n, _ in r if "c3g" in n.lower() or "cyanidin" in n.lower()]
     assert not [n for n, _ in r if "sesamin" in n.lower() or "tetrahydro" in n.lower()]
     assert [n for n, _ in r].count("Astaxanthin (Haematococcus pluvialis)") == 1
@@ -138,6 +140,10 @@ ASTAXANTHIN_ROWS = [
     [
         "Tocotrienols 98% (Oryza sativa)",
         "20.4 mg"
+    ],
+    [
+        "Pyridoxal-5-Phosphate",
+        "10 mg, 365% Daily Value"
     ],
     [
         "Vitamin B9 (Folate as 5-MTHF)",
