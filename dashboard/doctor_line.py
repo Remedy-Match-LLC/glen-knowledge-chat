@@ -10,6 +10,9 @@ import re
 from dashboard.scoped_answers import norm
 
 SENTENCE = "Please check with your doctor before using any product or device for this."
+# Card #1506 (Glen approved 2026-12-23T18:21:03Z): when the visitor asks about someone else,
+# the same sentence with one word changed. Read by `asked_for`; `sentence` picks the form.
+THEIR_SENTENCE = "Please check with their doctor before using any product or device for this."
 # Card #1315 (Glen, 2026-12-22) and card #1430 (approved 2026-12-23): when the visitor is on a
 # prescribed treatment, here or in an earlier message, or asks about stopping, reducing or
 # replacing one, code adds this line at the very end of the answer, word for word, after
@@ -224,6 +227,8 @@ _SELF = re.compile(
 
 
 _FIRST = re.compile(r" (?:i|im|ive|id|me|my|mine) ")
+# A child is someone else, unless the visitor gives their own age ("I am 15").
+_OWN_AGE = re.compile(r" (?:im|i am|i m) (?:only |just )?(?:[1-9]|1[0-7]) ")
 
 
 def prescriber_reader(turns, medicine_found=False):
@@ -256,9 +261,31 @@ def prescriber_line(answer, reader="self"):
     return "\n\n" + (CAREGIVER if reader == "other" else PRESCRIBER)
 
 
+def asked_for(text):
+    """Whose child, pregnancy or device the question is about (card #1506): "other" or "self".
+
+    Read clause by clause, and only in the clauses that name a child, a pregnancy or a
+    device. "Other" needs another person there (my son, her baby, my wife is expecting, for
+    him). Any first-person clause of its own ("I am pregnant", "I have a pacemaker") keeps
+    "self": a tie goes to the visitor, who is the one reading, as with the prescriber line."""
+    q = " " + norm(str(text or "")).strip() + " "
+    parts = [" " + c.strip() + " " for c in re.split(r" (?:and|but|so|while|because|also) ", q)]
+    hits = [c for c in parts if kinds(c)] or ([q] if kinds(q) else [])
+    if not hits:
+        return "self"
+    other = [c for c in hits if _OTHER.search(c) or ("child" in kinds(c) and not _OWN_AGE.search(c))]
+    own = [c for c in hits if c not in other and (_FIRST.search(c) or _SELF.search(c))]
+    return "other" if other and not own else "self"
+
+
+def sentence(query):
+    """Card #1297's sentence in the form for this reader (card #1506)."""
+    return THEIR_SENTENCE if asked_for(query) == "other" else SENTENCE
+
+
 def line(query, answer):
     """"\\n\\n" and the sentence, or "" when it does not apply or the answer has it."""
     said = " ".join((answer or "").split())
-    if not said or SENTENCE in said or not mentioned(query or ""):
+    if not said or SENTENCE in said or THEIR_SENTENCE in said or not mentioned(query or ""):
         return ""
-    return "\n\n" + SENTENCE
+    return "\n\n" + sentence(query)

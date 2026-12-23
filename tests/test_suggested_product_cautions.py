@@ -6,7 +6,7 @@ import pathlib
 import pytest
 
 import app
-from dashboard.doctor_line import CAREGIVER, SENTENCE
+from dashboard.doctor_line import CAREGIVER, THEIR_SENTENCE as SENTENCE   # a son: card #1506
 # PUMP is a child on insulin: card #1297's sentence, then Glen's caregiver line (cards #1430, #1457).
 DOCTOR = SENTENCE + "\n\n" + CAREGIVER
 PRESCRIBER = CAREGIVER

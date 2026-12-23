@@ -6008,7 +6008,7 @@ def _careful_paragraphs(tokens, query="", clock=time.monotonic):
         if piece:
             yield piece
     if not shown:
-        yield _no_vouching.doctor_line.SENTENCE
+        yield _no_vouching.doctor_line.sentence(query)   # card #1506: their doctor for someone else
 
 
 def _careful_if_named(text, message, history):
