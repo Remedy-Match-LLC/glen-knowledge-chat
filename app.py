@@ -15804,7 +15804,8 @@ def _hidden_sections(p):
 def _learn_held(p):
     """No Learn more page for this record (product_content.learn_text_held)."""
     # By name here too, so it holds when the optional content module failed to load.
-    return ("infoceutical" in str((p or {}).get("name") or "").lower()
+    return (("infoceutical" in str((p or {}).get("name") or "").lower()
+             or (p or {}).get("learn_held") is True)    # card #1313, Cinnamon Blue Drops
             and "research" not in _pinned_copy(p))
 
 

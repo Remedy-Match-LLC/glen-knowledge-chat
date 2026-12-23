@@ -100,6 +100,9 @@ def apply_corrections(products, corr):
         # The chatbot's caution opt-in is a switch, so an explicit false is replayed too:
         # withdrawing it must take the caution back out of the bot (review round 2,
         # Brain Cleanse, 2026-10-15).
+        # A held Learn more page (card #1313), by key presence so false releases it.
+        if "learn_held" in c:
+            p["learn_held"] = c["learn_held"] is True
         if "chat_caution" in c:
             p["chat_caution"] = bool(c["chat_caution"])
         # A bundle's allowlist of component cautions, replayed by key presence too, so an

@@ -493,7 +493,10 @@ def learn_text_held(product):
     The AI wrote them as bottles of physical substances: MB4 "contains methylene blue". The
     saved rows stay in the table. Glen's own text, pinned as research, shows: the routes
     read it before they ask here."""
-    return "infoceutical" in str((product or {}).get("name") or "").lower()
+    # Or by record: `learn_held` (Cinnamon Blue Drops, Glen card #1313, 2026-12-23: hidden
+    # until it is rewritten; the rewrite comes back to him first).
+    return ("infoceutical" in str((product or {}).get("name") or "").lower()
+            or (product or {}).get("learn_held") is True)
 
 
 def get_or_generate(product, content_type, force=False):
