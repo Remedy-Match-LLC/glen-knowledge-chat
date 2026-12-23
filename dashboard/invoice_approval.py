@@ -353,6 +353,10 @@ def total_rose(before, after):
         return False
     # The total rose. It keeps the approval only when the membership alone explains it:
     # the membership part rose, and nothing else the client controls did.
+    if any(not isinstance(it, dict) for it in _items(after or {})):
+        return True                     # an unreadable line: a doubt goes to Rae
+    if not _membership_slugs(after) - _membership_slugs(before):
+        return True                     # no membership added: a price rise on one is not
     if _membership_cents(after) <= _membership_cents(before):
         return True
     if _int((after or {}).get("points_redeemed_cents")) < _int(
@@ -368,6 +372,13 @@ def total_rose(before, after):
     return rest_after > rest_before
 
 
+def _membership_slugs(order):
+    """The membership slugs on the order (one per tier)."""
+    return {str(it.get("slug") or "").strip().lower() for it in _items(order or {})
+            if isinstance(it, dict)
+            and str(it.get("slug") or "").strip().lower().startswith("membership:")}
+
+
 def _product_qty(order):
     """Quantity per product slug, membership lines left out."""
     out = {}
@@ -381,11 +392,11 @@ def _product_qty(order):
     return out
 
 
-def carry(cx, order_id, *, prior_fp, expected_fp, via, before=None):
+def carry(cx, order_id, *, prior_fp, expected_fp, via, before):
     """Carry an approval across a change the client made on their own invoice page.
     Carries only when Rae's approval still names the pre-edit content (prior_fp), the
     invoice now holds exactly what the client's update produced (expected_fp), and
-    (given `before`, the pre-edit order) the client added no product that was not on
+    (`before`, the pre-edit order, is required) the client added no product that was not on
     the invoice Rae approved and the total did not rise beyond the client's own
     membership choice (cards #1407, #1419). Anything else, such as a staff edit in between or a new
     product, is not carried. Returns True when the approval moved to the new content.
@@ -396,9 +407,11 @@ def carry(cx, order_id, *, prior_fp, expected_fp, via, before=None):
     order = _orders.get_order(cx, int(order_id))
     if not order or fingerprint(order) != expected_fp:
         return False
-    if before is not None and not only_known_lines(before, order):
+    if not before:
+        return False                    # no pre-edit snapshot: nothing to judge by
+    if not only_known_lines(before, order):
         return False
-    if before is not None and total_rose(before, order):
+    if total_rose(before, order):
         return False
     cur = cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, "
                      "rae_approved_via=? WHERE id=? AND rae_approved_fp=?",

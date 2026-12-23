@@ -370,22 +370,26 @@ def test_1407_a_client_edit_that_raises_the_total_goes_back_to_rae(env):
 
 
 def test_1407_points_follow_the_same_direction_test(env):
-    """Applying points lowers total_cents, removing them raises it: one test for both."""
+    """Applying points lowers total_cents and keeps the approval; removing them, judged
+    against the approved invoice just before, raises it and does not."""
     oid = env["create"]()
     _approve(env, oid)
-    before = env["order"](oid)
-    for delta, kept in ((-500, True), (0, True), (+500, False)):
+
+    def step(total, points):
         with _cx(env["db"]) as cx:
-            prior = O.get_order(cx, oid)["rae_approved_fp"]
+            prev = O.get_order(cx, oid)
             cx.execute("UPDATE orders SET total_cents=?, points_redeemed_cents=? WHERE id=?",
-                       (before["total_cents"] + delta, max(0, -delta), oid))
+                       (total, points, oid))
             cx.commit()
             exp = IA.fingerprint(O.get_order(cx, oid))
-            got = IA.carry(cx, oid, prior_fp=prior, expected_fp=exp, via="client-edit",
-                           before=before)
-        assert got is kept, (delta, got)
-        if not kept:
-            assert not IA.is_approved(env["order"](oid))
+            return IA.carry(cx, oid, prior_fp=prev["rae_approved_fp"], expected_fp=exp,
+                            via="client-edit", before=prev)
+
+    t0 = env["order"](oid)["total_cents"]
+    assert step(t0 - 500, 500) is True                  # points applied: kept
+    assert IA.is_approved(env["order"](oid))
+    assert step(t0, 0) is False                         # the same points removed: waits
+    assert not IA.is_approved(env["order"](oid))
 
 
 def test_1407_total_rose_reads_doubt_as_risen():
@@ -482,6 +486,12 @@ def test_1419_total_rose_sets_the_membership_part_aside():
     after = {"total_cents": 6300 + 10000,
              "items": [_pline(6300), {"slug": "membership:month", "qty": 1, "unit_cents": 10000}]}
     assert IA.total_rose(before, after) is False
+    # The same membership at a higher charge is a price rise, not an add: back to Rae.
+    assert IA.total_rose({"total_cents": 17000, "items": [_pline(7000), _mline(10000)]},
+                         {"total_cents": 19000, "items": [_pline(7000), _mline(12000)]}) is True
+    # An unreadable line beside a membership add: back to Rae.
+    after = {"total_cents": 6300 + 10000, "items": [_pline(6300), _mline(10000), "junk"]}
+    assert IA.total_rose(before, after) is True
     # Removing a membership that lowers the total keeps the approval.
     assert IA.total_rose({"total_cents": 16300, "items": [_pline(6300), _mline(10000)]},
                          {"total_cents": 7000, "items": [_pline(7000)]}) is False
@@ -570,14 +580,18 @@ def test_fix2_carry_needs_the_approval_rae_gave_and_the_clients_content():
     cx = _mem()
     oid = _inhouse(cx)
     prior = IA.approve(cx, oid, by="rae", via="test")
-    _inhouse(cx, total=8000)                                  # the client's update
+    before = O.get_order(cx, oid)
+    _inhouse(cx, total=6000)                                  # the client's update (a cut)
     produced = IA.fingerprint(O.get_order(cx, oid))
     assert not IA.carry(cx, oid, prior_fp="not-what-rae-approved", expected_fp=produced,
-                        via="client-edit")
+                        via="client-edit", before=before)
     assert not IA.carry(cx, oid, prior_fp=prior, expected_fp="other-content",
-                        via="client-edit")
+                        via="client-edit", before=before)
+    assert not IA.carry(cx, oid, prior_fp=prior, expected_fp=produced,
+                        via="client-edit", before=None)       # no snapshot: refused
     assert not IA.is_approved(O.get_order(cx, oid))
-    assert IA.carry(cx, oid, prior_fp=prior, expected_fp=produced, via="client-edit")
+    assert IA.carry(cx, oid, prior_fp=prior, expected_fp=produced, via="client-edit",
+                    before=before)
     o = O.get_order(cx, oid)
     assert IA.is_approved(o) and o["rae_approved_by"] == "rae"
 
