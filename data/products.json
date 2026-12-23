@@ -11197,51 +11197,47 @@
    "qty_pricing": true,
    "ingredients": [
     {
-     "name": "5-MTHF",
-     "dose": "200 mcg"
-    },
-    {
-     "name": "Adenosyl 90% & Methyl 10% Cobalamin",
-     "dose": "1 mg"
-    },
-    {
-     "name": "Coenzyme Q10, CoQ10, Ubiquinone",
-     "dose": "50 mg"
-    },
-    {
-     "name": "NAC",
+     "name": "NAC (N-Acetyl Cysteine)",
      "dose": "200 mg"
     },
     {
-     "name": "Tetrahydrocurcumin, water soluble Curcuminoid",
-     "dose": ""
-    },
-    {
-     "name": "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa",
-     "dose": ""
-    },
-    {
-     "name": "Trans-Resveratrol",
-     "dose": "50 mg"
-    },
-    {
-     "name": "Sesamin 98% (Sesamum indicum)",
-     "dose": "17 mg"
-    },
-    {
-     "name": "Astaxanthin 98% Haematococcus pluvialis",
-     "dose": ""
-    },
-    {
-     "name": "Astaxanthin",
+     "name": "Astaxanthin (Haematococcus pluvialis)",
      "dose": "12 mg"
     },
     {
-     "name": "Curcumin 95% HPLC",
+     "name": "Pterostilbene",
+     "dose": "50 mg"
+    },
+    {
+     "name": "Forbidden Rice C3G 40% (Cyanidin-3-O-Glycoside) (Oryza sativa)",
+     "dose": "50 mg"
+    },
+    {
+     "name": "Turmeric Curcumin (Curcuma longa)",
      "dose": "100 mg"
+    },
+    {
+     "name": "Japanese Knotweed Trans-Resveratrol (Polygonum cuspidatum)",
+     "dose": "50 mg"
+    },
+    {
+     "name": "Coenzyme Q10 (CoQ10) (Ubiquinone)",
+     "dose": "50 mg"
+    },
+    {
+     "name": "Tocotrienols 98% (Oryza sativa)",
+     "dose": "20.4 mg"
+    },
+    {
+     "name": "Vitamin B9 (Folate as 5-MTHF)",
+     "dose": "200 mcg"
+    },
+    {
+     "name": "Vitamin B12 (Adenosyl & Methyl Cobalamin)",
+     "dose": "1 mg"
     }
    ],
-   "ingredients_source": "db-formulations-2026-06-25",
+   "ingredients_source": "label-2026-07-run191-glen-2026-10-24",
    "description": "Macular Wellness Astaxanthin . Macular Wellness Astaxanthin Macular Wellness Astaxanthin Astaxanthin is the most powerful carotenoid. Though it is not stored up in the macula, it circulates in the blood like lycopene, providing a protective filter in the pre-retinal circulation. Astaxanthin excels at preventing and even reversing inflammation and damage from high energy photons, namely blue and UV light. Macular Wellness formulas allow you to take a different carotenoid at each meal to ensure absorption. The carotenoids compete for absorption, so avoid supplementing Beta Carotene at the same...",
    "gk_extra_accepted": true,
    "bottle_type": "30 Caps",

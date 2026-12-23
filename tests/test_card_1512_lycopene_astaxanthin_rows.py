@@ -43,11 +43,11 @@ def test_lycopene_loses_only_the_two_rows_with_no_amount(src):
 def test_astaxanthin_names_no_salvianolic_acid(src):
     r = rows("macular-wellness-astaxanthin", src)
     assert not [n for n, _ in r if "salvianolic" in n.lower()]
-    assert len(r) == 11
-    # Rows the card did not name stay, quantity-less ones included.
-    for keep in ("Tetrahydrocurcumin, water soluble Curcuminoid", "Astaxanthin 98% Haematococcus pluvialis",
-                 "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa", "Sesamin 98% (Sesamum indicum)"):
-        assert keep in [n for n, _ in r]
+    # Card 1512 follow-up: the July 2026 label, ten rows, every one with an amount, and no
+    # sesamin (Glen, 24 Oct 2026). The warning keeps its wording (test below).
+    assert len(r) == 10 and all(d for _, d in r)
+    assert not [n for n, _ in r if "sesamin" in n.lower() or "tetrahydro" in n.lower()]
+    assert [n for n, _ in r].count("Astaxanthin (Haematococcus pluvialis)") == 1
 
 
 def test_astaxanthin_warning_unchanged():
@@ -107,50 +107,47 @@ LYCOPENE_ROWS = [
         "50 mg"
     ]
 ]
+# The July 2026 label, row for row (card 1512 follow-up; see the corrections note).
 ASTAXANTHIN_ROWS = [
     [
-        "5-MTHF",
-        "200 mcg"
-    ],
-    [
-        "Adenosyl 90% & Methyl 10% Cobalamin",
-        "1 mg"
-    ],
-    [
-        "Coenzyme Q10, CoQ10, Ubiquinone",
-        "50 mg"
-    ],
-    [
-        "NAC",
+        "NAC (N-Acetyl Cysteine)",
         "200 mg"
     ],
     [
-        "Tetrahydrocurcumin, water soluble Curcuminoid",
-        ""
-    ],
-    [
-        "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa",
-        ""
-    ],
-    [
-        "Trans-Resveratrol",
-        "50 mg"
-    ],
-    [
-        "Sesamin 98% (Sesamum indicum)",
-        "17 mg"
-    ],
-    [
-        "Astaxanthin 98% Haematococcus pluvialis",
-        ""
-    ],
-    [
-        "Astaxanthin",
+        "Astaxanthin (Haematococcus pluvialis)",
         "12 mg"
     ],
     [
-        "Curcumin 95% HPLC",
+        "Pterostilbene",
+        "50 mg"
+    ],
+    [
+        "Forbidden Rice C3G 40% (Cyanidin-3-O-Glycoside) (Oryza sativa)",
+        "50 mg"
+    ],
+    [
+        "Turmeric Curcumin (Curcuma longa)",
         "100 mg"
+    ],
+    [
+        "Japanese Knotweed Trans-Resveratrol (Polygonum cuspidatum)",
+        "50 mg"
+    ],
+    [
+        "Coenzyme Q10 (CoQ10) (Ubiquinone)",
+        "50 mg"
+    ],
+    [
+        "Tocotrienols 98% (Oryza sativa)",
+        "20.4 mg"
+    ],
+    [
+        "Vitamin B9 (Folate as 5-MTHF)",
+        "200 mcg"
+    ],
+    [
+        "Vitamin B12 (Adenosyl & Methyl Cobalamin)",
+        "1 mg"
     ]
 ]
 # Every warning frozen as it was on main before the change.
