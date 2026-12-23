@@ -396,6 +396,97 @@ def test_1407_total_rose_reads_doubt_as_risen():
     assert IA.total_rose({}, {"total_cents": 5}) is True
 
 
+def _membership_tables(env):
+    app = importlib.import_module("app")
+    with _cx(env["db"]) as cx:
+        app.init_membership_tables(cx)
+        cx.commit()
+
+
+def test_1419_a_client_adding_a_membership_keeps_the_approval(env):
+    """Glen, card #1419: a membership the client adds to their own invoice goes through
+    and carries Rae's approval. She is not emailed again."""
+    _membership_tables(env)
+    oid = env["create"]()
+    _approve(env, oid)
+    before = env["order"](oid)
+    tok = env["token"](oid)
+    r = env["c"].post(f"/api/invoice/{tok}/membership", json={"action": "add", "tier": "month"})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    o = env["order"](oid)
+    assert any(str(l.get("slug")).startswith("membership:") for l in IA._items(o))
+    assert o["total_cents"] > before["total_cents"]      # the add raised the total
+    assert IA.is_approved(o) and o["rae_approved_via"] == "client-edit"
+    assert o["rae_approved_by"] == "rae"
+    assert len(env["rae"]) == 1   # Rae is not told again
+
+
+def test_1419_a_product_rise_after_a_membership_add_still_goes_back_to_rae(env):
+    """The membership exemption covers the membership only: a quantity rise on a product
+    is not carried, membership or not. (That a held client edit emails Rae is
+    test_1407_a_client_edit_that_raises_the_total_goes_back_to_rae.)"""
+    _membership_tables(env)
+    oid = env["create"]()
+    _approve(env, oid)
+    tok = env["token"](oid)
+    r = env["c"].post(f"/api/invoice/{tok}/membership", json={"action": "add", "tier": "month"})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert IA.is_approved(env["order"](oid))
+    # One more unit of the product on top of the membership, written the way a client
+    # update would, then carried: the rise is not the membership's, so it waits.
+    import json as _json
+    mid = env["order"](oid)
+    items = IA._items(mid)
+    for it in items:
+        if it["slug"] == "mix":
+            it["qty"] += 1
+            it["line_cents"] = it["qty"] * it["unit_cents"]
+            extra = it["unit_cents"]
+    with _cx(env["db"]) as cx:
+        cx.execute("UPDATE orders SET items_json=?, total_cents=? WHERE id=?",
+                   (_json.dumps(items), mid["total_cents"] + extra, oid))
+        cx.commit()
+        exp = IA.fingerprint(O.get_order(cx, oid))
+        got = IA.carry(cx, oid, prior_fp=mid["rae_approved_fp"], expected_fp=exp,
+                       via="client-edit", before=mid)
+    assert got is False
+    assert not IA.is_approved(env["order"](oid))
+    _paths_closed(env, oid)
+
+
+def _mline(cents):
+    return {"slug": "membership:month", "qty": 1, "unit_cents": cents, "line_cents": cents}
+
+
+def _pline(cents, qty=1):
+    return {"slug": "mix", "qty": qty, "unit_cents": cents, "line_cents": cents * qty}
+
+
+def test_1419_total_rose_sets_the_membership_part_aside():
+    before = {"total_cents": 7000, "items": [_pline(7000)]}
+    # Membership added, products drop to member price: kept.
+    after = {"total_cents": 6300 + 10000, "items": [_pline(6300), _mline(10000)]}
+    assert IA.total_rose(before, after) is False
+    # Membership added and a product quantity raised: back to Rae.
+    after = {"total_cents": 12600 + 10000, "items": [_pline(6300, 2), _mline(10000)]}
+    assert IA.total_rose(before, after) is True
+    # Membership added and points removed (the rest rises): back to Rae.
+    before_pts = {"total_cents": 6500, "points_redeemed_cents": 500, "items": [_pline(7000)]}
+    after = {"total_cents": 6300 + 10000, "items": [_pline(6300), _mline(10000)]}
+    assert IA.total_rose(before_pts, after) is True
+    # Membership added and one more unit of a product, offset by member prices: back to Rae.
+    after = {"total_cents": 6300 * 2 - 6000 + 10000,
+             "items": [_pline(3300, 2), _mline(10000)]}
+    assert IA.total_rose({"total_cents": 7000, "items": [_pline(7000)]}, after) is True
+    # A membership line with no line_cents is read from qty times unit price.
+    after = {"total_cents": 6300 + 10000,
+             "items": [_pline(6300), {"slug": "membership:month", "qty": 1, "unit_cents": 10000}]}
+    assert IA.total_rose(before, after) is False
+    # Removing a membership that lowers the total keeps the approval.
+    assert IA.total_rose({"total_cents": 16300, "items": [_pline(6300), _mline(10000)]},
+                         {"total_cents": 7000, "items": [_pline(7000)]}) is False
+
+
 def test_a_paid_receipt_stays_viewable(env):
     oid = env["create"]()
     with _cx(env["db"]) as cx:

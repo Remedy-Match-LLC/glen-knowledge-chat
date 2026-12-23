@@ -314,16 +314,71 @@ def only_known_lines(before, after):
     return True
 
 
+def _membership_cents(order):
+    """What the membership lines on the order charge, in cents."""
+    n = 0
+    for it in _items(order or {}):
+        if not isinstance(it, dict):
+            continue
+        if not str(it.get("slug") or "").strip().lower().startswith("membership:"):
+            continue
+        lc = it.get("line_cents")
+        if lc is None:
+            n += _int(it.get("qty")) * _int(it.get("unit_cents"))
+        else:
+            n += _int(lc)
+    return n
+
+
 def total_rose(before, after):
-    """True when the client's change raised what they will pay. Glen, card #1407
-    (2026-12-22): a client's change keeps Rae's approval only when the total does not
-    rise; a rising total is the figure she approves. total_cents is already net of points,
-    so applying points lowers it and removing them raises it, by the same test. An
-    unreadable total counts as risen, so a doubt sends the invoice back to her."""
+    """True when the client's change raised what they will pay by more than their own
+    membership choice explains.
+
+    Glen, card #1407 (2026-12-22): a client's change keeps Rae's approval only when the
+    total does not rise; a rising total is the figure she approves. Glen, card #1419
+    (2026-12-22): a membership the client adds to their own invoice goes through and
+    keeps her approval. So the membership lines are set aside, and what is left (the
+    products, points, shipping and adjustments) must not rise. Adding a membership
+    raises only the membership part, and the member prices it brings lower the rest.
+
+    total_cents is already net of points, so applying points lowers it and removing
+    them raises it. An unreadable total counts as risen, so a doubt sends the invoice
+    back to her."""
     try:
-        return int((after or {}).get("total_cents")) > int((before or {}).get("total_cents"))
+        t_after = int((after or {}).get("total_cents"))
+        t_before = int((before or {}).get("total_cents"))
     except (TypeError, ValueError):
         return True
+    if t_after <= t_before:
+        return False
+    # The total rose. It keeps the approval only when the membership alone explains it:
+    # the membership part rose, and nothing else the client controls did.
+    if _membership_cents(after) <= _membership_cents(before):
+        return True
+    if _int((after or {}).get("points_redeemed_cents")) < _int(
+            (before or {}).get("points_redeemed_cents")):
+        return True                     # points taken off
+    for k in ("shipping_cents", "adjustment_cents"):
+        if _int((after or {}).get(k)) > _int((before or {}).get(k)):
+            return True
+    if any(q > _product_qty(before).get(slug, 0) for slug, q in _product_qty(after).items()):
+        return True                     # more of a product, or a new one
+    rest_after = t_after - _membership_cents(after)
+    rest_before = t_before - _membership_cents(before)
+    return rest_after > rest_before
+
+
+def _product_qty(order):
+    """Quantity per product slug, membership lines left out."""
+    out = {}
+    for it in _items(order or {}):
+        if not isinstance(it, dict):
+            continue
+        slug = str(it.get("slug") or "").strip().lower()
+        if slug.startswith("membership:"):
+            continue
+        out[slug] = out.get(slug, 0) + _int(it.get("qty"))
+    return out
 
 
 def carry(cx, order_id, *, prior_fp, expected_fp, via, before=None):
@@ -331,7 +386,8 @@ def carry(cx, order_id, *, prior_fp, expected_fp, via, before=None):
     Carries only when Rae's approval still names the pre-edit content (prior_fp), the
     invoice now holds exactly what the client's update produced (expected_fp), and
     (given `before`, the pre-edit order) the client added no product that was not on
-    the invoice Rae approved and the total did not rise (card #1407). Anything else, such as a staff edit in between or a new
+    the invoice Rae approved and the total did not rise beyond the client's own
+    membership choice (cards #1407, #1419). Anything else, such as a staff edit in between or a new
     product, is not carried. Returns True when the approval moved to the new content.
     Keeps who approved it."""
     from dashboard import orders as _orders
