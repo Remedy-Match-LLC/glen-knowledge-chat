@@ -11198,11 +11198,11 @@
    "ingredients": [
     {
      "name": "NAC (N-Acetyl Cysteine)",
-     "dose": "200 mg"
+     "dose": "200 mg", "page_slug": "nac"
     },
     {
      "name": "Astaxanthin (Haematococcus pluvialis)",
-     "dose": "12 mg"
+     "dose": "12 mg", "page_slug": "astaxanthin"
     },
     {
      "name": "Pterostilbene",
@@ -11210,15 +11210,15 @@
     },
     {
      "name": "Forbidden Rice C3G 40% (Cyanidin-3-O-Glycoside) (Oryza sativa)",
-     "dose": "50 mg"
+     "dose": "50 mg", "page_slug": "c3g-40-black-rice-cyanidin-3-glucosides-"
     },
     {
      "name": "Turmeric Curcumin (Curcuma longa)",
-     "dose": "100 mg"
+     "dose": "100 mg", "page_slug": "curcumin-95-hplc"
     },
     {
      "name": "Japanese Knotweed Trans-Resveratrol (Polygonum cuspidatum)",
-     "dose": "50 mg"
+     "dose": "50 mg", "page_slug": "trans-resveratrol"
     },
     {
      "name": "Coenzyme Q10 (CoQ10) (Ubiquinone)",
@@ -11230,11 +11230,11 @@
     },
     {
      "name": "Vitamin B9 (Folate as 5-MTHF)",
-     "dose": "200 mcg"
+     "dose": "200 mcg", "page_slug": "5-mthf"
     },
     {
      "name": "Vitamin B12 (Adenosyl & Methyl Cobalamin)",
-     "dose": "1 mg"
+     "dose": "1 mg", "page_slug": "adenosyl-90-methyl-10-cobalamin"
     }
    ],
    "ingredients_source": "label-2026-07-run191-glen-2026-10-24",

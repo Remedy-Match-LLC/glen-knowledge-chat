@@ -162,3 +162,18 @@ def test_exact_rows(src):
 
 def test_lycopene_warning_exactly_unchanged():
     assert P["macular-wellness-lycopene"]["warning"] == LYCOPENE_WARNING
+
+
+# Renamed label lines keep the ingredient pages they had (blind review; Fibrolysis precedent).
+AST_PAGE_SLUGS = {"NAC (N-Acetyl Cysteine)": "nac", "Astaxanthin (Haematococcus pluvialis)": "astaxanthin",
+                  "Forbidden Rice C3G 40% (Cyanidin-3-O-Glycoside) (Oryza sativa)": "c3g-40-black-rice-cyanidin-3-glucosides-",
+                  "Turmeric Curcumin (Curcuma longa)": "curcumin-95-hplc",
+                  "Japanese Knotweed Trans-Resveratrol (Polygonum cuspidatum)": "trans-resveratrol",
+                  "Vitamin B9 (Folate as 5-MTHF)": "5-mthf",
+                  "Vitamin B12 (Adenosyl & Methyl Cobalamin)": "adenosyl-90-methyl-10-cobalamin"}
+
+
+@pytest.mark.parametrize("src", [P, C], ids=["products", "corrections"])
+def test_renamed_rows_keep_their_ingredient_pages(src):
+    got = {r["name"]: r["page_slug"] for r in src["macular-wellness-astaxanthin"]["ingredients"] if r.get("page_slug")}
+    assert got == AST_PAGE_SLUGS
