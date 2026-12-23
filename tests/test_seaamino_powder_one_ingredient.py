@@ -56,6 +56,7 @@ def served(monkeypatch, tmp_path):
     with sqlite3.connect(log) as cx:
         sales_pages.init_table(cx)
         sales_pages.upsert_section(cx, SLUG, "intro", "The 250 mg works alongside chalcones.")
+        sales_pages.upsert_section(cx, SLUG, "description", "SeaAminos . SeaAminos SeaAminos with chalcones.")
         cx.execute("UPDATE sales_pages SET generated_at='2099-01-01T00:00:00+00:00'")
     return app.app.test_client()
 
@@ -69,13 +70,16 @@ def test_the_page_shows_one_row_the_intro_and_nothing_wrong(served):
     ing = secs["ingredients"]["body"]
     assert [(r["name"], r["dose"]) for r in ing["ingredients"]] == [(r["name"], r["dose"]) for r in ROWS]
     assert not ing.get("capsule")
-    shown = json.dumps({k: secs[k] for k in ("intro", "description", "ingredients")}).lower()
+    # Everything but the related cards (a separate list; SeaAmino Syntropy leaves it while
+    # it is waitlist_only).
+    shown = json.dumps({k: v for k, v in secs.items() if k != "related"}).lower()
     for w in WRONG:
         assert w not in shown, w
 
 
 def test_the_buy_page_lists_only_the_jar(served):
     d = served.get(f"/begin/product-data/{SLUG}").get_json()
+    assert d["description"] == DESC and d.get("description_keep_breaks") is True
     assert [(r["name"], r["dose"]) for r in d["ingredients"]] == [(r["name"], r["dose"]) for r in ROWS]
 
 
