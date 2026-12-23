@@ -23,7 +23,7 @@ _CAPSULE_SHELL = re.compile(
     r"^\s*(?:(?:enteric|acid|resistant|pullulan|chlorophyll|hypromellose|delayed|release|plant|"
     r"vegetarian|vegan|size|00|0|[-\s])+)?"
     r"(?:veg(?:i|e|gie)?\s*cap(?:sule)?s?|vegicaps?|plant\s*caps?|plantcaps?|drcaps|capsules?|capsule\s+shell)"
-    r"(?:\s*(?:00|0|shell|size\s*00))?\s*[®™]?\s*$", re.I)
+    r"(?:\s*[®™])?(?:\s*(?:00|0|shell|size\s*0{1,2}))?\s*[®™]?\s*$", re.I)
 
 
 # The page-copy scraper (02 Skills/scrape-remedymatch.py, chunk()) writes each

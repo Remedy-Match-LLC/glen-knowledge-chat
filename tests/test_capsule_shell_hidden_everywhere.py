@@ -16,7 +16,8 @@ from dashboard.products import _CAPSULE_SHELL, shown_ingredients
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 SHELLS = ["Enteric Acid Resistant Vegi Capsule 00", "Enteric acid-resistant vegicap 00",
-          "Pullulan 00 vegi capsule", "Chlorophyll vegicap", "DRcaps", "Plantcaps®"]
+          "Pullulan 00 vegi capsule", "Chlorophyll vegicap", "DRcaps", "Plantcaps®", "DRcaps® 00",
+          "Pullulan capsule size 0"]
 NOT_SHELLS = ["Baikal Skullcap / Baicalein (*Scutellaria baicalensis*)", "Micro-encapsulated Fulvic Acid",
               "NEM (Eggshell Membrane)", "Polysaccharide: Nano Chitosan (from Crustacean shells)",
               "Cayenne capsicum", "Pullulan"]
@@ -33,7 +34,7 @@ def test_real_ingredients_are_kept(name):
 
 
 # A shell's name, not a batch note that mentions "mg/capsule".
-_SHELL_LIKE = re.compile(r"vegi\s*cap|vegicap|capsule\s*(?:00|shell)|plant\s*caps?\b|drcaps|^\W*\w+\s+capsules?\W*$", re.I)
+_SHELL_LIKE = re.compile(r"vegi\s*cap|vegicap|capsule\s*(?:00|shell|size)|plant\s*caps?\b|drcaps|^\W*\w+\s+capsules?\W*$", re.I)
 
 
 def _catalog(name):
@@ -73,5 +74,23 @@ def test_the_page_shows_the_paragraph_and_no_shell_row(appmod, slug):
     d = appmod.app.test_client().get(f"/begin/product-page-data/{slug}").get_json()
     body = next(s for s in d["sections"] if s["id"] == "ingredients")["body"]
     names = [i["name"] for i in body["ingredients"]]
-    assert names and not [n for n in names if "capsule" in n.lower()]
+    assert names and not [n for n in names if _SHELL_LIKE.search(n) or _CAPSULE_SHELL.match(n)]
     assert body["capsule"]["text"] == CAPSULE_COPY["pullulan"]["text"]
+
+
+# Every shell name the catalogues hold today. A new name hidden by the rule must be added here
+# on purpose, so the rule can never quietly hide a real ingredient.
+KNOWN_SHELLS = {"Enteric Acid Resistant Vegi Capsule 00", "Enteric acid-resistant vegicap 00",
+                "Pullulan 00 vegi capsule"}
+
+
+@pytest.mark.parametrize("name", ["products.json", "products-enrich-candidate.json"])
+def test_the_rule_hides_only_known_shells(name):
+    hidden = set()
+    for p in _catalog(name).values():
+        if not isinstance(p, dict) or not isinstance(p.get("ingredients"), list):
+            continue
+        for row in p["ingredients"]:
+            if isinstance(row, dict) and _CAPSULE_SHELL.match(str(row.get("name") or "")):
+                hidden.add(row["name"])
+    assert hidden <= KNOWN_SHELLS
