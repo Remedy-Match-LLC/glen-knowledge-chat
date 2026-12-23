@@ -30,6 +30,18 @@ def sorter(monkeypatch, request):
 def test_the_caution_is_the_whole_reply(q):
     r = app._scoped_reply(q, [], None)
     assert r.startswith("The caution on the product page for Kloud PEMF Mat (Mini) is:") and r.count(W) == 1
+    # Card #1430: a prescribed medicine adds Glen's prescriber line at the very end.
+    from dashboard.doctor_line import PRESCRIBER
+    from dashboard import caution_match
+    from dashboard import doctor_line
+    from dashboard.doctor_line import CAREGIVER
+    who = doctor_line.prescriber_reader([q], caution_match.prescribed(q))
+    want = {"self": PRESCRIBER, "other": CAREGIVER}.get(who)
+    if want:
+        assert r.endswith(want) and r.count(want) == 1
+        r = r[:-len(want)]
+    else:
+        assert PRESCRIBER not in r and CAREGIVER not in r
     assert len(r) < len(W) + 170
 
 

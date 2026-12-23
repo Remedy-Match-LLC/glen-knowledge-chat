@@ -166,6 +166,11 @@ def test_a_code_written_reply_for_one_caution_stays_as_written(chat):
     text, _done, _user = chat(q)
     assert _warning("nerve-repair") not in text
     assert text.rstrip().endswith(app._PRE_TERMS_CAUTION_INVITE)
+    # Clinical, 2026-12-23 (card #1430): on antidepressants, the prescriber line comes once,
+    # after the caution and before the Terms invitation.
+    from dashboard.doctor_line import PRESCRIBER
+    assert text.count(PRESCRIBER) == 1
+    assert text.index(_warning("nerve-pulse")) < text.index(PRESCRIBER) < text.index(app._PRE_TERMS_CAUTION_INVITE)
 
 
 def test_no_caution_text_means_no_rule_to_leave_them_out(monkeypatch):

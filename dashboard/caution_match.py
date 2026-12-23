@@ -175,6 +175,38 @@ def subjects(text):
     return found
 
 
+# Over the counter: a mention alone is not a prescribed treatment (card #1430).
+_OTC_TOPICS = {"aspirin or pain reliever", "cough suppressant"}
+
+
+def prescribed(text):
+    """True when one of the visitor's messages (one a line) names a medicine from the topic
+    lists that is not over the counter, or a prescription, medication or meds (card #1430)."""
+    for t in str(text or "").split("\n"):
+        if not t.strip():
+            continue
+        q = " ".join(c if " yet " in c else _DENIED.sub(" ", c) for c in map(_respelled, _clauses(t)))
+        q = " " + " ".join(q.split()) + " "
+        q = re.sub(r" (?:(?:baby|low dose|low-dose|an|a daily|daily) )?aspirins? ", " ", q)   # over the counter
+        q = re.sub(r" melatonin ", " ", q)                                                     # a supplement
+        if re.search(r" (?:used to (?:take|be on)|stopped taking|no longer (?:take|on)|years ago) ", q):
+            continue                                                                           # not now
+        q = re.sub(r" (?:over the counter|otc) (?:\w+ )?(?:medications?|meds|medicines?|drugs|pills) ", " ", q)
+        q = re.sub(r" insulin (?=resistan|sensitiv|levels? |spikes? |response )", " ", q)   # a condition's name
+        from dashboard.doctor_line import general_question
+        if general_question(q):   # "what does insulin do": nobody is said to take it
+            continue
+        # "I am not on chemotherapy", "I used to take warfarin": not a treatment now.
+        q = re.sub(r" (?:not|never|no longer) (?:on|taking|take|having|doing|using|had) (?:any )?\w+", " ", q)
+        q = re.sub(r" used to (?:take|be on) (?:\w+ ){0,3}", " ", q)
+        if any(drug and k not in _OTC_TOPICS and drug.search(q) for k, drug, _p, _ in _TOPICS):
+            return True
+        if re.search(r" (?:prescri\w*|(?:my|his|her|their|on|take|takes|taking) (?:\w+ ){0,2}(?:medications?|meds)) ", q) and not re.search(
+                r" (?:not|no|never|dont|do not|without) (?:\w+ ){0,3}(?:any |other )?(?:prescri\w*|medications?|meds) ", q):
+            return True
+    return False
+
+
 def _said_word(text, warning):
     """The caution holds the very word the visitor used: "glaucoma" where the list asks for
     "eye pressure"."""

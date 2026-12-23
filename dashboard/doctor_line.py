@@ -10,7 +10,17 @@ import re
 from dashboard.scoped_answers import norm
 
 SENTENCE = "Please check with your doctor before using any product or device for this."
-
+# Card #1315 (Glen, 2026-12-22) and card #1430 (approved 2026-12-23): when the visitor is on a
+# prescribed treatment, here or in an earlier message, or asks about stopping, reducing or
+# replacing one, code adds this line at the very end of the answer, word for word, after
+# SENTENCE when that applies too. The model never writes it.
+# Card #1457: when the visitor asks for someone else. Glen's exact words; do not paraphrase.
+CAREGIVER = ("Please talk with their prescribing doctor before making any changes or additions to their "
+             "plan for self-healing. Any change to what the doctor prescribed is for the doctor to decide "
+             "with them, or with the person legally able to decide for them.")
+PRESCRIBER = ("Please talk with your prescribing doctor before making any changes or additions to your "
+              "plan for self-healing. Any change to what they prescribed is for you and your doctor to "
+              "decide together.")
 # Worn, implanted, or run at home for a condition. Read on norm(text): words, no marks.
 DEVICE = re.compile(
     r" (?:pace ?maker|pace ?ma?ke?r|pacer |pacers |pace ?makers|defibrillator|icd |insulin pump|omnipod|"
@@ -88,8 +98,167 @@ def caution_touched(query, warning):
             or "blood sugar" in w.lower() and any(_INSULIN.search(norm(t)) and mentioned(t) for t in said))
 
 
+# A prescribed treatment the medicine lists in caution_match do not name.
+PRESCRIBED_TREATMENT = re.compile(
+    r" (?:prescri\w*|chemo\w*|radiation (?:therapy|treatment)|dialysis|hormone (?:therapy|replacement)|hrt "
+    r"|insulin (?:pump|shots?|injections?|pens?)|statins?|blood thinn\w+|warfarin|coumadin|eliquis|apixaban|xarelto|rivaroxaban|plavix|clopidogrel"
+    r"|levothyroxine|synthroid|metformin|antidepressants?|ssris? |beta blockers?|immunosuppress\w+|gabapentin"
+    r"|prednisone|epipen|thyroid (?:hormone|medicine|medication)"
+    r"|lexapro|zoloft|prozac|paxil|celexa|wellbutrin|ritalin|adderall|xanax|ativan|klonopin|lipitor|crestor|zocor"
+    r"|norvasc|lasix|jardiance|ozempic|wegovy|mounjaro|humira|methotrexate|tamoxifen|lithium"
+    # Prescription drug families by their endings: lisinopril, losartan, metoprolol, amlodipine...
+    r"|[a-z]{3,}(?:pril|sartan|olol|vastatin|dipine|gliflozin|gliptin|oxetine|azepam|xaban|lukast|thiazide|semide) "
+    r"|(?:doctor|dr|physician|cardiologist|oncologist|specialist) (?:\w+ ){0,2}(?:has|had|put|keeps) (?:me|him|her|them|us) (?:on|doing) )")
+# Not a prescribed treatment: said to be absent, over the counter, or a condition's name.
+_NOT_PRESCRIBED = re.compile(
+    r" (?:not|no|never|dont|do not|doesnt|does not|nor|without) (?:\w+ ){0,3}(?:any |other )?(?:prescri\w*|medications?|meds|medicines?|drugs|pills)"
+    r"| (?:over the counter|otc) (?:\w+ )?(?:medications?|meds|medicines?|drugs|pills)"
+    r"| insulin (?:resistan\w+|sensitiv\w+|levels?|spikes?|response)"
+    r"| (?:not|never|no longer) (?:on|taking|take|having|doing|using|had) (?:any )?\w+"
+    r"| (?:used to (?:take|be on)|no longer (?:take|on)|years ago (?:i )?(?:took|was on)) (?:\w+ ){0,3}")
+# Medicine for a passing complaint, bought over the counter.
+_OTC_CONTEXT = re.compile(r" (?:from the (?:pharmacy|drugstore|store)|for (?:a |the )?(?:cold|flu|cough|headache|hangover)) ")
+# A general question about a medicine, naming nobody and no combination: "what does insulin do".
+_PERSON = re.compile(r" (?:i|im|ive|id|me|my|we|our|us|he|she|they|hes|shes|theyre|him|her|his|their|them|mom|mum|mother|"
+                     r"dad|father|son|daughter|child|kid|husband|wife|patient|client|grandma|grandpa|grandmother|"
+                     r"grandfather|nana|papa|friend|partner|brother|sister) ")
+_TOGETHER = re.compile(r" (?:with|while|alongside|together|interact\w*|combine\w*) ")
+# Over the counter or a supplement, right after a stop or dose word: not a prescription.
+_NOT_RX_WORD = (r"(?:ibuprofen|advil|motrin|tylenol|acetaminophen|aleve|naproxen|"
+                          r"benadryl|claritin|zyrtec|otc|over the counter|vitamin|magnesium|melatonin|supplements?|"
+                          r"herbs?|zinc|fish oil|probiotics?|turmeric|iron|calcium)\b")
+_NOT_RX_IN = re.compile(r" " + _NOT_RX_WORD)
+_NOT_RX_AFTER = re.compile(r"(?:of |for |on )(?:\w+ )?" + _NOT_RX_WORD)
+
+
+def general_question(q):
+    """q is normalised and space-padded."""
+    return not _PERSON.search(q) and not _TOGETHER.search(q)
+# Someone's own prescribed treatment, not the word in general ("what medications interact").
+_OWN = r"(?:my|his|her|their|your|our|the|these|those|this|that|its) (?:\w+ ){0,2}"
+_TREATMENT = (r"(?:" + _OWN + r"(?:medications?|medicines?|meds|prescriptions?|treatments?|therapy|drugs?|pills|tablets|"
+              r"doses?|dosage|hormones?|inhalers?|injections?|shots?|insulin|statins?|thinners?|chemo\w*)"
+              r"|medications?|meds|prescriptions?|statins?|insulin|chemo\w*|blood thinners?|dialysis|radiation\w*|"
+              r"transfusions?|oxygen)")
+# A question about stopping, reducing, changing or replacing a treatment, in general too.
+STOP_TREATMENT = re.compile(
+    r" (?:stop|stopping|stopped|quit|quitting|come off|coming off|get off|getting off|go off|going off|wean|"
+    r"weaning|taper|tapering|reduce|reducing|lower|lowering|cut (?:back|down)(?: on)?|cutting (?:back|down)(?: on)?|"
+    r"replace|replacing|instead of|switch (?:from|off)|switching (?:from|off)|skip|skipping|discontinue|ditch|"
+    r"drop|keep taking|keep using|still need|need to take|halve|halving|double|doubling|increase|increasing|"
+    r"change|changing|adjust|adjusting|miss|missing|delay|delaying|pause|pausing) (?:\w+ ){0,3}" + _TREATMENT + r" ")
+# On or taking a medicine of some kind: "I'm on thyroid medicine", "I take blood pressure pills".
+_ON_MEDICINE = re.compile(
+    r" (?:im on|i am on|on|take|takes|taking|uses|using|use|prescribed) (?:my |his |her |a |an |some )?(?:\w+ ){0,2}"
+    r"(?:medications?|medicines?|meds|pills|tablets|hormone|inhalers?|epipen|injections?|insulin|steroids?) ")
+# Someone's own medicine, named by what it is for: "my blood pressure pills".
+_OWN_MEDICINE = re.compile(r" (?:my|his|her|their|our) (?:\w+ ){0,2}(?:medications?|medicines?|meds|pills|prescriptions?) ")
+# Past use, or a supplement: not a prescribed treatment now.
+_NOT_NOW = re.compile(r" (?:used to (?:take|be on)|stopped taking|no longer (?:take|on)|years ago|in the past) "
+                      r"| (?:\w+ ){0,2}(?:vitamin|magnesium|melatonin|supplements?|herbs?|zinc|fish oil|probiotics?|"
+                      r"turmeric|vitamin [a-z0-9]+) ")
+
+
+# Clinical, 23 Dec: any question about stopping, reducing, quitting, coming off, halving or
+# replacing a treatment always gets a line, whatever the drug and whoever takes it.
+_STOP_ANY = re.compile(
+    r" (?:stop|stopping|quit|quitting|come off|coming off|get off|go off|wean|weaning|taper|tapering|reduce|"
+    r"reducing|cut (?:back|down)(?: on)?|halve|halving|replace|replacing|discontinue|discontinuing|skip|skipping|"
+    r"instead of) (?:\w+ ){0,4}?(?:treatments?|therapy|therapies|medications?|medicines?|meds|prescriptions?|"
+    r"drugs?|pills|tablets|doses?|dosage|chemo\w*|dialysis|radiation\w*|insulin|statins?|inhalers?|injections?|"
+    r"blood thinners?|hormones?|"
+    # Clinical, 23 Dec: daily low-dose aspirin is prescribed treatment after a stent, so a stop
+    # or a reduction of any aspirin gets the line. Taking it for a headache does not.
+    r"(?:(?:baby|low dose|low-dose|daily|81 ?mg|81 milligram) )?aspirins?)\b")
+
+
+def stop_question(q):
+    """q normalised and space-padded. Over-the-counter and supplement stops do not count."""
+    m = _STOP_ANY.search(q)
+    return bool(m) and not (_NOT_RX_IN.search(m.group(0)) or _NOT_RX_AFTER.match(q[m.end():].lstrip() + " "))
+
+
+def prescriber_applies(turns, medicine_found=False):
+    """The visitor is on a prescribed treatment, or asks about stopping, reducing or replacing
+    one, in any of `turns` (their messages). medicine_found: caution_match already named a
+    medicine in them."""
+    if medicine_found:
+        return True
+    for t in turns or ():
+        q = " " + norm(str(t or "")).strip() + " "
+        if stop_question(q):
+            return True
+        m = STOP_TREATMENT.search(q)
+        if m and not (_NOT_RX_IN.search(m.group(0)) or _NOT_RX_AFTER.match(q[m.end():])):
+            return True
+        if _NOT_NOW.search(q):
+            rest = _NOT_NOW.sub(" ", _NOT_PRESCRIBED.sub(" ", q))
+            if not (PRESCRIBED_TREATMENT.search(rest) or _OWN_MEDICINE.search(rest)):
+                continue
+        q = _NOT_PRESCRIBED.sub(" ", q)
+        if general_question(q):
+            continue
+        if PRESCRIBED_TREATMENT.search(q) or _OWN_MEDICINE.search(q):
+            return True
+        if _ON_MEDICINE.search(q) and not _OTC_CONTEXT.search(q):
+            return True
+    return False
+
+
+# Asking for someone else (card #1457): a relative, friend or patient, or he, she or they.
+_REL = (r"(?:son|daughter|child|children|kids?|baby|babies|boy|girl|toddler|infant|teen\w*|"
+        r"mom|moms|mother|mothers|mum|mums|dad|dads|father|fathers|parents?|husband|husbands|wife|wifes|spouse|"
+        r"partner|partners|boyfriend|girlfriend|fiance\w*|grandma|grandmother|grandpa|grandfather|grandson|"
+        r"granddaughter|grandchild\w*|nana|papa|brother|sister|sibling|aunt|uncle|niece|nephew|cousin|friend|"
+        r"neighbou?r|patient|client|relative|loved one|\d+ (?:year|yr|month)s? old)")
+_OTHER = re.compile(
+    r" (?:my|our|a|his|her|their) (?:\w+ )?" + _REL + r"s? "
+    r"| (?:grandma|grandpa|nana|papa|mom|mum|dad|mother|father) (?:is|s|has|takes?|uses?) "
+    r"| (?:he|she|they|hes|shes|theyre)(?: is| are| s| re)? (?:\w+ ){0,2}(?:on|takes?|taking|uses?|using|prescribed) "
+    r"| for (?:him|her|them) ")
+# The visitor's own treatment ("take care of" someone is not taking a medicine).
+_SELF = re.compile(
+    r" (?:i|im|i am|ive|i have been|i ve) (?:\w+ ){0,2}(?:on|take(?! care)|taking(?! care)|use|using|prescribed|started|stopped) "
+    r"| (?:my|me) (?:own )?(?:(?!" + _REL + r" )\w+ )?(?:medications?|medicines?|meds|pills|prescriptions?|insulin|dose|"
+    r"chemo\w*|radiation|dialysis|treatment|therapy|doctor|prescribing) ")
+
+
+_FIRST = re.compile(r" (?:i|im|ive|id|me|my|mine) ")
+
+
+def prescriber_reader(turns, medicine_found=False):
+    """Which approved line applies: "self" (card #1430), "other" (card #1457) or "".
+    The visitor's own treatment wins when both are named."""
+    if not prescriber_applies(turns, medicine_found):
+        return ""
+    qs = []
+    for t in turns or ():
+        # "baby aspirin" is a dose, not a baby.
+        q = (" " + norm(str(t or "")).strip() + " ").replace(" baby aspirin", " aspirin")
+        if prescriber_applies([q]):
+            # The clause that names the treatment says whose it is.
+            parts = [" " + c.strip() + " " for c in re.split(r" (?:and|but|so|while|because|also) ", q)]
+            qs += [c for c in parts if prescriber_applies([c])] or [q]
+    qs = qs or [" " + norm(str(t or "")).strip() + " " for t in turns or ()]
+    # A tie goes to the client line (clinical, 23 Dec): the visitor who is also the patient
+    # is the one who can act. A first-person clause naming no one else is the visitor's own.
+    if any(_SELF.search(q) or (_FIRST.search(q) and not _OTHER.search(q)) for q in qs):
+        return "self"
+    return "other" if any(_OTHER.search(q) for q in qs) else "self"
+
+
+def prescriber_line(answer, reader="self"):
+    """"\\n\\n" and the approved line for this reader, or "" when either line is present."""
+    said = " ".join(str(answer or "").replace("**", "").replace("__", "").split())
+    # Present already (the model was told not to write it): never a second copy.
+    if not said or said.endswith(PRESCRIBER) or said.endswith(CAREGIVER):
+        return ""
+    return "\n\n" + (CAREGIVER if reader == "other" else PRESCRIBER)
+
+
 def line(query, answer):
     """"\\n\\n" and the sentence, or "" when it does not apply or the answer has it."""
-    if not (answer or "").strip() or SENTENCE in " ".join(answer.split()) or not mentioned(query or ""):
+    said = " ".join((answer or "").split())
+    if not said or SENTENCE in said or not mentioned(query or ""):
         return ""
     return "\n\n" + SENTENCE

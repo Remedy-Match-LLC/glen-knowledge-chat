@@ -4512,6 +4512,20 @@ def _verbatim_caution_paras(query_text: str, prior_user_turns=None, slugs=None) 
     return out
 
 
+def _pre_terms_prescriber_line(query_text, prior_user_turns, body) -> str:
+    """The prescriber or caregiver line for a pre-Terms reply, or "" (card #1430)."""
+    turns = [*(prior_user_turns or []), query_text or ""]
+    try:
+        med = _caution_match.prescribed("\n".join(str(t or "") for t in turns))
+    except Exception:  # noqa: BLE001 - the line's own check still runs
+        med = False
+    try:
+        rx = _doctor_line_mod.prescriber_reader(turns, med)
+    except Exception:  # noqa: BLE001 - a doubt adds the line
+        rx = "self"
+    return _doctor_line_mod.prescriber_line(body, rx).strip() if rx else ""
+
+
 def _pre_terms_caution_reply(query_text: str, prior_user_turns=None) -> str:
     """The whole reply for a visitor who has not agreed to the Terms when the question
     touches an opted-in caution (_caution_link_slugs): each caution verbatim from its
@@ -4524,10 +4538,14 @@ def _pre_terms_caution_reply(query_text: str, prior_user_turns=None) -> str:
                                                        slugs=slugs)]
         if not paras:
             return ""
-        return "\n\n".join(_caution_openings(query_text, prior_user_turns)
-                            + _not_on_label_lines(query_text) + paras
-                            + _label_caffeine_lines(query_text)
-                            + [_PRE_TERMS_CAUTION_INVITE])
+        body = "\n\n".join(_caution_openings(query_text, prior_user_turns)
+                             + _not_on_label_lines(query_text) + paras
+                             + _label_caffeine_lines(query_text))
+        # Card #1430's prescriber line goes before the Terms invitation, so the invitation
+        # still closes the reply (Glen, 2026-10-31). Clinical's ruling, 2026-12-23: the
+        # visitor asking before the Terms is the one who most needs it.
+        rx_line = _pre_terms_prescriber_line(query_text, prior_user_turns, body)
+        return "\n\n".join([body] + ([rx_line] if rx_line else []) + [_PRE_TERMS_CAUTION_INVITE])
     except Exception as e:
         print(f"[chat] pre-Terms caution reply skipped: {e!r}", flush=True)
         return ""
@@ -4882,7 +4900,7 @@ def _caution_synth_instr(query_text: str, prior_user_turns=None, long_form=False
                  "the caffeine amount: " + " ".join(_label) + "\n")
     rules = (head + "Keep every other rule: product links only from the "
              "injection table, and product claims only from sources ("
-             + _SOURCED_PRODUCT_NOTE + ").\n\n")
+             + _SOURCED_PRODUCT_NOTE + ").\n" + _PRESCRIBER_RULE_CLOSING_STEP + "\n")
     if long_form:
         return rules + "List sources at the end.\n\n"
     return (rules
@@ -5127,13 +5145,38 @@ def _mat_caution_tail(query_text, answer_text, prior_user_turns=None, last_reply
     return "" if warn in " ".join(answer_text.split()) else "\n\n" + para
 
 
-def _doctor_line(query, answer) -> str:
-    """The doctor sentence for an answer (dashboard/doctor_line.py), else ""."""
+def _doctor_line(query, answer, prior_user_turns=None) -> str:
+    """The doctor sentence for an answer (dashboard/doctor_line.py), else "". A visitor on a
+    prescribed treatment, here or earlier, or asking about stopping, reducing or replacing one,
+    gets Glen's approved prescriber line at the very end too (card #1430)."""
+    turns = [*(prior_user_turns or []), query or ""]
     try:
-        return _doctor_line_mod.line(query, answer)
+        med = _caution_match.prescribed("\n".join(str(t or "") for t in turns))
+    except Exception as e:  # noqa: BLE001 - the medicine list failed; the line's own check still runs
+        print(f"[chat] medicine check failed: {type(e).__name__}", flush=True)
+        med = False
+    try:
+        rx = _doctor_line_mod.prescriber_reader(turns, med)
+    except Exception as e:  # noqa: BLE001 - a doubt adds the line; it costs little
+        print(f"[chat] prescriber check failed: {type(e).__name__}", flush=True)
+        rx = "self"
+    try:
+        # Card #1297's sentence for a child, a pregnancy or a device keeps its place.
+        out = _doctor_line_mod.line(query, answer)
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] doctor line skipped: {e!r}", flush=True)
-        return ""
+        out = ""
+    # The prescriber line always comes last.
+    # Card #1457: someone asking for another person gets the caregiver form.
+    # A pre-Terms caution reply carries the line before its Terms invitation, which closes it.
+    if str(answer or "").rstrip().endswith(_PRE_TERMS_CAUTION_INVITE):
+        rx = ""
+    tail = out + (_doctor_line_mod.prescriber_line((answer or "") + out, rx) if rx else "")
+    said = " ".join(((answer or "") + tail).replace("**", "").split())
+    if said.count(_doctor_line_mod.PRESCRIBER) + said.count(_doctor_line_mod.CAREGIVER) > 1:
+        # The model wrote the line itself despite the rule; the stream cannot take it back.
+        print("[chat] prescriber line appears twice in one answer", flush=True)
+    return tail
 
 
 def _last_reply(history) -> str:
@@ -5479,7 +5522,7 @@ def _closing_lines(query, answer, prior_user_turns=None, last_reply="", also=())
     suggests, then the doctor sentence."""
     tail = _mat_caution_tail(query, answer, prior_user_turns, last_reply)
     tail += _suggested_cautions_tail(query, (answer or "") + tail, prior_user_turns, last_reply, also)
-    return tail + _doctor_line(query, (answer or "") + tail)
+    return tail + _doctor_line(query, (answer or "") + tail, prior_user_turns)
 
 
 def _client_text(query, prior_user_turns, **call) -> str:
@@ -6384,7 +6427,7 @@ def _protocol_synth_instr(sources_list, long_form=False):
         return None
     rules = (_PROTOCOL_ANSWER_RULES + "Keep every other rule: product links only from "
              "the injection table, and product claims only from sources ("
-             + _SOURCED_PRODUCT_NOTE + ").\n\n")
+             + _SOURCED_PRODUCT_NOTE + ").\n" + _PRESCRIBER_RULE_CLOSING_STEP + "\n")
     if long_form:
         return rules + "List sources at the end.\n\n"
     return (rules
@@ -7078,6 +7121,27 @@ _CTA_DIRECTIVE_SPEC = (
 )
 
 
+# Card #1315 (Glen, 2026-12-22) and card #1430 (approved 2026-12-23): the 5 beats stay as they
+# are. Code adds Glen's approved prescriber line at the very end of the answer when the visitor
+# is on a prescribed treatment or asks about stopping one (doctor_line.prescriber_applies). The
+# model never writes that line or its own version of it; it is told only the guard below, on
+# every answer form: the brief, the long form, the caution and protocol answers.
+def _prescriber_rule(place=None):
+    """The guard every answer form carries. `place` is kept for the callers; nothing is placed."""
+    return (
+        "- PRESCRIBED TREATMENT: no part of the answer may say or imply that the visitor, or\n"
+        "  someone they are asking for, should stop, reduce, replace, skip or delay a prescribed\n"
+        "  medicine or treatment, or that one is less needed. Never imply that Dr. Glen treats or\n"
+        "  prescribes. Do not write a sentence sending them to their prescribing doctor: the\n"
+        "  system adds Dr. Glen's own line for that after your answer.\n")
+
+
+_PRESCRIBER_RULE = _prescriber_rule()
+_PRESCRIBER_RULE_BREAK_REBUILD = _PRESCRIBER_RULE
+_PRESCRIBER_RULE_EXTENDED = _PRESCRIBER_RULE
+_PRESCRIBER_RULE_CLOSING_STEP = _PRESCRIBER_RULE
+
+
 def _brief_synth_instruction() -> str:
     """Return the full brief synthesis instruction (5-beat include-and-transcend lead).
 
@@ -7181,6 +7245,7 @@ def _brief_synth_instruction() -> str:
         "  behind the loop. If something matters now — a drug/nutrient interaction, a\n"
         "  red-flag symptom, an urgent contraindication — state it plainly in the brief.\n"
         "  Tease optimization and depth, never safety.\n"
+        + _PRESCRIBER_RULE +
         "- Keep ALL existing rules: never print a 'Hook' label; formulation-first ordering\n"
         "  for symptoms/conditions; product links only from the injection table; Speckhart\n"
         "  boundary (a credential is authority, never a disease cure claim); active\n"
@@ -7213,6 +7278,7 @@ def _long_form_synth_instr(is_logged_in: bool) -> str:
             "If the question implies a single hidden assumption a brief answer would "
             "credit-then-question, make breaking THAT assumption the central belief "
             "you break and rebuild."
+            "\n\n" + _PRESCRIBER_RULE_BREAK_REBUILD
         )
     return (
         "Produce the EXTENDED FORMAT response — full clinical depth, "
@@ -7222,6 +7288,7 @@ def _long_form_synth_instr(is_logged_in: bool) -> str:
         "If the question implies a single hidden assumption a brief answer would "
         "credit-then-question, make breaking THAT assumption the central belief "
         "you break and rebuild."
+        "\n\n" + _PRESCRIBER_RULE_EXTENDED
     )
 
 
@@ -10698,13 +10765,12 @@ def chat():
             query, "".join(full_answer), _prior_user, cautions=_compare)
         _compare_tail += _closing_lines(query, "".join(full_answer) + _compare_tail, _prior_user,
                                          _last_reply(history))
-        if _compare_tail:
-            yield sse({"token": _compare_tail})
-
-        # Upgrade nudge when the registered ceiling was hit and we downgraded
-        # to brief — render as a trailing italic line before the done event.
+        # Upgrade nudge when the registered ceiling was hit and we downgraded to brief: an
+        # italic line before the closing lines, so the doctor line stays last (card #1430).
         if _ceiling_hit:
             yield sse({"token": "\n\n_You've reached this month's full-report limit — here's the summary. Members get unlimited full reports._"})
+        if _compare_tail:
+            yield sse({"token": _compare_tail})
 
         try:
             _clean, _cta = parse_cta(strip_leading_label_text("".join(full_answer)))
@@ -40412,9 +40478,7 @@ def api_portal_chat(token):
         _mtail = _closing_lines(query, answer, [
             str(m.get("content") or "") for m in history if isinstance(m, dict) and m.get("role") == "user"],
             _last_reply(history))
-        if _mtail:
-            answer += _mtail
-            yield sse({"token": _mtail})
+        # Card #1430: before the closing lines, so the prescriber line stays last.
         # Tell the client it was passed on only when the warning item was stored
         # (before the stream). A client who disconnected first misses the line.
         if _warning_item_id:
@@ -40424,9 +40488,12 @@ def api_portal_chat(token):
             try:
                 from dashboard import portal_triage as _pt_ws
                 with _db_lock, db.connect(LOG_DB) as _acx:
-                    _pt_ws.set_answer(_acx, _warning_item_id, answer)
+                    _pt_ws.set_answer(_acx, _warning_item_id, answer + _mtail)
             except Exception as e:
                 print(f"[triage] answer update failed: {e!r}", flush=True)
+        if _mtail:
+            answer += _mtail
+            yield sse({"token": _mtail})
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,
