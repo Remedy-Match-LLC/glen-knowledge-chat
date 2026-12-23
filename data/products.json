@@ -1279,6 +1279,7 @@
   },
   "iop-syntropy": {
    "name": "IOP Syntropy",
+   "warning": "The ginkgo in this formula has been linked to bleeding when taken with aspirin or clopidogrel (Plavix). Ask your health professional before use if you take any medicine that thins the blood or prevents clots. Examples are warfarin (Coumadin, Jantoven), aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "price_cents": 7000,
    "pinecone_title": "IOP Syntropy",
    "url": "https://myhealingoasis.com/begin/product/iop-syntropy",
@@ -2459,6 +2460,7 @@
   },
   "macular-wellness-lutein": {
    "name": "Macular Wellness Lutein",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "price_cents": 7000,
    "pinecone_title": "Macular Wellness Lutein",
    "url": "https://myhealingoasis.com/begin/product/macular-wellness-lutein",
@@ -3664,7 +3666,7 @@
    "fmp_id": "594",
    "qty_pricing": true,
    "directions": "1 capsule daily with food, or as guided.",
-   "warning": "Each capsule supplies 8,520 mcg RAE (28,400 IU) of preformed vitamin A. That is nearly 3 times the adult daily upper limit of 3,000 mcg RAE (10,000 IU). The limit counts preformed vitamin A from food and supplements together. The jar label says retinyl palmitate 2,500 IU and up to 3 capsules a day. That label is wrong for this batch. Follow this page instead. Take no more than 1 capsule a day, and only as guided by your health professional. Do not take it for longer than 6 months unless your health professional advises it. Do not add other sources of preformed vitamin A. These include multivitamins, cod liver oil, liver and other formulas that list vitamin A, including our own. Do not use with retinoid medicines such as isotretinoin or acitretin. Do not use with tetracycline antibiotics such as doxycycline or minocycline. Do not use if you are pregnant, may become pregnant or are breastfeeding. Do not give it to anyone under 18. Stop and seek advice if you notice headache, blurred vision, nausea, dizziness, bone or joint pain, or dry, peeling skin. Do not use if you have Stargardt disease or another ABCA4 retinal condition. Do not use if you are allergic to pineapple. Consult your health professional before use if you have liver or kidney disease or drink alcohol daily. Consult your health professional before long-term use if you have osteoporosis or low bone density. Also consult first if you take any medicine, especially blood-thinning or blood-sugar medicines. This includes aspirin and ibuprofen. Consult first too if you have a bleeding disorder, or before planned surgery. Keep out of reach of children. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+   "warning": "Each capsule supplies 8,520 mcg RAE (28,400 IU) of preformed vitamin A. That is nearly 3 times the adult daily upper limit of 3,000 mcg RAE (10,000 IU). The limit counts preformed vitamin A from food and supplements together. The jar label says retinyl palmitate 2,500 IU and up to 3 capsules a day. That label is wrong for this batch. Follow this page instead. Take no more than 1 capsule a day, and only as guided by your health professional. Do not take it for longer than 6 months unless your health professional advises it. Do not add other sources of preformed vitamin A. These include multivitamins, cod liver oil, liver and other formulas that list vitamin A, including our own. Do not use with retinoid medicines such as isotretinoin or acitretin. Do not use with tetracycline antibiotics such as doxycycline or minocycline. The ginkgo in this formula has been linked to bleeding when taken with aspirin or clopidogrel (Plavix). Ask your health professional before use if you take any medicine that thins the blood or prevents clots. Examples are warfarin (Coumadin, Jantoven), aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you take ibuprofen, a blood-sugar medicine or any other medicine. Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula. Do not use if you are pregnant, may become pregnant or are breastfeeding. Do not give it to anyone under 18. Stop taking this formula and seek advice if you notice headache, blurred vision, nausea, dizziness, bone or joint pain, or dry, peeling skin. Do not use if you have Stargardt disease or another ABCA4 retinal condition. Do not use if you are allergic to pineapple. Consult your health professional before use if you have liver or kidney disease or drink alcohol daily. Consult your health professional before long-term use if you have osteoporosis or low bone density. Keep out of reach of children. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
    "chat_caution": true,
    "intro": "Vitreous Vitality combines nutrients that support the structural and functional integrity of your eyes, from the retina to the lens to the vitreous fluid itself. Retinyl acetate, zinc carnosine and crocin work together to help maintain visual clarity and comfort, while magnesium threonate and taurine support the neural pathways that let you see and process what you're looking at. The formula also includes proteolytic enzymes and compounds like hyaluronic acid and rice ceramides that help maintain tissue hydration and flexibility, which matters because your eyes need fluidity and elasticity to function well. This is the kind of targeted, multi-system support your vision deserves as you age.",
    "copy_pinned": [
@@ -5351,7 +5353,7 @@
    "gk_extra_accepted": true,
    "bottle_type": "30 Caps",
    "fmp_id": "371",
-   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. The ginkgo in this formula has been linked to bleeding when taken with aspirin or clopidogrel (Plavix). Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
    "chat_caution": true,
    "directions": "1 to 3 capsules daily with meals away from other carotenoids, or as guided.",
    "copy_pinned": [
@@ -5361,6 +5363,7 @@
   },
   "macular-wellness-mesozeaxanthin": {
    "name": "Macular Wellness Meso-Zeaxanthin",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "price_cents": 7000,
    "pinecone_title": "Macular Wellness Meso-Zeaxanthin",
    "url": "https://myhealingoasis.com/begin/product/macular-wellness-mesozeaxanthin",
@@ -5839,7 +5842,7 @@
    "chat_caution": true
   },
   "ocuflow-bedtime": {
-   "warning": "Contains melatonin and may cause drowsiness. Do not drive or operate machinery after use, and avoid alcohol and other melatonin products. Not for children or adolescents. Consult your health professional before use if you take prescription medications, especially blood thinners, blood pressure or blood sugar medicines, sedatives, or the antidepressant fluvoxamine (Luvox). Also consult first if you have a bleeding disorder, low blood pressure or a hormone-sensitive condition, or are pregnant, breastfeeding, or planning surgery. This formula may affect bleeding, blood pressure, blood sugar and how some medications are processed.",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. The ginkgo in this formula has been linked to bleeding when taken with aspirin or clopidogrel (Plavix). Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula. Contains melatonin and may cause drowsiness. Do not drive or operate machinery after use, and avoid alcohol and other melatonin products. Not for children or adolescents. Consult your health professional before use if you take any other prescription medicine, especially blood pressure or blood sugar medicines, sedatives, or the antidepressant fluvoxamine (Luvox). Also consult first if you have low blood pressure or a hormone-sensitive condition, or are pregnant or breastfeeding. This formula may affect bleeding, blood pressure, blood sugar and how some medications are processed.",
    "chat_caution": true,
    "name": "OcuFlow Bedtime",
    "price_cents": 7000,
@@ -6085,6 +6088,7 @@
   },
   "fibrolysis-factors": {
    "name": "Fibrolysis Factors",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "price_cents": 7000,
    "pinecone_title": "Fibrolysis Factors",
    "url": "https://myhealingoasis.com/begin/product/fibrolysis-factors",
@@ -7943,6 +7947,7 @@
   },
   "vitamin-p-polyphenols": {
    "name": "Vascular Integrity: Vitamin P Plus TECA",
+   "warning": "The ginkgo in this formula has been linked to bleeding when taken with aspirin or clopidogrel (Plavix). Ask your health professional before use if you take any medicine that thins the blood or prevents clots. Examples are warfarin (Coumadin, Jantoven), aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "price_cents": 7000,
    "pinecone_title": "Vascular Integrity: Vitamin P Plus TECA",
    "url": "https://myhealingoasis.com/begin/product/vitamin-p-polyphenols",
@@ -9062,7 +9067,7 @@
    "enrichment_note": "Garlic raw named as the label says (#1628, 2026-09-10); pinned here so a rerun of apply_enrichment cannot revert it."
   },
   "macular-wellness-crocin": {
-   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
    "chat_caution": true,
    "name": "Macular Wellness Crocin",
    "price_cents": 7000,
@@ -10619,6 +10624,7 @@
   },
   "macular-wellness-zeaxanthin": {
    "name": "Macular Wellness Zeaxanthin",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "price_cents": 7000,
    "pinecone_title": "Macular Wellness Zeaxanthin",
    "url": "https://myhealingoasis.com/begin/product/macular-wellness-zeaxanthin",
