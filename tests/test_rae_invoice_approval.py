@@ -458,6 +458,41 @@ def test_1419_a_product_rise_after_a_membership_add_still_goes_back_to_rae(env):
     _paths_closed(env, oid)
 
 
+def test_1419_add_update_readd_cannot_add_up_past_what_rae_approved(env):
+    """Round 3: add a membership, raise a product through the update route (which drops
+    the membership line), then add the membership again. Each step alone looks allowed
+    against the step before; against what Rae approved the product rose, so the
+    approval does not survive and Rae is told."""
+    _membership_tables(env)
+    oid = env["create"]()
+    _approve(env, oid)
+    approved = env["order"](oid)
+    assert IA.base_of(approved) is not None
+    tok = env["token"](oid)
+    c = env["c"]
+    assert c.post(f"/api/invoice/{tok}/membership",
+                  json={"action": "add", "tier": "month"}).status_code == 200
+    assert IA.is_approved(env["order"](oid))
+    lines = [{"slug": l["slug"], "qty": (l["qty"] + 1 if l["slug"] == "mix" else l["qty"])}
+             for l in IA._items(env["order"](oid))
+             if not str(l["slug"]).startswith("membership:")]
+    assert c.post(f"/api/invoice/{tok}/update", json={"lines": lines}).status_code == 200
+    c.post(f"/api/invoice/{tok}/membership", json={"action": "add", "tier": "month"})
+    o = env["order"](oid)
+    mix = sum(l["qty"] for l in IA._items(o) if l["slug"] == "mix")
+    assert mix > sum(l["qty"] for l in IA._items(approved) if l["slug"] == "mix")
+    assert not IA.is_approved(o)
+    assert len(env["rae"]) >= 2   # she is told it waits again
+
+
+def test_1419_the_baseline_is_rae_s_and_ask_again_clears_it():
+    cx = _mem()
+    oid = _inhouse(cx)
+    IA.approve(cx, oid, by="rae", via="test")
+    o = O.get_order(cx, oid)
+    assert IA.base_of(o)["total_cents"] == o["total_cents"]
+
+
 def _mline(cents):
     return {"slug": "membership:month", "qty": 1, "unit_cents": cents, "line_cents": cents}
 
@@ -489,6 +524,16 @@ def test_1419_total_rose_sets_the_membership_part_aside():
     # The same membership at a higher charge is a price rise, not an add: back to Rae.
     assert IA.total_rose({"total_cents": 17000, "items": [_pline(7000), _mline(10000)]},
                          {"total_cents": 19000, "items": [_pline(7000), _mline(12000)]}) is True
+    # A membership staff already put on the invoice, switched to another tier: not an add.
+    assert IA.total_rose({"total_cents": 17000, "items": [_pline(7000), _mline(10000)]},
+                         {"total_cents": 6300 + 99900,
+                          "items": [_pline(6300), {"slug": "membership:year", "qty": 1,
+                                                   "unit_cents": 99900,
+                                                   "line_cents": 99900}]}) is True
+    # A format change on a product beside a membership add counts as more of that format.
+    refill = dict(_pline(6300), format="refill")
+    assert IA.total_rose(before, {"total_cents": 6300 + 10000,
+                                  "items": [refill, _mline(10000)]}) is True
     # An unreadable line beside a membership add: back to Rae.
     after = {"total_cents": 6300 + 10000, "items": [_pline(6300), _mline(10000), "junk"]}
     assert IA.total_rose(before, after) is True

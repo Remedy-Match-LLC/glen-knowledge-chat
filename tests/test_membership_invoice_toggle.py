@@ -15,13 +15,15 @@ def _client(tmp_path, monkeypatch, *, email="toggle-nonmember@example.com"):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     db = str(tmp_path / "chat_log.db")
     from dashboard import orders as O
-    items = [{"slug": s, "qty": 1, "name": s, "unit_cents": 6997, "line_cents": 6997}
+    # At today's list price ($70): Rae's approval is judged against what she approved,
+    # so a removal that reprices above it would wait for her (card #1419).
+    items = [{"slug": s, "qty": 1, "name": s, "unit_cents": 7000, "line_cents": 7000}
              for s in FFS]
     with sqlite3.connect(db) as cx:
         O.init_orders_table(cx)
         O.upsert_order(cx, source="inhouse", external_ref="INH-TOGGLE-1",
                        email=email, name="Toggle Tester", items=items,
-                       total_cents=6 * 6997, status="proposed")
+                       total_cents=6 * 7000, status="proposed")
         cx.commit()
         # Rae approved these invoices (2026-12-21). They are raised after the rule's
         # cutoff, so the import-time grandfather does not stamp them.
@@ -54,7 +56,7 @@ def test_add_then_remove_membership_reprices(tmp_path, monkeypatch):
     j = add.get_json()["order"]
     assert any(l["slug"] == "membership:month" for l in j["lines"])
     ff = [l for l in j["lines"] if l["slug"] != "membership:month"]
-    assert all(l["unit_cents"] < 6997 for l in ff)      # products now member-priced
+    assert all(l["unit_cents"] < 7000 for l in ff)      # products now member-priced
 
     rem = client.post(f"/api/invoice/{token}/membership", json={"action": "remove"})
     assert rem.status_code == 200, rem.data

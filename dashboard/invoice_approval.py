@@ -27,6 +27,10 @@ from dashboard import db, dbwrite
 REQUIRED_SOURCES = ("in-house", "inhouse", "manual")
 
 COLUMNS = ("rae_approved_fp", "rae_approved_at", "rae_approved_by", "rae_approved_via")
+# What Rae approved, kept while a client's own edits carry her approval: lines and money
+# as JSON. Client edits are judged against it, not only against the step before, so a
+# run of small carried steps cannot add up to more than she approved (card #1419).
+BASE_COL = "rae_approved_base"
 
 NOT_APPROVED = "Rae has not approved this invoice yet."
 HOLDING = "This invoice is being finalised. You will receive it shortly."
@@ -59,7 +63,36 @@ def ensure_columns(cx):
         record_cutoff(cx)
     for col in missing:
         cx.execute(f"ALTER TABLE orders ADD COLUMN {col} TEXT")
+    if not db.column_exists(cx, "orders", BASE_COL):
+        cx.execute(f"ALTER TABLE orders ADD COLUMN {BASE_COL} TEXT")
     cx.commit()
+
+
+def snapshot(order):
+    """The approved content as JSON: each line's slug, format, quantity and price, and
+    the money figures. Stored as rae_approved_base."""
+    o = order or {}
+    lines = []
+    for it in _items(o):
+        if isinstance(it, dict):
+            lines.append({k: it.get(k) for k in _LINE_KEYS + ("format",)})
+        else:
+            lines.append(it)
+    doc = {"items": lines, **{k: _int(o.get(k)) for k in _MONEY_KEYS}}
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def base_of(order):
+    """The approved content Rae signed off (snapshot), or None when none is stored
+    or it cannot be read."""
+    raw = (order or {}).get(BASE_COL)
+    if not raw:
+        return None
+    try:
+        doc = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("items"), list) else None
 
 
 def record_cutoff(cx, now=None):
@@ -196,8 +229,9 @@ def approve(cx, order_id, *, by, via, now=None, seen_fp=None):
     if seen_fp is not None and seen_fp != fp:
         raise StaleApproval(STALE)
     cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, rae_approved_by=?, "
-               "rae_approved_via=? WHERE id=?",
-               (fp, now or _now(), str(by or ""), str(via or ""), int(order_id)))
+               f"rae_approved_via=?, {BASE_COL}=? WHERE id=?",
+               (fp, now or _now(), str(by or ""), str(via or ""), snapshot(order),
+                int(order_id)))
     cx.commit()
     return fp
 
@@ -273,7 +307,7 @@ def ask_again(cx, order_id, *, by, seen_at):
     init_notice_table(cx)
     # Conditional on the approval just read: a concurrent second click clears nothing.
     cur = cx.execute("UPDATE orders SET rae_approved_fp=NULL, rae_approved_at=NULL, "
-                     "rae_approved_by=NULL, rae_approved_via=NULL "
+                     "rae_approved_by=NULL, rae_approved_via=NULL, rae_approved_base=NULL "
                      "WHERE id=? AND rae_approved_fp=? AND rae_approved_at=?",
                      (int(order_id), order.get("rae_approved_fp"), str(seen_at)))
     if cur.rowcount != 1:
@@ -355,8 +389,9 @@ def total_rose(before, after):
     # the membership part rose, and nothing else the client controls did.
     if any(not isinstance(it, dict) for it in _items(after or {})):
         return True                     # an unreadable line: a doubt goes to Rae
-    if not _membership_slugs(after) - _membership_slugs(before):
-        return True                     # no membership added: a price rise on one is not
+    if _membership_slugs(before) or not _membership_slugs(after):
+        return True                     # no membership added: a price rise or a tier
+                                        # change on one already there is not an add
     if _membership_cents(after) <= _membership_cents(before):
         return True
     if _int((after or {}).get("points_redeemed_cents")) < _int(
@@ -380,7 +415,8 @@ def _membership_slugs(order):
 
 
 def _product_qty(order):
-    """Quantity per product slug, membership lines left out."""
+    """Quantity per product slug and format (bottle or refill), membership lines left
+    out. A format change counts as more of the new format."""
     out = {}
     for it in _items(order or {}):
         if not isinstance(it, dict):
@@ -388,7 +424,8 @@ def _product_qty(order):
         slug = str(it.get("slug") or "").strip().lower()
         if slug.startswith("membership:"):
             continue
-        out[slug] = out.get(slug, 0) + _int(it.get("qty"))
+        key = (slug, str(it.get("format") or "bottle").strip().lower())
+        out[key] = out.get(key, 0) + _int(it.get("qty"))
     return out
 
 
@@ -409,13 +446,21 @@ def carry(cx, order_id, *, prior_fp, expected_fp, via, before):
         return False
     if not before:
         return False                    # no pre-edit snapshot: nothing to judge by
-    if not only_known_lines(before, order):
-        return False
-    if total_rose(before, order):
-        return False
+    # Judged twice: against the step before, and against what Rae approved. An order
+    # approved before the baseline existed takes the pre-edit content as its baseline.
+    base = base_of(before)
+    if base is None:
+        if before.get(BASE_COL):
+            return False                # a stored baseline that cannot be read
+        base = json.loads(snapshot(before))
+    for ref in (before, base):
+        if not only_known_lines(ref, order) or total_rose(ref, order):
+            return False
     cur = cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, "
-                     "rae_approved_via=? WHERE id=? AND rae_approved_fp=?",
-                     (expected_fp, _now(), str(via or ""), int(order_id), prior_fp))
+                     f"rae_approved_via=?, {BASE_COL}=? WHERE id=? AND rae_approved_fp=?",
+                     (expected_fp, _now(), str(via or ""), json.dumps(
+                         base, sort_keys=True, separators=(",", ":"), default=str),
+                      int(order_id), prior_fp))
     n = cur.rowcount
     cx.commit()
     return n == 1

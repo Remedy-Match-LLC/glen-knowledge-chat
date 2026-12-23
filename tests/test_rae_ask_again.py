@@ -17,7 +17,7 @@ from dashboard import orders as O  # noqa: E402
 from tests.test_rae_invoice_approval import (  # noqa: E402,F401
     SHAIRA_TOK, _backdate, _caregiver, _cx, _inhouse, _mem, _paths_closed, env)
 
-_APPROVAL = set(IA.COLUMNS)
+_APPROVAL = set(IA.COLUMNS) | {IA.BASE_COL}
 
 
 def _before_rule(env):

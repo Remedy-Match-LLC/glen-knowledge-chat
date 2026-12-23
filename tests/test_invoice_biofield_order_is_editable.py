@@ -68,7 +68,15 @@ def test_a_quantity_change_is_accepted(inv):
             l["qty"] = 1
     r = c.post(f"/api/invoice/{tok}/update", json={"lines": lines})
     assert r.status_code == 200, r.get_json()
-    got = {l["slug"]: l["qty"] for l in r.get_json()["order"]["lines"]}
+    # The change is saved. It raised the total, so it now waits for Rae (card #1407)
+    # and the client sees the holding answer, not the edited invoice.
+    assert r.get_json().get("held") is True
+    import sqlite3 as _s
+    from dashboard import orders as O
+    from dashboard import practitioner_portal as PP
+    with _s.connect(str(PP._LOG_DB)) as cx:
+        cx.row_factory = _s.Row
+        got = {l["slug"]: l["qty"] for l in O.get_order(cx, 1)["items"]}
     assert got["immune-modulation"] == 1
 
 
