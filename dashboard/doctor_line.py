@@ -159,6 +159,22 @@ _NOT_NOW = re.compile(r" (?:used to (?:take|be on)|stopped taking|no longer (?:t
                       r"turmeric|vitamin [a-z0-9]+) ")
 
 
+# Clinical, 23 Dec: any question about stopping, reducing, quitting, coming off, halving or
+# replacing a treatment always gets a line, whatever the drug and whoever takes it.
+_STOP_ANY = re.compile(
+    r" (?:stop|stopping|quit|quitting|come off|coming off|get off|go off|wean|weaning|taper|tapering|reduce|"
+    r"reducing|cut (?:back|down)(?: on)?|halve|halving|replace|replacing|discontinue|discontinuing|skip|skipping|"
+    r"instead of) (?:\w+ ){0,4}?(?:treatments?|therapy|therapies|medications?|medicines?|meds|prescriptions?|"
+    r"drugs?|pills|tablets|doses?|dosage|chemo\w*|dialysis|radiation\w*|insulin|statins?|inhalers?|injections?|"
+    r"blood thinners?|hormones?)\b")
+
+
+def stop_question(q):
+    """q normalised and space-padded. Over-the-counter and supplement stops do not count."""
+    m = _STOP_ANY.search(q)
+    return bool(m) and not (_NOT_RX_IN.search(m.group(0)) or _NOT_RX_AFTER.match(q[m.end():].lstrip() + " "))
+
+
 def prescriber_applies(turns, medicine_found=False):
     """The visitor is on a prescribed treatment, or asks about stopping, reducing or replacing
     one, in any of `turns` (their messages). medicine_found: caution_match already named a
@@ -167,6 +183,8 @@ def prescriber_applies(turns, medicine_found=False):
         return True
     for t in turns or ():
         q = " " + norm(str(t or "")).strip() + " "
+        if stop_question(q):
+            return True
         m = STOP_TREATMENT.search(q)
         if m and not (_NOT_RX_IN.search(m.group(0)) or _NOT_RX_AFTER.match(q[m.end():])):
             return True
@@ -202,6 +220,9 @@ _SELF = re.compile(
     r"chemo\w*|radiation|dialysis|treatment|therapy|doctor|prescribing) ")
 
 
+_FIRST = re.compile(r" (?:i|im|ive|id|me|my|mine) ")
+
+
 def prescriber_reader(turns, medicine_found=False):
     """Which approved line applies: "self" (card #1430), "other" (card #1457) or "".
     The visitor's own treatment wins when both are named."""
@@ -215,7 +236,9 @@ def prescriber_reader(turns, medicine_found=False):
             parts = [" " + c.strip() + " " for c in re.split(r" (?:and|but|so|while|because|also) ", q)]
             qs += [c for c in parts if prescriber_applies([c])] or [q]
     qs = qs or [" " + norm(str(t or "")).strip() + " " for t in turns or ()]
-    if any(_SELF.search(q) for q in qs):
+    # A tie goes to the client line (clinical, 23 Dec): the visitor who is also the patient
+    # is the one who can act. A first-person clause naming no one else is the visitor's own.
+    if any(_SELF.search(q) or (_FIRST.search(q) and not _OTHER.search(q)) for q in qs):
         return "self"
     return "other" if any(_OTHER.search(q) for q in qs) else "self"
 

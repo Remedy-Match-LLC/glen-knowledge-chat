@@ -259,3 +259,17 @@ def test_a_caregiver_gets_the_caregiver_line_last_and_only_once(appmod):
 def test_an_earlier_turn_about_someone_else_carries_the_caregiver_line(appmod):
     tail = appmod._doctor_line("what about sleep?", "Try chamomile.", ["my dad is on warfarin"])
     assert tail == "\n\n" + CAREGIVER
+
+
+@pytest.mark.parametrize("q,who", [
+    ("Is it safe to stop treatment?", "self"), ("Can I quit my therapy?", "self"),
+    ("should I come off the meds", "self"), ("can I halve the dose", "self"),
+    ("My metformin causes nausea and my mom takes warfarin", "self"),
+    ("can my dad come off his statin?", "other"),
+    ("how do I stop snacking", ""), ("should I drop my daily dose of vitamin D", ""),
+    ("Can I reduce my dose of ibuprofen?", ""),
+])
+def test_clinical_rules_of_23_december(q, who):
+    """A stopping question always gets a line; a tie goes to the client line."""
+    from dashboard import caution_match
+    assert doctor_line.prescriber_reader([q], caution_match.prescribed(q)) == who

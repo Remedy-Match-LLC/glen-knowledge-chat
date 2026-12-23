@@ -5150,7 +5150,12 @@ def _doctor_line(query, answer, prior_user_turns=None) -> str:
         out = ""
     # The prescriber line always comes last.
     # Card #1457: someone asking for another person gets the caregiver form.
-    return out + (_doctor_line_mod.prescriber_line((answer or "") + out, rx) if rx else "")
+    tail = out + (_doctor_line_mod.prescriber_line((answer or "") + out, rx) if rx else "")
+    said = " ".join(((answer or "") + tail).replace("**", "").split())
+    if said.count(_doctor_line_mod.PRESCRIBER) + said.count(_doctor_line_mod.CAREGIVER) > 1:
+        # The model wrote the line itself despite the rule; the stream cannot take it back.
+        print("[chat] prescriber line appears twice in one answer", flush=True)
+    return tail
 
 
 def _last_reply(history) -> str:
