@@ -241,7 +241,10 @@ def test_page_data_serves_the_panel(monkeypatch, tmp_path):
     # description section wholesale. Serving them here is what makes that true.
     assert body["directions"] == "Take 1 to 3 capsules a day with food, or as guided."
     assert "warning" not in body
-    assert not any(s["id"] == "caution" for s in ff["sections"])
+    # Card #1453 gave it Glen's blood thinner caution; the page shows it as its own section.
+    from tests.card_1453_warnings import WARNINGS as CARD_1453
+    cau = [s for s in ff["sections"] if s["id"] == "caution"]
+    assert len(cau) == 1 and CARD_1453["fibrolysis-factors"] in str(cau[0])
     assert fsb["directions"] == "Take 1 to 2 capsules a day between meals, or as guided."
     # The caution has its own section, so a chat link can open it (2026-10-24).
     fsw = next(s for s in fs["sections"] if s["id"] == "caution")["body"]
