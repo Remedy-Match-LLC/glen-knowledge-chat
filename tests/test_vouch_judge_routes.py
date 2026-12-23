@@ -46,7 +46,10 @@ def test_a_products_own_caution_is_kept(monkeypatch):
     app._CAUTION_TEXTS["at"] = 0.0
     cl, _ = _client("X supports rest. Caution: Avoid in pregnancy or while breastfeeding; safe for most adults.", ("safe",), again="")
     monkeypatch.setattr(app, "_cl", cl)
-    out = "".join(app._client_tokens("I'm breastfeeding", [], **dict(CALL)))
+    # The judge leaves a product's own caution alone. Asked by an adult: a nursing mother
+    # is under the card #1444 gate, which takes out X and its caution with it
+    # (test_child_nursing_gate.py).
+    out = "".join(app._client_tokens("What helps me rest?", [], **dict(CALL)))
     assert "Avoid in pregnancy or while breastfeeding; safe for most adults." in out
 
 
@@ -105,7 +108,8 @@ def test_a_barred_product_is_still_taken_out(monkeypatch):
     monkeypatch.setattr(app, "_cl", cl)
     out = "".join(app._client_tokens("I'm breastfeeding, what helps me sleep?", [], **dict(CALL)))
     assert "Sleep A" not in out and "safe while" not in out and "Rest helps." in out
-    assert app._caution_match.NURSING_WHY in out and all(_is_judge(c) for c in calls)
+    # Card #1444: the empty allow-list bars it, and its sentence waits on card #1468.
+    assert app._caution_match.NURSING_WHY not in out and all(_is_judge(c) for c in calls)
 
 
 def _streaming(monkeypatch, parts, judge):

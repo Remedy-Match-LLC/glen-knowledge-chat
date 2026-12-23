@@ -110,9 +110,16 @@ def test_emailed_report_and_scan_chat(appmod, monkeypatch):
     appmod._flagged = []
     monkeypatch.setattr(appmod._cl.messages, "create", lambda **kw: types.SimpleNamespace(
         content=[types.SimpleNamespace(text="Lie on it.", type="text")]))
-    assert appmod._generate_full_answer(TOUCHED[3], "self-healing")[0].count(KLOUD) == 1
-    r = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": TOUCHED[3]})
+    assert appmod._generate_full_answer(TOUCHED[0], "self-healing")[0].count(KLOUD) == 1
+    r = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": TOUCHED[0]})
     assert r.get_json()["answer"].count(KLOUD) == 1
+    # Card #1444: asked for a child, the Kloud is held back with its caution (a "check with
+    # your doctor" caution reads as permission); the doctor sentence of card #1297 stays.
+    appmod._SCAN_CHAT_TURNS.clear()
+    r = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": TOUCHED[3]})
+    a = r.get_json()["answer"]
+    assert KLOUD not in a and "Kloud" not in a
+    assert "Please check with your doctor before using any product or device for this." in a
 
 
 def test_training_talk_about_a_pacemaker_is_dropped(appmod):

@@ -6,6 +6,16 @@ import app
 from dashboard import caution_match as cm
 
 
+@pytest.fixture(autouse=True)
+def _every_product_cleared(monkeypatch):
+    """Card #1444 put an ingredient allow-list in front of these cautions, and ships it
+    empty, so every product is barred for a child or while nursing. These tests read the
+    caution layer behind it, so here every product is cleared. tests/test_child_nursing_gate.py
+    reads the allow-list itself."""
+    monkeypatch.setattr(app._allowlist, "allowed_for",
+                        lambda audiences, connect, path=None: set((app._PRODUCTS or {}).get("products") or {}))
+
+
 @pytest.mark.parametrize("warning,barred", [
     ("Avoid in pregnancy or while breastfeeding.", True),
     ("Do not use if pregnant or breastfeeding.", True),

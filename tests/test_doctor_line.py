@@ -58,13 +58,16 @@ def test_every_route_keeps_the_suggestion_and_ends_with_the_sentence(chat, route
 
 @pytest.mark.parametrize("route", ROUTES)
 def test_no_route_suggests_a_not_for_children_product_for_a_child(chat, route):
-    """Card #1311, 2026-12-17. The model here insists on Brain Cleanse both times."""
+    """Card #1311, 2026-12-17. The model here insists on Brain Cleanse both times. Since card
+    #1444 the empty allow-list bars every product, and the sentence for that waits on card
+    #1468, so the card #1311 reason is not added either."""
     from dashboard.caution_match import WHY
     text, _ = _events(_post(chat, route, HIT[0]))
     assert "Brain Cleanse" not in text and "brain-cleanse" not in text
-    # A child on insulin: card #1297's sentence, then Glen's prescriber line last (card #1430).
-    from dashboard.doctor_line import CAREGIVER as PRESCRIBER   # a child: the caregiver form (card #1457)
-    assert text.count(WHY) == 1 and text.count(SENTENCE) == 1 and text.rstrip().endswith(PRESCRIBER)
+    # A child on insulin: under the gate (card #1444) WHY is gone with the held-back product;
+    # card #1297's sentence stays, then Glen's prescriber line last (cards #1430, #1457).
+    from dashboard.doctor_line import CAREGIVER as PRESCRIBER   # a child: the caregiver form
+    assert text.count(WHY) == 0 and text.count(SENTENCE) == 1 and text.rstrip().endswith(PRESCRIBER)
 
 
 @pytest.mark.parametrize("route", ROUTES)

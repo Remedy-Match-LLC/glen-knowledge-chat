@@ -443,6 +443,30 @@ def bar_wording(kind):
     """(rule, why, again) for what a barred list is barred for."""
     return (nursing_rule, NURSING_WHY, NURSING_AGAIN) if kind == "nursing" else (child_rule, WHY, AGAIN)
 
+
+# ---- Card #1444: only allow-listed products, for a child or while nursing ------------
+# These lines go to the model, never to the visitor. What the visitor is told when nothing
+# is offered is card #1468's, and is not approved: it is `why` below, passed in by the
+# caller from dashboard/child_nursing_allowlist.NO_PRODUCT_LINE, and empty until then.
+
+def gate_rule(kind, allowed=()):
+    who = ("THE VISITOR IS BREASTFEEDING." if kind == "nursing" else "THIS QUESTION IS ABOUT A CHILD.")
+    may = ("The only products you may name are: " + "; ".join(allowed) + ". "
+           if allowed else "No product is cleared for them. ")
+    return ("\n\n" + who + " " + may + "Do not name, link or suggest any other product, formula, remedy, "
+            "bundle, device or service of ours, not even to say why not, and never call anything safe for them. "
+            "Do not write a product link. Answer with general information only.")
+
+
+GATE_AGAIN = ("Write that answer again in full. It named a product that may not be named for this visitor: {names}. "
+              "Leave every product of ours out completely. Say only the answer.")
+
+
+def gate_wording(kind, allowed=(), why=""):
+    """(rule, why, again) for the allow-list gate. `rule` ignores the barred names it is
+    handed: under the gate that is the whole catalog."""
+    return (lambda _names: gate_rule(kind, allowed)), why or "", GATE_AGAIN
+
 # ---- Which names a text holds --------------------------------------------------------
 
 _PLAIN = str.maketrans({c: " " for c in "*_`[]"})

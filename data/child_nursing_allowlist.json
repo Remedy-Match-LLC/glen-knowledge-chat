@@ -1,0 +1,14 @@
+{
+  "_about": "Card #1444 (Glen, approved 2026-12-23): the chat offers a product to a child, or to a visitor who is nursing, only when EVERY ingredient in its recipe is cleared here for that audience with decision \"confirmed\". A blank record is not a clearance. Empty on purpose: R&D found no table holding a child dose basis or a milk-transfer basis (rnd/review/2026-12-22-child-nursing-screen/allow-list-answer.md). Read by dashboard/child_nursing_allowlist.py. Adding the first cleared ingredient is a change to this file only.",
+  "_entry_shape": {
+    "ingredient": "the name as formulation_items.ingredient_name holds it; case and spacing are ignored",
+    "audience": "child or nursing; clear an ingredient for both with two entries",
+    "decision": "confirmed, proposed or rejected; only confirmed counts, as in ingredient_contraindication",
+    "basis": "the paediatric dose basis or the milk-transfer basis, in words",
+    "source": "a named source with its identifier",
+    "confidence": "1 to 10",
+    "decided_by": "who ruled",
+    "decided_at": "YYYY-MM-DD"
+  },
+  "ingredients": []
+}
