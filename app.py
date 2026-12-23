@@ -5846,7 +5846,7 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
         deadline = started + budget - 1
         # No second answer here: in production it never came back usable (18 Dec 2026: 8 asked,
         # 4 timed out, 3 dropped a warning, 1 had no time) and it cost up to 4 s of silence.
-        out = _careful(text, None, deadline=deadline)
+        out = _careful(text, None, deadline=deadline, query=query)
         out = _without_barred(out, barred, query) if barred else out
         print(f"[chat] careful timing ({getattr(barred, 'kind', 'barred')}): written {written:.1f} s, "
               f"shown after {time.monotonic() - started:.1f} s", flush=True)
@@ -5906,7 +5906,7 @@ def _client_text(query, prior_user_turns, **call) -> str:
     text = _child_safe_answer(ask, barred, query) if barred else ask(None, None)
     if not careful:
         return text
-    text = _careful(text, _ask_again(call, text))
+    text = _careful(text, _ask_again(call, text), query=query)
     return _without_barred(text, barred, query) if barred else text
 
 
@@ -6008,23 +6008,27 @@ def _careful_paragraphs(tokens, query="", clock=time.monotonic):
         if piece:
             yield piece
     if not shown:
-        yield _no_vouching.doctor_line.SENTENCE
+        yield _no_vouching.doctor_line.sentence(query)   # card #1506: their doctor for someone else
 
 
 def _careful_if_named(text, message, history):
     """`text` judged (card #1353) when the visitor named a medicine, a condition, a pregnancy,
     breastfeeding, a device or a child, here or earlier; otherwise as it was."""
     said = [str(t.get("content") or "") for t in history or [] if isinstance(t, dict) and t.get("role") == "user"]
-    return _careful(text) if text and _no_vouching.applies(message, said) else text
+    return _careful(text, query=message) if text and _no_vouching.applies(message, said) else text
 
 
-def _careful(text, ask_again=None, judge_again=True, deadline=None, fallback=True, context=""):
+def _careful(text, ask_again=None, judge_again=True, deadline=None, fallback=True, context="", query=None):
+    # Card #1506: with the question, an answer left empty gets the sentence in the reader's form.
+    said = _no_vouching.doctor_line.sentence(query) if query is not None else None
+    if fallback and said:
+        fallback = said
     try:
         return _vouch_judge.careful(text, _ask_judge, ask_again, keep=_is_a_caution, judge_again=judge_again,
                                     deadline=deadline, fallback=fallback, context=context)
     except Exception as e:  # noqa: BLE001 - never break chat; the word patterns still apply
         print(f"[chat] vouch check failed: {type(e).__name__}", flush=True)
-        return _no_vouching.clean(text)
+        return _no_vouching.clean(text, said)
 
 
 def _report_said(log_id) -> list:
@@ -6075,7 +6079,7 @@ def _with_closing_lines(result, message, history):
         result = {**result, "suggested_slugs": [s for s in result.get("suggested_slugs") or []
                                                 if s not in _not_for_children(message, said, offers=True)]}
     if _no_vouching.applies(message, said):
-        reply = _careful(reply)
+        reply = _careful(reply, query=message)
     out = {**result, "reply": reply + _closing_lines(
         message, reply, said, _last_reply(turns),
         # The chat shows these as buttons, and its reply carries no links.
@@ -8657,7 +8661,7 @@ def begin_fireside_agent():
         clean, hooked = fireside_agent.parse_hook("".join(full))
         clean = _store_links_text(clean)
         if careful:
-            clean = _careful("".join(shown))
+            clean = _careful("".join(shown), query=message)
             _fb = _gate_fb or _not_for_children(message, _traveler)
             if _fb:
                 clean = _without_barred(clean, _fb, message)
@@ -11904,7 +11908,7 @@ def begin_match_chat():
                 if _barred_pick(query, _said_before, canonical_name, buy_slug, url, match_evt["product_url"]):
                     match_evt = None
                 elif match_evt["why"] and _no_vouching.applies(query, _said_before or []):
-                    match_evt["why"] = _careful(match_evt["why"])     # card #1353
+                    match_evt["why"] = _careful(match_evt["why"], query=query)     # card #1353
         except Exception as e:
             match_evt = None
             print(f"[match] extract: {e!r}", flush=True)

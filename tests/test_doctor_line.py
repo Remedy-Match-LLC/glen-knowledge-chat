@@ -4,7 +4,7 @@ import types
 
 import pytest
 
-from dashboard.doctor_line import SENTENCE
+from dashboard.doctor_line import SENTENCE, THEIR_SENTENCE
 from tests.test_scoped_answers import (FALLBACK, ROUTES, _events, _paused, _post,  # noqa: F401
                                        appmod)
 
@@ -67,7 +67,8 @@ def test_no_route_suggests_a_not_for_children_product_for_a_child(chat, route):
     # A child on insulin: under the gate (card #1444) WHY is gone with the held-back product;
     # card #1297's sentence stays, then Glen's prescriber line last (cards #1430, #1457).
     from dashboard.doctor_line import CAREGIVER as PRESCRIBER   # a child: the caregiver form
-    assert text.count(WHY) == 0 and text.count(SENTENCE) == 1 and text.rstrip().endswith(PRESCRIBER)
+    # Card #1506: asked for a child, the sentence says "their doctor".
+    assert text.count(WHY) == 0 and text.count(THEIR_SENTENCE) == 1 and SENTENCE not in text and text.rstrip().endswith(PRESCRIBER)
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -117,7 +118,7 @@ def test_the_emailed_report_and_the_scan_chat(chat, monkeypatch):
                  chat.app.test_client().post("/member/scan-analysis/chat", json={"query": HIT[0]}).get_json()["answer"]):
         # HIT[0] is a child on insulin: the prescriber line comes last (card #1430).
         from dashboard.doctor_line import CAREGIVER as PRESCRIBER   # a child: the caregiver form (card #1457)
-        assert "Brain Cleanse" not in said and SENTENCE in said and said.endswith(PRESCRIBER)
+        assert "Brain Cleanse" not in said and THEIR_SENTENCE in said and SENTENCE not in said and said.endswith(PRESCRIBER)
 
 
 def test_a_paused_subject_gets_it_too(appmod):

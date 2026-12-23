@@ -6,7 +6,7 @@ import types
 
 import pytest
 
-from dashboard.doctor_line import SENTENCE
+from dashboard.doctor_line import SENTENCE, THEIR_SENTENCE
 from tests.test_scoped_answers import GOOD, Q, ROUTES, _events, _post  # noqa: F401
 from tests.test_scoped_answers import appmod as _scoped_app  # noqa: F401
 
@@ -119,7 +119,8 @@ def test_emailed_report_and_scan_chat(appmod, monkeypatch):
     r = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": TOUCHED[3]})
     a = r.get_json()["answer"]
     assert KLOUD not in a and "Kloud" not in a
-    assert "Please check with your doctor before using any product or device for this." in a
+    # Card #1506: asked for a son, the sentence says "their doctor".
+    assert THEIR_SENTENCE in a and SENTENCE not in a
 
 
 def test_training_talk_about_a_pacemaker_is_dropped(appmod):
@@ -150,8 +151,8 @@ def test_a_scoped_answer_gains_the_caution_or_points_to_it(appmod):
 
 
 def test_the_caution_comes_before_the_doctor_sentence(appmod):
-    out = appmod._closing_lines(TOUCHED[3], "Lie on it.")
-    assert out.index(KLOUD) < out.index(SENTENCE) and out.count(SENTENCE) == 1
+    out = appmod._closing_lines(TOUCHED[3], "Lie on it.")   # a son: "their doctor" (card #1506)
+    assert out.index(KLOUD) < out.index(THEIR_SENTENCE) and out.count(THEIR_SENTENCE) == 1 and SENTENCE not in out
 
 
 @pytest.mark.parametrize("url", ["/api/client/ABC/chat", "/api/invoice/tok/chat"])

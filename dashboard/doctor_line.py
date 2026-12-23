@@ -10,6 +10,9 @@ import re
 from dashboard.scoped_answers import norm
 
 SENTENCE = "Please check with your doctor before using any product or device for this."
+# Card #1506 (Glen approved 2026-12-23T18:21:03Z): when the visitor asks about someone else,
+# the same sentence with one word changed. Read by `asked_for`; `sentence` picks the form.
+THEIR_SENTENCE = "Please check with their doctor before using any product or device for this."
 # Card #1315 (Glen, 2026-12-22) and card #1430 (approved 2026-12-23): when the visitor is on a
 # prescribed treatment, here or in an earlier message, or asks about stopping, reducing or
 # replacing one, code adds this line at the very end of the answer, word for word, after
@@ -224,6 +227,25 @@ _SELF = re.compile(
 
 
 _FIRST = re.compile(r" (?:i|im|ive|id|me|my|mine) ")
+# A child is someone else, unless the visitor gives their own age ("I am 15", "I'm a 15 year old").
+_OWN_AGE = re.compile(r" (?:im|i am|i m) (?:only |just )?(?:a )?(?:[1-9]|1[0-7]) ?(?:y|yr|yrs|year|years|yo)?(?: ?olds?)? ")
+# He, she or they: someone else.
+# Not "they": "they recommended it" names a recommender, not a patient (review round 2).
+_THIRD = re.compile(r" (?:he|she|hes|shes)(?: is| s| has| wears?| uses?| takes?| had| was) | for (?:him|her) "
+                    r"| (?:his|her) (?:\w+ )?(?:pacemaker|pump|baby|insulin|cgm|device|monitor|implant|pregnan\w*) ")
+# A relative named with no "my": "wife is pregnant", "husband has a pacemaker".
+_BARE_REL = re.compile(r"(?:^| )" + _REL + r"(?: is| s| has| have| had| wears?| uses?) ")
+# The visitor themselves. "I" as the one giving it to someone else does not count.
+_ME = re.compile(r" (?:i|im|i m|ive|i ve|id|i d|me|myself|mine|my own) ")
+_GIVER = re.compile(r" (?:can|could|should|may|do|would|will|how (?:do|can|should|much should)|what (?:can|should)) (?:i|we) "
+                    r"(?:\w+ ){0,2}?(?:give|giving|get|buy|use it on|use this on|use on|put|start|try it on|try this on) "
+                    r"| (?:i|we) (?:want|need|would like|d like) to (?:give|get|buy|start) | i give | i gave | i am giving | im giving "
+                    r"| (?:can|could|should|may) (?:i|we) use (?:it |this |these )?(?:for|on|with) "
+                    r"| (?:i am|im|i m) (?:asking|writing|inquiring) (?:for|about|on behalf of) ")
+# Nursing or an unborn baby is the visitor's, unless a woman is named as nursing.
+_HERS = re.compile(r" (?:unborn|nursing|breastfeeding|breast feeding|breastfeed|pregnant with) ")
+_HER_NURSING = re.compile(r" (?:she|shes|she is|wife|daughter|sister|partner|girlfriend|mom|mum|mother|daughter in law)"
+                          r"(?: is| s)? (?:\w+ )?(?:nursing|breastfeeding|breast feeding|pregnant with) ")
 
 
 def prescriber_reader(turns, medicine_found=False):
@@ -256,9 +278,34 @@ def prescriber_line(answer, reader="self"):
     return "\n\n" + (CAREGIVER if reader == "other" else PRESCRIBER)
 
 
+def asked_for(text):
+    """Whose child, pregnancy or device the question is about (card #1506): "other" or "self".
+
+    "Other" only when someone else is named and the visitor says nothing of themselves. Any
+    "I", "me" or "myself" keeps "self" ("will it hurt my baby, im pregnant", "my dad has a
+    pacemaker and so do I"), except as the one giving it ("can I give this to my son").
+    Nursing and an unborn baby are the visitor's own, unless she or a named woman is said
+    to be nursing. Wrong toward "self" costs the old approved wording; wrong toward "other"
+    tells a pregnant visitor her own doctor is someone else's, so the tie goes to "self"."""
+    q = " " + norm(str(text or "")).strip() + " "
+    if not kinds(q):
+        return "self"
+    me = _GIVER.sub(" ", q)
+    if _ME.search(me) or (_HERS.search(q) and not _HER_NURSING.search(q)):
+        return "self"
+    named = _OTHER.search(q) or _THIRD.search(q) or _BARE_REL.search(q)
+    child = CHILD.search(_GROWN.sub(" ", q)) and not _OWN_AGE.search(q)
+    return "other" if named or child else "self"
+
+
+def sentence(query):
+    """Card #1297's sentence in the form for this reader (card #1506)."""
+    return THEIR_SENTENCE if asked_for(query) == "other" else SENTENCE
+
+
 def line(query, answer):
     """"\\n\\n" and the sentence, or "" when it does not apply or the answer has it."""
     said = " ".join((answer or "").split())
-    if not said or SENTENCE in said or not mentioned(query or ""):
+    if not said or SENTENCE in said or THEIR_SENTENCE in said or not mentioned(query or ""):
         return ""
-    return "\n\n" + SENTENCE
+    return "\n\n" + sentence(query)
