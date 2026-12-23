@@ -369,3 +369,14 @@ def test_a_model_that_is_down_is_asked_once_per_message(appmod, monkeypatch):
     for _ in range(4):
         assert a._nursing_now("I'm breastfeeding, what helps my energy?", [])
     assert len(calls) == 1
+
+
+def test_the_scan_chat_route_holds_the_gate_on_a_later_turn(chat, monkeypatch):
+    """Round 3: the route itself must hand the earlier turns to the gate, cookie or not."""
+    monkeypatch.setattr(chat._cl.messages, "create", lambda **kw: types.SimpleNamespace(
+        content=[types.SimpleNamespace(text=ANSWER, type="text")]))
+    chat._SCAN_CHAT_TURNS.clear()
+    c = chat.app.test_client()
+    c.post("/member/scan-analysis/chat", json={"query": CHILD})
+    r = c.post("/member/scan-analysis/chat", json={"query": "what else helps?"})
+    assert _leaks(r.get_json()["answer"]) == []

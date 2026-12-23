@@ -50132,7 +50132,11 @@ def member_scan_analysis_chat():
             if not answer:
                 raise ValueError("empty answer")
         answer += _closing_lines(q, answer)
-        answer = _gate_text(answer, q, _scan_chat_turns(email, q))   # card #1444
+        # A visitor with no member cookie is remembered by address and browser (round 3).
+        _who = email or "anon:" + hashlib.sha256(
+            f"{request.headers.get('X-Forwarded-For', request.remote_addr)}|{request.headers.get('User-Agent', '')}".encode()
+        ).hexdigest()[:24]
+        answer = _gate_text(answer, q, _scan_chat_turns(_who, q))   # card #1444
     except Exception as e:
         print(f"[scan-chat] llm failed: {e!r}", flush=True)
         return jsonify({"error": "unavailable"}), 503
