@@ -8,7 +8,7 @@ import app
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 DIRS = "1 capsule up to 3 times daily with food, or as guided. Take it one week on, then one week off."
-CAUTION_HEAD = "St. John's wort interacts with many medicines."
+CAUTION_HEAD = "This formula contains St. John's wort.\n\nDo not take this formula if you take an antidepressant"   # card #1504
 CAUTION_TAIL = "Stop 2 weeks before planned surgery. Keep out of reach of children."
 
 
