@@ -116,7 +116,9 @@ def _card_html(c):
     img = f'<img src="{_esc(c["image"])}" alt="" loading="lazy">' if c.get("image") else ""
     return (f'<a class="sol-card" href="{_esc(c["url"])}">{img}'
             f'<div>{_esc(c["name"])}</div>'
-            f'<div class="sol-price">{_price(c["price_cents"])}</div></a>')
+            + (f'<div class="sol-price">{_price(c["price_cents"])}</div>'
+               if c.get("price_cents") is not None else "")   # a waiting list: no price (card #1546)
+            + '</a>')
 
 
 def render_category_html(view):

@@ -72,3 +72,34 @@ def test_concern_groups_skip_unlistable_and_do_not_recommend_products():
 
 def test_a_product_with_a_price_comparison_is_listed():
     assert sc.listable(get_product("mithreal-cap"))
+
+
+def test_a_waiting_list_product_shows_no_price():
+    """Glen, card #1546 (2026-12-23): "Fix the shop listing now". A waitlist_only card
+    leads to a page that takes no order, so it carries no price. Others keep theirs."""
+    c = sc.card({"slug": "x", "name": "X", "price_cents": 7000, "waitlist_only": True})
+    assert c["price_cents"] is None
+    assert sc.card({"slug": "y", "name": "Y", "price_cents": 7000})["price_cents"] == 7000
+
+
+def test_the_shop_page_omits_the_price_when_there_is_none():
+    from pathlib import Path
+    page = (Path(__file__).resolve().parent.parent / "static" / "shop.html").read_text()
+    assert "(p.price_cents == null ? '' : '<span class=\"pr\">from ' + money(p.price_cents)" in page
+
+
+def test_every_waiting_list_product_in_the_catalog_lists_without_a_price():
+    import json
+    from pathlib import Path
+    prods = json.loads((Path(__file__).resolve().parent.parent / "data/products.json").read_text())["products"]
+    wl = [s for s, p in prods.items() if isinstance(p, dict) and p.get("waitlist_only") and not p.get("inactive")]
+    assert wl
+    for s in wl:
+        assert sc.card({**prods[s], "slug": s})["price_cents"] is None, s
+
+
+def test_a_solution_page_card_shows_no_price_for_a_waiting_list():
+    from dashboard import solution_pages as sp
+    assert "sol-price" not in sp._card_html({"url": "/x", "name": "X", "price_cents": None, "image": ""})
+    assert '<div class="sol-price">$70.00</div>' in sp._card_html(
+        {"url": "/x", "name": "X", "price_cents": 7000, "image": ""})
