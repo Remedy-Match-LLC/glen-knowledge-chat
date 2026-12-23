@@ -702,7 +702,7 @@
       {
         "name": "Vitamin D3: Cholecalciferol 500,000 IU/g (1.25%)",
         "dose": "1.3 mg",
-        "purity_pct": 25.0,
+        "purity_pct": 1.25,
         "compound_mg": 1.3
       },
       {
