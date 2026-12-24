@@ -4,6 +4,7 @@ The page had carried SeaAmino Syntropy's capsule recipe (fish hydrolyzate 250 mg
 35 mg, rosmarinic acid 35 mg) and the pullulan capsule paragraph. Now: the jar's one row, no
 capsule paragraph, and his approved intro
 ("What this does") and Overview, one sentence per paragraph (card 1542)."""
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -94,6 +95,7 @@ def test_no_draft_can_replace_his_words(served):
 PAIRING = ("The recommendation to pair SeaAmino Powder with SeaAmino Syntropy points toward a "
            "synergistic approach: supporting both the amino acid foundation and the enzymatic "
            "processes that help your body make full use of them. ")
+SERVED_SHA256 = "a2e27e585b0a9807c6807406b59dbc188da8cf0556d8af0e5565f16cbcd97a30"
 LAST = ("Consider beginning with this formula and noticing how your digestion responds, how your "
         "energy shifts, and whether the work of maintaining healthy tissue becomes less effortful.")
 
@@ -120,6 +122,8 @@ def test_learn_more_drops_only_the_pairing_sentence(served, monkeypatch):
 def test_the_rest_is_unchanged(src):
     d = json.loads((ROOT / src).read_text())
     learn = (d.get("products") or d)[SLUG]["page_text"]["learn"]
-    paras = learn.split("\n\n")
-    assert paras[-1] == LAST                      # the sentence came off the front of this one
-    assert sum(len(p) for p in paras) + 2 * (len(paras) - 1) + len(PAIRING) == 3805
+    assert learn.endswith("\n\n" + LAST)        # the sentence came off the front of this one
+    # Put the one sentence back and it is, byte for byte, the page served on 2026-12-24
+    # (3,805 characters, sha256 below), so no other word or dose changed.
+    original = learn.replace(LAST, PAIRING + LAST, 1)
+    assert hashlib.sha256(original.encode()).hexdigest() == SERVED_SHA256
