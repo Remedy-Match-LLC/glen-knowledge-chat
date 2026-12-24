@@ -39,7 +39,8 @@ def test_the_record_holds_the_jar(src):
     rec = (d.get("products") or d)[SLUG]
     assert rec["ingredients"] == ROWS
     assert rec["intro"] == INTRO and rec["description"] == DESC
-    assert rec["copy_pinned"] == ["intro", "description"] and "page_text" not in rec
+    assert rec["copy_pinned"] == ["intro", "description"]
+    assert set(rec["page_text"]) == {"learn"}          # card 1559: only Learn more is pinned
 
 
 def test_no_capsule_paragraph():
@@ -86,3 +87,39 @@ def test_the_buy_page_lists_only_the_jar(served):
 def test_no_draft_can_replace_his_words(served):
     for sec in ("intro", "description"):
         assert served.get(f"/begin/product-page-gen/{SLUG}/{sec}").status_code == 404, sec
+
+
+# Card 1559 (Glen, 2026-12-24): "take the pairing sentence off Learn more". The page is the
+# served text of that day minus one sentence; everything else stays, under card 1548 "Leave it".
+PAIRING = ("The recommendation to pair SeaAmino Powder with SeaAmino Syntropy points toward a "
+           "synergistic approach: supporting both the amino acid foundation and the enzymatic "
+           "processes that help your body make full use of them. ")
+LAST = ("Consider beginning with this formula and noticing how your digestion responds, how your "
+        "energy shifts, and whether the work of maintaining healthy tissue becomes less effortful.")
+
+
+def test_learn_more_drops_only_the_pairing_sentence(served, monkeypatch):
+    # The cached AI draft still carries the sentence; the pinned page must win over it.
+    drafts = []
+    def cached(p, kind):
+        drafts.append(kind)
+        return {"content": {"markdown": "Old draft. " + PAIRING + LAST}, "sources": []}
+    monkeypatch.setattr(app._product_content, "get_or_generate", cached)
+    md = served.get(f"/begin/learn-data/{SLUG}").get_json()["markdown"]
+    assert drafts == [] and "Old draft" not in md
+    assert "pair SeaAmino Powder" not in md and "Syntropy" not in md
+    assert md.endswith("\n\n" + LAST)
+    # Card 1548 "Leave it": the claims stay word for word.
+    for kept in ("SeaAmino is especially prized for restoring digestive and cellular enzyme function.",
+                 "helps stabilize blood glucose response",
+                 "SeaAmino Powder is excipient-free"):
+        assert kept in md, kept
+
+
+@pytest.mark.parametrize("src", ["data/products.json", "data/products-manual-corrections.json"])
+def test_the_rest_is_unchanged(src):
+    d = json.loads((ROOT / src).read_text())
+    learn = (d.get("products") or d)[SLUG]["page_text"]["learn"]
+    paras = learn.split("\n\n")
+    assert paras[-1] == LAST                      # the sentence came off the front of this one
+    assert sum(len(p) for p in paras) + 2 * (len(paras) - 1) + len(PAIRING) == 3805
