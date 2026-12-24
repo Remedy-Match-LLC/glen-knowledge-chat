@@ -15,6 +15,8 @@ import app
 
 ROOT = Path(__file__).resolve().parent.parent
 SLUG = "reverse-age"
+# Label line "17 mg 155%" in the store rows' own form (13 rows say "N% of the Daily Value").
+ZINC = "17 mg, 155% of the Daily Value"
 DOSE = "Take 1 to 2 capsules a day with food, or as guided."
 
 
@@ -23,7 +25,7 @@ def test_the_record_carries_the_approved_figures(src):
     d = json.loads((ROOT / src).read_text())
     r = (d.get("products") or d)[SLUG]
     zinc = [i["dose"] for i in r["ingredients"] if i["name"] == "Zinc (from Zinc Carnosine)"]
-    assert zinc == ["17 mg"]
+    assert zinc == [ZINC]
     assert r["directions"] == DOSE
     for f in ("intro", "description", "learn_markdown"):
         assert DOSE in r[f], f
@@ -36,7 +38,7 @@ def test_the_served_pages_show_them():
     r = c.get(f"/begin/product-data/{SLUG}")
     assert r.status_code == 200
     d = r.get_json()
-    assert ("Zinc (from Zinc Carnosine)", "17 mg") in [(i["name"], i["dose"]) for i in d["ingredients"]]
+    assert ("Zinc (from Zinc Carnosine)", ZINC) in [(i["name"], i["dose"]) for i in d["ingredients"]]
     assert DOSE in json.dumps(d) and "1 to 3" not in json.dumps(d)
     r = c.get(f"/begin/product-page-data/{SLUG}")
     assert r.status_code == 200
