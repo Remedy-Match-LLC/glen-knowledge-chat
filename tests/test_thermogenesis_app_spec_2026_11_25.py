@@ -177,6 +177,8 @@ def test_no_other_product_or_key_changes(name):
     # SeaAmino Powder is one ingredient (Glen 2026-12-23), held by
     # tests/test_seaamino_powder_one_ingredient.py.
     later.setdefault("seaaminos", set()).update({"ingredients", "ingredients_source", "intro", "description", "copy_pinned"})
+    # The pairing sentence off Learn more (card 1559, 2026-12-24), same test file.
+    later["seaaminos"].update({"page_text", "note_card_1559"})
     from tests.test_dhea_sport_caution import WANT as _DHEA
     from tests.test_kloud_and_cinnamon_cautions import WANT as _MATS  # cards #1292, #1294
     for s in [*_DHEA, *_MATS]:

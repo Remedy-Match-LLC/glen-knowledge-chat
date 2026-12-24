@@ -116,9 +116,10 @@ def test_a_malformed_page_text_is_ignored(bad):
 
 
 def test_a_product_without_page_text_is_unchanged():
-    # Card #1519 pinned Astaxanthin's page text too (tests/test_card_1519_astaxanthin_page_text.py).
+    # Card #1519 pinned Astaxanthin's page text too (tests/test_card_1519_astaxanthin_page_text.py),
+    # and card 1559 SeaAminos' Learn more (tests/test_seaamino_powder_one_ingredient.py).
     assert sorted(s for s, p in PRODUCTS.items() if isinstance(p, dict) and "page_text" in p) == sorted(
-        [SLUG, "macular-wellness-astaxanthin"])
+        [SLUG, "macular-wellness-astaxanthin", "seaaminos"])
     assert appmod._page_text({}) == {} == appmod._page_text(None)
 
 

@@ -4,6 +4,7 @@ The page had carried SeaAmino Syntropy's capsule recipe (fish hydrolyzate 250 mg
 35 mg, rosmarinic acid 35 mg) and the pullulan capsule paragraph. Now: the jar's one row, no
 capsule paragraph, and his approved intro
 ("What this does") and Overview, one sentence per paragraph (card 1542)."""
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -39,7 +40,8 @@ def test_the_record_holds_the_jar(src):
     rec = (d.get("products") or d)[SLUG]
     assert rec["ingredients"] == ROWS
     assert rec["intro"] == INTRO and rec["description"] == DESC
-    assert rec["copy_pinned"] == ["intro", "description"] and "page_text" not in rec
+    assert rec["copy_pinned"] == ["intro", "description"]
+    assert set(rec["page_text"]) == {"learn"}          # card 1559: only Learn more is pinned
 
 
 def test_no_capsule_paragraph():
@@ -86,3 +88,42 @@ def test_the_buy_page_lists_only_the_jar(served):
 def test_no_draft_can_replace_his_words(served):
     for sec in ("intro", "description"):
         assert served.get(f"/begin/product-page-gen/{SLUG}/{sec}").status_code == 404, sec
+
+
+# Card 1559 (Glen, 2026-12-24): "take the pairing sentence off Learn more". The page is the
+# served text of that day minus one sentence; everything else stays, under card 1548 "Leave it".
+PAIRING = ("The recommendation to pair SeaAmino Powder with SeaAmino Syntropy points toward a "
+           "synergistic approach: supporting both the amino acid foundation and the enzymatic "
+           "processes that help your body make full use of them. ")
+SERVED_SHA256 = "a2e27e585b0a9807c6807406b59dbc188da8cf0556d8af0e5565f16cbcd97a30"
+LAST = ("Consider beginning with this formula and noticing how your digestion responds, how your "
+        "energy shifts, and whether the work of maintaining healthy tissue becomes less effortful.")
+
+
+def test_learn_more_drops_only_the_pairing_sentence(served, monkeypatch):
+    # The cached AI draft still carries the sentence; the pinned page must win over it.
+    drafts = []
+    def cached(p, kind):
+        drafts.append(kind)
+        return {"content": {"markdown": "Old draft. " + PAIRING + LAST}, "sources": []}
+    monkeypatch.setattr(app._product_content, "get_or_generate", cached)
+    md = served.get(f"/begin/learn-data/{SLUG}").get_json()["markdown"]
+    assert drafts == [] and "Old draft" not in md
+    assert "pair SeaAmino Powder" not in md and "Syntropy" not in md
+    assert md.endswith("\n\n" + LAST)
+    # Card 1548 "Leave it": the claims stay word for word.
+    for kept in ("SeaAmino is especially prized for restoring digestive and cellular enzyme function.",
+                 "helps stabilize blood glucose response",
+                 "SeaAmino Powder is excipient-free"):
+        assert kept in md, kept
+
+
+@pytest.mark.parametrize("src", ["data/products.json", "data/products-manual-corrections.json"])
+def test_the_rest_is_unchanged(src):
+    d = json.loads((ROOT / src).read_text())
+    learn = (d.get("products") or d)[SLUG]["page_text"]["learn"]
+    assert learn.endswith("\n\n" + LAST)        # the sentence came off the front of this one
+    # Put the one sentence back and it is, byte for byte, the page served on 2026-12-24
+    # (3,805 characters, sha256 below), so no other word or dose changed.
+    original = learn.replace(LAST, PAIRING + LAST, 1)
+    assert hashlib.sha256(original.encode()).hexdigest() == SERVED_SHA256
