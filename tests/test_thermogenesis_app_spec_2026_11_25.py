@@ -197,6 +197,10 @@ def test_no_other_product_or_key_changes(name):
          "page_text", "note_card_1519"})
     # Card #1313: Cinnamon Blue Drops' Learn more held (tests/test_cinnamon_blue_learn_held.py).
     later.setdefault("cinnamon-blue-drops", set()).update({"learn_held", "note_card_1313"})
+    # Reverse AGE zinc 17 mg and 1 to 2 capsules (Glen 2026-11-15), held by
+    # tests/test_reverse_age_zinc_and_dose.py.
+    later.setdefault("reverse-age", set()).update({"ingredients", "directions", "intro", "description",
+                                                   "learn_markdown", "note_zinc_dose"})
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])

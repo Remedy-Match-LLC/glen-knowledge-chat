@@ -28,7 +28,8 @@ APPROVED = {
     "moisture-eyes-night-oil": "Shake well, then apply topically around eyes, or as guided.",
     "ocuheal-eye-drops": "1 drop in each eye 2 times a day, or as guided.",
     "ocuheal-plus-eye-drops": "1 drop in each eye 2 times a day, or as guided.",
-    "reverse-age": "1 to 3 capsules a day with food, or as guided.",
+    # Glen 2026-11-15 cut the dose to 1 to 2 (zinc upper limit): tests/test_reverse_age_zinc_and_dose.py.
+    "reverse-age": "Take 1 to 2 capsules a day with food, or as guided.",
     "vagus-nerve-support": "10 drops up to 3 times a day before meals, or as guided.",
 }
 

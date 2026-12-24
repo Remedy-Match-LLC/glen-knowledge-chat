@@ -2314,7 +2314,7 @@
       },
       {
         "name": "Zinc (from Zinc Carnosine)",
-        "dose": "5 mg"
+        "dose": "17 mg, 155% of the Daily Value"
       },
       {
         "name": "Polyphenols",
@@ -2326,9 +2326,12 @@
       }
     ],
     "ingredients_source": "label-read-2026-09-26",
-    "description": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 3 capsules a day with food, or as guided.\n\nOther ingredients: Organic Pullulan vegicaps, Healing Energy, Love and Prayer. 30 vegicaps per bottle.",
-    "directions": "1 to 3 capsules a day with food, or as guided.",
+    "description": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 2 capsules a day with food, or as guided.\n\nOther ingredients: Organic Pullulan vegicaps, Healing Energy, Love and Prayer. 30 vegicaps per bottle.",
+    "directions": "Take 1 to 2 capsules a day with food, or as guided.",
     "panel_note": "Polyphenols (Proprietary Complex) contains: Curcumin (Curcuma longa), Rosmarinic Acid 50% (Salvia rosmarinus), EMIQ (Enzymatically Modified Isoquercetin) (Sophora japonica).",
+    "intro": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 2 capsules a day with food, or as guided.",
+    "learn_markdown": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 2 capsules a day with food, or as guided.\n\nEach vegicap contains: DHB (Dihydroberberine) (Phellodendron chinense) (cortex) 50 mg; Carnosine (from Zinc Carnosine) 58 mg; Na RALA (Stabilized Bioenhanced Na-R-Lipoate) 10 mg; Zinc (from Zinc Carnosine) 17 mg; Polyphenols (260 mg): Curcumin (Curcuma longa), Rosmarinic Acid 50% (Salvia rosmarinus), EMIQ (Enzymatically Modified Isoquercetin) (Sophora japonica); B1: Benfotiamine 75 mg.",
+    "note_zinc_dose": "Glen, 2026-11-15: \"Fix the Reverse AGE label zinc line and dose.\" Approved wording in production/05 Formulations/reverse-age/next-label-changes.md: zinc 17 mg (75 mg zinc carnosine at 23%), \"Take 1 to 2 capsules a day with food, or as guided.\" Applied to the store record 2026-12-24.",
     "note": "Label-read 2026-09-26 by production, approved by Glen ('approve'); replaces GrooveKart rows."
   },
   "sanctuary-c60": {
