@@ -33,8 +33,17 @@ def test_the_record_carries_the_approved_figures(src):
 
 def test_the_served_pages_show_them():
     c = app.app.test_client()
-    d = c.get(f"/begin/product-data/{SLUG}").get_json()
+    r = c.get(f"/begin/product-data/{SLUG}")
+    assert r.status_code == 200
+    d = r.get_json()
     assert ("Zinc (from Zinc Carnosine)", "17 mg") in [(i["name"], i["dose"]) for i in d["ingredients"]]
-    assert "1 to 3" not in json.dumps(d)
-    page = c.get(f"/begin/product-page-data/{SLUG}").get_json()
-    assert "1 to 3" not in json.dumps(page) and "Zinc Carnosine) 5 mg" not in json.dumps(page)
+    assert DOSE in json.dumps(d) and "1 to 3" not in json.dumps(d)
+    r = c.get(f"/begin/product-page-data/{SLUG}")
+    assert r.status_code == 200
+    page = json.dumps(r.get_json()["sections"])
+    assert DOSE in page and "17 mg" in page
+    assert "1 to 3" not in page and "Zinc Carnosine) 5 mg" not in page
+    r = c.get(f"/begin/learn-data/{SLUG}")
+    assert r.status_code == 200
+    md = r.get_json()["markdown"]
+    assert DOSE in md and "Zinc (from Zinc Carnosine) 17 mg" in md and "1 to 3" not in md
