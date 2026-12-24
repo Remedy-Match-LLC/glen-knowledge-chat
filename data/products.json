@@ -12252,7 +12252,7 @@
     },
     {
      "name": "Zinc (from Zinc Carnosine)",
-     "dose": "5 mg"
+     "dose": "17 mg"
     },
     {
      "name": "Polyphenols",
@@ -12264,14 +12264,14 @@
     }
    ],
    "ingredients_source": "label-read-2026-09-26",
-   "description": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 3 capsules a day with food, or as guided.\n\nOther ingredients: Organic Pullulan vegicaps, Healing Energy, Love and Prayer. 30 vegicaps per bottle.",
+   "description": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 2 capsules a day with food, or as guided.\n\nOther ingredients: Organic Pullulan vegicaps, Healing Energy, Love and Prayer. 30 vegicaps per bottle.",
    "qty_pricing": true,
    "bottle_type": "30 Caps",
-   "intro": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 3 capsules a day with food, or as guided.",
-   "learn_markdown": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 3 capsules a day with food, or as guided.\n\nEach vegicap contains: DHB (Dihydroberberine) (Phellodendron chinense) (cortex) 50 mg; Carnosine (from Zinc Carnosine) 58 mg; Na RALA (Stabilized Bioenhanced Na-R-Lipoate) 10 mg; Zinc (from Zinc Carnosine) 5 mg; Polyphenols (260 mg): Curcumin (Curcuma longa), Rosmarinic Acid 50% (Salvia rosmarinus), EMIQ (Enzymatically Modified Isoquercetin) (Sophora japonica); B1: Benfotiamine 75 mg.",
+   "intro": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 2 capsules a day with food, or as guided.",
+   "learn_markdown": "Each vegicap of Reverse AGE combines DHB (dihydroberberine), zinc carnosine and Na RALA. It adds benfotiamine and a 260 mg polyphenol complex of curcumin, rosmarinic acid and EMIQ. Take 1 to 2 capsules a day with food, or as guided.\n\nEach vegicap contains: DHB (Dihydroberberine) (Phellodendron chinense) (cortex) 50 mg; Carnosine (from Zinc Carnosine) 58 mg; Na RALA (Stabilized Bioenhanced Na-R-Lipoate) 10 mg; Zinc (from Zinc Carnosine) 17 mg; Polyphenols (260 mg): Curcumin (Curcuma longa), Rosmarinic Acid 50% (Salvia rosmarinus), EMIQ (Enzymatically Modified Isoquercetin) (Sophora japonica); B1: Benfotiamine 75 mg.",
    "how_it_works": "",
    "panel_note": "Polyphenols (Proprietary Complex) contains: Curcumin (Curcuma longa), Rosmarinic Acid 50% (Salvia rosmarinus), EMIQ (Enzymatically Modified Isoquercetin) (Sophora japonica).",
-   "directions": "1 to 3 capsules a day with food, or as guided.",
+   "directions": "Take 1 to 2 capsules a day with food, or as guided.",
    "copy_pinned": [
     "ingredients",
     "intro",
