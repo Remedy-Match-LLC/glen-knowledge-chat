@@ -106,7 +106,7 @@ def test_bottle_type_is_a_container_not_a_dose_count():
 def test_nothing_about_identity_moved(products):
     """A slug or name change here would break QuickBooks or an existing link."""
     assert products[PURE]["name"] == "TMG"
-    assert products[PURE]["price_cents"] == 4000
+    assert products[PURE]["price_cents"] == 5000  # $50 from 1 Jan 2027 (card 1557), tests/test_pure_powders_fifty_dollars.py
     assert products[PURE]["url"].endswith(f"/begin/product/{PURE}")
     assert products[BLEND]["name"] == "TMG Syntropy Powder"
     assert products[RETIRED]["name"] == "TMG Powder (Trimethylglycine)"
