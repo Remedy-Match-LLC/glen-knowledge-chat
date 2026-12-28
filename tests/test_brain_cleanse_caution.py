@@ -18,6 +18,16 @@ import pytest
 
 import app
 
+# 5-HTP sentences. Warning approved by Glen on cards 1302 and 1303 (28 Dec 2026). Wording from
+# the card 1302 report page, YouCloned/Reports/5htp-warnings-2026-12-16.md, which he could not
+# open at the time of his tap. Held by tests/test_5htp_warnings_cards_1302_1303.py.
+FIVE_HTP = ("This formula contains 5-HTP, which raises serotonin. Do not use it with "
+            "antidepressants, triptans for migraine, dextromethorphan, St. John's wort or other "
+            "serotonin-raising products unless your physician approves. Tell your physician and "
+            "pharmacist before use with any prescription medicine.")
+FIVE_HTP_SLEEP = ("Do not add a separate 5-HTP or tryptophan sleep product, because the "
+                  "amounts add up.")
+
 BRAIN_CLEANSE = (
     "Causes drowsiness. Take only at bedtime. Do not drive or operate machinery "
     "after taking. Do not combine with alcohol, sedatives, or sleep aids other "
@@ -31,7 +41,7 @@ BRAIN_CLEANSE = (
     "pressure medicine or an immune-suppressing medicine, or have an autoimmune or "
     "hormone-sensitive condition, consult your physician before use. Stop a few "
     "days before surgery. If you are under medical treatment, consult your "
-    "physician before use.")
+    "physician before use. " + FIVE_HTP)
 
 # The vinpocetine pregnancy line follows Sleep Syntropy's own caution (Glen, 2026-10-30).
 VINPOCETINE = ("This formula contains vinpocetine, so do not use it if you are pregnant or "
@@ -52,7 +62,8 @@ SLEEP_SYNTROPY = (
     "contains CBD, which can change how the body processes some medicines. If you "
     "take a seizure medicine or any prescription medicine, consult your physician "
     "before use. Stop a few days before surgery. If you are under medical "
-    "treatment, consult your physician before use. " + VINPOCETINE)
+    "treatment, consult your physician before use. " + VINPOCETINE + " " + FIVE_HTP
+    + " " + FIVE_HTP_SLEEP)
 
 COPY = {
     "brain-cleanse": {

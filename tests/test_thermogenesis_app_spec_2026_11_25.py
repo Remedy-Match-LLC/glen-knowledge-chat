@@ -206,6 +206,9 @@ def test_no_other_product_or_key_changes(name):
     # Card 1285 amygdalin caution, held by tests/test_amygdalin_scaled_warnings_card_1285.py.
     for s in ("sustain", "breast-support", "vital-energy-be", "rise--shine"):
         later.setdefault(s, set()).update({"warning", "chat_caution", "note_card_1285"})
+    # 5-HTP sentences, cards 1302 and 1303 (tests/test_5htp_warnings_cards_1302_1303.py).
+    for s in ("brain-cleanse", "sleep-syntropy"):
+        later.setdefault(s, set()).update({"warning", "note_cards_1302_1303"})
     # FileMaker 469's list, held by tests/test_shields_up_filemaker_469.py.
     later.setdefault("shields-up", set()).update({"ingredients", "ingredients_source", "enrichment_note", "note"})
     for slug in old:
