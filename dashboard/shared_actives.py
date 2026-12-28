@@ -14,8 +14,9 @@ How each number is reached, and where it refuses to guess:
 * Amount per unit: an ingredient row's `dose` that is exactly "<number> <unit>",
   optionally with a %DV ("50 mg", "17 mg, 155% of the Daily Value", "120 mcg 343% DV").
   mcg and g convert to mg. IU, and "mcg RAE"/"mcg DFE", stay in their own unit and only
-  sum with the same unit. Any other dose ("4X", "0.1%", "50 mg to 100 mg", "... each",
-  "125 mg (about 70 mg thiamine ...)") is skipped and recorded, never guessed.
+  sum with the same unit. One bracket after the unit is allowed and the leading figure
+  is read ("125 mg (about 70 mg thiamine ...)"). Any other dose ("4X", "0.1%",
+  "50 mg to 100 mg", "... each", "500 mg per scoop") is skipped and recorded.
 * The ingredient rows are read as per capsule. A product whose text names any other
   serving is skipped. Each result carries `basis`: "per capsule, stated" when the
   catalogue says one capsule, else "per capsule, assumed", for production to check.
@@ -161,12 +162,15 @@ def active_key(name: str) -> str:
 
 # --- amounts -----------------------------------------------------------------------
 
-# The whole dose must be an amount and a unit, optionally followed by a %DV in one of
-# the two forms the catalogue uses: ", 155% of the Daily Value" or " 343% DV". Any other
-# qualifier ("50 mg to 100 mg", "... each", "(about 70 mg thiamine ...)", "(3,000 IU)")
-# changes what the number means, so the row is skipped rather than read.
+# The whole dose must be an amount and a unit, optionally one bracket, then optionally
+# a %DV in one of the catalogue's two forms (", 155% of the Daily Value", " 343% DV").
+# The leading figure is the weight of the substance the row names; a bracket only
+# annotates it ("125 mg (about 70 mg thiamine, ...)", "125 mcg (5000 IU)"). Words or
+# units outside a bracket ("50 mg to 100 mg", "... per scoop", "... supplying ...",
+# "1.8 mg 5000 IU", "100 FIP 5 mg") change what the number means: skipped.
 _DOSE = re.compile(
     r"^\s*(\d{1,3}(?:,\d{3})+|\d*\.?\d+)\s*(mcg|µg|ug|mg|g|iu)\b(\s*(rae|dfe))?"
+    r"(?:\s*\([^()]*\))?"
     r"(?:\s*,\s*\d{1,3}(?:,\d{3})*(?:\.\d+)?%\s+of\s+the\s+daily\s+value"
     r"|\s+\d{1,3}(?:,\d{3})*(?:\.\d+)?%\s*dv)?\s*$",
     re.IGNORECASE)

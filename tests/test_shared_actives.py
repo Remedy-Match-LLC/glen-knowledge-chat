@@ -186,17 +186,18 @@ def test_glucose_tolerance_with_reverse_age_from_the_real_catalogue():
     Glucose Tolerance (1 capsule a day): Dihydroberberine 99% 100 mg, Benfotiamine 99%
     125 mg, Na R-lipoate 10 mg. Reverse AGE (1 to 2 capsules a day): DHB 50 mg,
     B1: Benfotiamine 75 mg, Na RALA 10 mg.
-    DHB 100 + 50..100 = 150..200. Sodium R-lipoate 10 + 10..20 = 20..30.
-    Benfotiamine is NOT summed: the Glucose Tolerance dose reads "125 mg (about 70 mg
-    thiamine, about 5,900% of the Daily Value)", a qualified dose, so that row is
-    skipped and recorded (review round 2). Reverse AGE says "Each vegicap contains",
+    DHB 100 + 50..100 = 150..200. Benfotiamine 125 + 75..150 = 200..275 (the
+    "125 mg (about 70 mg thiamine, ...)" row reads its leading figure).
+    Sodium R-lipoate 10 + 10..20 = 20..30. Reverse AGE says "Each vegicap contains",
     so its basis is stated; Glucose Tolerance says nothing, so the overlap is assumed."""
     out = S.shared_actives([{"slug": "glucose-tolerance", "qty": 1},
                             {"slug": "reverse-age", "qty": 2}], _real)
     got = {o["active"]: o for o in out["overlaps"]}
-    assert set(got) == {"dihydroberberine", "sodium r-lipoate"}
-    assert [(x["slug"], x.get("ingredient")) for x in out["skipped"]] == [
-        ("glucose-tolerance", "Benfotiamine 99%")]
+    assert set(got) == {"dihydroberberine", "benfotiamine", "sodium r-lipoate"}
+    assert out["skipped"] == []
+    b = got["benfotiamine"]
+    assert (b["total_low_mg"], b["total_high_mg"]) == (200, 275)
+    assert [p["per_unit_mg"] for p in b["products"]] == [125, 75]
     d = got["dihydroberberine"]
     assert (d["unit"], d["total_low_mg"], d["total_high_mg"]) == ("mg", 150, 200)
     assert [(p["slug"], p["per_unit_mg"], p["units_per_day_low"], p["units_per_day_high"])
@@ -222,9 +223,9 @@ def test_the_same_product_on_two_lines_is_one_product():
 
 def test_threshold_is_one_parameter_defaulting_to_list_everything():
     lines = [{"slug": "glucose-tolerance", "qty": 1}, {"slug": "reverse-age", "qty": 1}]
-    assert len(S.shared_actives(lines, _real)["overlaps"]) == 2
+    assert len(S.shared_actives(lines, _real)["overlaps"]) == 3
     kept = S.shared_actives(lines, _real, threshold_mg=100)["overlaps"]
-    assert {o["active"] for o in kept} == {"dihydroberberine"}
+    assert {o["active"] for o in kept} == {"dihydroberberine", "benfotiamine"}
 
 
 # --- the app: flag, console route, no client leak ------------------------------------------
@@ -301,9 +302,9 @@ def test_the_console_route_returns_the_overlaps(env, monkeypatch):
     assert r.status_code == 200 and r.headers["Cache-Control"] == "no-store"
     body = r.get_json()
     got = {o["active"]: (o["total_low_mg"], o["total_high_mg"]) for o in body["overlaps"]}
-    assert got == {"dihydroberberine": (150, 200), "sodium r-lipoate": (20, 30)}
+    assert got == {"dihydroberberine": (150, 200), "benfotiamine": (200, 275),
+                   "sodium r-lipoate": (20, 30)}
     assert all(o["basis"] == "per capsule, assumed" for o in body["overlaps"])
-    assert body["skipped"] and body["skipped"][0]["ingredient"] == "Benfotiamine 99%"
     assert c.get("/api/console/order/999999/shared-actives",
                  headers={"X-Console-Key": "k-test"}).status_code == 404
 
@@ -336,16 +337,28 @@ def test_no_client_surface_names_shared_actives():
     "50 mg to 100 mg",                     # a range is not one amount
     "50 mg each (A, B)",
     "50 mg, each (A, B)",
-    "125 mg (about 70 mg thiamine, about 5,900% of the Daily Value)",
-    "900 mcg RAE (3,000 IU), 100% of the Daily Value",
-    "200 mcg (8,000 IU)",
-    "2.5 mg (zinc 0.8 mg)",
     "55 mg per scoop",
     "100 mg, supplying 10 mg astaxanthin",
+    "1.8 mg 5000 IU",                      # a second unit outside brackets
+    "100 FIP 5 mg",                        # activity unit outside brackets
+    "125 mg (about 70 mg thiamine) per scoop",
 ])
 def test_a_dose_with_any_qualifier_is_skipped(dose):
     amount, reason = S.parse_dose(dose)
     assert amount is None and reason
+
+
+@pytest.mark.parametrize("dose,expect", [
+    ("125 mg (about 70 mg thiamine, about 5,900% of the Daily Value)", (125.0, "mg")),
+    ("125 mcg (5000 IU)", (0.125, "mg")),
+    ("2.5 mg (zinc 0.8 mg)", (2.5, "mg")),
+    ("900 mcg RAE (3,000 IU), 100% of the Daily Value", (900.0, "mcg RAE")),
+    ("10 mg (10,000 FIP units)", (10.0, "mg")),
+])
+def test_a_bracket_after_the_amount_reads_the_leading_figure(dose, expect):
+    """The leading figure is the weight of the substance the row names (coordinator,
+    after round 2)."""
+    assert S.parse_dose(dose) == expect
 
 
 @pytest.mark.parametrize("text", [
