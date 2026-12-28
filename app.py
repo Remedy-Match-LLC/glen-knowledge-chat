@@ -47318,18 +47318,51 @@ def _wednesday_live_starts(now):
             [w.replace(hour=LIVE_GROUP_COACHING_HOUR) for w in wednesdays])
 
 
+COMMUNITY_LIVE_SKIP_ENV = "COMMUNITY_LIVE_SKIP_DATES"
+
+
+def _community_live_skip_dates():
+    """HST dates the bootstrap must not publish, from COMMUNITY_LIVE_SKIP_DATES, a comma
+    list such as "2026-12-30". Unset or empty skips nothing. Glen, card 1603, 2026-12-28:
+    no Wednesday sessions on 30 December, so Monday's run must not put them back.
+
+    Skipping only stops a publish. It never hides or deletes a row already published.
+    A malformed entry raises, so a typo can never quietly publish the day it meant to skip."""
+    out = set()
+    for part in (os.environ.get(COMMUNITY_LIVE_SKIP_ENV) or "").split(","):
+        part = part.strip()
+        if part:
+            out.add(datetime.strptime(part, "%Y-%m-%d").date())
+    return out
+
+
 @app.route("/api/console/community-live/bootstrap", methods=["POST"])
 def api_console_community_live_bootstrap():
     """Publish this and next Wednesday from stable recurring Zoom series."""
     if not _portal_console_ok():
         return jsonify({"error": "unauthorized"}), 401
+    try:
+        skip_dates = _community_live_skip_dates()
+    except ValueError:
+        return jsonify({"ok": False, "error": "skip_dates_invalid",
+                        "detail": f"{COMMUNITY_LIVE_SKIP_ENV} must be YYYY-MM-DD dates, "
+                                  "comma separated"}), 400
     from dashboard import masterclass as _mc
     from dashboard import zoom as _zoom
     from dashboard import live_event_series as _les
     local_tz = ZoneInfo("Pacific/Honolulu")
     now = datetime.now(local_tz)
     master_starts, group_starts = _wednesday_live_starts(now)
+    # The series is created at the first Wednesday whatever is skipped; only the
+    # occurrences published below drop the skipped dates.
     group_start = group_starts[0]
+    series_master_start = master_starts[0]
+    skipped = [m.date().isoformat() for m in master_starts if m.date() in skip_dates]
+    if skipped:
+        kept = [(m, g) for m, g in zip(master_starts, group_starts)
+                if m.date() not in skip_dates]
+        master_starts = [m for m, _g in kept]
+        group_starts = [g for _m, g in kept]
     _init_calendar_table()
     zoom_token = _zoom.get_token(
         os.environ["ZOOM_ACCOUNT_ID"], os.environ["ZOOM_CLIENT_ID"],
@@ -47373,7 +47406,7 @@ def api_console_community_live_bootstrap():
             group_series, "group-coaching", "Group Coaching", group_start, True)
         master_meeting = ensure_series(
             master_series, "free-masterclass",
-            "Free Wellness Whispering MasterClass", master_starts[0], False)
+            "Free Wellness Whispering MasterClass", series_master_start, False)
         group_occurrences = [_zoom.occurrence_id_for(group_meeting, start)
                              for start in group_starts]
         master_occurrences = [_zoom.occurrence_id_for(master_meeting, start)
@@ -47457,15 +47490,29 @@ def api_console_community_live_bootstrap():
                 registration_url=master_meeting.get("registration_url") or "",
                 occurrence_id=master_occurrence)
         cx.commit()
+    if not skipped:
+        return jsonify({"ok": True, "created": created,
+                        "series_created": series_created,
+                        "group_meeting_id": group_meeting["meeting_id"],
+                        "group_occurrence_id": group_occurrences[0],
+                        "masterclass_meeting_id": master_meeting["meeting_id"],
+                        "masterclass_occurrence_id": master_occurrences[0],
+                        "group_start_hst": group_starts[0].isoformat(),
+                        "masterclass_start_hst": master_starts[0].isoformat(),
+                        "published_through_hst": master_starts[-1].isoformat()})
+    first = lambda items: items[0].isoformat() if items else ""
     return jsonify({"ok": True, "created": created,
                     "series_created": series_created,
+                    "skipped_dates": skipped,
                     "group_meeting_id": group_meeting["meeting_id"],
-                    "group_occurrence_id": group_occurrences[0],
+                    "group_occurrence_id": group_occurrences[0] if group_occurrences else "",
                     "masterclass_meeting_id": master_meeting["meeting_id"],
-                    "masterclass_occurrence_id": master_occurrences[0],
-                    "group_start_hst": group_starts[0].isoformat(),
-                    "masterclass_start_hst": master_starts[0].isoformat(),
-                    "published_through_hst": master_starts[-1].isoformat()})
+                    "masterclass_occurrence_id": (master_occurrences[0]
+                                                  if master_occurrences else ""),
+                    "group_start_hst": first(group_starts),
+                    "masterclass_start_hst": first(master_starts),
+                    "published_through_hst": (master_starts[-1].isoformat()
+                                              if master_starts else "")})
 
 
 # ── Free product review (dark: SUPPLEMENT_REVIEW_ENABLED) ─────────────────────
