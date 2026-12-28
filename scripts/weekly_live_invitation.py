@@ -411,7 +411,7 @@ def _subject(target_date):
 # MasterClass-only mode (--masterclass-only). Glen, card 1603, 2026-12-28: the week of
 # 29 December has one longer free MasterClass on a Tuesday, for everyone, and no Group
 # Coaching. The wording is the approved copy in the vault,
-# marketing/04 Copy/masterclass-invitation-2026-12-29/change.md (v2), word for word.
+# marketing/04 Copy/masterclass-invitation-2026-12-29/change.md (v4), word for word.
 # Its join step is HELD there until the meeting process is confirmed; the text below is
 # its "if it stays on Zoom through the portal" branch, so a full send also needs
 # --join-step-confirmed. The greeting, the portal link and the footer are the template's.
@@ -446,8 +446,8 @@ def _masterclass_copy(first_name, portal_url, eligible, target_date, email="", *
             f"It starts at {fmt(start)} Hawaii time, which is {pacific} Pacific and "
             f"{eastern} Eastern.\n\n"
             "This week it is one longer session for everyone in our community.\n\n"
-            "Open the Live Calendar in your private MyHealingOasis portal to RSVP, "
-            "add the session to your calendar, and get your own private Zoom join link:\n\n"
+            "Open the Live Calendar in your private MyHealingOasis portal to RSVP "
+            "and get your own private Zoom join link:\n\n"
             f"{portal_url}\n\nPlease keep your portal link and your join link to yourself.\n\n"
             "With aloha,\nDr. Glen Swartwout")
     body_html = _html_body(text, portal_url)
@@ -458,7 +458,17 @@ def _masterclass_copy(first_name, portal_url, eligible, target_date, email="", *
     return text, body_html
 
 
-def _masterclass_gate(target_date, duration_min=None):
+def _occurrence_start(occurrence_id):
+    """The start a Zoom occurrence id encodes, or None. Zoom's recurring-meeting occurrence
+    ids are the occurrence's start in epoch milliseconds, e.g. 1798588800000 for
+    2026-12-29 14:00 HST."""
+    raw = str(occurrence_id or "").strip()
+    if not (raw.isdigit() and len(raw) == 13):
+        return None
+    return datetime.fromtimestamp(int(raw) / 1000, timezone.utc)
+
+
+def _masterclass_gate(target_date, duration_min=None, check_occurrence_start=False):
     """The MasterClass half of _event_gate, with the same identity-safe checks, plus what
     the copy promises: free to everyone, at the advertised hour, for `duration_min`, on the
     stable free-masterclass Zoom series. Group Coaching is not required: there is none."""
@@ -500,18 +510,30 @@ def _masterclass_gate(target_date, duration_min=None):
         if start != expected:
             issues.append(f"MasterClass starts at {master['start_ts']}, "
                           f"expected {expected.isoformat()}")
+        if check_occurrence_start:
+            # --occurrence-start: the portal row's date says nothing about which Zoom
+            # occurrence it points at. Read the occurrence's own start from its id.
+            encoded = _occurrence_start(master["zoom_occurrence_id"])
+            wanted = _masterclass_start(target_date)
+            if encoded is None:
+                issues.append("MasterClass occurrence id is not a Zoom start timestamp, "
+                              "so its date cannot be checked")
+            elif encoded != wanted:
+                issues.append("MasterClass Zoom occurrence starts at "
+                              f"{encoded.astimezone(HST).isoformat()}, "
+                              f"expected {wanted.isoformat()}")
     return {"ok": not issues, "issues": issues, "mode": "masterclass-only",
             "masterclass_event_id": master["id"] if master else None,
             "masterclass_meeting_id": master["zoom_meeting_id"] if master else "",
             "masterclass_occurrence_id": master["zoom_occurrence_id"] if master else ""}
 
 
-def _mode(masterclass_only, duration_min=None):
+def _mode(masterclass_only, duration_min=None, check_occurrence_start=False):
     """The subject, copy, gate and campaign id for a run. Names are looked up at call
     time, so the default mode calls exactly the functions it always called."""
     if masterclass_only:
         return {"subject": _masterclass_subject, "copy": _masterclass_copy,
-                "gate": lambda d: _masterclass_gate(d, duration_min),
+                "gate": lambda d: _masterclass_gate(d, duration_min, check_occurrence_start),
                 "prefix": MASTERCLASS_CAMPAIGN_PREFIX,
                 "name": "Weekly Live MasterClass", "test_name": "Weekly Live MasterClass Test"}
     return {"subject": _subject, "copy": _copy, "gate": _event_gate,
@@ -690,7 +712,8 @@ def run(args):
     target_date = datetime.fromisoformat(args.date).date()
     masterclass_only = bool(getattr(args, "masterclass_only", False))
     _require_duration(args)
-    mode = _mode(masterclass_only, getattr(args, "duration", None))
+    mode = _mode(masterclass_only, getattr(args, "duration", None),
+                 bool(getattr(args, "occurrence_start", False)))
     campaign_id = f"{mode['prefix']}-{target_date.isoformat()}"
     campaign_name = f"{mode['name']} | {target_date.isoformat()}"
     subject = mode["subject"](target_date)
@@ -1286,7 +1309,8 @@ def run_test(args, *, send_one=None):
     target_date = datetime.fromisoformat(args.date).date()
     masterclass_only = bool(getattr(args, "masterclass_only", False))
     _require_duration(args)
-    mode = _mode(masterclass_only, getattr(args, "duration", None))
+    mode = _mode(masterclass_only, getattr(args, "duration", None),
+                 bool(getattr(args, "occurrence_start", False)))
     campaign_id = f"{mode['prefix']}-{target_date.isoformat()}-test"
     subject = mode["subject"](target_date)
     _refuse_em_dash(subject, target_date, mode["copy"])
@@ -1567,6 +1591,9 @@ def main():
     parser.add_argument("--duration", type=int, default=None,
                         help="with --masterclass-only: class length in minutes; the gate "
                              "refuses unless the event matches, e.g. 120")
+    parser.add_argument("--occurrence-start", dest="occurrence_start", action="store_true",
+                        help="with --masterclass-only: also check the Zoom occurrence id "
+                             "encodes --date at the advertised hour (epoch ms)")
     parser.add_argument("--join-step-confirmed", dest="join_step_confirmed",
                         action="store_true",
                         help="with --masterclass-only --send: the held join step is confirmed")

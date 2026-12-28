@@ -21,7 +21,7 @@ DAY = date(2026, 12, 29)
 CAMPAIGN = "weekly-live-masterclass-2026-12-29"
 PORTAL = "https://myhealingoasis.com/portal/tok#calendar"
 
-# change.md v2, with the greeting, the portal link and the signature as the template
+# change.md v4, with the greeting, the portal link and the signature as the template
 # writes them. The join step is the "if it stays on Zoom through the portal" branch.
 EXPECTED_SUBJECT = "Free Wellness Whispering MasterClass: Tuesday, December 29, 2 PM Hawaii"
 EXPECTED_TEXT = (
@@ -29,14 +29,14 @@ EXPECTED_TEXT = (
     "On Tuesday, December 29, I am teaching the free Wellness Whispering MasterClass.\n\n"
     "It starts at 2:00 PM Hawaii time, which is 4:00 PM Pacific and 7:00 PM Eastern.\n\n"
     "This week it is one longer session for everyone in our community.\n\n"
-    "Open the Live Calendar in your private MyHealingOasis portal to RSVP, add the session "
-    "to your calendar, and get your own private Zoom join link:\n\n"
+    "Open the Live Calendar in your private MyHealingOasis portal to RSVP and get your own "
+    "private Zoom join link:\n\n"
     f"{PORTAL}\n\n"
     "Please keep your portal link and your join link to yourself.\n\n"
     "With aloha,\nDr. Glen Swartwout")
 
 
-OK_GATE = lambda d, duration=None: {"ok": True, "issues": []}  # noqa: E731
+OK_GATE = lambda d, *a, **k: {"ok": True, "issues": []}  # noqa: E731
 
 
 def _mc_args(**kw):
@@ -109,7 +109,7 @@ def test_default_run_uses_the_two_session_gate_and_campaign(monkeypatch, rig):
     monkeypatch.setattr(rig.weekly, "_event_gate",
                         lambda d: gates.append("both") or {"ok": True, "issues": []})
     monkeypatch.setattr(rig.weekly, "_masterclass_gate",
-                        lambda d, duration=None: gates.append("mc") or {"ok": True, "issues": []})
+                        lambda d, *a, **k: gates.append("mc") or {"ok": True, "issues": []})
     rig.weekly.run(_args(only_list=_listed([TAGGED])))
     assert gates == ["both"]
     assert rig.sent[0]["subject"] == "Wednesday live community sessions: December 16"
@@ -124,7 +124,7 @@ def test_send_uses_the_masterclass_gate_copy_and_its_own_campaign(monkeypatch, r
     monkeypatch.setattr(rig.weekly, "_event_gate",
                         lambda d: gates.append("both") or {"ok": False, "issues": ["x"]})
     monkeypatch.setattr(rig.weekly, "_masterclass_gate",
-                        lambda d, duration=None: gates.append((d, duration)) or {"ok": True, "issues": []})
+                        lambda d, *a, **k: gates.append((d, a[0] if a else None)) or {"ok": True, "issues": []})
     assert rig.weekly.run(_mc_args(only_list=_listed())) == 0
     assert gates == [(DAY, 120)]
     assert sorted(m["email"] for m in rig.sent) == MAILABLE
@@ -146,7 +146,7 @@ def test_dry_run_needs_no_join_confirmation_and_sends_nothing(monkeypatch, rig, 
 
 def test_a_full_send_refuses_until_the_join_step_is_confirmed(monkeypatch, rig):
     gate = []
-    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d, duration=None: gate.append(d))
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d, *a, **k: gate.append(d))
     with pytest.raises(RuntimeError, match="--join-step-confirmed"):
         rig.weekly.run(_mc_args(only_list=_listed(), join_step_confirmed=False))
     assert gate == [] and rig.sent == []
@@ -161,7 +161,7 @@ def test_send_without_the_list_still_refuses(monkeypatch, rig):
 
 def test_a_failed_masterclass_gate_stops_the_run(monkeypatch, rig):
     monkeypatch.setattr(rig.weekly, "_masterclass_gate",
-                        lambda d, duration=None: {"ok": False, "issues": [
+                        lambda d, *a, **k: {"ok": False, "issues": [
                             "MasterClass portal occurrence missing"]})
     with pytest.raises(RuntimeError, match="MasterClass portal occurrence missing"):
         rig.weekly.run(_mc_args(only_list=_listed()))
@@ -264,7 +264,7 @@ def test_the_gate_refuses_with_no_duration(rig):
 
 def test_a_run_without_duration_refuses_before_the_gate(monkeypatch, rig):
     gate = []
-    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d, duration=None: gate.append(d))
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d, *a, **k: gate.append(d))
     for args in (_mc_args(only_list=_listed(), duration=None),
                  _mc_args(send=False, dry_run=True, duration=None),
                  _mc_args(test_to=E4L, duration=None)):
@@ -380,3 +380,53 @@ def test_a_test_send_takes_no_day_claim(rig, monkeypatch):
     n = cx.execute("SELECT COUNT(*) FROM weekly_live_invitation_day_claims").fetchone()[0]
     cx.close()
     assert n == 0, "a test to Glen must not use up his place in the real send"
+
+
+# ── --occurrence-start: the Zoom occurrence's own date ────────────────────
+# 2026-12-29 14:00 HST is 2026-12-30 00:00 UTC, epoch ms 1798588800000
+# (computed with zoneinfo, not by hand).
+OCC_1229 = "1798588800000"
+
+
+def test_the_occurrence_id_decodes_to_its_start(rig):
+    from datetime import datetime, timezone
+    assert rig.weekly._occurrence_start(OCC_1229) == datetime(2026, 12, 30, tzinfo=timezone.utc)
+    assert rig.weekly._occurrence_start("occ-1229") is None
+    assert rig.weekly._occurrence_start("1798588800") is None      # seconds, not ms
+
+
+def test_occurrence_start_passes_on_the_right_occurrence(rig):
+    _gate_db(rig, occurrence=OCC_1229)
+    gate = rig.weekly._masterclass_gate(DAY, 120, True)
+    assert gate["ok"], gate
+
+
+@pytest.mark.parametrize("occurrence,why", [
+    ("1799193600000", "2027-01-05T14:00:00-10:00"),   # next Tuesday's occurrence
+    ("1798675200000", "2026-12-30T14:00:00-10:00"),   # the Wednesday class
+    ("1798592400000", "2026-12-29T15:00:00-10:00"),   # right day, an hour late
+])
+def test_occurrence_start_refuses_another_occurrence(rig, occurrence, why):
+    _gate_db(rig, occurrence=occurrence)
+    gate = rig.weekly._masterclass_gate(DAY, 120, True)
+    assert gate["issues"] == [f"MasterClass Zoom occurrence starts at {why}, "
+                              "expected 2026-12-29T14:00:00-10:00"]
+
+
+def test_occurrence_start_refuses_an_id_it_cannot_read(rig):
+    _gate_db(rig, occurrence="occ-1229")
+    gate = rig.weekly._masterclass_gate(DAY, 120, True)
+    assert gate["issues"] == ["MasterClass occurrence id is not a Zoom start timestamp, "
+                              "so its date cannot be checked"]
+
+
+def test_without_the_flag_the_occurrence_date_is_not_checked(rig):
+    _gate_db(rig, occurrence="1799193600000")
+    assert rig.weekly._masterclass_gate(DAY, 120)["ok"]
+
+
+def test_the_flag_reaches_the_gate_from_a_run(rig):
+    _gate_db(rig, occurrence="1799193600000")
+    with pytest.raises(RuntimeError, match="Zoom occurrence starts at 2027-01-05"):
+        rig.weekly.run(_mc_args(only_list=_listed([TAGGED]), occurrence_start=True))
+    assert rig.sent == []
