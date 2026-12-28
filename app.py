@@ -67467,24 +67467,28 @@ def _invoice_approver_identity():
     # Glen's console may send the master key in the header while his sign-in rides in
     # the login cookie. The master key names nobody, so it never approves; the cookie
     # (or a non-master token header) is what is checked. Never ?key=.
-    candidates = []
+    # A non-master header is the only credential read: a VA token plus Glen's cookie
+    # does not approve (review round 2). The cookie is read only when the header is
+    # empty or is the master key.
     key = (request.headers.get("X-Console-Key", "") or "").strip()
-    if key and key not in masters:
-        candidates.append(key)
-    cookie = _cookie_console_key()
-    if cookie and cookie not in masters:
-        candidates.append(cookie)
-    for k in candidates:
-        try:
-            with db.connect(LOG_DB) as cx:
-                row = cx.execute(
-                    "SELECT u.scope FROM access_tokens t "
-                    "JOIN workspace_users u ON u.id = t.user_id "
-                    "WHERE t.token = ? AND t.revoked_at IS NULL", (k,)).fetchone()
-        except Exception:
-            return None
-        if row and (row[0] or "") == _GLEN_SCOPE:
-            return "glen"
+    if not key or key in masters:
+        key = _cookie_console_key()
+    if not key or key in masters:
+        return None
+    try:
+        with db.connect(LOG_DB) as cx:
+            row = cx.execute(
+                "SELECT u.scope, u.name, t.note FROM access_tokens t "
+                "JOIN workspace_users u ON u.id = t.user_id "
+                "WHERE t.token = ? AND t.revoked_at IS NULL", (key,)).fetchone()
+    except Exception:
+        return None
+    # Provenance as well as scope: only a token the email sign-in minted
+    # (console-owner-<hash>, "owner magic-link session") approves as Glen. On
+    # 2026-12-28 prod held 2 live workspace:glen tokens, both of that kind.
+    if (row and (row[0] or "") == _GLEN_SCOPE and str(row[1] or "").startswith("console-owner-")
+            and (row[2] or "") == "owner magic-link session"):
+        return "glen"
     return None
 
 

@@ -177,8 +177,9 @@ def env(tmp_path, monkeypatch):
                 created_at TEXT, last_used_at TEXT, revoked_at TEXT, note TEXT);
             INSERT INTO workspace_users(id,name,scope) VALUES (1,'rae','workspace:rae'),
                 (2,'shaira','workspace:shaira'), (3,'console-owner-glen','workspace:glen');
-            INSERT INTO access_tokens(token,user_id) VALUES ('tok-rae',1), ('tok-shaira',2),
-                ('tok-glen',3);
+            INSERT INTO access_tokens(token,user_id) VALUES ('tok-rae',1), ('tok-shaira',2);
+            INSERT INTO access_tokens(token,user_id,note) VALUES
+                ('tok-glen',3,'owner magic-link session');
         """)
         cx.commit()
     monkeypatch.setattr(app._shipping, "_default_db_path", lambda: db)
@@ -1298,3 +1299,27 @@ def test_glen_approving_does_not_open_raes_other_gates(env):
     tok = env["token"](oid)
     r = env["c"].get(f"/api/invoice/{tok}", headers={"X-Console-Key": GLEN_TOK})
     assert r.get_json().get("held") is True
+
+
+def test_a_va_header_with_glens_cookie_does_not_approve(env):
+    oid = env["create"]()
+    env["c"].set_cookie(env["app"].CONSOLE_COOKIE, GLEN_TOK)
+    try:
+        r = env["c"].post(f"/api/console/order/{oid}/approve", json={"fingerprint": _fp(env, oid)},
+                          headers={"X-Console-Key": SHAIRA_TOK})
+    finally:
+        env["c"].delete_cookie(env["app"].CONSOLE_COOKIE)
+    assert r.status_code == 403 and not IA.is_approved(env["order"](oid))
+
+
+@pytest.mark.parametrize("name,note", [("glen", "owner magic-link session"),
+                                       ("console-owner-x", "minted by hand")])
+def test_a_glen_scoped_token_not_from_the_email_sign_in_does_not_approve(env, name, note):
+    with _cx(env["db"]) as cx:
+        cx.execute("INSERT INTO workspace_users(id,name,scope) VALUES (9,?,'workspace:glen')", (name,))
+        cx.execute("INSERT INTO access_tokens(token,user_id,note) VALUES ('tok-g2',9,?)", (note,))
+        cx.commit()
+    oid = env["create"]()
+    r = env["c"].post(f"/api/console/order/{oid}/approve", json={"fingerprint": _fp(env, oid)},
+                      headers={"X-Console-Key": "tok-g2"})
+    assert r.status_code == 403 and not IA.is_approved(env["order"](oid))
