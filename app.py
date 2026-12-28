@@ -801,6 +801,14 @@ def console_owner_login_verify():
         email = row["email"]
         uname = "console-owner-" + hashlib.sha256(email.encode()).hexdigest()[:12]
         _scope, _display = _console_owner_scope(email)
+        # A row already under this name with a different scope was not made by this
+        # sign-in: revoke its tokens before the upsert re-scopes it, so no token minted
+        # elsewhere inherits an owner's scope (blind review, 2026-12-28).
+        _prev = cx.execute("SELECT id, scope FROM workspace_users WHERE name=?",
+                           (uname,)).fetchone()
+        if _prev and (_prev[1] or "") != _scope:
+            cx.execute("UPDATE access_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
+                       (_now_utc().isoformat(), _prev[0]))
         cx.execute(
             "INSERT INTO workspace_users (name,display_name,scope) VALUES (?,?,?) "
             "ON CONFLICT(name) DO UPDATE SET display_name=excluded.display_name,scope=excluded.scope",
@@ -60659,6 +60667,10 @@ def _token_mint_allowed():
 
 
 _RAE_SCOPE = "workspace:rae"
+# Glen approves invoices in his own name too (card 1598, 2026-12-28), so his scope is
+# guarded the same way: the master key cannot mint or move a token into it.
+_GLEN_SCOPE = "workspace:glen"
+_APPROVER_SCOPES = (_RAE_SCOPE, _GLEN_SCOPE)
 
 
 @app.route("/api/access-tokens", methods=["POST"])
@@ -60680,13 +60692,27 @@ def access_token_create():
         return jsonify({"error":"scope must be 'admin' or 'workspace:<owner>'"}), 400
     # Rae's sign-in is the only one that may approve invoices (Glen, 2026-12-21), so
     # it cannot be minted or moved here: the master key would then approve as Rae.
+    # Glen's own sign-in approves too (card 1598), so his scope is refused the same way.
     if scope.lower() == _RAE_SCOPE:
         return jsonify({"error": "A token for Rae's workspace cannot be created here. "
                                  "Rae's own sign-in is the only one that approves invoices."}), 403
+    # console-owner-<hash> names belong to the email sign-in. A name minted here ahead
+    # of a first sign-in would be re-scoped to Glen or Rae by that sign-in's upsert,
+    # and its token would then approve (blind review, 2026-12-28).
+    if name.startswith("console-owner-"):
+        return jsonify({"error": "Names starting console-owner- are reserved for the "
+                                 "owner email sign-in."}), 403
+    if scope.lower() == _GLEN_SCOPE:
+        return jsonify({"error": "A token for Glen's workspace cannot be created here. "
+                                 "Glen's own email sign-in is the only one that approves "
+                                 "invoices in his name."}), 403
     with db.connect(LOG_DB) as _rcx:
         _was = _rcx.execute("SELECT scope FROM workspace_users WHERE name=?", (name,)).fetchone()
     if _was and str(_was[0] or "").strip().lower() == _RAE_SCOPE:
         return jsonify({"error": "This user is Rae's workspace. It cannot be changed or "
+                                 "given a new token here."}), 403
+    if _was and str(_was[0] or "").strip().lower() == _GLEN_SCOPE:
+        return jsonify({"error": "This user is Glen's workspace. It cannot be changed or "
                                  "given a new token here."}), 403
     display_name = (data.get("display_name") or name.title()).strip()
     note = (data.get("note") or "").strip()
@@ -67441,6 +67467,53 @@ def _rae_identity():
     return "rae" if row and (row[0] or "") == "workspace:rae" else None
 
 
+def _invoice_approver_identity():
+    """"rae" or "glen" when this request is that person's own sign-in, else None.
+
+    Rae approves every invoice (Glen, 2026-12-21). Glen added himself as a second
+    approver in his own name (card 1598, 2026-12-28; card 1584: "don't wait for Rae").
+    His own sign-in is the email-link login, whose token carries scope workspace:glen.
+    The master key still names nobody, so it is still refused, and so is any VA. Only
+    the approve route uses this: every other Rae-only check keeps _rae_identity.
+
+    Known limit (blind review, 2026-12-28): Glen's sign-in link is emailed to a mailbox
+    the server and Claude sessions can read (the inbox routes, the Gmail connector). So
+    an approval as Glen is as strong as access to that mailbox, unlike Rae's, whose mail
+    neither can read. It stops a script or the master key approving by accident; it does
+    not stop someone who deliberately drives his sign-in."""
+    if _rae_identity():
+        return "rae"
+    masters = {k for k in (CONSOLE_SECRET, dashboard.CONSOLE_SECRET) if k}
+    # Glen's console may send the master key in the header while his sign-in rides in
+    # the login cookie. The master key names nobody, so it never approves; the cookie
+    # (or a non-master token header) is what is checked. Never ?key=.
+    # A non-master header is the only credential read: a VA token plus Glen's cookie
+    # does not approve (review round 2). The cookie is read only when the header is
+    # empty or is the master key.
+    key = (request.headers.get("X-Console-Key", "") or "").strip()
+    if key and key not in masters and not _role_for_token(key):
+        key = ""                       # a stale header yields to the cookie, as for Rae
+    if not key or key in masters:
+        key = _cookie_console_key()
+    if not key or key in masters:
+        return None
+    try:
+        with db.connect(LOG_DB) as cx:
+            row = cx.execute(
+                "SELECT u.scope, u.name, t.note FROM access_tokens t "
+                "JOIN workspace_users u ON u.id = t.user_id "
+                "WHERE t.token = ? AND t.revoked_at IS NULL", (key,)).fetchone()
+    except Exception:
+        return None
+    # Provenance as well as scope: only a token the email sign-in minted
+    # (console-owner-<hash>, "owner magic-link session") approves as Glen. On
+    # 2026-12-28 prod held 2 live workspace:glen tokens, both of that kind.
+    if (row and (row[0] or "") == _GLEN_SCOPE and str(row[1] or "").startswith("console-owner-")
+            and (row[2] or "") == "owner magic-link session"):
+        return "glen"
+    return None
+
+
 def _rae_waiting_send(subject, plain, html):
     """Deliver one 'invoice waiting' email to Rae. Tests replace this."""
     from dashboard import inbox as _inbox
@@ -67558,8 +67631,9 @@ def _carry_client_approval(order_before, expected_fp):
 
 @app.route("/api/console/order/<int:oid>/approve", methods=["GET", "POST"])
 def console_order_approve(oid):
-    """GET: the invoice's approval state. POST: Rae approves it. Only Rae's own sign-in
-    may approve (Glen, 2026-12-21); the master key is refused with the reason."""
+    """GET: the invoice's approval state. POST: Rae or Glen approves it. Only their own
+    sign-in may approve (Glen, 2026-12-21; Glen added, card 1598); the master key is
+    refused with the reason."""
     from dashboard import invoice_approval as _ia
     actor = _bos_actor()
     if actor is None:
@@ -67572,7 +67646,7 @@ def console_order_approve(oid):
             return jsonify({"ok": False, "error": "order not found"}), 404
         if request.method == "GET":
             return jsonify({"ok": True, "order_id": oid, **_ia.state(order)})
-        who = _rae_identity()
+        who = _invoice_approver_identity()
         if who is None:
             return jsonify({"ok": False, "error": _ia.ONLY_RAE}), 403
         # Rae approves the content she was shown: the console sends back the

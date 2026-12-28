@@ -34,7 +34,8 @@ BASE_COL = "rae_approved_base"
 
 NOT_APPROVED = "Rae has not approved this invoice yet."
 HOLDING = "This invoice is being finalised. You will receive it shortly."
-ONLY_RAE = "Only Rae can approve an invoice."
+ONLY_RAE = ("Only Rae or Glen can approve an invoice, signed in with their own email link. "
+            "The master key cannot.")
 STALE = "This invoice changed after you opened it. Reload and check it again."
 
 _MARK = "grandfather-before-rule"
