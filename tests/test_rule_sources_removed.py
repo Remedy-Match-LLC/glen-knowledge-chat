@@ -191,3 +191,19 @@ def test_the_prompts_own_headings_never_reach_a_visitor(text, shown):
     """Printed on the live chat: log 3615, 1724, 1817 (2026-12-16)."""
     want = text if shown is None else shown
     assert rs.rewrite_text(text) == want == "".join(rs.rewrite_stream(iter(text))) == "".join(rs.rewrite_stream(iter([text])))
+
+
+@pytest.mark.parametrize("rule", [
+    "Opening capsules rule", "Capsule opening directive (2026-12-28)",
+    "Standing instruction: open a capsule only if asked",
+])
+def test_the_capsule_rule_is_removed(rule):
+    """28 Dec 2026: the capsule rule (dashboard/capsule_rule.py) is a rule, not a source."""
+    text = BODY + f"**Sources:** Clinical Theory (terrain), {rule}\n"
+    assert rs.rewrite_text(text) == BODY + "**Sources:** Clinical Theory (terrain)\n"
+
+
+@pytest.mark.parametrize("real", ["Fibrosolve capsule instructions", "Capsule size notice"])
+def test_a_real_capsule_source_is_kept(real):
+    text = BODY + f"**Sources:** Clinical Theory (terrain), {real}\n"
+    assert rs.rewrite_text(text) == text

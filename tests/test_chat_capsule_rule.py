@@ -91,9 +91,18 @@ def test_the_rule_names_microbiomes_directions_as_allowed():
     assert "close the capsule and swallow it" in cr.RULE
 
 
-def test_the_rule_names_no_product_as_enteric():
-    assert "Never name or describe any product as enteric, enteric-coated or delayed-release." in cr.RULE
+def test_the_rule_names_no_product_as_enteric_but_lets_the_label_be_quoted():
+    """Blind round: 10 products' approved ingredient text says "Enteric" or "DRcaps
+    delayed-release". The chat may quote it; it may not say it on its own."""
+    assert ("Never describe, on your own, a product as enteric or delayed-release; you may "
+            "quote a product's own approved ingredient or label text word for word.") in cr.RULE
+    assert "Never name or describe any product as enteric" not in cr.RULE
     assert "must not be opened" not in cr.RULE.lower()
+
+
+def test_the_rule_leaves_empty_vegicaps_alone():
+    """Blind round: Empty Vegicaps are sold empty, for filling."""
+    assert "This does not apply to Empty Vegicaps, which are sold empty for filling." in cr.RULE
 
 
 # ---- Every client chat path carries it ----------------------------------------------------
@@ -218,3 +227,31 @@ def test_fireside_sends_both(appmod):
     _together(_system(appmod, appmod.app.test_client(use_cookies=False).post(
         "/begin/fireside/agent", json={"message": "How do I take Microbiome?"},
         headers={"Cookie": "amg_session=caprule2"})))
+
+
+# ---- The catalog chats: scoped_reply (blind round, HIGH) ------------------------------------
+
+def _scoped_system(app):
+    from dashboard import practitioner_chat as pc
+    return [c["system"] for c in app._created if str(c.get("system", "")).startswith(pc._SYSTEM)]
+
+
+@pytest.mark.parametrize("route", ["client", "invoice"])
+def test_the_catalog_chats_send_it(appmod, monkeypatch, route):
+    """/api/client/<code>/chat and /api/invoice/<token>/chat answer through scoped_reply.
+    The real scoped_reply runs; only the model call is stubbed."""
+    monkeypatch.setattr(appmod._pp, "practitioner_id_by_dispensary_code", lambda code: "p1")
+    monkeypatch.setattr(appmod, "is_member", lambda *a, **k: True)
+    monkeypatch.setattr(appmod, "_invoice_order_for_token",
+                        lambda t: {"id": 1, "email": "a@example.invalid"})
+    monkeypatch.setattr(appmod, "_build_ff_catalog",
+                        lambda: [{"slug": "fibrosolve", "name": "Fibrosolve"}])
+    path = {"client": "/api/client/x/chat", "invoice": "/api/invoice/x/chat"}[route]
+    r = appmod.app.test_client().post(path, json={
+        "message": "Can I open a Fibrosolve capsule and mix it into food?",
+        "history": [], "email": "a@example.invalid"})
+    assert r.status_code == 200
+    systems = _scoped_system(appmod)
+    assert len(systems) == 1
+    assert systems[0].count(cr.RULE) == 1
+    _together(systems[0])

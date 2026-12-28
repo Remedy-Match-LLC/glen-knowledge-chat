@@ -3,6 +3,7 @@ Recommends ONLY from the supplied catalog; never emits external/RM links or pric
 import json, re
 
 from dashboard.portal_concierge import SOURCED_PRODUCT_CLAIMS
+from dashboard import capsule_rule
 
 _SYSTEM = (
     "You are a product-selection assistant for a natural-health practitioner's own "
@@ -71,7 +72,8 @@ def scoped_reply(message, history, catalog, overlay=""):
                         for c in (catalog or []))
     msgs = list(history or []) + [{"role": "user", "content": str(message or "")}]
     try:
-        out = _llm_json(_SYSTEM + (overlay + "\n\n" if overlay else "") + cat_txt, msgs)
+        # 28 Dec 2026, log 4153: the capsule rule reaches these chats too.
+        out = _llm_json(_SYSTEM + (overlay + "\n\n" if overlay else "") + cat_txt + capsule_rule.RULE, msgs)
     except Exception:
         return {"reply": "Sorry, I had trouble — please pick from the list.", "suggested_slugs": []}
     suggested = out.get("suggested_slugs") or []
