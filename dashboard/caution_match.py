@@ -471,7 +471,10 @@ _REFUSAL = re.compile(
     rf"|\b(?:can{_A}?t|cannot|can not) recommend any (?:remed(?:y|ies)|products?)\b"
     rf"|\bI (?:won{_A}?t|will not) recommend\b"
     r"|\b(?:talk|speak|check) with (?:your|a) (?:(?:child|baby|son|daughter|toddler|kid)(?:'|\u2019)s )?p(?:a)?ediatrician"
-    r"|\bask your p(?:a)?ediatrician", re.I)
+    r"|\bask your p(?:a)?ediatrician"
+    # Round 3: log 4161's other two sentences.
+    rf"|\b(?:can{_A}?t|cannot|can not) give (?:you )?(?:any )?guidance for your (?:child|toddler|baby|son|daughter|kid)\b"
+    r"|\bno product (?:of ours|we offer) is cleared for (?:young )?(?:children|nursing|breastfeeding)\b", re.I)
 # A sentence carrying a caution word is never taken out, even when it matches the list.
 _CAUTION_WORD = re.compile(
     r"\b(?:do not (?:use|take|give)|don't (?:use|take|give)|avoid|not for children|pregnan\w*|breast ?feeding|"
@@ -481,7 +484,8 @@ _SENTENCE_GAP = re.compile(r"(?<=[.!?])\s+(?=\S)")
 
 def refusal_sentence(sentence) -> bool:
     plain = str(sentence or "").translate(_PLAIN)
-    return bool(_REFUSAL.search(plain)) and not _CAUTION_WORD.search(plain)
+    # A caution word counts only outside the matched words: "cleared for nursing" is the list's own.
+    return bool(_REFUSAL.search(plain)) and not _CAUTION_WORD.search(_REFUSAL.sub(" ", plain))
 
 
 def without_refusals(text, keep=None) -> str:
