@@ -407,16 +407,116 @@ def _subject(target_date):
     return f"Wednesday live community sessions: {target_date.strftime('%B %-d')}"
 
 
-def _refuse_em_dash(subject, target_date):
+# ---------------------------------------------------------------------------
+# MasterClass-only mode (--masterclass-only). Glen, card 1603, 2026-12-28: the week of
+# 29 December has one longer free MasterClass on a Tuesday, for everyone, and no Group
+# Coaching. The wording is the approved copy in the vault,
+# marketing/04 Copy/masterclass-invitation-2026-12-29/change.md (v2), word for word.
+# Its join step is HELD there until the meeting process is confirmed; the text below is
+# its "if it stays on Zoom through the portal" branch, so a full send also needs
+# --join-step-confirmed. The greeting, the portal link and the footer are the template's.
+# ---------------------------------------------------------------------------
+MASTERCLASS_CAMPAIGN_PREFIX = "weekly-live-masterclass"
+
+
+def _masterclass_start(target_date):
+    return datetime(target_date.year, target_date.month, target_date.day,
+                    appmod.LIVE_MASTERCLASS_HOUR, tzinfo=HST)
+
+
+def _masterclass_subject(target_date):
+    start = _masterclass_start(target_date)
+    return (f"Free Wellness Whispering MasterClass: {target_date.strftime('%A, %B %-d')}, "
+            f"{start.strftime('%-I %p')} Hawaii")
+
+
+def _masterclass_copy(first_name, portal_url, eligible, target_date, email="", *,
+                      footer=True):
+    """The same arguments as _copy, so either can be handed to the send path. `eligible`
+    changes nothing here: the one session is open to everyone."""
+    start = _masterclass_start(target_date)
+    fmt = lambda d: d.strftime("%-I:%M %p")
+    pacific, eastern = (fmt(start.astimezone(zone)) for _label, zone in MAINLAND)
+    if _built_from_address(first_name, email):
+        first_name = ""
+    greeting = f"Aloha {first_name}," if first_name else "Aloha,"
+    text = (f"{greeting}\n\n"
+            f"On {target_date.strftime('%A, %B %-d')}, I am teaching the free Wellness "
+            "Whispering MasterClass.\n\n"
+            f"It starts at {fmt(start)} Hawaii time, which is {pacific} Pacific and "
+            f"{eastern} Eastern.\n\n"
+            "This week it is one longer session for everyone in our community.\n\n"
+            "Open the Live Calendar in your private MyHealingOasis portal to RSVP, "
+            "add the session to your calendar, and get your own private Zoom join link:\n\n"
+            f"{portal_url}\n\nPlease keep your portal link and your join link to yourself.\n\n"
+            "With aloha,\nDr. Glen Swartwout")
+    body_html = _html_body(text, portal_url)
+    if email and footer:
+        from dashboard import unsubscribe as _un
+        text = text + _un.footer_text(email, "weekly-live")
+        body_html = body_html + _un.footer_html(email, "weekly-live")
+    return text, body_html
+
+
+def _masterclass_gate(target_date):
+    """The MasterClass half of _event_gate, with the same identity-safe checks. Group
+    Coaching is not required: there is none that week."""
+    day = target_date.isoformat()
+    with appmod.db.connect(appmod.LOG_DB) as cx:
+        cx.row_factory = appmod.sqlite3.Row
+        series = cx.execute(
+            "SELECT series_key,zoom_meeting_id,registration_required,recurring "
+            "FROM live_event_series WHERE series_key='free-masterclass'").fetchone()
+        master = cx.execute(
+            "SELECT id,start_ts,zoom_meeting_id,zoom_occurrence_id,registration_required "
+            "FROM masterclass_events WHERE lower(topic) LIKE '%wellness whispering%' "
+            "AND start_ts LIKE ? ORDER BY id DESC LIMIT 1", (day + "%",)).fetchone()
+    issues = []
+    if (not series or not series["zoom_meeting_id"] or not series["registration_required"]
+            or not series["recurring"]):
+        issues.append("free-masterclass stable series missing")
+    if not master:
+        issues.append("MasterClass portal occurrence missing")
+    elif not master["zoom_occurrence_id"] or not master["registration_required"]:
+        issues.append("MasterClass occurrence is not identity-safe")
+    return {"ok": not issues, "issues": issues, "mode": "masterclass-only",
+            "masterclass_event_id": master["id"] if master else None,
+            "masterclass_meeting_id": master["zoom_meeting_id"] if master else "",
+            "masterclass_occurrence_id": master["zoom_occurrence_id"] if master else ""}
+
+
+def _mode(masterclass_only):
+    """The subject, copy, gate and campaign id for a run. Names are looked up at call
+    time, so the default mode calls exactly the functions it always called."""
+    if masterclass_only:
+        return {"subject": _masterclass_subject, "copy": _masterclass_copy,
+                "gate": _masterclass_gate, "prefix": MASTERCLASS_CAMPAIGN_PREFIX,
+                "name": "Weekly Live MasterClass", "test_name": "Weekly Live MasterClass Test"}
+    return {"subject": _subject, "copy": _copy, "gate": _event_gate,
+            "prefix": "weekly-live-community", "name": "Weekly Live Community",
+            "test_name": "Weekly Live Test"}
+
+
+def _require_join_step(args):
+    """change.md holds the join step until the meeting process is confirmed. A dry run
+    and a --test-to send need no confirmation; a full send does."""
+    if (getattr(args, "masterclass_only", False) and args.send
+            and not getattr(args, "join_step_confirmed", False)):
+        raise RuntimeError("--masterclass-only --send needs --join-step-confirmed: the join "
+                           "step in change.md is held until the meeting process is confirmed")
+
+
+def _refuse_em_dash(subject, target_date, copy=None):
     """Glen, 2026-09-13: no em dashes in this invitation, subject or body.
 
     Checked once, before the event gate and before any contact is read, so a dry
     run fails too and no campaign can stop halfway. The sample uses a placeholder
     name and link because only the fixed wording is ours to control.
     """
+    copy = copy or _copy
     parts = [subject]
     for eligible in (True, False):
-        parts.extend(_copy("Friend", f"{PORTAL_BASE}/portal/check", eligible,
+        parts.extend(copy("Friend", f"{PORTAL_BASE}/portal/check", eligible,
                            target_date, "check@example.com"))
     for part in parts:
         if any(form in part for form in EM_DASH_FORMS):
@@ -494,10 +594,13 @@ def _suppressed_for_invitation(cx, email, eligible):
 
 def run(args):
     target_date = datetime.fromisoformat(args.date).date()
-    campaign_id = f"weekly-live-community-{target_date.isoformat()}"
-    campaign_name = f"Weekly Live Community | {target_date.isoformat()}"
-    subject = _subject(target_date)
-    _refuse_em_dash(subject, target_date)
+    masterclass_only = bool(getattr(args, "masterclass_only", False))
+    mode = _mode(masterclass_only)
+    campaign_id = f"{mode['prefix']}-{target_date.isoformat()}"
+    campaign_name = f"{mode['name']} | {target_date.isoformat()}"
+    subject = mode["subject"](target_date)
+    _refuse_em_dash(subject, target_date, mode["copy"])
+    _require_join_step(args)
     transport = _transport()
     # The hard rule: mail only what filter_audience.py returned, because it reads
     # both consent stores and this script reads neither fully. A send without the
@@ -508,10 +611,13 @@ def run(args):
     fingerprints = allowlist.decode(only_list) if only_list else None
     allowed = ((lambda email: allowlist.allows(fingerprints, email))
                if fingerprints is not None else None)
-    gate = _event_gate(target_date)
+    gate = mode["gate"](target_date)
     if not gate["ok"]:
         raise RuntimeError("event safety gate failed: " + "; ".join(gate["issues"]))
     if transport == "ses":
+        if masterclass_only:
+            return _run_ses(args, target_date, campaign_id, campaign_name, subject,
+                            fingerprints, allowed, gate, masterclass_only=True)
         return _run_ses(args, target_date, campaign_id, campaign_name, subject,
                         fingerprints, allowed, gate)
     audience, tag_sets, paid, certification, missing_ghl = _build_audience(
@@ -615,8 +721,8 @@ def run(args):
                 counts["portal_created_or_recovered"] += 1
                 portal_url = portal_link(token)
                 first = (contact.get("firstName") or "").strip()
-                text, body_html = _copy(first, portal_url, email in eligible,
-                                        target_date, email)
+                text, body_html = mode["copy"](first, portal_url, email in eligible,
+                                               target_date, email)
                 if any(bad in (text + body_html).lower()
                        for bad in ("practicebetter", "practice better", "skool", "zoom.us/")):
                     raise RuntimeError("deprecated or private destination found in invitation copy")
@@ -884,7 +990,7 @@ def _require_ses_on():
 
 
 def _send_and_record(connect, campaign_id, email, contact, waived, eligible, target_date,
-                     subject, send_one):
+                     subject, send_one, *, masterclass_only=False):
     """Check, claim, build, send and record one person. Returns the row's final status,
     or 'held' when another run holds the row."""
     with connect() as cx:
@@ -899,8 +1005,9 @@ def _send_and_record(connect, campaign_id, email, contact, waived, eligible, tar
         with connect() as cx:
             token = client_portal.ensure_token(cx, email, contact.get("name") or "")
             cx.commit()
-        text, body_html = _copy((contact.get("firstName") or "").strip(), portal_link(token),
-                                email in eligible, target_date, email, footer=False)
+        copy = _masterclass_copy if masterclass_only else _copy
+        text, body_html = copy((contact.get("firstName") or "").strip(), portal_link(token),
+                               email in eligible, target_date, email, footer=False)
         if any(bad in (text + body_html).lower()
                for bad in ("practicebetter", "practice better", "skool", "zoom.us/")):
             raise RuntimeError("deprecated or private destination found in invitation copy")
@@ -916,7 +1023,7 @@ def _send_and_record(connect, campaign_id, email, contact, waived, eligible, tar
 
 
 def _run_ses(args, target_date, campaign_id, campaign_name, subject, fingerprints,
-             allowed, gate, *, send_one=None, sleep=None):
+             allowed, gate, *, send_one=None, sleep=None, masterclass_only=False):
     steps, wait_minutes, complaint_max = _ramp_config(args)
     send_one = send_one or _ses_send_one
     sleep = sleep or time.sleep
@@ -1008,7 +1115,8 @@ def _run_ses(args, target_date, campaign_id, campaign_name, subject, fingerprint
                 break
             for email in sendable[start:end]:
                 status = _send_and_record(connect, campaign_id, email, audience[email], waived,
-                                          eligible, target_date, subject, send_one)
+                                          eligible, target_date, subject, send_one,
+                                          masterclass_only=masterclass_only)
                 if status == "held":
                     counts["held_by_other_run"] += 1
                     continue
@@ -1076,10 +1184,12 @@ def run_test(args, *, send_one=None):
     if "@" not in to:
         raise RuntimeError("--test-to needs one email address")
     target_date = datetime.fromisoformat(args.date).date()
-    campaign_id = f"weekly-live-community-{target_date.isoformat()}-test"
-    subject = _subject(target_date)
-    _refuse_em_dash(subject, target_date)
-    gate = _event_gate(target_date)
+    masterclass_only = bool(getattr(args, "masterclass_only", False))
+    mode = _mode(masterclass_only)
+    campaign_id = f"{mode['prefix']}-{target_date.isoformat()}-test"
+    subject = mode["subject"](target_date)
+    _refuse_em_dash(subject, target_date, mode["copy"])
+    gate = mode["gate"](target_date)
     if not gate["ok"]:
         raise RuntimeError("event safety gate failed: " + "; ".join(gate["issues"]))
     _require_ses_on()
@@ -1095,12 +1205,12 @@ def run_test(args, *, send_one=None):
             "(campaign_id,target_date,campaign_name,subject,status,counts_json,started_at,updated_at) "
             "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id) DO UPDATE SET "
             "status=excluded.status,updated_at=excluded.updated_at",
-            (campaign_id, target_date.isoformat(), f"Weekly Live Test | {target_date}",
+            (campaign_id, target_date.isoformat(), f"{mode['test_name']} | {target_date}",
              subject, "test", "{}", _now(), _now()))
         cx.commit()
     status = _send_and_record(connect, campaign_id, to, {"firstName": first, "name": name},
                               waived, eligible, target_date, subject,
-                              send_one or _ses_send_one)
+                              send_one or _ses_send_one, masterclass_only=masterclass_only)
     print(json.dumps({"status": f"TEST_{status.upper()}", "transport": "ses",
                       "campaign_id": campaign_id, "to_hash": _address_hash(to),
                       "group_eligible": to in eligible}, sort_keys=True))
@@ -1349,7 +1459,13 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--send", action="store_true")
-    parser.add_argument("--date", required=True, help="Wednesday HST date, YYYY-MM-DD")
+    parser.add_argument("--date", required=True,
+                        help="HST date, YYYY-MM-DD: a Wednesday, or any day with --masterclass-only")
+    parser.add_argument("--masterclass-only", dest="masterclass_only", action="store_true",
+                        help="one free MasterClass on --date, no Group Coaching (card 1603)")
+    parser.add_argument("--join-step-confirmed", dest="join_step_confirmed",
+                        action="store_true",
+                        help="with --masterclass-only --send: the held join step is confirmed")
     parser.add_argument("--correction", action="store_true",
                         help="send the Live Calendar link correction for --date's campaign")
     parser.add_argument("--only-list", dest="only_list", default=None,
@@ -1375,6 +1491,8 @@ def main():
             if args.correction:
                 raise RuntimeError("--test-to cannot be combined with --correction")
             raise SystemExit(run_test(args))
+        if args.correction and args.masterclass_only:
+            raise RuntimeError("--correction cannot be combined with --masterclass-only")
         if args.correction and _transport() == "ses":
             raise RuntimeError("the correction sends through GHL only; it has no SES path")
         raise SystemExit(run_correction(args) if args.correction else run(args))
