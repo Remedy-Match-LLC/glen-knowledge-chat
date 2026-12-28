@@ -11,6 +11,7 @@ dashboard/ash_map.py — no email key, no rebuild.
 import re
 
 from dashboard import ash_map
+from dashboard import capsule_rule
 
 FIRESIDE_MODEL = "claude-haiku-4-5-20251001"   # swap to an Opus id for more depth
 HOOK_SENTINEL = "⟦HOOK⟧"
@@ -137,6 +138,7 @@ def build_system(coverage: dict, turn_count: int, user_message: str = "") -> str
         + ctx
         + "\n\n"
         + gate
+        + capsule_rule.RULE
     )
 
 
