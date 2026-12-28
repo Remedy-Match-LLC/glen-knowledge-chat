@@ -8588,7 +8588,8 @@
    "chat_caution": true
   },
   "macular-wellness-lycopene": {
-   "warning": "Avoid use in pregnancy or while nursing. Stop taking this formula 1 to 2 weeks before surgery or dental work. Resume it only when the surgeon or dentist for the procedure approves. If you take a blood thinner or daily aspirin, consult your physician before use. The danshen in this formula can strengthen the effect of warfarin. Ask your pharmacist if you take any prescription medicine. Avoid use if you have gallstones or a bile duct problem. If you receive eye injections, tell your eye doctor that you take this. Stop use and seek care if you notice dark urine or yellow skin.",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The danshen in this formula has been reported to strengthen the effect of warfarin. Avoid use in pregnancy or while nursing. Stop taking this formula 1 to 2 weeks before surgery or dental work. Resume it only when the surgeon or dentist for the procedure approves. If you take any other blood thinner or daily aspirin, consult your physician before use. Ask your pharmacist if you take any prescription medicine. Avoid use if you have gallstones or a bile duct problem. If you receive eye injections, tell your eye doctor that you take this. Stop use and seek care if you notice dark urine or yellow skin.",
+   "note_card_1655": "Card 1655 (Glen, 2026-12-28T21:00:47Z): caution on every product holding salvianolic acid. Text is v4's After for Macular Wellness Lycopene, marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md (card 1456), word for word. Marketing confirmed it 28 Dec; its surgery lines already matched the After (card 1452).",
    "chat_caution": true,
    "name": "Macular Wellness Lycopene",
    "price_cents": 7000,
