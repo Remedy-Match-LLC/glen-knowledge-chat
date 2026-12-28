@@ -13,7 +13,7 @@ from tests.test_scoped_answers import appmod as _scoped_app  # noqa: F401
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KLOUD = ("Check with your doctor before using a Kloud mat if you are pregnant, or if you have a "
          "pacemaker, a defibrillator, or any other implanted device. Do the same if you have a "
-         "chronic degenerative disease, recent surgery or an organ or cell transplant, or if you "
+         "chronic degenerative disease, recent surgery or an organ or cell transplant with immunosuppressants, or if you "
          "take prescription medicine.")
 BLUE = ("This formula contains methylene blue. Do not use it with antidepressants, triptans for "
         "migraine, dextromethorphan, St. John's wort, 5-HTP or other serotonin-raising products, "
