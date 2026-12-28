@@ -203,6 +203,8 @@ def test_no_other_product_or_key_changes(name):
                                                    "learn_markdown", "note_zinc_dose",
                                                    # Card 1568 caution (tests/test_reverse_age_caution_card_1568.py).
                                                    "warning", "chat_caution", "note_card_1568"})
+    # FileMaker 469's list, held by tests/test_shields_up_filemaker_469.py.
+    later.setdefault("shields-up", set()).update({"ingredients", "ingredients_source", "enrichment_note", "note"})
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])
