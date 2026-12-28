@@ -60659,6 +60659,10 @@ def _token_mint_allowed():
 
 
 _RAE_SCOPE = "workspace:rae"
+# Glen approves invoices in his own name too (card 1598, 2026-12-28), so his scope is
+# guarded the same way: the master key cannot mint or move a token into it.
+_GLEN_SCOPE = "workspace:glen"
+_APPROVER_SCOPES = (_RAE_SCOPE, _GLEN_SCOPE)
 
 
 @app.route("/api/access-tokens", methods=["POST"])
@@ -60680,13 +60684,21 @@ def access_token_create():
         return jsonify({"error":"scope must be 'admin' or 'workspace:<owner>'"}), 400
     # Rae's sign-in is the only one that may approve invoices (Glen, 2026-12-21), so
     # it cannot be minted or moved here: the master key would then approve as Rae.
+    # Glen's own sign-in approves too (card 1598), so his scope is refused the same way.
     if scope.lower() == _RAE_SCOPE:
         return jsonify({"error": "A token for Rae's workspace cannot be created here. "
                                  "Rae's own sign-in is the only one that approves invoices."}), 403
+    if scope.lower() == _GLEN_SCOPE:
+        return jsonify({"error": "A token for Glen's workspace cannot be created here. "
+                                 "Glen's own email sign-in is the only one that approves "
+                                 "invoices in his name."}), 403
     with db.connect(LOG_DB) as _rcx:
         _was = _rcx.execute("SELECT scope FROM workspace_users WHERE name=?", (name,)).fetchone()
     if _was and str(_was[0] or "").strip().lower() == _RAE_SCOPE:
         return jsonify({"error": "This user is Rae's workspace. It cannot be changed or "
+                                 "given a new token here."}), 403
+    if _was and str(_was[0] or "").strip().lower() == _GLEN_SCOPE:
+        return jsonify({"error": "This user is Glen's workspace. It cannot be changed or "
                                  "given a new token here."}), 403
     display_name = (data.get("display_name") or name.title()).strip()
     note = (data.get("note") or "").strip()
@@ -67441,6 +67453,41 @@ def _rae_identity():
     return "rae" if row and (row[0] or "") == "workspace:rae" else None
 
 
+def _invoice_approver_identity():
+    """"rae" or "glen" when this request is that person's own sign-in, else None.
+
+    Rae approves every invoice (Glen, 2026-12-21). Glen added himself as a second
+    approver in his own name (card 1598, 2026-12-28; card 1584: "don't wait for Rae").
+    His own sign-in is the email-link login, whose token carries scope workspace:glen.
+    The master key still names nobody, so it is still refused, and so is any VA. Only
+    the approve route uses this: every other Rae-only check keeps _rae_identity."""
+    if _rae_identity():
+        return "rae"
+    masters = {k for k in (CONSOLE_SECRET, dashboard.CONSOLE_SECRET) if k}
+    # Glen's console may send the master key in the header while his sign-in rides in
+    # the login cookie. The master key names nobody, so it never approves; the cookie
+    # (or a non-master token header) is what is checked. Never ?key=.
+    candidates = []
+    key = (request.headers.get("X-Console-Key", "") or "").strip()
+    if key and key not in masters:
+        candidates.append(key)
+    cookie = _cookie_console_key()
+    if cookie and cookie not in masters:
+        candidates.append(cookie)
+    for k in candidates:
+        try:
+            with db.connect(LOG_DB) as cx:
+                row = cx.execute(
+                    "SELECT u.scope FROM access_tokens t "
+                    "JOIN workspace_users u ON u.id = t.user_id "
+                    "WHERE t.token = ? AND t.revoked_at IS NULL", (k,)).fetchone()
+        except Exception:
+            return None
+        if row and (row[0] or "") == _GLEN_SCOPE:
+            return "glen"
+    return None
+
+
 def _rae_waiting_send(subject, plain, html):
     """Deliver one 'invoice waiting' email to Rae. Tests replace this."""
     from dashboard import inbox as _inbox
@@ -67558,8 +67605,9 @@ def _carry_client_approval(order_before, expected_fp):
 
 @app.route("/api/console/order/<int:oid>/approve", methods=["GET", "POST"])
 def console_order_approve(oid):
-    """GET: the invoice's approval state. POST: Rae approves it. Only Rae's own sign-in
-    may approve (Glen, 2026-12-21); the master key is refused with the reason."""
+    """GET: the invoice's approval state. POST: Rae or Glen approves it. Only their own
+    sign-in may approve (Glen, 2026-12-21; Glen added, card 1598); the master key is
+    refused with the reason."""
     from dashboard import invoice_approval as _ia
     actor = _bos_actor()
     if actor is None:
@@ -67572,7 +67620,7 @@ def console_order_approve(oid):
             return jsonify({"ok": False, "error": "order not found"}), 404
         if request.method == "GET":
             return jsonify({"ok": True, "order_id": oid, **_ia.state(order)})
-        who = _rae_identity()
+        who = _invoice_approver_identity()
         if who is None:
             return jsonify({"ok": False, "error": _ia.ONLY_RAE}), 403
         # Rae approves the content she was shown: the console sends back the

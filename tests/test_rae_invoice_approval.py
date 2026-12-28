@@ -176,8 +176,9 @@ def env(tmp_path, monkeypatch):
             CREATE TABLE IF NOT EXISTS access_tokens(token TEXT PRIMARY KEY, user_id INTEGER,
                 created_at TEXT, last_used_at TEXT, revoked_at TEXT, note TEXT);
             INSERT INTO workspace_users(id,name,scope) VALUES (1,'rae','workspace:rae'),
-                (2,'shaira','workspace:shaira');
-            INSERT INTO access_tokens(token,user_id) VALUES ('tok-rae',1), ('tok-shaira',2);
+                (2,'shaira','workspace:shaira'), (3,'console-owner-glen','workspace:glen');
+            INSERT INTO access_tokens(token,user_id) VALUES ('tok-rae',1), ('tok-shaira',2),
+                ('tok-glen',3);
         """)
         cx.commit()
     monkeypatch.setattr(app._shipping, "_default_db_path", lambda: db)
@@ -306,7 +307,7 @@ def test_the_master_key_cannot_approve(env):
     oid = env["create"]()
     r = env["staff"]("post", f"/api/console/order/{oid}/approve")
     assert r.status_code == 403
-    assert r.get_json()["error"] == "Only Rae can approve an invoice."
+    assert r.get_json()["error"] == IA.ONLY_RAE and "master key" in IA.ONLY_RAE
     r = env["c"].post(f"/api/console/order/{oid}/approve",
                       headers={"X-Console-Key": SHAIRA_TOK})
     assert r.status_code == 403
@@ -850,7 +851,7 @@ def test_C_no_token_can_be_minted_or_moved_into_raes_workspace(env, monkeypatch)
             == "workspace:shaira"
         assert cx.execute("SELECT scope FROM workspace_users WHERE name='rae'").fetchone()[0] \
             == "workspace:rae"
-        assert cx.execute("SELECT COUNT(*) FROM access_tokens").fetchone()[0] == 2
+        assert cx.execute("SELECT COUNT(*) FROM access_tokens").fetchone()[0] == 3
     assert mint({"name": "kai", "scope": "workspace:kai"}).status_code == 200
     oid = env["create"]()
     _approve(env, oid)          # Rae's existing token still approves
@@ -1219,3 +1220,81 @@ def test_final2_a_carried_client_edit_still_returns_the_invoice(env):
     r = env["c"].post(f"/api/invoice/{tok}/apply-points", json={"cents": 0})
     j = r.get_json()
     assert j["ok"] is True and j["order"]
+
+
+# ── Glen approves in his own name too (card 1598, 2026-12-28) ─────────────────
+GLEN_TOK = "tok-glen"
+
+
+def _fp(env, oid):
+    rows = env["staff"]("get", "/api/orders").get_json()["data"]
+    return next(r for r in rows if r["id"] == oid)["rae_fingerprint"]
+
+
+def test_glens_own_sign_in_approves_in_his_name(env):
+    oid = env["create"]()
+    r = env["c"].post(f"/api/console/order/{oid}/approve", json={"fingerprint": _fp(env, oid)},
+                      headers={"X-Console-Key": GLEN_TOK})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    o = env["order"](oid)
+    assert IA.is_approved(o) and o["rae_approved_by"] == "glen"
+    assert "emailed" in _send(env, oid)["message"]
+
+
+def test_glens_cookie_approves_even_when_the_header_is_the_master_key(env):
+    oid = env["create"]()
+    env["c"].set_cookie(env["app"].CONSOLE_COOKIE, GLEN_TOK)
+    try:
+        r = env["staff"]("post", f"/api/console/order/{oid}/approve",
+                         json={"fingerprint": _fp(env, oid)})
+    finally:
+        env["c"].delete_cookie(env["app"].CONSOLE_COOKIE)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert env["order"](oid)["rae_approved_by"] == "glen"
+
+
+def test_glen_is_held_to_the_fingerprint_he_saw(env):
+    oid = env["create"]()
+    r = env["c"].post(f"/api/console/order/{oid}/approve", json={"fingerprint": "0" * 64},
+                      headers={"X-Console-Key": GLEN_TOK})
+    assert r.status_code == 409 and not IA.is_approved(env["order"](oid))
+
+
+def test_glens_key_in_the_url_never_approves(env):
+    oid = env["create"]()
+    r = env["c"].post(f"/api/console/order/{oid}/approve?key={GLEN_TOK}",
+                      json={"fingerprint": _fp(env, oid)})
+    assert r.status_code in (401, 403) and not IA.is_approved(env["order"](oid))
+
+
+def test_a_revoked_glen_token_does_not_approve(env):
+    oid = env["create"]()
+    with _cx(env["db"]) as cx:
+        cx.execute("UPDATE access_tokens SET revoked_at='2026-12-28' WHERE token=?", (GLEN_TOK,))
+        cx.commit()
+    r = env["c"].post(f"/api/console/order/{oid}/approve", json={"fingerprint": _fp(env, oid)},
+                      headers={"X-Console-Key": GLEN_TOK})
+    assert r.status_code in (401, 403) and not IA.is_approved(env["order"](oid))
+
+
+def test_no_token_can_be_minted_or_moved_into_glens_workspace(env, monkeypatch):
+    monkeypatch.setenv("ALLOW_LOCAL_TOKEN_MINT", "1")
+    mint = lambda body: env["staff"]("post", "/api/access-tokens", json=body)  # noqa: E731
+    r = mint({"name": "newglen", "scope": "workspace:glen"})
+    assert r.status_code == 403 and "Glen" in r.get_json()["error"]
+    r = mint({"name": "shaira", "scope": "workspace:Glen"})
+    assert r.status_code == 403
+    r = mint({"name": "console-owner-glen", "scope": "workspace:shaira"})
+    assert r.status_code == 403 and "Glen" in r.get_json()["error"]
+    with _cx(env["db"]) as cx:
+        assert cx.execute("SELECT scope FROM workspace_users WHERE name='shaira'").fetchone()[0] \
+            == "workspace:shaira"
+        assert cx.execute("SELECT COUNT(*) FROM access_tokens").fetchone()[0] == 3
+
+
+def test_glen_approving_does_not_open_raes_other_gates(env):
+    # Only the approve route takes Glen's sign-in: the pre-approval preview stays Rae's.
+    oid = env["create"]()
+    tok = env["token"](oid)
+    r = env["c"].get(f"/api/invoice/{tok}", headers={"X-Console-Key": GLEN_TOK})
+    assert r.get_json().get("held") is True
