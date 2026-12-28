@@ -143,6 +143,18 @@ def test_a_rebuild_keeps_it(tmp_path, monkeypatch):
     for slug in PRODUCTS:
         assert rebuilt[slug]["warning"] == expected(slug), slug
         assert rebuilt[slug]["chat_caution"] is True, slug
+    # A second run on its own output changes nothing: the paragraph is set, never appended,
+    # so it is not doubled, and the flags hold (review round 2).
+    first = {s: {k: rebuilt[s].get(k) for k in ("warning", "chat_caution", "note_card_1285")}
+             for s in PRODUCTS}
+    ae.main()
+    again = json.load(open(tmp_path / "products.json"))["products"]
+    for slug in PRODUCTS:
+        got = {k: again[slug].get(k) for k in ("warning", "chat_caution", "note_card_1285")}
+        assert got == first[slug], slug
+        assert got["warning"].count("This formula contains amygdalin") == 1, slug
+        assert got["warning"].count("This formula contains vinpocetine") == (
+            1 if PRODUCTS[slug][1] else 0), slug
 
 
 @pytest.fixture
@@ -189,4 +201,16 @@ def test_the_live_chat_block_never_says_there_is_none(appmod, slug, member):
     assert f"### {name}" in block
     assert f"carries no caution for {name}" not in block and "has no caution" not in block
     if member:
-        assert expected(slug) in block
+        # The members' chat quotes the caution in full (Glen, 2026-11-01).
+        assert f"Caution: {expected(slug)}" in block
+    else:
+        # The public chat links it instead: the block says the caution applies, withholds its
+        # words, and the answer gets a button that opens the page's Caution section, which
+        # test_the_store_page_caution_section_serves_it holds to the full text.
+        assert f"{name} has a caution on its product page that covers what the user asks about." in block
+        assert AMYGDALIN_BY_SLUG[slug] not in block
+        q = f"Is {name} safe in pregnancy?"
+        assert slug in appmod._caution_link_slugs(q)
+        url = appmod._caution_link_url(slug)
+        assert url.endswith(f"/begin/product/{slug}#caution")
+        assert url in json.dumps(appmod._caution_link_ctas(q), ensure_ascii=False)
