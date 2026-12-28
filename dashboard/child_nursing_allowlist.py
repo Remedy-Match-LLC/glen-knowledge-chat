@@ -56,10 +56,10 @@ CONTACT_LINES = (
 
 def gate_tail(kind, allowed=(), cautions=()) -> list:
     """The paragraphs code adds after an answer the allow-list gate leaves without a product
-    (card #1669), in order. `cautions` are the served cautions of products the visitor named
+    (card #1669), in order. Only when no product is allowed, for either audience. `cautions` are the served cautions of products the visitor named
     whose own caution says not while breastfeeding: then the nursing answer is that caution
     instead of section 2a. Never a question about whether she is breastfeeding."""
-    if kind == "nursing":
+    if kind == "nursing" and not allowed:
         if cautions:
             return [*dict.fromkeys(cautions), *CONTACT_LINES]
         return [*NURSING_LINES, AGE_WEIGHT_LINE, *CONTACT_LINES]

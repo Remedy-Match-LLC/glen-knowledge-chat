@@ -5648,22 +5648,27 @@ def _without_barred(text, barred, query) -> str:
 
 
 def _with_gate_tail(text, barred) -> str:
-    """Card #1669: the fixed lines after an answer the gate leaves without a product, each
-    its own paragraph, word for word and never passed to the model. Every gated path calls
-    _without_barred, some twice on the same answer, so a line already there is not added again."""
+    """Card #1669: under the gate, the answer without the sentences on the narrow refusal
+    list, then the fixed lines after it, each its own paragraph, word for word and never
+    passed to the model. Every gated path calls _without_barred, some twice on the same
+    answer, so every copy of a line already there is taken out first, hidden markers too,
+    and the block is added once, in order, at the end of what the page shows."""
     if not getattr(barred, "gate", False):
         return text
+    text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution)
     cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
     paras = _allowlist.gate_tail(getattr(barred, "kind", "child"), getattr(barred, "allowed", ()), cautions)
-    text = str(text or "")
-    flat = " ".join(text.split())
-    missing = [p for p in paras if " ".join(p.split()) not in flat]
-    if not missing:
+    if not paras:
         return text
+    for p in sorted(set(paras), key=len, reverse=True):
+        text = text.replace(p, "")
+    text = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", text)
     # Before the follow-up marker lines, which the page reads and does not show.
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
-    head = text[:at].rstrip()
-    return ((head + "\n\n" if head else "") + "\n\n".join(missing) + "\n\n" + text[at:]).strip()
+    head, rest = text[:at].strip(), text[at:].strip()
+    if not head:
+        head = _caution_match.ASK_MORE
+    return "\n\n".join(x for x in (head, "\n\n".join(paras), rest) if x)
 
 
 def _without_barred_only(text, barred, query) -> str:

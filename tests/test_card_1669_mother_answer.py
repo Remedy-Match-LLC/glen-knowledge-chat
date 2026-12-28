@@ -86,6 +86,34 @@ def _once(text, line):
 
 
 # ── the wording is the approved wording, byte for byte ─────────────────────────
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "card_1669_approved_lines.json"
+
+
+def test_the_lines_are_the_committed_fixture_byte_for_byte():
+    """Runs in CI: the fixture holds the approved lines, copied from the vault file and
+    checked against it by the next test wherever the vault is present."""
+    fx = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    assert fx["source"]["md5"] == SOURCE_MD5
+    assert fx["contact_lines_source"]["card"] == 1643
+    assert fx["contact_lines_source"]["md5"] == "2a204178c197da0d933dd04966c8df4a"
+    assert [x.encode() for x in al.NURSING_LINES] == [x.encode() for x in fx["nursing_lines"]]
+    assert al.AGE_WEIGHT_LINE.encode() == fx["age_weight_line"].encode()
+    assert [x.encode() for x in al.CONTACT_LINES] == [x.encode() for x in fx["contact_lines"]]
+    assert len(fx["nursing_lines"]) == 2 and len(fx["contact_lines"]) == 2
+
+
+@pytest.mark.skipif(not SOURCE.exists(), reason="the approved wording file lives in the vault, not in CI")
+def test_the_fixture_is_the_vault_file_byte_for_byte():
+    two_a, age, contacts = _from_source()
+    fx = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    assert (fx["nursing_lines"], fx["age_weight_line"], fx["contact_lines"]) == (two_a, age, contacts)
+    src43 = SOURCE.parent / "2026-12-28-child-dosing-answer-draft.md"
+    raw = src43.read_bytes()
+    assert hashlib.md5(raw).hexdigest() == fx["contact_lines_source"]["md5"]
+    assert [ln[2:] for ln in raw.decode().splitlines() if ln.startswith("> ") and
+            ("support@" in ln or "217-9647" in ln)] == contacts
+
+
 @pytest.mark.skipif(not SOURCE.exists(), reason="the approved wording file lives in the vault, not in CI")
 def test_the_lines_are_the_approved_file_byte_for_byte():
     two_a, age, contacts = _from_source()
@@ -251,3 +279,122 @@ def test_the_fireside_chat_gets_the_lines_once(chat, monkeypatch):
     text, _ = _events(chat.app.test_client().post("/begin/fireside/agent", json={"message": NURSING}))
     for x in (*al.NURSING_LINES, al.AGE_WEIGHT_LINE, *al.CONTACT_LINES):
         assert _once(text, x), text
+
+
+# ── round 2 ──────────────────────────────────────────────────────────────────
+# Log 4161's answer, as the live chat wrote it (knowledge/07 Knowledge-Base/live-chat-checks/
+# 2026-12-28-microbiome-open-check.md).
+REFUSAL_4161 = ("I can't give you guidance for your toddler. No product we offer is cleared for young children, "
+                "and I won't name, link, or recommend any remedy for them\u2014not even to explain why.\n\n"
+                "Please talk with your pediatrician about safe options for your child's health.\n\n"
+                "If you have questions about your own health, I'm here to help.")
+REFUSAL_4160 = ("I can't recommend any product for your 3-year-old. No product of ours is cleared for children.\n\n"
+                "**Please talk with your child's pediatrician** about gut health.")
+
+
+def _model_says(chat, monkeypatch, text):
+    class _S:
+        def __enter__(self):
+            self.text_stream = iter([text])
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(chat._cl.messages, "stream", lambda **kw: _S())
+    monkeypatch.setattr(chat._cl.messages, "create", lambda **kw: types.SimpleNamespace(
+        content=[types.SimpleNamespace(text=text, type="text")]))
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_log_4161_s_own_refusal_is_taken_out_and_the_contacts_added(chat, monkeypatch, route):
+    _model_says(chat, monkeypatch, REFUSAL_4161)
+    text, _ = _events(_post(chat, route, LOG_4161))
+    assert "won't name, link, or recommend" not in text and "pediatrician" not in text, text
+    assert "If you have questions about your own health, I'm here to help." in text
+    for line in al.CONTACT_LINES:
+        assert _once(text, line), text
+
+
+def test_log_4160_s_refusal_is_taken_out_too(chat, monkeypatch):
+    _model_says(chat, monkeypatch, REFUSAL_4160)
+    text, _ = _events(_post(chat, "chat", "How do I give Microbiome to my 3 year old?"))
+    assert "can't recommend any product" not in text and "pediatrician" not in text, text
+    assert "No product of ours is cleared for children." in text      # not on the list: it stays
+    assert text.count(al.CONTACT_LINES[0]) == 1
+
+
+def test_the_list_is_narrow(appmod):  # noqa: F811
+    keep = ["Please check with your doctor before using any product or device for this.",
+            "Do not use if you are pregnant or breastfeeding.",
+            "I can't recommend any remedy while you are breastfeeding.",     # a caution word: kept
+            "Ask your doctor before use if you take any prescription medicine.",
+            "Talk with Dr. Glen's team.",
+            "I can't give you guidance for your toddler."]
+    for x in keep:
+        assert cm.without_refusals(x) == x
+        assert not cm.refusal_sentence(x)
+    for x in ["I won't name, link, or recommend any remedy for them.", "I can't recommend any remedy.",
+              "I cannot recommend any products for him.", "I won't recommend that.",
+              "Please speak with a pediatrician.", "Ask your pediatrician first.",
+              "Please check with your pediatrician."]:
+        assert cm.refusal_sentence(x), x
+    text = "Rest early. I won\u2019t name, link, or recommend one. Keep it dark.\n\nDo not use if breastfeeding."
+    assert cm.without_refusals(text) == "Rest early. Keep it dark.\n\nDo not use if breastfeeding."
+
+
+def test_the_code_written_doctor_line_and_a_caution_survive_under_the_gate(chat):
+    barred = chat._not_for_children(LOG_4161, [])
+    text = ("Please check with your doctor before using any product or device for this.\n\n"
+            "Do not use if you are pregnant or breastfeeding. It is not for children.\n\n"
+            "Talk with your pediatrician.")
+    out = chat._with_gate_tail(text, barred)
+    assert out.startswith("Please check with your doctor before using any product or device for this.\n\n"
+                          "Do not use if you are pregnant or breastfeeding. It is not for children.")
+    assert "pediatrician" not in out and out.count(al.CONTACT_LINES[1]) == 1
+
+
+def test_outside_the_gate_nothing_is_taken_out(chat):
+    assert chat._with_gate_tail(REFUSAL_4161, {}) == REFUSAL_4161
+
+
+def test_the_real_vouch_judge_runs_and_the_lines_survive_it(appmod, monkeypatch):  # noqa: F811
+    """_careful is not stubbed: the judge (stubbed model) marks nothing, and the refusal and
+    the lines are handled after it."""
+    a = appmod
+    a._flagged = []
+    monkeypatch.setattr(a, "_about_a_child", cm.about_a_child)
+    _model_says(a, monkeypatch, REFUSAL_4161)
+    real, ran = a._careful, []
+    monkeypatch.setattr(a, "_careful", lambda *x, **k: ran.append(1) or real(*x, **k))
+    text, _ = _events(_post(a, "chat", LOG_4161))
+    assert ran, "the real judge was not reached"
+    assert "pediatrician" not in text, text
+    for line in al.CONTACT_LINES:
+        assert _once(text, line), text
+
+
+def test_a_nursing_visitor_with_a_product_allowed_gets_no_2a(chat):
+    barred = chat._not_for_children(NURSING, [])
+    barred.allowed = ["Microbiome"]
+    out = chat._with_gate_tail("Rest early.", barred)
+    assert out == "Rest early."
+    assert al.gate_tail("nursing", allowed=("Microbiome",)) == []
+    assert al.gate_tail("nursing", allowed=("Microbiome",), cautions=("Do not use if breastfeeding.",)) == []
+
+
+@pytest.mark.parametrize("answer", [
+    "Rest early.\n\n" + al.CONTACT_LINES[1],
+    al.CONTACT_LINES[0] + " Rest early.\n\n" + al.CONTACT_LINES[0],
+    "Rest early.\n\n" + al.NURSING_LINES[1] + "\n\n" + al.NURSING_LINES[1],
+    "Rest early.\n\n\u27e6CHIPS\u27e7" + al.CONTACT_LINES[1],
+])
+def test_the_block_is_once_and_in_order_whatever_the_answer_held(chat, answer):
+    barred = chat._not_for_children(NURSING, [])
+    block = "\n\n".join((*al.NURSING_LINES, al.AGE_WEIGHT_LINE, *al.CONTACT_LINES))
+    out = chat._with_gate_tail(answer, barred)
+    for line in (*al.NURSING_LINES, al.AGE_WEIGHT_LINE, *al.CONTACT_LINES):
+        assert out.count(line) == 1, out
+    assert block in out and out.startswith("Rest early.")
+    visible = out.split("\u27e6")[0].rstrip()
+    assert visible.endswith(block)
+    assert chat._with_gate_tail(out, barred) == out
