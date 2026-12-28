@@ -13047,7 +13047,8 @@
    "bottle_type": "Dropper 50 mL",
    "fmp_id": "460",
    "directions": "10 drops up to 3 times a day before meals, or as guided.",
-   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. This formula contains 5-HTP, which raises serotonin. Do not use it with antidepressants, triptans for migraine, dextromethorphan, St. John's wort or other serotonin-raising products unless your physician approves. Tell your physician and pharmacist before use with any prescription medicine.",
+   "note_cards_1661_1665": "Warning approved by Glen on cards 1661 and 1665 (28 Dec 2026). The 5-HTP sentence is copied byte for byte from Brain Cleanse, approved on cards 1302 and 1303. It is not scaled: FileMaker product 460 has no recipe lines and no doses.",
    "chat_caution": true,
    "content_since": "2026-11-10T17:19:24+00:00"
   },

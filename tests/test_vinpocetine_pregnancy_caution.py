@@ -45,6 +45,9 @@ APPENDED = {"sleep-syntropy": None, "vitality": None, "spike-shield": None, "vit
 # 1303, held by tests/test_5htp_warnings_cards_1302_1303.py.
 from tests.test_5htp_warnings_cards_1302_1303 import FIVE_HTP, FIVE_HTP_SLEEP  # noqa: E402
 AFTER_LINE = {"sleep-syntropy": FIVE_HTP + " " + FIVE_HTP_SLEEP}
+# Vagus Nerve Support: the same 5-HTP sentence follows its line (cards 1661 and 1665),
+# held by tests/test_vagus_5htp_card_1661.py.
+AFTER_LINE["vagus-nerve-support"] = FIVE_HTP
 # A later caution line follows the vinpocetine line (iodine, Glen "yes" 2026-10-31).
 FOLLOWED = {
     # Glen "yes" in the marketing tab, 2026-11-04 (marketing/04 Copy/
@@ -151,6 +154,8 @@ def test_each_record_and_its_correction_carry_the_line(slug):
         assert p["warning"] == _expected(slug) + " " + FOLLOWED[slug]
     elif slug in REPLACED:
         assert p["warning"] == REPLACED[slug]
+    elif slug in AFTER_LINE:
+        assert p["warning"] == _expected(slug) + " " + AFTER_LINE[slug]
     else:
         assert p["warning"] == _expected(slug)
 
