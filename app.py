@@ -801,6 +801,14 @@ def console_owner_login_verify():
         email = row["email"]
         uname = "console-owner-" + hashlib.sha256(email.encode()).hexdigest()[:12]
         _scope, _display = _console_owner_scope(email)
+        # A row already under this name with a different scope was not made by this
+        # sign-in: revoke its tokens before the upsert re-scopes it, so no token minted
+        # elsewhere inherits an owner's scope (blind review, 2026-12-28).
+        _prev = cx.execute("SELECT id, scope FROM workspace_users WHERE name=?",
+                           (uname,)).fetchone()
+        if _prev and (_prev[1] or "") != _scope:
+            cx.execute("UPDATE access_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL",
+                       (_now_utc().isoformat(), _prev[0]))
         cx.execute(
             "INSERT INTO workspace_users (name,display_name,scope) VALUES (?,?,?) "
             "ON CONFLICT(name) DO UPDATE SET display_name=excluded.display_name,scope=excluded.scope",
@@ -60688,6 +60696,12 @@ def access_token_create():
     if scope.lower() == _RAE_SCOPE:
         return jsonify({"error": "A token for Rae's workspace cannot be created here. "
                                  "Rae's own sign-in is the only one that approves invoices."}), 403
+    # console-owner-<hash> names belong to the email sign-in. A name minted here ahead
+    # of a first sign-in would be re-scoped to Glen or Rae by that sign-in's upsert,
+    # and its token would then approve (blind review, 2026-12-28).
+    if name.startswith("console-owner-"):
+        return jsonify({"error": "Names starting console-owner- are reserved for the "
+                                 "owner email sign-in."}), 403
     if scope.lower() == _GLEN_SCOPE:
         return jsonify({"error": "A token for Glen's workspace cannot be created here. "
                                  "Glen's own email sign-in is the only one that approves "

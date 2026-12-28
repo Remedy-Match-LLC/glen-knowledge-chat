@@ -79,3 +79,29 @@ def test_owner_request_is_rate_limited_without_changing_response(owner_client):
     second = c.post("/console/login/request", data={"email": "owner@example.com"})
     assert first.status_code == second.status_code == 200
     assert len(sent) == 1
+
+
+def test_a_presquatted_owner_row_loses_its_tokens_on_sign_in(owner_client, monkeypatch):
+    # Blind review 2026-12-28: a row under the sign-in's console-owner-<hash> name with
+    # another scope must not keep a token once the sign-in re-scopes it.
+    import hashlib
+    c, appmod, sent = owner_client
+    monkeypatch.setenv("CONSOLE_OWNER_EMAILS", "this.elf@gmail.com")
+    uname = "console-owner-" + hashlib.sha256(b"this.elf@gmail.com").hexdigest()[:12]
+    with appmod.db.connect(appmod.LOG_DB) as cx:
+        cx.execute("INSERT INTO workspace_users (name,display_name,scope) VALUES (?,?,?)",
+                   (uname, "Squat", "workspace:squat"))
+        uid = cx.execute("SELECT id FROM workspace_users WHERE name=?", (uname,)).fetchone()[0]
+        cx.execute("INSERT INTO access_tokens (token,user_id,note) VALUES (?,?,?)",
+                   ("squat-tok", uid, "owner magic-link session"))
+        cx.commit()
+    token = _request_link(c, sent, email="this.elf@gmail.com")
+    assert c.post("/console/login/verify", data={"token": token}).status_code == 302
+    with appmod.db.connect(appmod.LOG_DB) as cx:
+        assert cx.execute("SELECT scope FROM workspace_users WHERE name=?",
+                          (uname,)).fetchone()[0] == "workspace:glen"
+        assert cx.execute("SELECT revoked_at FROM access_tokens WHERE token='squat-tok'"
+                          ).fetchone()[0]
+        live = cx.execute("SELECT COUNT(*) FROM access_tokens WHERE user_id=? AND revoked_at IS NULL",
+                          (uid,)).fetchone()[0]
+    assert live == 1      # only the sign-in's own new token

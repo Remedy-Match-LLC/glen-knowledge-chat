@@ -1286,7 +1286,7 @@ def test_no_token_can_be_minted_or_moved_into_glens_workspace(env, monkeypatch):
     r = mint({"name": "shaira", "scope": "workspace:Glen"})
     assert r.status_code == 403
     r = mint({"name": "console-owner-glen", "scope": "workspace:shaira"})
-    assert r.status_code == 403 and "Glen" in r.get_json()["error"]
+    assert r.status_code == 403            # reserved name, refused before the scope check
     with _cx(env["db"]) as cx:
         assert cx.execute("SELECT scope FROM workspace_users WHERE name='shaira'").fetchone()[0] \
             == "workspace:shaira"
@@ -1323,3 +1323,14 @@ def test_a_glen_scoped_token_not_from_the_email_sign_in_does_not_approve(env, na
     r = env["c"].post(f"/api/console/order/{oid}/approve", json={"fingerprint": _fp(env, oid)},
                       headers={"X-Console-Key": "tok-g2"})
     assert r.status_code == 403 and not IA.is_approved(env["order"](oid))
+
+
+def test_a_console_owner_name_cannot_be_minted(env, monkeypatch):
+    # Blind review: minting console-owner-<hash of Glen's email> before his first sign-in
+    # let that sign-in's upsert re-scope the row, so the minted token approved as Glen.
+    monkeypatch.setenv("ALLOW_LOCAL_TOKEN_MINT", "1")
+    import hashlib
+    name = "console-owner-" + hashlib.sha256(b"this.elf@gmail.com").hexdigest()[:12]
+    r = env["staff"]("post", "/api/access-tokens",
+                     json={"name": name, "scope": "workspace:squat", "note": "owner magic-link session"})
+    assert r.status_code == 403
