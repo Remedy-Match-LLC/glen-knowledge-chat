@@ -5508,8 +5508,7 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
         asked = set()
         # "why not?" goes back to the last message that named one.
         for t in [str(query or "")] + (earlier[::-1] if _caution_match.points_back(query) else []):
-            asked = {s for s in cautioned if any(_caution_match.asked_about(t, n) for n in cautioned[s])
-                     or s in {m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(t)}}
+            asked = _asked_in(t, cautioned)
             if asked:
                 break
         cautioned = {s: n for s, n in cautioned.items() if s not in _with_bundle_parts(asked, products)}
@@ -5521,23 +5520,35 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
     out.gate = bool(gate)
     out.allowed = sorted(html.unescape(str((products.get(s) or {}).get("name") or s)).strip()
                          for s in allowed if s not in out)
-    if kind == "nursing":
+    if nursing:
+        # Also when a child is named too: that question stays a child's, and still gets the caution.
         out.nursing_cautions = _nursing_cautions_named(query, earlier, products, names)
     return out
 
 
+def _asked_in(text, candidates, strict=False) -> set:
+    """The slugs among `candidates` ({slug: [names]}) the visitor's message asks about: the
+    gate's own test for a product she named (asked_about), or its page linked."""
+    links = {m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(str(text or ""))}
+    return {s for s in candidates if any(_caution_match.asked_about(text, n, strict) for n in candidates[s])
+            or s in links}
+
+
 def _nursing_cautions_named(query, earlier, products, names) -> tuple:
-    """Card #1669: (slug, caution) of each product the visitor named, in the question or the
-    recent turns the gate reads, whose served caution says not while breastfeeding. Her
+    """Card #1669: (slug, caution) of each product the visitor asked about, in the question or
+    the recent turns the gate reads, whose served caution says not while breastfeeding. Her
     answer is then that caution, never "take it for the baby" (section 2a)."""
-    texts = [str(query or ""), *[str(t) for t in earlier or ()]]
-    got = []
-    for slug, p in products.items():
+    cands = {}
+    for slug in products:
         parts = [x for x in _with_bundle_parts([slug], products)
                  if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
-        if not parts or not any(_names_one_of(t, {slug: names.get(slug) or [slug]}) for t in texts):
-            continue
-        got += [(x, str(products[x]["warning"]).strip()) for x in parts]
+        if parts:
+            cands[slug] = (names.get(slug) or [slug], parts)
+    named = set()
+    for t in [str(query or ""), *[str(x) for x in earlier or ()]]:
+        # Strict: a name of everyday words ("heart health worries") is not a product asked about.
+        named |= _asked_in(t, {s: v[0] for s, v in cands.items()}, strict=True)
+    got = [(x, str(products[x]["warning"]).strip()) for s in sorted(named) for x in cands[s][1]]
     return tuple(dict.fromkeys(got))
 
 
@@ -5648,11 +5659,12 @@ def _without_barred(text, barred, query) -> str:
 
 
 def _with_gate_tail(text, barred) -> str:
-    """Card #1669: under the gate, the answer without the sentences on the narrow refusal
-    list, then the fixed lines after it, each its own paragraph, word for word and never
-    passed to the model. Every gated path calls _without_barred, some twice on the same
-    answer, so every copy of a line already there is taken out first, hidden markers too,
-    and the block is added once, in order, at the end of what the page shows."""
+    """Card #1669: under the gate, the answer without the sentences that are only a refusal,
+    then the fixed lines after it, each its own paragraph, word for word and never passed to
+    the model. Every gated path calls _without_barred, some twice on the same answer, so every
+    copy of a fixed line already there is taken out first, hidden markers too, and the block
+    is added once, in order, at the end of what the page shows. A product caution the answer
+    already quotes stays where it is, under its own lead line, and is not added again."""
     if not getattr(barred, "gate", False):
         return text
     text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution)
@@ -5660,6 +5672,10 @@ def _with_gate_tail(text, barred) -> str:
     paras = _allowlist.gate_tail(getattr(barred, "kind", "child"), getattr(barred, "allowed", ()), cautions)
     if not paras:
         return text
+    at = text.index("\u27e6") if "\u27e6" in text else len(text)
+    shown = " ".join(text[:at].split())
+    there = {c for c in cautions if " ".join(c.split()) in shown}
+    paras = [p for p in paras if p not in there]
     for p in sorted(set(paras), key=len, reverse=True):
         text = text.replace(p, "")
     text = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", text)

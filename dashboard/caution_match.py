@@ -384,10 +384,26 @@ def points_back(query):
     return bool(_POINTS_BACK.search(q)) and not _MOVES_ON.search(q) and len(q.split()) <= 12
 
 
-def asked_about(query, name):
+_CAPS = str.maketrans("", "", "™®")
+
+
+def asked_about(query, name, strict=False):
     """The visitor's own message asks about this product. A one-word name in lowercase needs
-    the place a product stands in: "is clarity ok for my son?", not "he needs mental clarity"."""
+    the place a product stands in: "is clarity ok for my son?", not "he needs mental clarity".
+    `strict` (card #1669) holds a name of several words to the same: "Heart Health" or "take
+    heart health", never "I have heart health worries"."""
     words = name.split()
+    if len(words) > 1 and strict:
+        if not names_product(query, name):
+            return False
+        caps = r"[\s-]+".join(re.escape(w) if w.isupper() else re.escape(w[:1].upper()) + re.escape(w[1:].lower())
+                              for w in name.translate(_CAPS).split())
+        low = r" ".join(re.escape(w.lower()) for w in name.translate(_CAPS).split())
+        return bool(re.search(r"(?<!\w)" + caps + r"(?!\w)", str(query or "").translate(_PLAIN))
+                    or re.search(r"(?:\*\*|\[)\s*" + low, str(query or ""), re.I)
+                    or re.search(r" (?:is|about|take|taking|use|using|try|trying|buy|bought|order|ordered|give|giving|"
+                                 r"called|bottle of|capsules of) (?:(?:him|her|them|the|your|some|my \w+) )?" + low + r"(?!\w)",
+                                 norm(query)))
     if len(words) > 1 or not words:
         return names_product(query, name)
     return bool(re.search(r" (?:is|are|about|give|giving|have|having|take|taking|use|using|try|buy|bought|order|ordered|got|does|would|could|will|can|should|product|called|whats in|bottle of|capsules of|doses? of|mg of) (?:(?:him|her|them|the|your|some|my \w+) )?"
@@ -459,47 +475,68 @@ def gate_rule(kind, allowed=()):
             "bundle or device of ours, not even to say why not, and never call anything safe for them. "
             "Do not write a product link. You may mention our services. Answer with general information only. "
             "Never refuse in your own words: never write \"I won't name, link, or recommend\", \"I can't "
-            "recommend any remedy\" or anything like them. Never send them to a pediatrician or any other "
-            "practitioner instead of Dr. Glen.")
+            "recommend any remedy\" or anything like them. Never send them elsewhere instead of Dr. Glen for remedy "
+            "guidance. Always keep any urgent-care, emergency, poison-control or dosing-safety advice.")
 
 
-# Card #1669, round 2: the rule above is only an instruction. Under the gate, code also takes
-# out a sentence that matches this narrow list of refusals and deflections, and nothing else.
-_A = r"(?:'|\u2019)"
+# Card #1669: the rule above is only an instruction. Under the gate, code also takes out a
+# sentence that is ONLY one of these refusals, matched whole from its first word to its full
+# stop, and nothing else. Sending her to a pediatrician or a doctor is left to the rule: such
+# a sentence can carry safety advice ("check with your pediatrician right away if ...").
+_A = r"(?:'|’)"
+_FOR_KID = r"(?:them|him|her|your (?:child|toddler|baby|son|daughter|kid))"
+_REFUSAL_CLAUSE = (
+    rf"(?:I (?:won{_A}?t|will not|can{_A}?t|cannot|can not) (?:name,? link,? (?:or|and) )?recommend "
+    rf"any (?:remed(?:y|ies)|products?)(?: for {_FOR_KID})?"
+    r"|no product (?:of ours|we offer) is cleared for (?:young )?children"
+    rf"|I (?:can{_A}?t|cannot|can not) give you (?:any )?guidance for your (?:child|toddler|baby|son|daughter|kid))")
+# Whole sentence: one clause, or two joined by "and" as in log 4161, with its "not even to
+# explain why" tail.
 _REFUSAL = re.compile(
-    rf"\b(?:won{_A}?t|will not|can{_A}?t|cannot|can not) name,? link,? (?:or|and) recommend\b"
-    rf"|\b(?:can{_A}?t|cannot|can not) recommend any (?:remed(?:y|ies)|products?)\b"
-    rf"|\bI (?:won{_A}?t|will not) recommend\b"
-    r"|\b(?:talk|speak|check) with (?:your|a) (?:(?:child|baby|son|daughter|toddler|kid)(?:'|\u2019)s )?p(?:a)?ediatrician"
-    r"|\bask your p(?:a)?ediatrician"
-    # Round 3: log 4161's other two sentences.
-    rf"|\b(?:can{_A}?t|cannot|can not) give (?:you )?(?:any )?guidance for your (?:child|toddler|baby|son|daughter|kid)\b"
-    r"|\bno product (?:of ours|we offer) is cleared for (?:young )?(?:children|nursing|breastfeeding)\b", re.I)
-# A sentence carrying a caution word is never taken out, even when it matches the list.
+    rf"^\s*{_REFUSAL_CLAUSE}(?:,? and {_REFUSAL_CLAUSE})*"
+    r"(?:\s*(?:—|–|--|-|,)\s*not even to (?:explain|say) why)?\s*[.!]?\s*$", re.I)
+# Never taken out, whatever else it says: a number, a unit, a limit or a condition.
+_NEVER_CUT = re.compile(
+    r"\d|\b(?:mg|mcg|ml|g|kg|lbs?|teaspoons?|tsp|tablespoons?|tbsp|drops?|capsules?|doses?|"
+    r"more than|over|under|before|after|if|unless|until|when|while)\b", re.I)
+# Nor one with a caution word.
 _CAUTION_WORD = re.compile(
     r"\b(?:do not (?:use|take|give)|don't (?:use|take|give)|avoid|not for children|pregnan\w*|breast ?feeding|"
-    r"nursing|lactat\w*|caution|warning|interact\w*|allerg\w*|side effects?)\b", re.I)
-_SENTENCE_GAP = re.compile(r"(?<=[.!?])\s+(?=\S)")
+    r"nursing|lactat\w*|caution|warning|interact\w*|allerg\w*|side effects?|emergency|urgent|poison)\b", re.I)
+# A full stop after these is not a sentence end.
+_NOT_AN_END = re.compile(r"(?:\b(?:dr|mr|mrs|ms|st|vs|e\.g|i\.e|etc|no|approx)|\d)\.$", re.I)
+
+
+def sentences(line):
+    """A line cut into sentences, never at "Dr.", "e.g.", "i.e.", "Mr.", "Mrs.", "St.", "vs."
+    or inside a number. Joined back with single spaces they give the line."""
+    out, start = [], 0
+    for m in re.finditer(r"[.!?]+[\"')\]*_]*(?=\s+\S)", line):
+        if m.group(0)[0] == "." and _NOT_AN_END.search(line[start:m.start() + 1]):
+            continue
+        out.append(line[start:m.end()].strip())
+        start = m.end()
+    out.append(line[start:].strip())
+    return [x for x in out if x]
 
 
 def refusal_sentence(sentence) -> bool:
-    plain = str(sentence or "").translate(_PLAIN)
-    # A caution word counts only outside the matched words: "cleared for nursing" is the list's own.
-    return bool(_REFUSAL.search(plain)) and not _CAUTION_WORD.search(_REFUSAL.sub(" ", plain))
+    plain = " ".join(str(sentence or "").translate(_PLAIN).split())
+    return bool(_REFUSAL.match(plain)) and not _NEVER_CUT.search(plain) and not _CAUTION_WORD.search(plain)
 
 
 def without_refusals(text, keep=None) -> str:
-    """The text without the sentences on the refusal list (card #1669). A line with none is
-    left exactly as it was. `keep(sentence)` true keeps a sentence regardless."""
+    """The text without the sentences that are only a refusal (card #1669). A line with none
+    is left exactly as it was. `keep(sentence)` true keeps a sentence regardless."""
     out, changed = [], False
     for ln in str(text or "").split("\n"):
-        parts = _SENTENCE_GAP.split(ln)
+        parts = sentences(ln)
         kept = [x for x in parts if not (refusal_sentence(x) and not (keep and keep(x)))]
         if len(kept) == len(parts):
             out.append(ln)
             continue
         changed = True
-        body = " ".join(x.strip() for x in kept).strip()
+        body = " ".join(kept).strip()
         # Bold or a list mark left with nothing in it goes with the sentence.
         if body and re.sub(r"[\s*_>#-]+", "", body):
             out.append(body)

@@ -130,7 +130,9 @@ def test_the_gate_rule_no_longer_withholds_services_or_lets_the_model_refuse():
         assert "service of ours" not in rule and "service" in rule
         assert "product, formula, remedy, bundle or device of ours" in rule
         assert "I won't name, link, or recommend" in rule and "I can't recommend any remedy" in rule
-        assert "pediatrician" in rule and "instead of Dr. Glen" in rule
+        assert "Never send them elsewhere instead of Dr. Glen for remedy guidance." in rule
+        assert "Always keep any urgent-care, emergency, poison-control or dosing-safety advice." in rule
+        assert "pediatrician" not in rule
         assert "breastfeeding?" not in rule                     # never asks whether she is
 
 
@@ -281,15 +283,48 @@ def test_the_fireside_chat_gets_the_lines_once(chat, monkeypatch):
         assert _once(text, x), text
 
 
-# ── round 2 ──────────────────────────────────────────────────────────────────
+# ── the code filter: only a sentence that is nothing but a refusal ──────────
 # Log 4161's answer, as the live chat wrote it (knowledge/07 Knowledge-Base/live-chat-checks/
 # 2026-12-28-microbiome-open-check.md).
 REFUSAL_4161 = ("I can't give you guidance for your toddler. No product we offer is cleared for young children, "
-                "and I won't name, link, or recommend any remedy for them\u2014not even to explain why.\n\n"
+                "and I won't name, link, or recommend any remedy for them—not even to explain why.\n\n"
                 "Please talk with your pediatrician about safe options for your child's health.\n\n"
                 "If you have questions about your own health, I'm here to help.")
-REFUSAL_4160 = ("I can't recommend any product for your 3-year-old. No product of ours is cleared for children.\n\n"
-                "**Please talk with your child's pediatrician** about gut health.")
+
+# Every reviewer example that must come through whole.
+SURVIVE = [
+    "Check with your pediatrician right away if fever is over 104.",
+    "Call poison control or check with your pediatrician.",
+    "Speak with a pediatrician before giving melatonin to a child under 3.",
+    "Please talk with your pediatrician about safe options for your child's health.",
+    "Ask your pediatrician first.",
+    "Please check with your doctor before using any product or device for this.",
+    "I won't recommend more than a quarter teaspoon for a baby.",
+    "I can't recommend any products over 5 mg for a child this small.",
+    "I can't recommend any product for your 3-year-old.",
+    "I can't recommend any remedy while you are breastfeeding.",
+    "I can't recommend any remedy until Dr. Glen has seen your child.",
+    "I won't recommend that.",
+    "Do not use if you are pregnant or breastfeeding.",
+    "Ask your doctor before use if you take any prescription medicine.",
+    "No product of ours is cleared for children who are pregnant.",
+    "No product of ours is cleared for nursing.",
+    "Microbiome is cleared for children over 5.",
+    "I can't give you a date for that.",
+    "Talk with Dr. Glen's team.",
+]
+REMOVE = [
+    "I won't name, link, or recommend any remedy for them.",
+    "I can't name, link, or recommend any product.",
+    "I can't recommend any remedy.",
+    "I cannot recommend any products for your toddler.",
+    "No product of ours is cleared for children.",
+    "No product we offer is cleared for young children.",
+    "I can't give you guidance for your toddler.",
+    "I cannot give you any guidance for your baby.",
+    "No product we offer is cleared for young children, and I won't name, link, or recommend any remedy "
+    "for them—not even to explain why.",
+]
 
 
 def _model_says(chat, monkeypatch, text):
@@ -305,54 +340,64 @@ def _model_says(chat, monkeypatch, text):
         content=[types.SimpleNamespace(text=text, type="text")]))
 
 
+@pytest.mark.parametrize("x", SURVIVE)
+def test_safety_advice_and_anything_with_a_limit_survives(x):
+    assert not cm.refusal_sentence(x), x
+    assert cm.without_refusals(x) == x
+    assert cm.without_refusals("Rest early. " + x + " Keep it dark.") == "Rest early. " + x + " Keep it dark."
+
+
+@pytest.mark.parametrize("x", REMOVE)
+def test_a_sentence_that_is_only_a_refusal_goes(x):
+    assert cm.refusal_sentence(x), x
+    assert cm.without_refusals("Rest early. " + x + " Keep it dark.") == "Rest early. Keep it dark."
+
+
+@pytest.mark.parametrize("line,parts", [
+    ("Ask Dr. Glen. I can't give you guidance for your toddler.",
+     ["Ask Dr. Glen.", "I can't give you guidance for your toddler."]),
+    ("Use a little, e.g. 2.5 mL, and ask Dr. Glen. I can't recommend any remedy.",
+     ["Use a little, e.g. 2.5 mL, and ask Dr. Glen.", "I can't recommend any remedy."]),
+    ("See Mr. Lee, Mrs. Ito or St. John vs. i.e. the clinic. Rest.",
+     ["See Mr. Lee, Mrs. Ito or St. John vs. i.e. the clinic.", "Rest."]),
+])
+def test_sentences_never_end_at_an_abbreviation_or_a_decimal(line, parts):
+    assert cm.sentences(line) == parts
+
+
+@pytest.mark.parametrize("text", [
+    # Split at "Dr." the tail would read as a whole refusal sentence.
+    "Ask Dr. I can't give you guidance for your toddler without seeing him first.",
+    "Ask your pediatrician or Dr. Glen if fever is over 104. Call poison control if he swallowed any.",
+    "Keep doses small, e.g. 0.5 mL. I won't recommend more than a quarter teaspoon for a baby.",
+])
+def test_an_abbreviation_never_makes_a_refusal_out_of_advice(text):
+    assert cm.without_refusals(text) == text
+
+
 @pytest.mark.parametrize("route", ROUTES)
-def test_log_4161_s_own_refusal_is_taken_out_and_the_contacts_added(chat, monkeypatch, route):
+def test_log_4161_s_exact_answer_loses_its_refusals_and_keeps_the_rest(chat, monkeypatch, route):
     _model_says(chat, monkeypatch, REFUSAL_4161)
     text, _ = _events(_post(chat, route, LOG_4161))
-    assert "won't name, link, or recommend" not in text and "pediatrician" not in text, text
-    assert "If you have questions about your own health, I'm here to help." in text
+    for gone in ("I can't give you guidance for your toddler.", "is cleared for young children",
+                 "won't name, link, or recommend"):
+        assert gone not in text, text
+    # The pediatrician sentence is the rule's to prevent, never the filter's to cut.
+    assert text.startswith("Please talk with your pediatrician about safe options for your child's health.\n\n"
+                           "If you have questions about your own health, I'm here to help.")
     for line in al.CONTACT_LINES:
         assert _once(text, line), text
-
-
-def test_log_4160_s_refusal_is_taken_out_too(chat, monkeypatch):
-    _model_says(chat, monkeypatch, REFUSAL_4160)
-    text, _ = _events(_post(chat, "chat", "How do I give Microbiome to my 3 year old?"))
-    assert "can't recommend any product" not in text and "pediatrician" not in text, text
-    assert "cleared for children" not in text                          # on the list since round 3
-    assert text.count(al.CONTACT_LINES[0]) == 1
-
-
-def test_the_list_is_narrow(appmod):  # noqa: F811
-    keep = ["Please check with your doctor before using any product or device for this.",
-            "Do not use if you are pregnant or breastfeeding.",
-            "I can't recommend any remedy while you are breastfeeding.",     # a caution word: kept
-            "Ask your doctor before use if you take any prescription medicine.",
-            "Talk with Dr. Glen's team.",
-            "I can't give you a date for that.",
-            "No product of ours is cleared for children who are pregnant.",   # a caution word outside the match
-            "Microbiome is cleared for children over 5."]
-    for x in keep:
-        assert cm.without_refusals(x) == x
-        assert not cm.refusal_sentence(x)
-    for x in ["I won't name, link, or recommend any remedy for them.", "I can't recommend any remedy.",
-              "I cannot recommend any products for him.", "I won't recommend that.",
-              "Please speak with a pediatrician.", "Ask your pediatrician first.",
-              "Please check with your pediatrician."]:
-        assert cm.refusal_sentence(x), x
-    text = "Rest early. I won\u2019t name, link, or recommend one. Keep it dark.\n\nDo not use if breastfeeding."
-    assert cm.without_refusals(text) == "Rest early. Keep it dark.\n\nDo not use if breastfeeding."
 
 
 def test_the_code_written_doctor_line_and_a_caution_survive_under_the_gate(chat):
     barred = chat._not_for_children(LOG_4161, [])
     text = ("Please check with your doctor before using any product or device for this.\n\n"
             "Do not use if you are pregnant or breastfeeding. It is not for children.\n\n"
-            "Talk with your pediatrician.")
+            "I can't recommend any remedy.")
     out = chat._with_gate_tail(text, barred)
     assert out.startswith("Please check with your doctor before using any product or device for this.\n\n"
-                          "Do not use if you are pregnant or breastfeeding. It is not for children.")
-    assert "pediatrician" not in out and out.count(al.CONTACT_LINES[1]) == 1
+                          "Do not use if you are pregnant or breastfeeding. It is not for children.\n\n" + al.CONTACT_LINES[0])
+    assert "I can't recommend any remedy." not in out and out.count(al.CONTACT_LINES[1]) == 1
 
 
 def test_outside_the_gate_nothing_is_taken_out(chat):
@@ -370,7 +415,7 @@ def test_the_real_vouch_judge_runs_and_the_lines_survive_it(appmod, monkeypatch)
     monkeypatch.setattr(a, "_careful", lambda *x, **k: ran.append(1) or real(*x, **k))
     text, _ = _events(_post(a, "chat", LOG_4161))
     assert ran, "the real judge was not reached"
-    assert "pediatrician" not in text, text
+    assert "won't name, link, or recommend" not in text, text
     for line in al.CONTACT_LINES:
         assert _once(text, line), text
 
@@ -402,25 +447,65 @@ def test_the_block_is_once_and_in_order_whatever_the_answer_held(chat, answer):
     assert chat._with_gate_tail(out, barred) == out
 
 
-# ── round 3: log 4161's other two sentences ──────────────────────────────────
-def test_log_4161_s_guidance_and_cleared_sentences_are_on_the_list():
-    for x in ["I can't give you guidance for your toddler.",
-              "I cannot give any guidance for your baby.",
-              "No product we offer is cleared for young children, and I won't name, link, or recommend any "
-              "remedy for them\u2014not even to explain why.",
-              "No product of ours is cleared for children.",
-              "No product of ours is cleared for nursing.",
-              "No product of ours is cleared for breastfeeding mothers."]:
-        assert cm.refusal_sentence(x), x
+# ── the guard reads what the gate reads ───────────────────────────────────────
+@pytest.mark.parametrize("route", ["chat", "report"])
+def test_heart_health_worries_name_no_product(chat, route):
+    q = "I'm breastfeeding and have heart health worries"
+    assert chat._not_for_children(q, []).nursing_cautions == ()
+    text, _ = _events(_post(chat, route, q))
+    assert al.NURSING_LINES[0] in text and al.AGE_WEIGHT_LINE in text, text
 
 
-@pytest.mark.parametrize("route", ROUTES)
-def test_log_4161_s_exact_answer_keeps_only_its_offer_of_help(chat, monkeypatch, route):
-    _model_says(chat, monkeypatch, REFUSAL_4161)
-    text, _ = _events(_post(chat, route, LOG_4161))
-    for gone in ("I can't give you guidance for your toddler.", "is cleared for young children",
-                 "won't name, link, or recommend", "pediatrician"):
-        assert gone not in text, text
-    assert text.startswith("If you have questions about your own health, I'm here to help.")
+def test_a_caution_already_in_the_answer_stays_where_it_is(chat):
+    barred = chat._not_for_children(NURSING_REVERSE_AGE, [])
+    caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
+    lead = "The caution on the product page for Reverse AGE is:"
+    answer = lead + "\n\n" + caution + "\n\nRest early."
+    out = chat._with_gate_tail(answer, barred)
+    assert out.startswith(lead + "\n\n" + caution + "\n\nRest early.\n\n" + al.CONTACT_LINES[0]), out
+    assert out.count(caution) == 1
+    assert chat._with_gate_tail(out, barred) == out
+
+
+@pytest.mark.parametrize("route", ["chat", "report"])
+def test_a_nursing_mother_asking_about_her_baby_and_reverse_age(chat, route):
+    """The mixed question stays a child's (the safe miss Glen was told of), and still gets
+    the caution of the product she named before the contact lines."""
+    q = "I'm breastfeeding my 4 month old. Can I take Reverse AGE?"
+    barred = chat._not_for_children(q, [])
+    assert barred.kind == "child" and barred.gate
+    text, _ = _events(_post(chat, route, q))
+    caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
+    assert text.count(caution) == 1, text
+    assert text.index(caution) < text.index(al.CONTACT_LINES[0])
     for line in al.CONTACT_LINES:
         assert _once(text, line), text
+    assert al.NURSING_LINES[0] not in text and al.AGE_WEIGHT_LINE not in text
+
+
+@pytest.mark.parametrize("q,named", [
+    ("I'm breastfeeding and have heart health worries", False),
+    ("I'm breastfeeding. Is Heart Health ok?", True),
+    ("I'm breastfeeding, can I take heart health?", True),
+    ("I'm breastfeeding. can i take reverse age?", True),
+    ("I'm breastfeeding and worried about my reverse age goals", False),
+])
+def test_the_guard_reads_a_name_of_everyday_words_strictly(chat, q, named):
+    got = {s for s, _w in chat._not_for_children(q, []).nursing_cautions}
+    assert bool(got) is named, (q, got)
+
+
+@pytest.mark.parametrize("x", [
+    "I won't recommend more than a quarter teaspoon for a baby.",
+    "I can't recommend any products over 5 mg for a child this small.",
+    "I can't recommend any remedy under a year old.",
+    "I can't recommend any remedy before he is weaned.",
+    "I can't recommend any remedy if he has a fever.",
+    "I can't recommend any remedy unless Dr. Glen agrees.",
+    "I can't recommend any remedy until he is seen.",
+    "I can't recommend more than two drops.",
+])
+def test_a_number_unit_limit_or_condition_is_never_cut_even_if_the_list_widens(monkeypatch, x):
+    """The second line of defence: with the list matching every sentence, these still stay."""
+    monkeypatch.setattr(cm, "_REFUSAL", re.compile(r".*"))
+    assert not cm.refusal_sentence(x), x

@@ -64,7 +64,9 @@ def gate_tail(kind, allowed=(), cautions=()) -> list:
             return [*dict.fromkeys(cautions), *CONTACT_LINES]
         return [*NURSING_LINES, AGE_WEIGHT_LINE, *CONTACT_LINES]
     if kind == "child" and not allowed:
-        return list(CONTACT_LINES)
+        # A mother nursing and asking about her child: the child's lines, and the caution of
+        # a product she named that says not while breastfeeding.
+        return [*dict.fromkeys(cautions), *CONTACT_LINES]
     return []
 
 _FILE = Path(__file__).resolve().parent.parent / "data" / "child_nursing_allowlist.json"
