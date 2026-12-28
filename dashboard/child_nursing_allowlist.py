@@ -53,6 +53,8 @@ CONTACT_LINES = (
     "If you would rather talk, or get no reply, call our office at (808) 217-9647 (Hawai'i time).",
 )
 
+FIXED_LINES = (*NURSING_LINES, AGE_WEIGHT_LINE, *CONTACT_LINES)
+
 
 def gate_tail(kind, allowed=(), cautions=()) -> list:
     """The paragraphs code adds after an answer the allow-list gate leaves without a product

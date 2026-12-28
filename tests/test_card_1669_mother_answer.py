@@ -448,12 +448,27 @@ def test_the_block_is_once_and_in_order_whatever_the_answer_held(chat, answer):
 
 
 # ── the guard reads what the gate reads ───────────────────────────────────────
+# The guard uses the gate's own check, asked_about, not a stricter one. Safety is one-sided
+# here: a miss would show "take it for the baby" beside a product her caution bars, while a
+# false match only shows that product's caution instead of 2a. So "heart health worries",
+# which that check reads as the product Heart Health, gets Heart Health's caution.
 @pytest.mark.parametrize("route", ["chat", "report"])
-def test_heart_health_worries_name_no_product(chat, route):
+def test_heart_health_worries_get_what_the_gate_s_own_check_gives(chat, route):
     q = "I'm breastfeeding and have heart health worries"
-    assert chat._not_for_children(q, []).nursing_cautions == ()
+    named = {s for s, _w in chat._not_for_children(q, []).nursing_cautions}
+    assert named == {"heart-health"}
     text, _ = _events(_post(chat, route, q))
-    assert al.NURSING_LINES[0] in text and al.AGE_WEIGHT_LINE in text, text
+    caution = chat._PRODUCTS["products"]["heart-health"]["warning"].strip()
+    assert text.count(caution) == 1 and al.NURSING_LINES[0] not in text, text
+
+
+@pytest.mark.parametrize("q,slug", [("I'm breastfeeding. reverse age ok?", "reverse-age"),
+                                    ("I'm breastfeeding, sleep syntropy ok?", "sleep-syntropy")])
+def test_a_lowercase_name_still_brings_the_caution(chat, q, slug):
+    assert slug in {s for s, _w in chat._not_for_children(q, []).nursing_cautions}
+    text, _ = _events(_post(chat, "chat", q))
+    caution = chat._PRODUCTS["products"][slug]["warning"].strip()
+    assert " ".join(caution.split()) in " ".join(text.split()) and al.NURSING_LINES[0] not in text, text
 
 
 def test_a_caution_already_in_the_answer_stays_where_it_is(chat):
@@ -483,18 +498,6 @@ def test_a_nursing_mother_asking_about_her_baby_and_reverse_age(chat, route):
     assert al.NURSING_LINES[0] not in text and al.AGE_WEIGHT_LINE not in text
 
 
-@pytest.mark.parametrize("q,named", [
-    ("I'm breastfeeding and have heart health worries", False),
-    ("I'm breastfeeding. Is Heart Health ok?", True),
-    ("I'm breastfeeding, can I take heart health?", True),
-    ("I'm breastfeeding. can i take reverse age?", True),
-    ("I'm breastfeeding and worried about my reverse age goals", False),
-])
-def test_the_guard_reads_a_name_of_everyday_words_strictly(chat, q, named):
-    got = {s for s, _w in chat._not_for_children(q, []).nursing_cautions}
-    assert bool(got) is named, (q, got)
-
-
 @pytest.mark.parametrize("x", [
     "I won't recommend more than a quarter teaspoon for a baby.",
     "I can't recommend any products over 5 mg for a child this small.",
@@ -509,3 +512,79 @@ def test_a_number_unit_limit_or_condition_is_never_cut_even_if_the_list_widens(m
     """The second line of defence: with the list matching every sentence, these still stay."""
     monkeypatch.setattr(cm, "_REFUSAL", re.compile(r".*"))
     assert not cm.refusal_sentence(x), x
+
+
+# ── round 5 ──────────────────────────────────────────────────────────────────
+RA = "Is Reverse AGE any good?"
+NURSE_ENERGY = "I'm breastfeeding, what helps my energy?"
+KID = "my 6 year old can't sleep, what helps?"
+
+
+@pytest.mark.parametrize("first,second", [
+    ((NURSE_ENERGY, [RA]), (NURSE_ENERGY, [])),       # caution pass, then a 2a pass
+    ((NURSE_ENERGY, []), (NURSE_ENERGY, [RA])),       # 2a pass, then a caution pass
+])
+def test_two_passes_on_different_turns_never_show_2a_with_the_caution(chat, first, second):
+    caution = " ".join(chat._PRODUCTS["products"]["reverse-age"]["warning"].split())
+    text = "Rest early."
+    for q, turns in (first, second):
+        text = chat._without_barred(text, chat._not_for_children(q, turns), q)
+    flat = " ".join(text.split())
+    assert flat.count(caution) == 1, text
+    assert al.NURSING_LINES[0] not in text and al.AGE_WEIGHT_LINE not in text, text
+    for line in al.CONTACT_LINES:
+        assert text.count(line) == 1, text
+    assert text.endswith("\n\n".join(al.CONTACT_LINES))
+
+
+@pytest.mark.parametrize("order", [(KID, NURSE_ENERGY), (NURSE_ENERGY, KID)])
+def test_two_passes_child_then_nursing_and_back_keep_each_line_once(chat, order):
+    text = "Rest early."
+    for q in order:
+        text = chat._without_barred(text, chat._not_for_children(q, []), q)
+    for line in al.FIXED_LINES:
+        assert text.count(line) <= 1, text
+    for line in al.CONTACT_LINES:
+        assert text.count(line) == 1, text
+    last = chat._not_for_children(order[1], [])
+    assert (al.NURSING_LINES[0] in text) is (last.kind == "nursing"), text
+    assert text.endswith("\n\n".join(al.CONTACT_LINES))
+
+
+def test_sustain_s_caution_keeps_breast_support_s_inside_it(chat, monkeypatch):
+    q = "I'm breastfeeding. Can I take Sustain?"
+    caution = chat._PRODUCTS["products"]["sustain"]["warning"].strip()
+    inner = " ".join(chat._PRODUCTS["products"]["breast-support"]["warning"].split())
+    assert inner in " ".join(caution.split())                     # the case: one inside the other
+    lead = chat._PRE_TERMS_CAUTION_LEAD.format(name="Sustain")
+    _model_says(chat, monkeypatch, lead + "\n\n" + caution + "\n\nRest when you can.")
+    for route in ("chat", "report"):
+        text, _ = _events(_post(chat, route, q))
+        assert text.count(caution) == 1, text
+        assert al.NURSING_LINES[0] not in text
+        for line in al.CONTACT_LINES:
+            assert _once(text, line), text
+
+
+@pytest.mark.parametrize("text,out", [
+    ("**I can't recommend any remedy. Rest well.**", "Rest well."),
+    ("Rest well. **I can't recommend any remedy.** Sleep early.", "Rest well. Sleep early."),
+    ("_I can't recommend any remedy. Rest well._", "Rest well."),
+    ("*Rest well. I can't recommend any remedy.*", "Rest well."),
+    ("Rest **well**. I can't recommend any remedy.", "Rest **well**."),
+])
+def test_no_lone_markdown_is_left_by_a_removed_sentence(text, out):
+    assert cm.without_refusals(text) == out
+
+
+def test_the_cut_of_other_cautions_spares_a_kept_one_that_holds_them(chat):
+    """The routes answer "Can I take Sustain?" with code's own caution reply, so this reads
+    the model's quoting of it straight through the gate's cleaning."""
+    q = "I'm breastfeeding. Can I take Sustain?"
+    caution = chat._PRODUCTS["products"]["sustain"]["warning"].strip()
+    lead = chat._PRE_TERMS_CAUTION_LEAD.format(name="Sustain")
+    barred = chat._not_for_children(q, [])
+    assert "breast-support" in barred and "sustain" in {s for s, _w in barred.nursing_cautions}
+    out = chat._without_barred(lead + "\n\n" + caution + "\n\nRest when you can.", barred, q)
+    assert out.count(caution) == 1, out
+    assert out.startswith(lead + "\n\n" + caution + "\n\nRest when you can.\n\n" + al.CONTACT_LINES[0]), out

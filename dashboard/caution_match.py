@@ -384,26 +384,10 @@ def points_back(query):
     return bool(_POINTS_BACK.search(q)) and not _MOVES_ON.search(q) and len(q.split()) <= 12
 
 
-_CAPS = str.maketrans("", "", "™®")
-
-
-def asked_about(query, name, strict=False):
+def asked_about(query, name):
     """The visitor's own message asks about this product. A one-word name in lowercase needs
-    the place a product stands in: "is clarity ok for my son?", not "he needs mental clarity".
-    `strict` (card #1669) holds a name of several words to the same: "Heart Health" or "take
-    heart health", never "I have heart health worries"."""
+    the place a product stands in: "is clarity ok for my son?", not "he needs mental clarity"."""
     words = name.split()
-    if len(words) > 1 and strict:
-        if not names_product(query, name):
-            return False
-        caps = r"[\s-]+".join(re.escape(w) if w.isupper() else re.escape(w[:1].upper()) + re.escape(w[1:].lower())
-                              for w in name.translate(_CAPS).split())
-        low = r" ".join(re.escape(w.lower()) for w in name.translate(_CAPS).split())
-        return bool(re.search(r"(?<!\w)" + caps + r"(?!\w)", str(query or "").translate(_PLAIN))
-                    or re.search(r"(?:\*\*|\[)\s*" + low, str(query or ""), re.I)
-                    or re.search(r" (?:is|about|take|taking|use|using|try|trying|buy|bought|order|ordered|give|giving|"
-                                 r"called|bottle of|capsules of) (?:(?:him|her|them|the|your|some|my \w+) )?" + low + r"(?!\w)",
-                                 norm(query)))
     if len(words) > 1 or not words:
         return names_product(query, name)
     return bool(re.search(r" (?:is|are|about|give|giving|have|having|take|taking|use|using|try|buy|bought|order|ordered|got|does|would|could|will|can|should|product|called|whats in|bottle of|capsules of|doses? of|mg of) (?:(?:him|her|them|the|your|some|my \w+) )?"
@@ -525,6 +509,17 @@ def refusal_sentence(sentence) -> bool:
     return bool(_REFUSAL.match(plain)) and not _NEVER_CUT.search(plain) and not _CAUTION_WORD.search(plain)
 
 
+def _balanced(line) -> str:
+    """The line without a bold or italic mark a removed sentence left with no partner."""
+    if line.count("**") % 2:
+        line = line.replace("**", "")
+    if len(re.findall(r"(?<![\w*])\*(?!\*)|(?<!\*)\*(?![\w*])", line)) % 2:
+        line = re.sub(r"(?<!\*)\*(?!\*)", "", line)
+    if len(re.findall(r"(?<!\w)_|_(?!\w)", line)) % 2:
+        line = re.sub(r"(?<!\w)_|_(?!\w)", "", line)
+    return " ".join(line.split())
+
+
 def without_refusals(text, keep=None) -> str:
     """The text without the sentences that are only a refusal (card #1669). A line with none
     is left exactly as it was. `keep(sentence)` true keeps a sentence regardless."""
@@ -536,7 +531,7 @@ def without_refusals(text, keep=None) -> str:
             out.append(ln)
             continue
         changed = True
-        body = " ".join(kept).strip()
+        body = _balanced(" ".join(kept).strip())
         # Bold or a list mark left with nothing in it goes with the sentence.
         if body and re.sub(r"[\s*_>#-]+", "", body):
             out.append(body)

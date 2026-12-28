@@ -5526,12 +5526,11 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
     return out
 
 
-def _asked_in(text, candidates, strict=False) -> set:
+def _asked_in(text, candidates) -> set:
     """The slugs among `candidates` ({slug: [names]}) the visitor's message asks about: the
     gate's own test for a product she named (asked_about), or its page linked."""
     links = {m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(str(text or ""))}
-    return {s for s in candidates if any(_caution_match.asked_about(text, n, strict) for n in candidates[s])
-            or s in links}
+    return {s for s in candidates if any(_caution_match.asked_about(text, n) for n in candidates[s]) or s in links}
 
 
 def _nursing_cautions_named(query, earlier, products, names) -> tuple:
@@ -5546,8 +5545,10 @@ def _nursing_cautions_named(query, earlier, products, names) -> tuple:
             cands[slug] = (names.get(slug) or [slug], parts)
     named = set()
     for t in [str(query or ""), *[str(x) for x in earlier or ()]]:
-        # Strict: a name of everyday words ("heart health worries") is not a product asked about.
-        named |= _asked_in(t, {s: v[0] for s, v in cands.items()}, strict=True)
+        # The gate's own check, not a stricter one. A miss would show "take it for the baby"
+        # beside a product her caution bars; a false match ("heart health worries" reads as
+        # Heart Health) only shows that product's caution instead of 2a. The miss is the worse.
+        named |= _asked_in(t, {s: v[0] for s, v in cands.items()})
     got = [(x, str(products[x]["warning"]).strip()) for s in sorted(named) for x in cands[s][1]]
     return tuple(dict.fromkeys(got))
 
@@ -5668,23 +5669,43 @@ def _with_gate_tail(text, barred) -> str:
     if not getattr(barred, "gate", False):
         return text
     text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution)
+    kind, allowed = getattr(barred, "kind", "child"), getattr(barred, "allowed", ())
     cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
-    paras = _allowlist.gate_tail(getattr(barred, "kind", "child"), getattr(barred, "allowed", ()), cautions)
-    if not paras:
+    if not _allowlist.gate_tail(kind, allowed, cautions):
         return text
-    at = text.index("\u27e6") if "\u27e6" in text else len(text)
-    shown = " ".join(text[:at].split())
-    there = {c for c in cautions if " ".join(c.split()) in shown}
-    paras = [p for p in paras if p not in there]
-    for p in sorted(set(paras), key=len, reverse=True):
+    # Every fixed line of every block, whichever block an earlier pass added: the scan chat
+    # reads the same answer twice, with different turns (review round 5).
+    for p in sorted(set(_allowlist.FIXED_LINES), key=len, reverse=True):
         text = text.replace(p, "")
     text = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", text)
+    at = text.index("\u27e6") if "\u27e6" in text else len(text)
+    shown = " ".join(text[:at].split())
+    if kind == "nursing" and not cautions:
+        # A caution that bars her is already shown (an earlier pass, or the model quoting it):
+        # never "take it for the baby" beside it.
+        cautions = [w for w in _nursing_barring_cautions() if " ".join(w.split()) in shown]
+    there = {c for c in cautions if " ".join(c.split()) in shown}
+    paras = [p for p in _allowlist.gate_tail(kind, allowed, cautions) if p not in there]
     # Before the follow-up marker lines, which the page reads and does not show.
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
     head, rest = text[:at].strip(), text[at:].strip()
     if not head:
         head = _caution_match.ASK_MORE
     return "\n\n".join(x for x in (head, "\n\n".join(paras), rest) if x)
+
+
+_NURSING_BARRING = {"key": None, "cautions": ()}
+
+
+def _nursing_barring_cautions() -> tuple:
+    """The served caution of every product whose caution says not while breastfeeding."""
+    products = (_PRODUCTS or {}).get("products", {}) or {}
+    key = (id(products), len(products))
+    if _NURSING_BARRING["key"] != key:
+        got = [str(p.get("warning") or "").strip() for p in products.values()]
+        _NURSING_BARRING.update(key=key, cautions=tuple(dict.fromkeys(
+            w for w in got if w and _caution_match.not_while_breastfeeding(w))))
+    return _NURSING_BARRING["cautions"]
 
 
 def _without_barred_only(text, barred, query) -> str:
@@ -5700,9 +5721,22 @@ def _without_barred_only(text, barred, query) -> str:
             kept = {s for s in asked if _bars_this_visitor(s, barred)} | {
                 s for s, _w in getattr(barred, "nursing_cautions", ()) or ()}   # card #1669 quotes them
             keep_words = set(_caution_sentences(kept))
+            # A kept caution is held whole while the others are cut: Breast Support's whole
+            # caution sits inside Sustain's, and must not be cut out of it (review round 5).
+            products = (_PRODUCTS or {}).get("products", {}) or {}
+            whole = sorted({w for x in _with_bundle_parts(sorted(kept), products)
+                            if len(w := " ".join(str((products.get(x) or {}).get("warning") or "").split())) > 20},
+                           key=len, reverse=True)
+            held = {}
+            for i, w in enumerate(whole):
+                if w in text:
+                    held[f"\x00kept{i}\x00"] = w
+                    text = text.replace(w, f"\x00kept{i}\x00")
             for w in _caution_sentences(set(barred) - kept):
                 if w not in keep_words:
                     text = text.replace(w, "")
+            for k, w in held.items():
+                text = text.replace(k, w)
         text = _caution_match.without(text, lambda t: _gate_names(t, barred, asked))
     elif not why_line or why_line in text or not _caution_match.asks_for_something(query, text):
         return text
