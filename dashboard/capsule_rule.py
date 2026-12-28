@@ -43,7 +43,10 @@ _DRCAPS_NAMES = {
     "vitamin-c-syntropy": "Vitamin C Syntropy", "clear-the-way": "Clear the Way",
     "fibrosolve": "Fibrosolve",
 }
-DRCAPS = [_DRCAPS_NAMES.get(s, s) for s, k in capsule_copy.CAPSULE_BY_SLUG.items() if k == "drcaps"]
+# Microbiome is DRcaps but left out: its own approved directions stay its only answer.
+_NOT_SIZE4 = frozenset({"microbiome"})
+DRCAPS = [_DRCAPS_NAMES.get(s, s) for s, k in capsule_copy.CAPSULE_BY_SLUG.items()
+          if k == "drcaps" and s not in _NOT_SIZE4]
 
 # Named approved answers. Each is one entry; add a third the same way.
 EXCEPTIONS = [

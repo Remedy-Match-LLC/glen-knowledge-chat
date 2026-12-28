@@ -309,7 +309,7 @@ def test_the_size4_answer_is_for_adults_and_drcaps_only():
     assert NEVER_FOR_A_CHILD in size4
     from dashboard import capsule_copy
     drcaps = [s for s, k in capsule_copy.CAPSULE_BY_SLUG.items() if k == "drcaps"]
-    assert len(cr.DRCAPS) == len(drcaps) == 9
+    assert len(drcaps) == 9 and len(cr.DRCAPS) == 8
     for name in cr.DRCAPS:
         assert name in size4
     assert "Spike Shield" not in size4                 # pullulan, not DRcaps
@@ -339,3 +339,12 @@ def test_the_child_gated_chat_still_sends_the_rule_and_the_child_limit(appmod, m
     assert system.count(cr.RULE.strip()) == 1
     assert system.count(NEVER_FOR_A_CHILD) == 1
     assert gated and any(gated)                       # the gate did fire for this question
+
+
+def test_microbiome_keeps_only_its_own_directions():
+    """Coordinator, 28 Dec 2026: Microbiome is DRcaps, but the size 4 answer is not for it."""
+    size4 = cr.EXCEPTIONS[1]["text"]
+    listed = size4.split("opening a capsule of ", 1)[1].split(", you may give", 1)[0]
+    assert "Microbiome" not in listed.split(", ")
+    assert "Microbiome" not in cr.DRCAPS
+    assert "Microbiome's approved directions" in cr.EXCEPTIONS[0]["text"]
