@@ -41,6 +41,10 @@ DESCRIPTION_ONLY = ["nerve-repair"]
 CARD_1288_NEW = ["spleen-support", "nous-energy", "macular-wellness-crocin", "immune-intelligence-powder"]
 APPENDED = {"sleep-syntropy": None, "vitality": None, "spike-shield": None, "vitreous-vitality": None,
             "stress-release": None}
+# Sentences added after the appended vinpocetine line. Sleep Syntropy: 5-HTP, cards 1302 and
+# 1303, held by tests/test_5htp_warnings_cards_1302_1303.py.
+from tests.test_5htp_warnings_cards_1302_1303 import FIVE_HTP, FIVE_HTP_SLEEP  # noqa: E402
+AFTER_LINE = {"sleep-syntropy": FIVE_HTP + " " + FIVE_HTP_SLEEP}
 # A later caution line follows the vinpocetine line (iodine, Glen "yes" 2026-10-31).
 FOLLOWED = {
     # Glen "yes" in the marketing tab, 2026-11-04 (marketing/04 Copy/
@@ -133,8 +137,12 @@ def test_each_record_and_its_correction_carry_the_line(slug):
     if slug in CARD_1453:   # card #1453 rewrote these; the vinpocetine line stays in them
         assert p["warning"] == CARD_1453[slug] and LINE in p["warning"]
     elif slug in APPENDED:
-        before = APPENDED[slug] or p["warning"][:-len(LINE) - 1]
-        assert before and p["warning"] == _expected(slug, before)
+        w, tail = p["warning"], AFTER_LINE.get(slug)
+        if tail:
+            assert w.endswith(" " + tail)
+            w = w[:-len(tail) - 1]
+        before = APPENDED[slug] or w[:-len(LINE) - 1]
+        assert before and w == _expected(slug, before)
     elif slug in FOLLOWED:
         assert p["warning"] == _expected(slug) + " " + FOLLOWED[slug]
     elif slug in REPLACED:
