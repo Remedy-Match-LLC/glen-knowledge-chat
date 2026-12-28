@@ -12832,6 +12832,10 @@ _CARD_UNAVAILABLE = ("Card payment is temporarily unavailable — please try aga
 # Phase 3: customer-facing emailed invoice pay-link. OFF until tested in prod —
 # gates the OWNER "Send invoice" action and the public /invoice pay endpoints.
 INVOICE_PAYLINK_ENABLED = os.environ.get("INVOICE_PAYLINK_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+# Card 1578 (Glen, "computed"): the combined daily amount of an active that two or more
+# products on one order share. OFF by default. Console-only even when on: the client
+# wording is not approved, so no invoice page, PDF or print view carries it.
+INVOICE_SHARED_ACTIVES_ENABLED = os.environ.get("INVOICE_SHARED_ACTIVES_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 # Module-level qb alias so tests can monkeypatch appmod.qb.* and the engine path references it.
 try:
     from dashboard import qbo_billing as qb
@@ -67688,6 +67692,38 @@ def console_order_invoice_link(oid):
     tok = create_order_invoice_token(oid)
     return jsonify({"ok": True,
                     "link": f"{PUBLIC_BASE_URL.rstrip('/')}/invoice/{tok}?print=1"})
+
+
+def _invoice_shared_actives(order):
+    """{"overlaps", "skipped"} for one order: every active two or more of its products
+    share, with the combined daily amount (dashboard/shared_actives.py). Console only:
+    _invoice_summary never carries it, so no client surface can show it."""
+    from dashboard import shared_actives as _sa
+    lines = [{"slug": l.get("slug"), "qty": _bos_orders.line_qty(l, 0)}
+             for l in (order.get("items") or [])]
+    return _sa.shared_actives(lines, _get_product)
+
+
+@app.route("/api/console/order/<int:oid>/shared-actives", methods=["GET"])
+def console_order_shared_actives(oid):
+    """Console-only, read-only: the order's shared actives (card 1578). Off unless
+    INVOICE_SHARED_ACTIVES_ENABLED. Writes nothing and sends nothing."""
+    actor = _bos_actor()
+    if actor is None:
+        return jsonify({"ok": False, "error": "unauthorized"}), 401
+    if not INVOICE_SHARED_ACTIVES_ENABLED:
+        return jsonify({"ok": False, "error": "not enabled"}), 404
+    cx = db.connect(LOG_DB)
+    cx.row_factory = _sqlite3.Row
+    try:
+        order = _bos_orders.get_order(cx, oid)
+    finally:
+        cx.close()
+    if not order:
+        return jsonify({"ok": False, "error": "order not found"}), 404
+    resp = jsonify({"ok": True, "order_id": oid, **_invoice_shared_actives(order)})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def _order_tracking_fields(tracking_number):
