@@ -77,6 +77,14 @@ APPROVED = {
         "approves. If you take a blood thinner, consult your physician before use."),
 }
 APPROVED = {k: card_1452(v) for k, v in APPROVED.items()}   # card #1452
+# Card 1655 (Glen, 2026-12-28): Macular Wellness Lycopene takes marketing v4's After. The
+# card 1452 text above must still be what v4 started from, so check that before replacing it.
+from tests.test_danshen_caution_card_1655 import MW_LYCOPENE_V4 as _CARD_1655  # noqa: E402
+assert APPROVED["macular-wellness-lycopene"].replace(
+    "If you take a blood thinner", "If you take any other blood thinner").replace(
+    " The danshen in this formula can strengthen the effect of warfarin.", "") == _CARD_1655.split(
+    "strengthen the effect of warfarin. ", 1)[1]
+APPROVED["macular-wellness-lycopene"] = _CARD_1655
 
 
 def _data(name):
