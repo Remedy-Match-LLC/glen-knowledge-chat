@@ -209,8 +209,8 @@ EXCEPTION = "unless you are quoting a product's own approved directions word for
 MICROBIOME = "Microbiome's approved directions are one such case"
 
 
-def _together(system):
-    assert system.count(cr.RULE.strip()) == 1
+def _together(system, rule=None):
+    assert system.count((rule or cr.RULE).strip()) == 1
     i, j, k = (system.index(x) for x in ("Never tell anyone a capsule can be opened", EXCEPTION, MICROBIOME))
     assert i < j < k and k - i < 400        # one block, in this order
 
@@ -257,8 +257,12 @@ def test_the_catalog_chats_send_it(appmod, monkeypatch, route):
     assert r.status_code == 200
     systems = _scoped_system(appmod)
     assert len(systems) == 1
-    assert systems[0].count(cr.RULE) == 1
-    _together(systems[0])
+    assert systems[0].count(cr.SCOPED_RULE) == 1
+    _together(systems[0], cr.SCOPED_RULE)
+    # Round 2: scoped_reply forbids Remedy Match links and off-catalogue products.
+    for part in APPROVED_SIZE4:
+        assert part not in systems[0]
+    assert "remedymatch.com" not in systems[0] and "Empty Vegicaps Size 4" not in systems[0]
 
 
 # ---- Card 1667: the size 4 capsule answer -------------------------------------------------
@@ -307,12 +311,29 @@ def test_the_size4_answer_is_for_adults_and_drcaps_only():
     size4 = cr.EXCEPTIONS[1]["text"]
     assert size4.startswith("For an adult asking about opening a capsule of ")
     assert NEVER_FOR_A_CHILD in size4
-    from dashboard import capsule_copy
-    drcaps = [s for s, k in capsule_copy.CAPSULE_BY_SLUG.items() if k == "drcaps"]
-    assert len(drcaps) == 9 and len(cr.DRCAPS) == 8
     for name in cr.DRCAPS:
         assert name in size4
     assert "Spike Shield" not in size4                 # pullulan, not DRcaps
+
+
+SIZE4_SLUGS = {"glutathione-syntropy", "lipid-zyme", "scar-silk", "alkalize-bicarbonate-blend",
+               "lens-zyme", "vitamin-c-syntropy", "clear-the-way", "fibrosolve"}
+
+
+def test_the_size4_products_are_pinned_and_still_drcaps():
+    """Round 2: the list is pinned in capsule_rule.py. A drift in capsule_copy fails here."""
+    from dashboard import capsule_copy
+    assert isinstance(cr.SIZE4_SLUGS, tuple)
+    assert set(cr.SIZE4_SLUGS) == SIZE4_SLUGS and len(cr.SIZE4_SLUGS) == 8
+    for slug in cr.SIZE4_SLUGS:
+        assert capsule_copy.CAPSULE_BY_SLUG.get(slug) == "drcaps", slug
+    drcaps = {s for s, k in capsule_copy.CAPSULE_BY_SLUG.items() if k == "drcaps"}
+    assert drcaps - SIZE4_SLUGS == {"microbiome"}
+
+
+def test_an_unknown_slug_raises():
+    with pytest.raises(ValueError):
+        cr._names(("fibrosolve", "no-such-product"))
 
 
 def test_chat_sends_both_exceptions(appmod):

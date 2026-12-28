@@ -72,8 +72,9 @@ def scoped_reply(message, history, catalog, overlay=""):
                         for c in (catalog or []))
     msgs = list(history or []) + [{"role": "user", "content": str(message or "")}]
     try:
-        # 28 Dec 2026, log 4153: the capsule rule reaches these chats too.
-        out = _llm_json(_SYSTEM + (overlay + "\n\n" if overlay else "") + cat_txt + capsule_rule.RULE, msgs)
+        # 28 Dec 2026, log 4153: the capsule rule reaches these chats too, without the size 4
+        # answer, whose link this module forbids.
+        out = _llm_json(_SYSTEM + (overlay + "\n\n" if overlay else "") + cat_txt + capsule_rule.SCOPED_RULE, msgs)
     except Exception:
         return {"reply": "Sorry, I had trouble — please pick from the list.", "suggested_slugs": []}
     suggested = out.get("suggested_slugs") or []

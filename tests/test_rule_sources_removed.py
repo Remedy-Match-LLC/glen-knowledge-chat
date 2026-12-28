@@ -196,6 +196,7 @@ def test_the_prompts_own_headings_never_reach_a_visitor(text, shown):
 @pytest.mark.parametrize("rule", [
     "Opening capsules rule", "Capsule opening directive (2026-12-28)",
     "Standing instruction: open a capsule only if asked",
+    "Capsule rule", "capsule rules",
 ])
 def test_the_capsule_rule_is_removed(rule):
     """28 Dec 2026: the capsule rule (dashboard/capsule_rule.py) is a rule, not a source."""

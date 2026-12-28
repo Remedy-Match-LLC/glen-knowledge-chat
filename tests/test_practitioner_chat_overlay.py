@@ -28,9 +28,9 @@ def test_no_overlay_is_backward_compatible(monkeypatch):
     pc.scoped_reply("hi", [], cat)  # 3-arg legacy call
     sys = seen["system"]
     assert "OVERLAY" not in sys
-    # the legacy _SYSTEM + cat_txt assembly, then the capsule rule (log 4153, 28 Dec 2026)
+    # the legacy _SYSTEM + cat_txt assembly, then the capsule rule without the size 4 answer (log 4153, 28 Dec 2026)
     cat_txt = "\n".join(f"- {c['slug']}: {c.get('name','')} — {c.get('description','')}" for c in cat)
-    assert sys == pc._SYSTEM + cat_txt + capsule_rule.RULE
+    assert sys == pc._SYSTEM + cat_txt + capsule_rule.SCOPED_RULE
 
 
 def test_return_shape_unchanged(monkeypatch):
