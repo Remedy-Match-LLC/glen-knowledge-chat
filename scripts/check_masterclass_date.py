@@ -4,8 +4,8 @@
     python scripts/check_masterclass_date.py --date 2026-12-29
     python scripts/check_masterclass_date.py --event-id 123 --only-list <fingerprints>
 
---date prints the masterclass_events and calendar_events rows whose start falls on that
-date. --event-id counts that event's masterclass_registrations, and how many of those
+--date prints the masterclass_events rows and the community-series calendar_events rows
+whose start falls on that date: ids, times, status and flags, never a title or location. --event-id counts that event's masterclass_registrations, and how many of those
 addresses the weekly live invitation would send to: the job's own SES audience builder,
 the same --only-list fingerprints, and the job's own suppression rule. It prints counts
 only, never an address or a name.
@@ -187,40 +187,97 @@ def install_read_only():
     _db.connect = _read_only_connect
 
 
-def _rows(cx, sql, params):
+# No free text is printed: a topic, summary or location can name a client. Rows are the
+# fields below, as booleans where the value itself is not needed.
+_MASTER_SQL = ("SELECT m.id,m.start_ts,m.duration_min,m.price_cents,m.member_price_cents,"
+               "m.zoom_meeting_id,m.zoom_occurrence_id,m.registration_required,"
+               "s.zoom_meeting_id AS series_meeting_id FROM masterclass_events m "
+               "LEFT JOIN live_event_series s ON s.series_key='free-masterclass' "
+               "WHERE m.start_ts LIKE ? ORDER BY m.id")
+# Only the community series rows: a Group Coaching or MasterClass meeting id that is one of
+# the stable series, or the synthetic row app.py writes for a delegated MasterClass
+# (google_cal_id 'delegated', google_event_id 'masterclass-<id>'). Glen's own appointments
+# share the table, and a title match would admit "MasterClass follow-up with <client>".
+_CALENDAR_SQL = ('SELECT c.id,c.start,c."end",c.status,c.zoom_occurrence_id,'
+                 "c.zoom_registration_required,c.google_cal_id,c.google_event_id,"
+                 "s.series_key FROM calendar_events c "
+                 "LEFT JOIN live_event_series s ON s.zoom_meeting_id=c.zoom_meeting_id "
+                 "AND COALESCE(c.zoom_meeting_id,'')<>'' "
+                 "WHERE c.start LIKE ? AND (s.series_key IS NOT NULL OR "
+                 "(c.google_cal_id='delegated' AND c.google_event_id LIKE 'masterclass-%')) "
+                 "ORDER BY c.id")
+
+
+def _master_row(row):
+    meeting = str(row["zoom_meeting_id"] or "")
+    return {"id": row["id"], "start": row["start_ts"], "duration_min": row["duration_min"],
+            "price_cents": row["price_cents"],
+            "member_price_cents": row["member_price_cents"],
+            "has_meeting_id": bool(meeting),
+            "meeting_is_free_masterclass_series": bool(meeting)
+            and meeting == str(row["series_meeting_id"] or ""),
+            "has_occurrence_id": bool(row["zoom_occurrence_id"]),
+            "registration_required": bool(row["registration_required"])}
+
+
+def _calendar_row(row):
+    kind = row["series_key"] or "delegated-masterclass"
+    return {"id": row["id"], "start": row["start"], "end": row["end"],
+            "status": row["status"], "kind": kind,
+            "has_occurrence_id": bool(row["zoom_occurrence_id"]),
+            "registration_required": bool(row["zoom_registration_required"])}
+
+
+def _dict_rows(cx, sql, params):
     cur = cx.execute(sql, params)
     cols = [d[0] for d in cur.description or ()]
     return [dict(zip(cols, tuple(row))) for row in cur.fetchall()]
 
 
-# Explicit columns: masterclass_events.zoom_join_url can be a host link, so it is left out.
-_MASTER_SQL = ("SELECT id,topic,start_ts,duration_min,price_cents,zoom_meeting_id,"
-               "zoom_occurrence_id,registration_required,created_at FROM masterclass_events "
-               "WHERE start_ts LIKE ? ORDER BY id")
-_CALENDAR_SQL = ('SELECT id,summary,start,"end",status,location,calendar_name,zoom_meeting_id,'
-                 "zoom_occurrence_id,zoom_registration_required FROM calendar_events "
-                 "WHERE start LIKE ? AND (google_cal_id='community' "
-                 "OR lower(summary) LIKE '%group coaching%' OR lower(summary) LIKE '%masterclass%') "
-                 "ORDER BY id")
-# Only the community sessions: the same table holds Glen's own appointments, whose
-# titles can name a client.
-
-
 def date_report(appmod, day):
     with _db.connect(appmod.LOG_DB) as cx:
-        return {"date": day,
-                "masterclass_events": _rows(cx, _MASTER_SQL, (day + "%",)),
-                "calendar_events": _rows(cx, _CALENDAR_SQL, (day + "%",))}
+        master = [_master_row(r) for r in _dict_rows(cx, _MASTER_SQL, (day + "%",))]
+        calendar = [_calendar_row(r) for r in _dict_rows(cx, _CALENDAR_SQL, (day + "%",))]
+    return {"date": day, "masterclass_events": master, "calendar_events": calendar,
+            "counts": {"masterclass_events": len(master), "calendar_events": len(calendar),
+                       "calendar_visible": sum(1 for r in calendar
+                                               if r["status"] == "visible")}}
+
+
+def _held(cx, weekly, campaign_id):
+    """Addresses this campaign's ledger has sent or claimed, by the job's own HOLD_STATES."""
+    marks = ",".join("?" * len(weekly.HOLD_STATES))
+    try:
+        rows = cx.execute("SELECT email FROM weekly_live_invitation_recipients "
+                          f"WHERE campaign_id=? AND status IN ({marks})",
+                          (campaign_id, *weekly.HOLD_STATES)).fetchall()
+    except _db.OperationalError:
+        return set()
+    return {weekly._email(r[0]) for r in rows}
+
+
+def _day_claimed(cx, weekly, day):
+    try:
+        rows = cx.execute("SELECT email FROM weekly_live_invitation_day_claims "
+                          "WHERE target_date=?", (day,)).fetchall()
+    except _db.OperationalError:
+        return set()
+    return {weekly._email(r[0]) for r in rows}
 
 
 def registration_report(weekly, event_id, only_list):
     """Counts only. The would-send set is the SES path's: the job's audience builder,
-    narrowed by the fingerprints, less anyone the job's suppression rule drops."""
+    narrowed by the fingerprints, less anyone the job's suppression rule drops. The
+    'after ledger' figures also drop anyone already sent or claimed for the event's date,
+    in either mode's campaign or the shared per-date claim."""
+    from datetime import date as _date
     from scripts import live_invitation_allowlist as allowlist
     appmod = weekly.appmod
     with _db.connect(appmod.LOG_DB) as cx:
         rows = cx.execute("SELECT email FROM masterclass_registrations WHERE event_id=?",
                           (event_id,)).fetchall()
+        event = cx.execute("SELECT start_ts FROM masterclass_events WHERE id=?",
+                           (event_id,)).fetchone()
     registered = {weekly._email(row[0]) for row in rows}
     registered.discard("")
     audience, _tags, paid, certification = weekly._build_audience_local()
@@ -228,15 +285,30 @@ def registration_report(weekly, event_id, only_list):
     if fingerprints is not None:
         audience = {e: c for e, c in audience.items() if allowlist.allows(fingerprints, e)}
     waived = paid | certification
+    day = str(event[0])[:10] if event and event[0] else ""
     with _db.connect(appmod.LOG_DB) as cx:
         would_send = {e for e in audience if not weekly._suppressed_for_invitation(cx, e, waived)}
-    return {"event_id": event_id,
+        if day:
+            target = _date.fromisoformat(day)
+            held_mc = _held(cx, weekly, weekly._campaign_for(True, target))
+            held_weekly = _held(cx, weekly, weekly._campaign_for(False, target))
+            held_day = _day_claimed(cx, weekly, day)
+        else:
+            held_mc = held_weekly = held_day = set()
+    held = held_mc | held_weekly | held_day
+    after = would_send - held
+    return {"event_id": event_id, "event_date": day or None,
             "registration_rows": len(rows),
             "registered_addresses": len(registered),
             "allowlist_applied": fingerprints is not None,
             "allowlist_size": len(fingerprints) if fingerprints is not None else None,
             "would_send_total": len(would_send),
+            "would_send_after_ledger": len(after),
+            "already_held_masterclass_campaign": len(would_send & held_mc),
+            "already_held_weekly_campaign": len(would_send & held_weekly),
+            "already_held_day_claim": len(would_send & held_day),
             "registered_in_would_send": len(registered & would_send),
+            "registered_in_would_send_after_ledger": len(registered & after),
             "registered_not_in_would_send": len(registered - would_send)}
 
 

@@ -35,7 +35,7 @@ def checker(monkeypatch, tmp_path):
     from scripts import check_masterclass_date as chk
     from scripts import weekly_live_invitation as weekly
     import app as appmod
-    from dashboard import masterclass as _mc
+    from dashboard import masterclass as _mc, live_event_series as _les
     path = str(tmp_path / "chat_log.db")
     _seed(path)
     monkeypatch.setattr(appmod, "LOG_DB", path)
@@ -47,12 +47,23 @@ def checker(monkeypatch, tmp_path):
                    "zoom_occurrence_id,registration_required,zoom_join_url) VALUES "
                    "(41,'Free Wellness Whispering MasterClass','2026-12-29T14:00:00',"
                    "'22222222222','occ-1229',1,'https://zoom.test/s/HOST-START')")
-        for summary, cal in (("Call with Stranger Person", "glen"),
-                             ("Group Coaching", "community")):
+        _les.upsert_series(cx, "free-masterclass", "Free Wellness Whispering MasterClass",
+                           "22222222222", "")
+        _les.upsert_series(cx, "group-coaching", "Group Coaching", "11111111111", "")
+        # (summary, google_cal_id, google_event_id, zoom_meeting_id, location)
+        for summary, cal, gid, meeting, loc in (
+                ("Call with Stranger Person", "glen", "ev-1", "", "Zoom"),
+                # A private appointment that a title match would have admitted.
+                ("MasterClass follow-up with Stranger Person", "glen", "ev-2",
+                 "55555555555", "Stranger Person's house"),
+                ("Group Coaching with Stranger Person", "glen", "ev-3", "", "Zoom"),
+                ("Group Coaching", "community", "ev-4", "11111111111", "Zoom"),
+                ("MasterClass: Wellness Whispering", "delegated", "masterclass-41", "", "Zoom")):
             cx.execute("INSERT INTO calendar_events (pushed_at,google_event_id,calendar_name,"
-                       'summary,start,"end",status,google_cal_id) VALUES '
-                       "('x',?,'c',?,'2026-12-29T15:00:00','2026-12-29T16:00:00','visible',?)",
-                       ("ev-" + cal, summary, cal))
+                       'summary,start,"end",status,google_cal_id,zoom_meeting_id,location,'
+                       "zoom_occurrence_id) VALUES "
+                       "('x',?,'c',?,'2026-12-29T15:00:00','2026-12-29T16:00:00','visible',"
+                       "?,?,?,'occ')", (gid, summary, cal, meeting, loc))
         for email, name in ((TAGGED, "Pat Example"), (E4L, "Lee Example"),
                             (BOUNCED, "Bo Example"), (FREE_HUB_OPTOUT, "Ann Example"),
                             (STRANGER, "Stranger Person")):
@@ -91,6 +102,40 @@ def test_registration_counts_name_no_one(checker, capsys):
     assert report["would_send_total"] == 4          # MAILABLE in the SES tests
     assert report["registered_in_would_send"] == 2  # TAGGED, E4L
     assert report["registered_not_in_would_send"] == 3
+    assert report["would_send_after_ledger"] == 4
+    assert report["registered_in_would_send_after_ledger"] == 2
+
+
+def test_the_ledger_is_subtracted_from_would_send(checker, capsys):
+    """TAGGED already sent in the MasterClass campaign, E4L claimed by the weekly one for
+    the same date, BOARD_ONLY held by a day claim. A failed row holds nobody."""
+    chk, path = checker
+    from scripts import weekly_live_invitation as weekly
+    with sqlite3.connect(path) as cx:
+        weekly._init_run_tables(cx)
+        for campaign, email, status in (
+                ("weekly-live-masterclass-2026-12-29", TAGGED, "sent"),
+                ("weekly-live-community-2026-12-29", E4L, "sending"),
+                ("weekly-live-community-2026-12-29", PAID_HUB_OPTOUT, "failed"),
+                ("weekly-live-community-2026-12-30", PAID_HUB_OPTOUT, "sent")):
+            cx.execute("INSERT INTO weekly_live_invitation_recipients "
+                       "(campaign_id,email,status) VALUES (?,?,?)", (campaign, email, status))
+        cx.execute("INSERT INTO weekly_live_invitation_day_claims "
+                   "(target_date,email,campaign_id) VALUES "
+                   "('2026-12-29',?,'weekly-live-community-2026-12-29')", (BOARD_ONLY,))
+        cx.commit()
+    argument, _ = allowlist.encode(EVERYONE + [STRANGER], KEY)
+    out = _run(chk, capsys, "--event-id", "41", "--only-list", argument)
+    assert "@" not in out
+    report = json.loads(out)["registrations"]
+    assert report["event_date"] == "2026-12-29"
+    assert report["would_send_total"] == 4
+    assert report["would_send_after_ledger"] == 1          # PAID_HUB_OPTOUT only
+    assert report["already_held_masterclass_campaign"] == 1
+    assert report["already_held_weekly_campaign"] == 1
+    assert report["already_held_day_claim"] == 1
+    assert report["registered_in_would_send"] == 2
+    assert report["registered_in_would_send_after_ledger"] == 0
 
 
 def test_the_allowlist_narrows_the_would_send_set(checker, capsys):
@@ -101,14 +146,31 @@ def test_the_allowlist_narrows_the_would_send_set(checker, capsys):
     assert report["registrations"]["registered_in_would_send"] == 1
 
 
-def test_the_date_report_shows_the_rows_but_no_host_link_or_private_title(checker, capsys):
+def test_the_date_report_prints_no_free_text(checker, capsys):
     chk, _ = checker
     out = _run(chk, capsys, "--date", "2026-12-29")
     report = json.loads(out)
-    assert [r["id"] for r in report["masterclass_events"]] == [41]
-    assert report["masterclass_events"][0]["zoom_occurrence_id"] == "occ-1229"
-    assert [r["summary"] for r in report["calendar_events"]] == ["Group Coaching"]
-    assert "HOST-START" not in out and "Stranger" not in out
+    master = report["masterclass_events"]
+    assert [r["id"] for r in master] == [41]
+    assert master[0]["has_occurrence_id"] is True
+    assert master[0]["meeting_is_free_masterclass_series"] is True
+    for row in master + report["calendar_events"]:
+        assert not {"topic", "summary", "location", "description"} & set(row)
+    for text in ("HOST-START", "Stranger", "follow-up", "house", "Wellness", "occ-1229",
+                 "22222222222", "11111111111"):
+        assert text not in out
+
+
+def test_only_community_series_calendar_rows_are_listed(checker, capsys):
+    """"MasterClass follow-up with <client>" and "Group Coaching with <client>" are Glen's
+    own appointments: a title match admitted them. Only the series row and the delegated
+    masterclass-<id> row are community sessions."""
+    chk, _ = checker
+    report = json.loads(_run(chk, capsys, "--date", "2026-12-29"))
+    kinds = [r["kind"] for r in report["calendar_events"]]
+    assert kinds == ["group-coaching", "delegated-masterclass"]
+    assert report["counts"] == {"masterclass_events": 1, "calendar_events": 2,
+                                "calendar_visible": 2}
 
 
 def test_nothing_is_written(checker, capsys):

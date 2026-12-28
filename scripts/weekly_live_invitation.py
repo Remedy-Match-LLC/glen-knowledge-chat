@@ -458,9 +458,10 @@ def _masterclass_copy(first_name, portal_url, eligible, target_date, email="", *
     return text, body_html
 
 
-def _masterclass_gate(target_date):
-    """The MasterClass half of _event_gate, with the same identity-safe checks. Group
-    Coaching is not required: there is none that week."""
+def _masterclass_gate(target_date, duration_min=None):
+    """The MasterClass half of _event_gate, with the same identity-safe checks, plus what
+    the copy promises: free to everyone, at the advertised hour, for `duration_min`, on the
+    stable free-masterclass Zoom series. Group Coaching is not required: there is none."""
     day = target_date.isoformat()
     with appmod.db.connect(appmod.LOG_DB) as cx:
         cx.row_factory = appmod.sqlite3.Row
@@ -468,7 +469,8 @@ def _masterclass_gate(target_date):
             "SELECT series_key,zoom_meeting_id,registration_required,recurring "
             "FROM live_event_series WHERE series_key='free-masterclass'").fetchone()
         master = cx.execute(
-            "SELECT id,start_ts,zoom_meeting_id,zoom_occurrence_id,registration_required "
+            "SELECT id,start_ts,duration_min,price_cents,member_price_cents,zoom_meeting_id,"
+            "zoom_occurrence_id,registration_required "
             "FROM masterclass_events WHERE lower(topic) LIKE '%wellness whispering%' "
             "AND start_ts LIKE ? ORDER BY id DESC LIMIT 1", (day + "%",)).fetchone()
     issues = []
@@ -477,24 +479,97 @@ def _masterclass_gate(target_date):
         issues.append("free-masterclass stable series missing")
     if not master:
         issues.append("MasterClass portal occurrence missing")
-    elif not master["zoom_occurrence_id"] or not master["registration_required"]:
-        issues.append("MasterClass occurrence is not identity-safe")
+    else:
+        if not master["zoom_occurrence_id"] or not master["registration_required"]:
+            issues.append("MasterClass occurrence is not identity-safe")
+        meeting = str(master["zoom_meeting_id"] or "").strip()
+        if not meeting:
+            issues.append("MasterClass has no Zoom meeting id")
+        elif series and meeting != str(series["zoom_meeting_id"] or "").strip():
+            issues.append("MasterClass Zoom meeting is not the free-masterclass series")
+        if int(master["price_cents"] or 0) != 0 or int(master["member_price_cents"] or 0) != 0:
+            issues.append("MasterClass is not free")
+        if duration_min is None or int(master["duration_min"] or 0) != int(duration_min):
+            issues.append(f"MasterClass duration is {master['duration_min']} minutes, "
+                          f"expected {duration_min}")
+        try:
+            start = datetime.fromisoformat(str(master["start_ts"] or "")[:19])
+        except ValueError:
+            start = None
+        expected = _masterclass_start(target_date).replace(tzinfo=None)
+        if start != expected:
+            issues.append(f"MasterClass starts at {master['start_ts']}, "
+                          f"expected {expected.isoformat()}")
     return {"ok": not issues, "issues": issues, "mode": "masterclass-only",
             "masterclass_event_id": master["id"] if master else None,
             "masterclass_meeting_id": master["zoom_meeting_id"] if master else "",
             "masterclass_occurrence_id": master["zoom_occurrence_id"] if master else ""}
 
 
-def _mode(masterclass_only):
+def _mode(masterclass_only, duration_min=None):
     """The subject, copy, gate and campaign id for a run. Names are looked up at call
     time, so the default mode calls exactly the functions it always called."""
     if masterclass_only:
         return {"subject": _masterclass_subject, "copy": _masterclass_copy,
-                "gate": _masterclass_gate, "prefix": MASTERCLASS_CAMPAIGN_PREFIX,
+                "gate": lambda d: _masterclass_gate(d, duration_min),
+                "prefix": MASTERCLASS_CAMPAIGN_PREFIX,
                 "name": "Weekly Live MasterClass", "test_name": "Weekly Live MasterClass Test"}
     return {"subject": _subject, "copy": _copy, "gate": _event_gate,
             "prefix": "weekly-live-community", "name": "Weekly Live Community",
             "test_name": "Weekly Live Test"}
+
+
+def _require_duration(args):
+    """The gate checks the event's length against this, so it cannot be left to a default."""
+    if getattr(args, "masterclass_only", False):
+        duration = getattr(args, "duration", None)
+        if not duration or int(duration) <= 0:
+            raise RuntimeError("--masterclass-only needs --duration, the class length in "
+                               "minutes, e.g. --duration 120")
+
+
+def _campaign_for(masterclass_only, target_date):
+    prefix = MASTERCLASS_CAMPAIGN_PREFIX if masterclass_only else "weekly-live-community"
+    return f"{prefix}-{target_date.isoformat()}"
+
+
+def _cross_mode_holds(target_date, masterclass_only):
+    """How many people the OTHER mode's campaign for this date has sent or claimed.
+    A MasterClass-only invitation and the weekly one for the same day must never both
+    reach a person (review round 2), so a send refuses while this is above zero."""
+    other = _campaign_for(not masterclass_only, target_date)
+    marks = ",".join("?" * len(HOLD_STATES))
+    try:
+        with appmod.db.connect(appmod.LOG_DB) as cx:
+            ledger = cx.execute(
+                "SELECT COUNT(*) FROM weekly_live_invitation_recipients "
+                f"WHERE campaign_id=? AND status IN ({marks})",
+                (other, *HOLD_STATES)).fetchone()[0]
+    except appmod.db.OperationalError:          # no ledger yet: nobody was sent anything
+        ledger = 0
+    try:
+        with appmod.db.connect(appmod.LOG_DB) as cx:
+            claims = cx.execute(
+                "SELECT COUNT(*) FROM weekly_live_invitation_day_claims "
+                "WHERE target_date=? AND campaign_id=?",
+                (target_date.isoformat(), other)).fetchone()[0]
+    except appmod.db.OperationalError:
+        claims = 0
+    return int(ledger or 0) + int(claims or 0)
+
+
+def _refuse_cross_mode(args, target_date):
+    masterclass_only = bool(getattr(args, "masterclass_only", False))
+    held = _cross_mode_holds(target_date, masterclass_only)
+    if not held:
+        return
+    other = _campaign_for(not masterclass_only, target_date)
+    if args.send:
+        raise RuntimeError(f"{other} has already sent or claimed {held} recipient(s) for "
+                           "this date; refusing a second invitation for the same day")
+    # A dry run reports it on its own line; its last line stays the usual report.
+    print(json.dumps({"status": "DRY_RUN_CROSS_MODE_CONFLICT", "other_campaign": other,
+                      "other_campaign_held": held}, sort_keys=True), flush=True)
 
 
 def _require_join_step(args):
@@ -532,7 +607,26 @@ def _init_run_tables(cx):
         id INTEGER PRIMARY KEY AUTOINCREMENT,campaign_id TEXT,email TEXT,contact_id TEXT,
         message_id TEXT,status TEXT,error TEXT,queued_at TEXT,updated_at TEXT,
         UNIQUE(campaign_id,email))""")
+    # One row per person per date, across both modes: the first campaign to claim a
+    # person for a date owns them, so a weekly run and a MasterClass-only run for the same
+    # day cannot both mail them, even when they run at once (review round 2).
+    cx.execute("""CREATE TABLE IF NOT EXISTS weekly_live_invitation_day_claims (
+        target_date TEXT NOT NULL,email TEXT NOT NULL,campaign_id TEXT NOT NULL,
+        claimed_at TEXT,PRIMARY KEY(target_date,email))""")
     cx.commit()
+
+
+def _claim_day(cx, target_date, campaign_id, email):
+    """True when this campaign owns `email` for `target_date`: it claimed them now, or
+    already had. The primary key makes the first claim win on either backend."""
+    cx.execute("INSERT INTO weekly_live_invitation_day_claims "
+               "(target_date,email,campaign_id,claimed_at) VALUES (?,?,?,?) "
+               "ON CONFLICT(target_date,email) DO NOTHING",
+               (target_date, email, campaign_id, _now()))
+    cx.commit()
+    row = cx.execute("SELECT campaign_id FROM weekly_live_invitation_day_claims "
+                     "WHERE target_date=? AND email=?", (target_date, email)).fetchone()
+    return bool(row) and row[0] == campaign_id
 
 
 def _existing_status(cx, campaign_id, email):
@@ -595,7 +689,8 @@ def _suppressed_for_invitation(cx, email, eligible):
 def run(args):
     target_date = datetime.fromisoformat(args.date).date()
     masterclass_only = bool(getattr(args, "masterclass_only", False))
-    mode = _mode(masterclass_only)
+    _require_duration(args)
+    mode = _mode(masterclass_only, getattr(args, "duration", None))
     campaign_id = f"{mode['prefix']}-{target_date.isoformat()}"
     campaign_name = f"{mode['name']} | {target_date.isoformat()}"
     subject = mode["subject"](target_date)
@@ -614,6 +709,7 @@ def run(args):
     gate = mode["gate"](target_date)
     if not gate["ok"]:
         raise RuntimeError("event safety gate failed: " + "; ".join(gate["issues"]))
+    _refuse_cross_mode(args, target_date)
     if transport == "ses":
         if masterclass_only:
             return _run_ses(args, target_date, campaign_id, campaign_name, subject,
@@ -990,14 +1086,17 @@ def _require_ses_on():
 
 
 def _send_and_record(connect, campaign_id, email, contact, waived, eligible, target_date,
-                     subject, send_one, *, masterclass_only=False):
+                     subject, send_one, *, masterclass_only=False, claim_day=False):
     """Check, claim, build, send and record one person. Returns the row's final status,
-    or 'held' when another run holds the row."""
+    or 'held' when another run holds the row. claim_day also takes the person's one
+    invitation for the date, shared by both modes; a --test-to send leaves it alone."""
     with connect() as cx:
         if _suppressed_for_invitation(cx, email, waived):
             _record_suppressed(cx, campaign_id, email)
             return ("held" if _existing_status(cx, campaign_id, email) in HOLD_STATES
                     else "suppressed")
+        if claim_day and not _claim_day(cx, target_date.isoformat(), campaign_id, email):
+            return "held"
         if not _claim(cx, campaign_id, email):
             return "held"
     try:
@@ -1116,7 +1215,8 @@ def _run_ses(args, target_date, campaign_id, campaign_name, subject, fingerprint
             for email in sendable[start:end]:
                 status = _send_and_record(connect, campaign_id, email, audience[email], waived,
                                           eligible, target_date, subject, send_one,
-                                          masterclass_only=masterclass_only)
+                                          masterclass_only=masterclass_only,
+                                          claim_day=True)
                 if status == "held":
                     counts["held_by_other_run"] += 1
                     continue
@@ -1185,7 +1285,8 @@ def run_test(args, *, send_one=None):
         raise RuntimeError("--test-to needs one email address")
     target_date = datetime.fromisoformat(args.date).date()
     masterclass_only = bool(getattr(args, "masterclass_only", False))
-    mode = _mode(masterclass_only)
+    _require_duration(args)
+    mode = _mode(masterclass_only, getattr(args, "duration", None))
     campaign_id = f"{mode['prefix']}-{target_date.isoformat()}-test"
     subject = mode["subject"](target_date)
     _refuse_em_dash(subject, target_date, mode["copy"])
@@ -1463,6 +1564,9 @@ def main():
                         help="HST date, YYYY-MM-DD: a Wednesday, or any day with --masterclass-only")
     parser.add_argument("--masterclass-only", dest="masterclass_only", action="store_true",
                         help="one free MasterClass on --date, no Group Coaching (card 1603)")
+    parser.add_argument("--duration", type=int, default=None,
+                        help="with --masterclass-only: class length in minutes; the gate "
+                             "refuses unless the event matches, e.g. 120")
     parser.add_argument("--join-step-confirmed", dest="join_step_confirmed",
                         action="store_true",
                         help="with --masterclass-only --send: the held join step is confirmed")

@@ -36,8 +36,12 @@ EXPECTED_TEXT = (
     "With aloha,\nDr. Glen Swartwout")
 
 
+OK_GATE = lambda d, duration=None: {"ok": True, "issues": []}  # noqa: E731
+
+
 def _mc_args(**kw):
-    base = dict(date="2026-12-29", masterclass_only=True, join_step_confirmed=True)
+    base = dict(date="2026-12-29", masterclass_only=True, join_step_confirmed=True,
+                duration=120)
     base.update(kw)
     return _args(**base)
 
@@ -105,7 +109,7 @@ def test_default_run_uses_the_two_session_gate_and_campaign(monkeypatch, rig):
     monkeypatch.setattr(rig.weekly, "_event_gate",
                         lambda d: gates.append("both") or {"ok": True, "issues": []})
     monkeypatch.setattr(rig.weekly, "_masterclass_gate",
-                        lambda d: gates.append("mc") or {"ok": True, "issues": []})
+                        lambda d, duration=None: gates.append("mc") or {"ok": True, "issues": []})
     rig.weekly.run(_args(only_list=_listed([TAGGED])))
     assert gates == ["both"]
     assert rig.sent[0]["subject"] == "Wednesday live community sessions: December 16"
@@ -120,9 +124,9 @@ def test_send_uses_the_masterclass_gate_copy_and_its_own_campaign(monkeypatch, r
     monkeypatch.setattr(rig.weekly, "_event_gate",
                         lambda d: gates.append("both") or {"ok": False, "issues": ["x"]})
     monkeypatch.setattr(rig.weekly, "_masterclass_gate",
-                        lambda d: gates.append(d) or {"ok": True, "issues": []})
+                        lambda d, duration=None: gates.append((d, duration)) or {"ok": True, "issues": []})
     assert rig.weekly.run(_mc_args(only_list=_listed())) == 0
-    assert gates == [DAY]
+    assert gates == [(DAY, 120)]
     assert sorted(m["email"] for m in rig.sent) == MAILABLE
     msg = next(m for m in rig.sent if m["email"] == TAGGED)
     assert msg["subject"] == EXPECTED_SUBJECT
@@ -132,7 +136,7 @@ def test_send_uses_the_masterclass_gate_copy_and_its_own_campaign(monkeypatch, r
 
 
 def test_dry_run_needs_no_join_confirmation_and_sends_nothing(monkeypatch, rig, capsys):
-    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d: {"ok": True, "issues": []})
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
     args = _mc_args(send=False, dry_run=True, only_list=_listed(), join_step_confirmed=False)
     assert rig.weekly.run(args) == 0
     report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
@@ -142,14 +146,14 @@ def test_dry_run_needs_no_join_confirmation_and_sends_nothing(monkeypatch, rig, 
 
 def test_a_full_send_refuses_until_the_join_step_is_confirmed(monkeypatch, rig):
     gate = []
-    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d: gate.append(d))
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d, duration=None: gate.append(d))
     with pytest.raises(RuntimeError, match="--join-step-confirmed"):
         rig.weekly.run(_mc_args(only_list=_listed(), join_step_confirmed=False))
     assert gate == [] and rig.sent == []
 
 
 def test_send_without_the_list_still_refuses(monkeypatch, rig):
-    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d: {"ok": True, "issues": []})
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
     with pytest.raises(RuntimeError, match="--send requires --only-list"):
         rig.weekly.run(_mc_args())
     assert rig.sent == []
@@ -157,14 +161,15 @@ def test_send_without_the_list_still_refuses(monkeypatch, rig):
 
 def test_a_failed_masterclass_gate_stops_the_run(monkeypatch, rig):
     monkeypatch.setattr(rig.weekly, "_masterclass_gate",
-                        lambda d: {"ok": False, "issues": ["MasterClass portal occurrence missing"]})
+                        lambda d, duration=None: {"ok": False, "issues": [
+                            "MasterClass portal occurrence missing"]})
     with pytest.raises(RuntimeError, match="MasterClass portal occurrence missing"):
         rig.weekly.run(_mc_args(only_list=_listed()))
     assert rig.sent == []
 
 
 def test_the_complaint_halt_still_applies(monkeypatch, rig):
-    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d: {"ok": True, "issues": []})
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
     monkeypatch.setattr(rig.weekly, "_campaign_reputation",
                         lambda cx, cid: {"sent": 10, "complaints": 5, "hard_bounces": 0})
     code = rig.weekly.run(_mc_args(only_list=_listed()))
@@ -172,7 +177,7 @@ def test_the_complaint_halt_still_applies(monkeypatch, rig):
 
 
 def test_test_to_sends_the_masterclass_copy_to_one_address(monkeypatch, rig):
-    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d: {"ok": True, "issues": []})
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
     args = _mc_args(test_to=E4L, join_step_confirmed=False)
     assert rig.weekly.run_test(args) == 0
     assert [m["email"] for m in rig.sent] == [E4L]
@@ -182,7 +187,8 @@ def test_test_to_sends_the_masterclass_copy_to_one_address(monkeypatch, rig):
 
 # ── the gate itself, against real rows ──────────────────────────────────────
 
-def _gate_db(rig, *, occurrence="occ-1229", series=True, group=False):
+def _gate_db(rig, *, occurrence="occ-1229", series=True, meeting="22222222222",
+             start="2026-12-29T14:00:00", duration=120, price=0, member_price=0):
     from dashboard import live_event_series as _les, masterclass as _mc
     cx = sqlite3.connect(rig.path)
     _mc.init_masterclass_tables(cx)
@@ -190,10 +196,10 @@ def _gate_db(rig, *, occurrence="occ-1229", series=True, group=False):
     if series:
         _les.upsert_series(cx, "free-masterclass", "Free Wellness Whispering MasterClass",
                            "22222222222", "")
-    cx.execute("INSERT INTO masterclass_events (topic,start_ts,zoom_meeting_id,"
-               "zoom_occurrence_id,registration_required) VALUES "
-               "('Free Wellness Whispering MasterClass','2026-12-29T14:00:00',"
-               "'22222222222',?,1)", (occurrence,))
+    cx.execute("INSERT INTO masterclass_events (topic,start_ts,duration_min,price_cents,"
+               "member_price_cents,zoom_meeting_id,zoom_occurrence_id,registration_required) "
+               "VALUES ('Free Wellness Whispering MasterClass',?,?,?,?,?,?,1)",
+               (start, duration, price, member_price, meeting, occurrence))
     cx.execute("CREATE TABLE IF NOT EXISTS calendar_events (id INTEGER PRIMARY KEY, "
                "summary TEXT, start TEXT, location TEXT, status TEXT, zoom_meeting_id TEXT, "
                "zoom_occurrence_id TEXT, zoom_registration_required INTEGER)")
@@ -203,7 +209,7 @@ def _gate_db(rig, *, occurrence="occ-1229", series=True, group=False):
 
 def test_the_gate_passes_with_no_group_coaching_row(rig):
     _gate_db(rig)
-    gate = rig.weekly._masterclass_gate(DAY)
+    gate = rig.weekly._masterclass_gate(DAY, 120)
     assert gate["ok"], gate
     assert gate["masterclass_occurrence_id"] == "occ-1229"
 
@@ -218,17 +224,159 @@ def test_the_default_gate_fails_on_the_same_rows(rig):
 
 def test_the_gate_fails_without_an_occurrence_id(rig):
     _gate_db(rig, occurrence="")
-    gate = rig.weekly._masterclass_gate(DAY)
+    gate = rig.weekly._masterclass_gate(DAY, 120)
     assert gate["issues"] == ["MasterClass occurrence is not identity-safe"]
 
 
 def test_the_gate_fails_without_the_series(rig):
     _gate_db(rig, series=False)
-    gate = rig.weekly._masterclass_gate(DAY)
-    assert gate["issues"] == ["free-masterclass stable series missing"]
+    gate = rig.weekly._masterclass_gate(DAY, 120)
+    assert "free-masterclass stable series missing" in gate["issues"]
 
 
 def test_the_gate_fails_on_another_day(rig):
     _gate_db(rig)
-    gate = rig.weekly._masterclass_gate(date(2026, 12, 30))
+    gate = rig.weekly._masterclass_gate(date(2026, 12, 30), 120)
     assert gate["issues"] == ["MasterClass portal occurrence missing"]
+
+
+@pytest.mark.parametrize("kw,issue", [
+    ({"price": 1500}, "MasterClass is not free"),
+    ({"member_price": 500}, "MasterClass is not free"),
+    ({"duration": 60}, "MasterClass duration is 60 minutes, expected 120"),
+    ({"start": "2026-12-29T15:00:00"}, "MasterClass starts at 2026-12-29T15:00:00, "
+                                       "expected 2026-12-29T14:00:00"),
+    ({"start": "2026-12-29T14:30:00"}, "MasterClass starts at 2026-12-29T14:30:00, "
+                                       "expected 2026-12-29T14:00:00"),
+    ({"meeting": ""}, "MasterClass has no Zoom meeting id"),
+    ({"meeting": "99999999999"}, "MasterClass Zoom meeting is not the free-masterclass series"),
+])
+def test_the_gate_refuses_what_the_copy_does_not_promise(rig, kw, issue):
+    _gate_db(rig, **kw)
+    gate = rig.weekly._masterclass_gate(DAY, 120)
+    assert not gate["ok"] and gate["issues"] == [issue]
+
+
+def test_the_gate_refuses_with_no_duration(rig):
+    _gate_db(rig)
+    assert not rig.weekly._masterclass_gate(DAY, None)["ok"]
+
+
+def test_a_run_without_duration_refuses_before_the_gate(monkeypatch, rig):
+    gate = []
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", lambda d, duration=None: gate.append(d))
+    for args in (_mc_args(only_list=_listed(), duration=None),
+                 _mc_args(send=False, dry_run=True, duration=None),
+                 _mc_args(test_to=E4L, duration=None)):
+        runner = rig.weekly.run_test if args.test_to else rig.weekly.run
+        with pytest.raises(RuntimeError, match="--duration"):
+            runner(args)
+    assert gate == [] and rig.sent == []
+
+
+def test_a_real_gate_lets_a_run_through(rig):
+    """End to end with the real gate on real rows, not a stub."""
+    _gate_db(rig)
+    assert rig.weekly.run(_mc_args(only_list=_listed([TAGGED]))) == 0
+    assert [m["email"] for m in rig.sent] == [TAGGED]
+
+
+# ── one invitation per person per date, across both modes ─────────────────
+
+WEEKLY_SAME_DAY = "weekly-live-community-2026-12-29"
+
+
+def _ledger_row(rig, campaign, email, status):
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status) "
+               "VALUES (?,?,?)", (campaign, email, status))
+    cx.commit()
+    cx.close()
+
+
+@pytest.mark.parametrize("status", ["sent", "sending", "unknown", "queued"])
+def test_masterclass_send_refuses_after_the_weekly_send_for_that_date(monkeypatch, rig, status):
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
+    _ledger_row(rig, WEEKLY_SAME_DAY, "someone@example.com", status)
+    with pytest.raises(RuntimeError, match=WEEKLY_SAME_DAY):
+        rig.weekly.run(_mc_args(only_list=_listed()))
+    assert rig.sent == []
+
+
+def test_weekly_send_refuses_after_the_masterclass_send_for_that_date(rig):
+    _ledger_row(rig, CAMPAIGN, "someone@example.com", "sent")
+    with pytest.raises(RuntimeError, match=CAMPAIGN):
+        rig.weekly.run(_args(date="2026-12-29", only_list=_listed()))
+    assert rig.sent == []
+
+
+def test_a_retryable_row_in_the_other_mode_does_not_block(monkeypatch, rig):
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
+    _ledger_row(rig, WEEKLY_SAME_DAY, "someone@example.com", "failed")
+    assert rig.weekly.run(_mc_args(only_list=_listed([TAGGED]))) == 0
+    assert [m["email"] for m in rig.sent] == [TAGGED]
+
+
+def test_another_date_does_not_block(monkeypatch, rig):
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
+    _ledger_row(rig, "weekly-live-community-2026-12-30", "someone@example.com", "sent")
+    assert rig.weekly.run(_mc_args(only_list=_listed([TAGGED]))) == 0
+
+
+def test_a_dry_run_reports_the_conflict_and_sends_nothing(monkeypatch, rig, capsys):
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
+    _ledger_row(rig, WEEKLY_SAME_DAY, "someone@example.com", "sent")
+    assert rig.weekly.run(_mc_args(send=False, dry_run=True, only_list=_listed())) == 0
+    lines = [json.loads(l) for l in capsys.readouterr().out.strip().splitlines()]
+    assert lines[0]["status"] == "DRY_RUN_CROSS_MODE_CONFLICT"
+    assert lines[0]["other_campaign_held"] == 1
+    assert rig.sent == []
+
+
+def test_a_concurrent_claim_by_the_other_mode_holds_that_person(monkeypatch, rig):
+    """Both runs passed the start check. While this one is sending, the weekly run claims
+    E4L for the same date. E4L must not get a second invitation."""
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
+    real_send = rig.weekly._ses_send_one
+
+    def send_and_race(email, subject, text, html):
+        if len(rig.sent) == 0:
+            cx = sqlite3.connect(rig.path)
+            assert rig.weekly._claim_day(cx, "2026-12-29", WEEKLY_SAME_DAY, E4L)
+            cx.close()
+        return real_send(email, subject, text, html)
+    monkeypatch.setattr(rig.weekly, "_ses_send_one", send_and_race)
+    code = rig.weekly.run(_mc_args(only_list=_listed()))
+    assert code == 2, "a held person ends the run needs_attention"
+    assert E4L not in [m["email"] for m in rig.sent]
+    assert sorted(m["email"] for m in rig.sent) == sorted(set(MAILABLE) - {E4L})
+    assert E4L not in _rows(rig.path, CAMPAIGN)
+
+
+def test_the_day_claim_is_first_wins_and_idempotent(rig):
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    assert rig.weekly._claim_day(cx, "2026-12-29", CAMPAIGN, TAGGED) is True
+    assert rig.weekly._claim_day(cx, "2026-12-29", CAMPAIGN, TAGGED) is True
+    assert rig.weekly._claim_day(cx, "2026-12-29", WEEKLY_SAME_DAY, TAGGED) is False
+    assert rig.weekly._claim_day(cx, "2026-12-30", WEEKLY_SAME_DAY, TAGGED) is True
+    cx.close()
+
+
+def test_a_default_send_takes_the_day_claims(rig):
+    rig.weekly.run(_args(only_list=_listed([TAGGED])))
+    cx = sqlite3.connect(rig.path)
+    rows = cx.execute("SELECT target_date,email,campaign_id FROM "
+                      "weekly_live_invitation_day_claims").fetchall()
+    cx.close()
+    assert rows == [("2026-12-16", TAGGED, "weekly-live-community-2026-12-16")]
+
+
+def test_a_test_send_takes_no_day_claim(rig, monkeypatch):
+    monkeypatch.setattr(rig.weekly, "_masterclass_gate", OK_GATE)
+    rig.weekly.run_test(_mc_args(test_to=TAGGED))
+    cx = sqlite3.connect(rig.path)
+    n = cx.execute("SELECT COUNT(*) FROM weekly_live_invitation_day_claims").fetchone()[0]
+    cx.close()
+    assert n == 0, "a test to Glen must not use up his place in the real send"
