@@ -159,13 +159,15 @@ def test_the_fireside_chat(chat, monkeypatch):
     assert "Neuro Magnesium" in text
 
 
-def test_nothing_is_said_about_it_until_card_1468_is_approved(chat):
+def test_nothing_is_said_about_it_but_card_1669_s_contact_lines(chat):
     """The sentence for "nothing offered" is not approved: none is added. An answer left
-    empty gets the existing neutral line rather than a blank."""
+    empty gets the existing neutral line rather than a blank. Card #1669 (approved
+    2026-12-28) adds card #1643's two contact lines after a child's answer, and nothing else."""
     assert al.NO_PRODUCT_LINE == ""
+    contacts = "\n\n" + "\n\n".join(al.CONTACT_LINES)
     barred = chat._not_for_children(CHILD, [])
-    assert chat._without_barred("Try **Neuro Magnesium**. Rest early.", barred, CHILD) == "Rest early."
-    assert chat._without_barred("**Neuro Magnesium** at bedtime.", barred, CHILD) == chat._caution_match.ASK_MORE
+    assert chat._without_barred("Try **Neuro Magnesium**. Rest early.", barred, CHILD) == "Rest early." + contacts
+    assert chat._without_barred("**Neuro Magnesium** at bedtime.", barred, CHILD) == chat._caution_match.ASK_MORE + contacts
     assert chat._caution_match.WHY not in chat._without_barred("Rest early.", barred, CHILD)
 
 

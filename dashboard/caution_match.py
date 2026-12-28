@@ -453,9 +453,14 @@ def gate_rule(kind, allowed=()):
     who = ("THE VISITOR IS BREASTFEEDING." if kind == "nursing" else "THIS QUESTION IS ABOUT A CHILD.")
     may = ("The only products you may name are: " + "; ".join(allowed) + ". "
            if allowed else "No product is cleared for them. ")
+    # Card #1669: services are never withheld (card #1497), and the model never writes a
+    # refusal or sends the visitor elsewhere. Code adds the contact lines after the answer.
     return ("\n\n" + who + " " + may + "Do not name, link or suggest any other product, formula, remedy, "
-            "bundle, device or service of ours, not even to say why not, and never call anything safe for them. "
-            "Do not write a product link. Answer with general information only.")
+            "bundle or device of ours, not even to say why not, and never call anything safe for them. "
+            "Do not write a product link. You may mention our services. Answer with general information only. "
+            "Never refuse in your own words: never write \"I won't name, link, or recommend\", \"I can't "
+            "recommend any remedy\" or anything like them. Never send them to a pediatrician or any other "
+            "practitioner instead of Dr. Glen.")
 
 
 GATE_AGAIN = ("Write that answer again in full. It named a product that may not be named for this visitor: {names}. "

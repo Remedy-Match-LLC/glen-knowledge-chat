@@ -5521,7 +5521,24 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
     out.gate = bool(gate)
     out.allowed = sorted(html.unescape(str((products.get(s) or {}).get("name") or s)).strip()
                          for s in allowed if s not in out)
+    if kind == "nursing":
+        out.nursing_cautions = _nursing_cautions_named(query, earlier, products, names)
     return out
+
+
+def _nursing_cautions_named(query, earlier, products, names) -> tuple:
+    """Card #1669: (slug, caution) of each product the visitor named, in the question or the
+    recent turns the gate reads, whose served caution says not while breastfeeding. Her
+    answer is then that caution, never "take it for the baby" (section 2a)."""
+    texts = [str(query or ""), *[str(t) for t in earlier or ()]]
+    got = []
+    for slug, p in products.items():
+        parts = [x for x in _with_bundle_parts([slug], products)
+                 if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
+        if not parts or not any(_names_one_of(t, {slug: names.get(slug) or [slug]}) for t in texts):
+            continue
+        got += [(x, str(products[x]["warning"]).strip()) for x in parts]
+    return tuple(dict.fromkeys(got))
 
 
 class _Barred(dict):
@@ -5531,6 +5548,7 @@ class _Barred(dict):
     gate = False
     allowed = ()
     rules = ()
+    nursing_cautions = ()
 
 
 def _bar_wording(barred):
@@ -5624,7 +5642,32 @@ def _caution_sentences(slugs):
 
 
 def _without_barred(text, barred, query) -> str:
-    """The answer with the barred products taken out, and the one sentence that says why."""
+    """The answer with the barred products taken out, the one sentence that says why, and
+    under the allow-list the lines of card #1669 after it."""
+    return _with_gate_tail(_without_barred_only(text, barred, query), barred)
+
+
+def _with_gate_tail(text, barred) -> str:
+    """Card #1669: the fixed lines after an answer the gate leaves without a product, each
+    its own paragraph, word for word and never passed to the model. Every gated path calls
+    _without_barred, some twice on the same answer, so a line already there is not added again."""
+    if not getattr(barred, "gate", False):
+        return text
+    cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
+    paras = _allowlist.gate_tail(getattr(barred, "kind", "child"), getattr(barred, "allowed", ()), cautions)
+    text = str(text or "")
+    flat = " ".join(text.split())
+    missing = [p for p in paras if " ".join(p.split()) not in flat]
+    if not missing:
+        return text
+    # Before the follow-up marker lines, which the page reads and does not show.
+    at = text.index("\u27e6") if "\u27e6" in text else len(text)
+    head = text[:at].rstrip()
+    return ((head + "\n\n" if head else "") + "\n\n".join(missing) + "\n\n" + text[at:]).strip()
+
+
+def _without_barred_only(text, barred, query) -> str:
+    """_without_barred before the lines of card #1669."""
     why_line = _bar_wording(barred)[1]
     if _names_one_of(text, barred):
         print(f"[chat] barred product ({getattr(barred, 'kind', 'child')}) taken out of an answer", flush=True)
@@ -5633,7 +5676,8 @@ def _without_barred(text, barred, query) -> str:
             # A quoted caution sits on its own line under the lead line that names the
             # product, so it names nothing itself. Take out the caution text of every barred
             # product not kept, except words a kept caution also says (round 3, card #1444).
-            kept = {s for s in asked if _bars_this_visitor(s, barred)}
+            kept = {s for s in asked if _bars_this_visitor(s, barred)} | {
+                s for s, _w in getattr(barred, "nursing_cautions", ()) or ()}   # card #1669 quotes them
             keep_words = set(_caution_sentences(kept))
             for w in _caution_sentences(set(barred) - kept):
                 if w not in keep_words:
@@ -5657,7 +5701,7 @@ def _without_barred(text, barred, query) -> str:
     return text
 
 
-def _child_safe_answer(ask, barred, query, limit=None) -> str:
+def _child_safe_answer(ask, barred, query, limit=None, gate_tail=True) -> str:
     """The model's answer with none of the barred products in it: asked again once when it
     names one, and then what still names one is taken out. `ask(extra, until)` returns the
     whole text. `limit` is the seconds the page waits for a first word: too late to ask
@@ -5676,7 +5720,9 @@ def _child_safe_answer(ask, barred, query, limit=None) -> str:
             print(f"[chat] second child answer failed: {e!r}", flush=True)
             again = ""
         text = again if again.strip() else text
-    return _without_barred(text, barred, query)
+    # A caller that still cuts or judges the answer adds card #1669's lines itself, after that:
+    # a cut to whole sentences, or the judge, must never reach them.
+    return _without_barred(text, barred, query) if gate_tail else _without_barred_only(text, barred, query)
 
 
 # ---- Card #1444: the last check before anything reaches the visitor -------------------
@@ -5841,7 +5887,7 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
                 yield piece
             return
         got = []
-        for tok in _client_tokens_raw(query, prior_user_turns, limit if limit else budget / 2, **call):
+        for tok in _client_tokens_raw(query, prior_user_turns, limit if limit else budget / 2, gate_tail=False, **call):
             got.append(tok)
             if time.monotonic() - started > budget / 2:
                 # Too slow to judge and still answer in time: it ends at its last whole sentence.
@@ -5863,7 +5909,7 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
         yield from _client_tokens_raw(query, prior_user_turns, limit, **call)
 
 
-def _client_tokens_raw(query, prior_user_turns, limit=None, **call):
+def _client_tokens_raw(query, prior_user_turns, limit=None, gate_tail=True, **call):
     """_client_tokens before anything is taken out for vouching."""
     barred = _not_for_children(query, prior_user_turns)
     if not barred:
@@ -5888,7 +5934,7 @@ def _client_tokens_raw(query, prior_user_turns, limit=None, **call):
             if extra or not until or not got:
                 raise
         return "" if extra else _caution_match.whole_sentences("".join(got))
-    yield _child_safe_answer(ask, barred, query, limit)
+    yield _child_safe_answer(ask, barred, query, limit, gate_tail=gate_tail)
 
 
 def _closing_lines(query, answer, prior_user_turns=None, last_reply="", also=()) -> str:
@@ -5911,7 +5957,7 @@ def _client_text(query, prior_user_turns, **call) -> str:
     def ask(extra, _until):
         msg = _cl.messages.create(**{**call, "messages": call["messages"] + (extra or [])})
         return (msg.content[0].text or "") if msg.content else ""
-    text = _child_safe_answer(ask, barred, query) if barred else ask(None, None)
+    text = _child_safe_answer(ask, barred, query, gate_tail=not careful) if barred else ask(None, None)
     if not careful:
         return text
     text = _careful(text, _ask_again(call, text))
