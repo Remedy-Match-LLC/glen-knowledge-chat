@@ -4050,6 +4050,9 @@
     ],
     "ingredients_source": "t33; puerarin 98% (Pueraria lobata), raw 5207 (Glen, 2026-10-25)",
     "directions": "Take 1 capsule once a day with food, or as guided.",
+    "warning": "This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 100 mg of amygdalin. That is about four times a published one-day limit for cyanide in an adult. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children.",
+    "chat_caution": true,
+    "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
     "copy_pinned": [
       "directions"
     ],
@@ -4277,7 +4280,8 @@
   },
   "sustain": {
     "ingredients_source": "t33",
-    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 100 mg of amygdalin. That is about four times a published one-day limit for cyanide in an adult. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children.",
+    "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
     "chat_caution": true
   },
   "c15-syntropy": {
@@ -4404,7 +4408,8 @@
   },
   "rise--shine": {
     "ingredients_source": "fmp_new",
-    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 15 mg of amygdalin. That is about two thirds of a published one-day limit for cyanide in an adult. One more amygdalin product the same day takes you over that limit. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children.",
+    "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
     "chat_caution": true
   },
   "thermogenesis": {
@@ -4489,7 +4494,8 @@
   },
   "vital-energy-be": {
     "ingredients_source": "fmp_new",
-    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+    "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 30 mg of amygdalin. That is a little over a published one-day limit for cyanide in an adult. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children.",
+    "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
     "chat_caution": true
   },
   "vinpocetine": {

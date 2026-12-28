@@ -203,6 +203,9 @@ def test_no_other_product_or_key_changes(name):
                                                    "learn_markdown", "note_zinc_dose",
                                                    # Card 1568 caution (tests/test_reverse_age_caution_card_1568.py).
                                                    "warning", "chat_caution", "note_card_1568"})
+    # Card 1285 amygdalin caution, held by tests/test_amygdalin_scaled_warnings_card_1285.py.
+    for s in ("sustain", "breast-support", "vital-energy-be", "rise--shine"):
+        later.setdefault(s, set()).update({"warning", "chat_caution", "note_card_1285"})
     # FileMaker 469's list, held by tests/test_shields_up_filemaker_469.py.
     later.setdefault("shields-up", set()).update({"ingredients", "ingredients_source", "enrichment_note", "note"})
     for slug in old:

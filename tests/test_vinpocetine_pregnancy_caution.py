@@ -59,6 +59,10 @@ FOLLOWED = {
     "acetaldehyde-detox": (
     "Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, "
     "do not use this product.")}
+# Card 1285, 2026-12-28: the amygdalin paragraph, scaled to each product's amount, follows the
+# line. Held word for word by tests/test_amygdalin_scaled_warnings_card_1285.py.
+from tests.test_amygdalin_scaled_warnings_card_1285 import AMYGDALIN_BY_SLUG as _AMYG  # noqa: E402
+FOLLOWED.update({s: _AMYG[s] for s in ("sustain", "vital-energy-be", "rise--shine")})
 # Its label's Bioavailability Factors list vinpocetine, while the app rows wait on the panel
 # spec (formulation, 2026-10-31-macular-wellness-safranal-contents).
 LABEL_ONLY = ["macular-wellness-safranal"]
