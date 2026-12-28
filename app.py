@@ -15871,6 +15871,15 @@ def _learn_held(p):
             and "research" not in _pinned_copy(p))
 
 
+def _intro_held(p):
+    """No "What this does" intro on an Infoceutical's product page (Glen, card #1301,
+    2026-12-28): hidden until replacement wording lands. Same records as _learn_held. The
+    saved drafts stay in the table, so the text can be put back. An intro Glen approved,
+    pinned or written in `page_text`, still shows."""
+    return (_learn_held(p) and "intro" not in _pinned_copy(p)
+            and "intro" not in _page_text(p))
+
+
 def _learn_link_held(p):
     """No Learn more page or link. Wider than _learn_held only by the record flag
     `learn_held` (Cinnamon Blue Drops, Glen card #1313, 2026-12-23), which holds the Learn
@@ -16883,6 +16892,10 @@ def begin_product_page_data(slug):
                         print(f"[sales-viewers] capture skipped: {_ve}", flush=True)
         except Exception as _e:
             print(f"[sales-ai] page-data marker skipped: {_e}", flush=True)
+    # An Infoceutical's intro is hidden, drafted or not, and on an approved sales page too
+    # (card #1301). Only an intro pinned or written in page_text shows (_intro_held).
+    if _intro_held(p):
+        sections = [s for s in sections if s["id"] != "intro"]
     if _SALES_AI_IMAGES_ENABLED:
         import sqlite3 as _sq2
         from dashboard import sales_images as _si2
@@ -17048,7 +17061,8 @@ def begin_product_page_gen(slug, section):
         return ("", 404)
     slug = p["slug"]  # never read or write a draft under a superseded slug
     if (section in _pinned_copy(p) or section in _page_text(p)
-            or (section == "research" and _learn_held(p))):
+            or (section == "research" and _learn_held(p))
+            or (section == "intro" and _intro_held(p))):
         # A pinned section is never generated or served from the draft cache: the page
         # shows products.json text, and a direct request must not surface the old draft.
         return ("", 404)

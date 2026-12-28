@@ -149,7 +149,11 @@ ASTAXANTHIN_ROWS = [
     ]
 ]
 # Every warning frozen as it was on main before the change.
-LYCOPENE_WARNING = "Avoid use in pregnancy or while nursing. Stop taking this formula 1 to 2 weeks before surgery or dental work. Resume it only when the surgeon or dentist for the procedure approves. If you take a blood thinner or daily aspirin, consult your physician before use. The danshen in this formula can strengthen the effect of warfarin. Ask your pharmacist if you take any prescription medicine. Avoid use if you have gallstones or a bile duct problem. If you receive eye injections, tell your eye doctor that you take this. Stop use and seek care if you notice dark urine or yellow skin."
+# Card 1655 (Glen, 2026-12-28) later replaced it with marketing v4's After, held word for
+# word by tests/test_danshen_caution_card_1655.py, which this now imports.
+from tests.test_danshen_caution_card_1655 import MW_LYCOPENE_V4 as _CARD_1655  # noqa: E402
+LYCOPENE_WARNING_BEFORE_1655 = "Avoid use in pregnancy or while nursing. Stop taking this formula 1 to 2 weeks before surgery or dental work. Resume it only when the surgeon or dentist for the procedure approves. If you take a blood thinner or daily aspirin, consult your physician before use. The danshen in this formula can strengthen the effect of warfarin. Ask your pharmacist if you take any prescription medicine. Avoid use if you have gallstones or a bile duct problem. If you receive eye injections, tell your eye doctor that you take this. Stop use and seek care if you notice dark urine or yellow skin."
+LYCOPENE_WARNING = _CARD_1655
 
 
 @pytest.mark.parametrize("src", [P, C], ids=["products", "corrections"])

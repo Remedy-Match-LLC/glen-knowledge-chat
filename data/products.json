@@ -1575,7 +1575,8 @@
    "gk_stale_reason": "GK page missing: Vitamin C (Manganese Ascorbate), Manganese (Manganese Ascorbate), Chromium (as GTF Chromium Polynicotinate), Microbiome (25 probiotic species), Rhodiola rosea (Rosavins 10% Salidroside 5%), EGb 761 (Ginkgo biloba, 24% Flavone Glycosides / 6% Lactones), Moringa 100:1 (Moringa oleifera), Licorice Omnipotent (Glycyrrhiza glabra), Gingerol 40% (Zingiber officinalis), Piperine (Piper nigrum)",
    "bottle_type": "30 Caps",
    "fmp_id": "342",
-   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 100 mg of amygdalin. That is about four times a published one-day limit for cyanide in an adult. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children.",
+   "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
    "chat_caution": true
   },
   "soothe": {
@@ -3428,7 +3429,8 @@
    "gk_extra_accepted": true,
    "bottle_type": "30 Caps",
    "fmp_id": "326",
-   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 30 mg of amygdalin. That is a little over a published one-day limit for cyanide in an adult. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children.",
+   "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
    "chat_caution": true
   },
   "mold-spray": {
@@ -6143,7 +6145,8 @@
    "content_since": "2026-10-09T23:04:21Z"
   },
   "ocuflow-daytime": {
-   "warning": "Consult your health professional before use if you take prescription medications, especially blood thinners, blood pressure or blood sugar medicines. Also consult first if you have a bleeding disorder, low blood pressure or a hormone-sensitive condition, or are pregnant, breastfeeding, or planning surgery. This formula may affect bleeding, blood pressure, blood sugar and how some medications are processed.",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. The ginkgo in this formula has been linked to bleeding when taken with aspirin or clopidogrel (Plavix). Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula. Consult your health professional before use if you take any other prescription medicine, especially blood pressure or blood sugar medicines. Also consult first if you have low blood pressure or a hormone-sensitive condition, or are pregnant or breastfeeding. This formula may affect bleeding, blood pressure, blood sugar and how some medications are processed.",
+   "note_card_1655": "Card 1655 (Glen, 2026-12-28T21:00:47Z): caution on every product holding salvianolic acid. Text is v4's After for OcuFlow Daytime, marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md (card 1456), word for word. Live text matched v4's Before.",
    "chat_caution": true,
    "name": "OcuFlow Daytime",
    "price_cents": 7000,
@@ -7316,7 +7319,8 @@
    "gk_extra_accepted": true,
    "bottle_type": "30 Caps",
    "fmp_id": "325",
-   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
+   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 15 mg of amygdalin. That is about two thirds of a published one-day limit for cyanide in an adult. One more amygdalin product the same day takes you over that limit. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children.",
+   "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
    "chat_caution": true
   },
   "es9-audio": {
@@ -7459,6 +7463,9 @@
    "bottle_type": "30 Caps",
    "fmp_id": "451",
    "directions": "Take 1 capsule once a day with food, or as guided.",
+   "warning": "This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 100 mg of amygdalin. That is about four times a published one-day limit for cyanide in an adult. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children.",
+   "chat_caution": true,
+   "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
    "copy_pinned": [
     "directions"
    ],
@@ -8589,7 +8596,8 @@
    "chat_caution": true
   },
   "macular-wellness-lycopene": {
-   "warning": "Avoid use in pregnancy or while nursing. Stop taking this formula 1 to 2 weeks before surgery or dental work. Resume it only when the surgeon or dentist for the procedure approves. If you take a blood thinner or daily aspirin, consult your physician before use. The danshen in this formula can strengthen the effect of warfarin. Ask your pharmacist if you take any prescription medicine. Avoid use if you have gallstones or a bile duct problem. If you receive eye injections, tell your eye doctor that you take this. Stop use and seek care if you notice dark urine or yellow skin.",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The danshen in this formula has been reported to strengthen the effect of warfarin. Avoid use in pregnancy or while nursing. Stop taking this formula 1 to 2 weeks before surgery or dental work. Resume it only when the surgeon or dentist for the procedure approves. If you take any other blood thinner or daily aspirin, consult your physician before use. Ask your pharmacist if you take any prescription medicine. Avoid use if you have gallstones or a bile duct problem. If you receive eye injections, tell your eye doctor that you take this. Stop use and seek care if you notice dark urine or yellow skin.",
+   "note_card_1655": "Card 1655 (Glen, 2026-12-28T21:00:47Z): caution on every product holding salvianolic acid. Text is v4's After for Macular Wellness Lycopene, marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md (card 1456), word for word. Marketing confirmed it 28 Dec; its surgery lines already matched the After (card 1452).",
    "chat_caution": true,
    "name": "Macular Wellness Lycopene",
    "price_cents": 7000,
@@ -13612,7 +13620,9 @@
     }
    ],
    "ingredients_source": "fmp_new",
-   "description": "Lycopene . Lycopene Lycopene Lycopene Background Lycopene is a naturally occurring carotenoid pigment found in various fruits and vegetables, with tomatoes being the most significant dietary source[1]. Its discovery dates back to 1910 when it was first isolated from tomatoes, but its importance in human health wasn't fully recognized until the late 20th century[1]. Lycopene plays dual roles in both plants and humans as a free-radical scavenger, providing antioxidant protection in photosystem events and improving attraction for seed dissemination in plants[1]. In humans, lycopene acts by..."
+   "description": "Lycopene . Lycopene Lycopene Lycopene Background Lycopene is a naturally occurring carotenoid pigment found in various fruits and vegetables, with tomatoes being the most significant dietary source[1]. Its discovery dates back to 1910 when it was first isolated from tomatoes, but its importance in human health wasn't fully recognized until the late 20th century[1]. Lycopene plays dual roles in both plants and humans as a free-radical scavenger, providing antioxidant protection in photosystem events and improving attraction for seed dissemination in plants[1]. In humans, lycopene acts by...",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
+   "note_card_1655": "Card 1655 (Glen, 2026-12-28T21:00:47Z): caution on every product holding salvianolic acid. Text from marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md v4, section Lycopene, word for word."
   },
   "ed5-circulation-driver": {
    "name": "ED5 Circulation Energetic Driver Infoceutical",

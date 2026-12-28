@@ -124,7 +124,10 @@ def test_no_other_product_or_key_changes(name):
         mats = {"kloud-pemf-mini", "kloud-pemf-maxi", "cinnamon-blue-drops",
                 "spleen-support", "macular-wellness-crocin", "immune-intelligence-powder"}  # card #1288
         # Card #1512, 2026-12-23: Astaxanthin's list pinned (tests/test_card_1512_lycopene_astaxanthin_rows.py).
-        assert added <= seven | dhea | mats | {"macular-wellness-astaxanthin", "seaaminos"}, added
+        # Card 1655, 2026-12-28: standalone Lycopene's caution (tests/test_danshen_caution_card_1655.py).
+        assert added <= seven | dhea | mats | {"macular-wellness-astaxanthin", "seaaminos", "lycopene"}, added
+        if "lycopene" in added:
+            assert set(new["lycopene"]) == {"warning", "ingredients_source", "note_card_1655"}
         for s in dhea:
             assert set(new[s]) == {"warning", "chat_caution", "ingredients_source"}, s
         for s in seven:
@@ -203,11 +206,18 @@ def test_no_other_product_or_key_changes(name):
                                                    "learn_markdown", "note_zinc_dose",
                                                    # Card 1568 caution (tests/test_reverse_age_caution_card_1568.py).
                                                    "warning", "chat_caution", "note_card_1568"})
+    # Card 1285 amygdalin caution, held by tests/test_amygdalin_scaled_warnings_card_1285.py.
+    for s in ("sustain", "breast-support", "vital-energy-be", "rise--shine"):
+        later.setdefault(s, set()).update({"warning", "chat_caution", "note_card_1285"})
     # 5-HTP sentences, cards 1302 and 1303 (tests/test_5htp_warnings_cards_1302_1303.py).
     for s in ("brain-cleanse", "sleep-syntropy"):
         later.setdefault(s, set()).update({"warning", "note_cards_1302_1303"})
     # FileMaker 469's list, held by tests/test_shields_up_filemaker_469.py.
     later.setdefault("shields-up", set()).update({"ingredients", "ingredients_source", "enrichment_note", "note"})
+    # Card 1655 danshen caution on standalone Lycopene, held by tests/test_danshen_caution_card_1655.py.
+    later.setdefault("lycopene", set()).update({"warning", "note_card_1655"})
+    later.setdefault("ocuflow-daytime", set()).update({"warning", "note_card_1655"})
+    later.setdefault("macular-wellness-lycopene", set()).update({"warning", "note_card_1655"})
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])
