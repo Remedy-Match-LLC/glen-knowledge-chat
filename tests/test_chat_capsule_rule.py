@@ -45,7 +45,13 @@ def appmod(tmp_path, monkeypatch):
         captured.append(kw)
         raise _Stop("stub: request captured")
 
-    monkeypatch.setattr(app._cl.messages, "create", lambda **kw: _Resp())
+    created = []
+
+    def _create(**kw):
+        created.append(kw)
+        return _Resp()
+    monkeypatch.setattr(app._cl.messages, "create", _create)
+    app._created = created
     monkeypatch.setattr(app._cl.messages, "stream", _stream)
     monkeypatch.setattr(app, "embed", lambda text: [0.0] * 1536)
     snippet = [_Match("Fibrosolve: take 1 to 2 capsules a day between meals.")]
@@ -156,7 +162,59 @@ def test_fireside_build_system_carries_it():
     assert fireside_agent.build_system({}, 1, "hello").count(cr.RULE) == 1
 
 
+EDUCATION = "Always end with: 'This is education, not a promise to diagnose, treat, cure, or prevent any disease.'"
+
+
 def test_scan_chat_carries_it_before_the_closing_line(appmod):
     s = appmod._SCAN_CHAT_SYSTEM
     assert s.count(cr.RULE.strip()) == 1
     assert s.rstrip().endswith("prevent any disease.'")
+
+
+def test_the_scan_chat_route_sends_it(appmod):
+    """The route itself, with a stubbed model: the prompt it sends holds the rule once, and
+    the education line is still the last line of the scan-chat instructions. The route adds
+    the member's facts or the educate-only policy after those instructions, as it did before."""
+    r = appmod.app.test_client().post("/member/scan-analysis/chat",
+                                      json={"query": "Can I open the capsules?"})
+    assert r.status_code == 200, r.get_data(as_text=True)[:300]
+    sent = [c["system"] for c in appmod._created if appmod._SCAN_CHAT_SYSTEM in c.get("system", "")]
+    assert len(sent) == 1
+    s = sent[0]
+    assert s.count(cr.RULE.strip()) == 1
+    assert s.index(cr.RULE.strip()) < s.index(EDUCATION)
+    head = s[:s.index(EDUCATION) + len(EDUCATION)]
+    assert head.endswith(appmod._SCAN_CHAT_SYSTEM.rstrip()[-len(EDUCATION):])
+    assert s.count(EDUCATION) == 1
+
+
+# ---- At the model boundary: the rule and the Microbiome exception arrive together ----------
+# These check what is sent to the model. What the model then says is untested: that needs a
+# real model.
+
+EXCEPTION = "unless you are quoting a product's own approved directions word for word"
+MICROBIOME = "Microbiome's approved directions are one such case"
+
+
+def _together(system):
+    assert system.count(cr.RULE.strip()) == 1
+    i, j, k = (system.index(x) for x in ("Never tell anyone a capsule can be opened", EXCEPTION, MICROBIOME))
+    assert i < j < k and k - i < 400        # one block, in this order
+
+
+def test_chat_sends_the_rule_with_the_microbiome_exception(appmod):
+    _together(_system(appmod, appmod.app.test_client().post("/chat", json={
+        "query": "How do I take Microbiome?", "level": "self-healing", "mode": "brief",
+        "history": [{"role": "user", "content": "hello"}]})))
+
+
+def test_chat_with_a_capsule_question_sends_both(appmod):
+    _together(_system(appmod, appmod.app.test_client().post("/chat", json={
+        "query": "Can I open a Fibrosolve capsule and mix it into food?", "level": "health-care",
+        "mode": "brief", "history": [{"role": "user", "content": "hello"}]})))
+
+
+def test_fireside_sends_both(appmod):
+    _together(_system(appmod, appmod.app.test_client(use_cookies=False).post(
+        "/begin/fireside/agent", json={"message": "How do I take Microbiome?"},
+        headers={"Cookie": "amg_session=caprule2"})))
