@@ -35,17 +35,17 @@ CAPS_1 = "1 capsule daily with food, or as guided."
     ("50 mg", (50.0, "mg")),
     ("20mg", (20.0, "mg")),
     ("1,000 mg", (1000.0, "mg")),
-    ("200 mcg", (0.2, "mg")),
-    ("200 mcg, 571% of the Daily Value", (0.2, "mg")),
-    ("2 g", (2000.0, "mg")),
+    ("200 mcg", (200.0, "mcg")),
+    ("200 mcg, 571% of the Daily Value", (200.0, "mcg")),
+    ("2 g", (2.0, "g")),
     ("1.5 mg", (1.5, "mg")),
     ("17 mg, 155% of the Daily Value", (17.0, "mg")),
     ("400 IU", (400.0, "IU")),
     ("900 mcg RAE", (900.0, "mcg RAE")),
-    ("120 mcg 343% DV", (0.12, "mg")),
+    ("120 mcg 343% DV", (120.0, "mcg")),
     ("34 mg 6% DV", (34.0, "mg")),
     ("400 IU 100% DV", (400.0, "IU")),
-    ("60 mcg 2500% DV", (0.06, "mg")),
+    ("60 mcg 2500% DV", (60.0, "mcg")),
     ("125 mg (about 70 mg thiamine), 5900% of the Daily Value", (125.0, "mg")),
 ])
 def test_a_dose_parses_to_its_leading_amount_and_unit(dose, expect):
@@ -148,7 +148,6 @@ def test_names_normalise_to_their_active(name, key):
     ("Zinc Glycinate", "Zinc (Zinc Bisglycinate)"),     # compound weight vs elemental
     ("Berberine", "Dihydroberberine"),
     ("Na RALA (Stabilized Bio-enhanced Na R-Lipoate)", "R-Lipoic Acid"),  # salt vs acid
-    ("Vitamin B1 (as Benfotiamine)", "Benfotiamine"),   # B1 amount basis is not stated
     ("Vitamin B1 (Benfotiamine)", "Vitamin B1 (Allithiamine & Sulbutiamine)"),
     ("Withanolides 10% (Withania somnifera)", "Withanolides 20% (Withania somnifera)"),
     ("Ginsenosides 80% (Panax ginseng)", "Ginsenosides 80% (Panax quinquefolius)"),
@@ -262,14 +261,27 @@ def _summary_json(app, order):
         return json.dumps(app._invoice_summary(order), sort_keys=True, default=str)
 
 
-def test_flag_defaults_off(monkeypatch):
-    monkeypatch.delenv("INVOICE_SHARED_ACTIVES_ENABLED", raising=False)
+def _flag_from_env():
+    """Run app.py's own assignment line against the current environment."""
     import os
-    raw = os.environ.get("INVOICE_SHARED_ACTIVES_ENABLED", "")
-    assert raw.strip().lower() not in ("1", "true", "yes", "on")
-    src = (ROOT / "app.py").read_text()
-    assert ('INVOICE_SHARED_ACTIVES_ENABLED = os.environ.get("INVOICE_SHARED_ACTIVES_ENABLED", "")'
-            in src)
+    line = next(l for l in (ROOT / "app.py").read_text().splitlines()
+                if l.startswith("INVOICE_SHARED_ACTIVES_ENABLED = "))
+    ns = {"os": os}
+    exec(line, ns)
+    return ns["INVOICE_SHARED_ACTIVES_ENABLED"]
+
+
+def test_with_the_env_var_unset_the_route_is_404(env, monkeypatch):
+    app, c, oid, _order = env
+    monkeypatch.delenv("INVOICE_SHARED_ACTIVES_ENABLED", raising=False)
+    monkeypatch.setattr(app, "INVOICE_SHARED_ACTIVES_ENABLED", _flag_from_env())
+    r = c.get(f"/api/console/order/{oid}/shared-actives", headers={"X-Console-Key": "k-test"})
+    assert r.status_code == 404
+    # The same line turns it on when the env var says so: the test is not vacuous.
+    monkeypatch.setenv("INVOICE_SHARED_ACTIVES_ENABLED", "1")
+    monkeypatch.setattr(app, "INVOICE_SHARED_ACTIVES_ENABLED", _flag_from_env())
+    r = c.get(f"/api/console/order/{oid}/shared-actives", headers={"X-Console-Key": "k-test"})
+    assert r.status_code == 200
 
 
 def test_the_invoice_summary_is_identical_with_the_flag_on_or_off(env, monkeypatch):
@@ -352,7 +364,7 @@ def test_a_dose_with_any_qualifier_is_skipped(dose):
 
 @pytest.mark.parametrize("dose,expect", [
     ("125 mg (about 70 mg thiamine, about 5,900% of the Daily Value)", (125.0, "mg")),
-    ("125 mcg (5000 IU)", (0.125, "mg")),
+    ("125 mcg (5000 IU)", (125.0, "mcg")),
     ("2.5 mg (zinc 0.8 mg)", (2.5, "mg")),
     ("900 mcg RAE (3,000 IU), 100% of the Daily Value", (900.0, "mcg RAE")),
     ("10 mg (10,000 FIP units)", (10.0, "mg")),
@@ -449,3 +461,148 @@ def test_brain_boost_is_skipped_for_its_two_vegicap_serving():
     out = S.shared_actives([{"slug": "brain-boost", "qty": 1},
                             {"slug": "reverse-age", "qty": 1}], _real)
     assert any(s["slug"] == "brain-boost" and "serving" in s["reason"] for s in out["skipped"])
+
+
+# --- blind round ------------------------------------------------------------------------
+
+def test_a_bundle_alone_is_expanded_and_its_components_overlap():
+    out = S.shared_actives([{"slug": "glucose-tolerance-program", "qty": 1}], _real)
+    got = {o["active"]: o for o in out["overlaps"]}
+    assert set(got) == {"dihydroberberine", "benfotiamine", "sodium r-lipoate"}
+    b = got["benfotiamine"]
+    assert (b["total_low_mg"], b["total_high_mg"]) == (200, 275)
+    assert [p["name"] for p in b["products"]] == [
+        "Glucose Tolerance (in Glucose Tolerance Program)",
+        "Reverse AGE (in Glucose Tolerance Program)"]
+    assert [p["slug"] for p in b["products"]] == ["glucose-tolerance", "reverse-age"]
+
+
+def test_a_bundle_plus_its_own_component_counts_that_product_once():
+    out = S.shared_actives([{"slug": "glucose-tolerance-program", "qty": 1},
+                            {"slug": "reverse-age", "qty": 1}], _real)
+    b = {o["active"]: o for o in out["overlaps"]}["benfotiamine"]
+    assert (b["total_low_mg"], b["total_high_mg"]) == (200, 275)
+    assert len(b["products"]) == 2
+
+
+def test_an_inactive_or_unknown_bundle_component_is_skipped_and_recorded():
+    cat = _cat(bun={"name": "Bun", "bundle": True,
+                    "bundle_component_slugs": [{"slug": "a", "qty": 1}, {"slug": "gone", "qty": 1}]},
+               a={"name": "A", "directions": CAPS_1,
+                  "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]},
+               b={"name": "B", "directions": CAPS_1,
+                  "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]})
+    out = S.shared_actives([{"slug": "bun", "qty": 1}, {"slug": "b", "qty": 1}], cat)
+    [o] = out["overlaps"]
+    assert [p["name"] for p in o["products"]] == ["A (in Bun)", "B"]
+    assert {"slug": "gone", "in_bundle": "bun",
+            "reason": "bundle component not in the catalogue or inactive"} in out["skipped"]
+
+
+def test_a_zero_quantity_line_is_recorded():
+    out = S.shared_actives([{"slug": "reverse-age", "qty": 0}], _real)
+    assert out["skipped"] == [{"slug": "reverse-age", "reason": "quantity is zero"}]
+
+
+def test_lines_are_deduplicated_by_the_resolved_slug():
+    """A retired slug resolves to its live twin: two lines, one product."""
+    rec = {"name": "A", "directions": CAPS_1,
+           "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]}
+    lookup = lambda slug: dict(rec, slug="a") if slug in ("a", "old-a") else None
+    out = S.shared_actives([{"slug": "old-a", "qty": 1}, {"slug": "a", "qty": 1}], lookup)
+    assert out["overlaps"] == []
+
+
+@pytest.mark.parametrize("names,key", [
+    (["Vitamin B1 (Benfotiamine)", "Vitamin B1 (as Benfotiamine)", "Benfotiamine 99%",
+      "B1: Benfotiamine"], "benfotiamine"),
+    (["Vitamin D3: Cholecalciferol", "Vitamin D3 (cholecalciferol)", "Vitamin D3"],
+     "vitamin d3 (cholecalciferol)"),
+    (["Vitamin B6 (Pyridoxal-5'-Phosphate)", "Vitamin B6 (as P5P, pyridoxal 5-phosphate)",
+      "Vitamin B6 P5P (Pyridoxal 5-Phosphate)", "Vitamin B6: P5P (Pyridoxal 5-Phosphate)",
+      "Pyridoxal 5-Phosphate (P5P)", "Pyridoxal-5-Phosphate (P5P)",
+      "Pyridoxal 5-Phosphate, P-5-P, P5P, Vitamin B6"], "pyridoxal 5-phosphate"),
+    (["Coenzyme Q10 (Ubiquinone)", "Coenzyme Q10 (CoQ10) (Ubiquinone)",
+      "Coenzyme Q10, CoQ10, Ubiquinone", "Coenzyme Q10 98% (ubiquinone)"],
+     "coenzyme q10 (ubiquinone)"),
+    (["CoQ10 (Ultra Absorption)", "Coenzyme Q10 (Ultra Absorption)"],
+     "coenzyme q10 (ultra absorption)"),
+    (["Trans-Pterostilbene (Pterocarpus marsupium)", "Pterostilbene 98%",
+      "Pterostilbene; Trans Pterostilbene"], "pterostilbene"),
+    (["Fatty Acid: R-Lipoic Acid (Stabilized Bio-Enhanced R-Lipoate)",
+      "R-lipoic acid (as stabilized sodium R-lipoate)", "Na RALA (Stabilized Bio-enhanced Na R-Lipoate)"],
+     "sodium r-lipoate"),
+])
+def test_blind_round_aliases(names, key):
+    assert {S.active_key(n) for n in names} == {key}
+
+
+@pytest.mark.parametrize("a,b", [
+    ("R-Lipoic Acid", "Na RALA (Stabilized Bio-enhanced Na R-Lipoate)"),
+    ("Vitamin E (D-Alpha Tocopherol Succinate)", "Vitamin E (D-Alpha Tocopheryl Succinate)"),
+    ("Coenzyme Q10 (Ubiquinol)", "Coenzyme Q10 (Ubiquinone)"),
+    ("Vitamin B6 equivalent: Pyridoxamine 99%", "Pyridoxal 5-Phosphate (P5P)"),
+])
+def test_blind_round_separations_stay(a, b):
+    assert S.active_key(a) != S.active_key(b)
+
+
+def test_d3_in_iu_and_in_mass_never_sum_but_mass_units_do():
+    cat = _cat(a={"name": "A", "directions": CAPS_1,
+                  "ingredients": [{"name": "Vitamin D3", "dose": "125 mcg (5000 IU)"}]},
+               b={"name": "B", "directions": CAPS_1,
+                  "ingredients": [{"name": "Vitamin D3 (Cholecalciferol)", "dose": "400 IU"}]},
+               c={"name": "C", "directions": CAPS_1,
+                  "ingredients": [{"name": "Vitamin D3: Cholecalciferol", "dose": "0.01 mg"}]})
+    ab = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "b", "qty": 1}], cat)
+    assert ab["overlaps"] == []
+    [o] = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "c", "qty": 1}], cat)["overlaps"]
+    assert (o["unit"], o["total_low_mg"], o["total_high_mg"]) == ("mcg", 135, 135)
+
+
+def test_mcg_stays_in_mcg_and_is_never_rounded_through_mg():
+    cat = _cat(a={"name": "A", "directions": CAPS_1,
+                  "ingredients": [{"name": "Vitamin B12 (as Methylcobalamin)", "dose": "0.5 mcg"}]},
+               b={"name": "B", "directions": CAPS_1_2,
+                  "ingredients": [{"name": "Vitamin B12 (Methylcobalamin)", "dose": "0.25 mcg"}]})
+    [o] = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "b", "qty": 1}], cat)["overlaps"]
+    assert o["unit"] == "mcg"
+    assert (o["total_low_mg"], o["total_high_mg"]) == (0.75, 1)
+    assert [p["per_unit_mg"] for p in o["products"]] == [0.5, 0.25]
+
+
+def test_mixed_mass_units_sum_in_mcg():
+    cat = _cat(a={"name": "A", "directions": CAPS_1,
+                  "ingredients": [{"name": "Chromium (GTF Chromium)", "dose": "200 mcg"}]},
+               b={"name": "B", "directions": CAPS_1,
+                  "ingredients": [{"name": "GTF Chromium", "dose": "1.4 mg"}]})
+    [o] = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "b", "qty": 1}], cat)["overlaps"]
+    assert (o["unit"], o["total_low_mg"], o["total_high_mg"]) == ("mcg", 1600, 1600)
+    assert [(p["per_unit_mg"], p["unit"]) for p in o["products"]] == [(200, "mcg"), (1400, "mcg")]
+
+
+def test_near_misses_show_differing_keys_that_share_a_first_word():
+    cat = _cat(a={"name": "A", "directions": CAPS_1,
+                  "ingredients": [{"name": "Coenzyme Q10", "dose": "20 mg"},
+                                  {"name": "Zinc Glycinate", "dose": "25 mg"}]},
+               b={"name": "B", "directions": CAPS_1,
+                  "ingredients": [{"name": "Coenzyme Q10 (Ubiquinol)", "dose": "5 mg"},
+                                  {"name": "Zinc (Zinc Bisglycinate)", "dose": "15 mg"},
+                                  {"name": "Vitamin B12 (Methylcobalamin)", "dose": "5 mcg"}]})
+    out = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "b", "qty": 1}], cat)
+    assert out["overlaps"] == []
+    by = {n["word"]: sorted(x["active"] for x in n["actives"]) for n in out["near_misses"]}
+    assert by == {"coenzyme": ["coenzyme q10", "coenzyme q10 (ubiquinol)"],
+                  "zinc": ["zinc", "zinc glycinate"]}
+    z = next(n for n in out["near_misses"] if n["word"] == "zinc")
+    assert sorted(s for x in z["actives"] for s in x["products"]) == ["a", "b"]
+
+
+def test_one_products_own_rows_are_not_a_near_miss():
+    cat = _cat(a={"name": "A", "directions": CAPS_1,
+                  "ingredients": [{"name": "Zinc Glycinate", "dose": "25 mg"},
+                                  {"name": "Zinc (Zinc Bisglycinate)", "dose": "15 mg"}]},
+               b={"name": "B", "directions": CAPS_1,
+                  "ingredients": [{"name": "Benfotiamine", "dose": "5 mg"}]})
+    out = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "b", "qty": 1}], cat)
+    assert out["near_misses"] == []

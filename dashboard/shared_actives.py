@@ -13,7 +13,7 @@ How each number is reached, and where it refuses to guess:
 
 * Amount per unit: an ingredient row's `dose` that is exactly "<number> <unit>",
   optionally with a %DV ("50 mg", "17 mg, 155% of the Daily Value", "120 mcg 343% DV").
-  mcg and g convert to mg. IU, and "mcg RAE"/"mcg DFE", stay in their own unit and only
+  Mass units sum in mcg and show in the source unit when all parts share it. IU, and "mcg RAE"/"mcg DFE", stay in their own unit and only
   sum with the same unit. One bracket after the unit is allowed and the leading figure
   is read ("125 mg (about 70 mg thiamine ...)"). Any other dose ("4X", "0.1%",
   "50 mg to 100 mg", "... each", "500 mg per scoop") is skipped and recorded.
@@ -28,10 +28,11 @@ How each number is reached, and where it refuses to guess:
 * Matching is by active, not row name: `active_key()` normalises a row name and maps
   it through ALIASES. When unsure, two names are NOT merged. Blend rows are excluded.
 
-`shared_actives(lines, lookup)` returns {"overlaps": [...], "skipped": [...]}.
-Each overlap: {active, unit, basis, products: [{slug, name, per_unit_mg,
-units_per_day_low, units_per_day_high, basis}], total_low_mg, total_high_mg}. The `_mg` fields are in `unit`,
-which is "mg" except for IU and RAE/DFE rows.
+`shared_actives(lines, lookup)` returns {"overlaps", "near_misses", "skipped"}.
+Each overlap: {active, unit, basis, products: [{slug, name, per_unit_mg, unit,
+units_per_day_low, units_per_day_high, basis}], total_low_mg, total_high_mg}.
+Bundles are opened into their components. The `_mg` field names are kept for the
+console; their values are in `unit` (mg, mcg, g, IU, mcg RAE or mcg DFE).
 """
 from __future__ import annotations
 
@@ -66,6 +67,32 @@ ALIASES = {
     "bioenhanced r-lipoic acid": "r-lipoic acid",
     # D3 is cholecalciferol by definition; the bracketed form is the usual label.
     "vitamin d3": "vitamin d3 (cholecalciferol)",
+    "cholecalciferol": "vitamin d3 (cholecalciferol)",
+    # Blind review: each of these rows carries the benfotiamine compound weight.
+    "vitamin b1 (benfotiamine)": "benfotiamine",
+    # P5P under its label spellings. Pyridoxamine stays apart.
+    "p5p": "pyridoxal 5-phosphate",
+    "pyridoxal-5-phosphate": "pyridoxal 5-phosphate",
+    "pyridoxal 5-phosphate p-5-p p5p vitamin b6": "pyridoxal 5-phosphate",
+    "vitamin b6 (pyridoxal 5 phosphate)": "pyridoxal 5-phosphate",
+    "vitamin b6 (p5p pyridoxal 5 phosphate)": "pyridoxal 5-phosphate",
+    "vitamin b6 p5p (pyridoxal 5 phosphate)": "pyridoxal 5-phosphate",
+    # CoQ10 spellings. Ubiquinol and an unnamed form stay apart (see near_misses).
+    "coenzyme q10 (coq10) (ubiquinone)": "coenzyme q10 (ubiquinone)",
+    "coenzyme q10 coq10 ubiquinone": "coenzyme q10 (ubiquinone)",
+    "coq10": "coenzyme q10 (ultra absorption)",
+    # Trans- is the form pterostilbene occurs in.
+    "trans-pterostilbene": "pterostilbene",
+    "pterostilbene; trans pterostilbene": "pterostilbene",
+}
+
+# Whole-name aliases, matched before brackets are read, for rows whose bracket alone
+# names a different substance from the head. Both name the stabilised sodium salt, so
+# they are sodium R-lipoate, never free R-lipoic acid. "CoQ10 (Ultra Absorption)" maps
+# by its short key above.
+FULL_NAME_ALIASES = {
+    "fatty acid: r-lipoic acid (stabilized bio-enhanced r-lipoate)": "sodium r-lipoate",
+    "r-lipoic acid (as stabilized sodium r-lipoate)": "sodium r-lipoate",
 }
 
 
@@ -129,6 +156,9 @@ def active_key(name: str) -> str:
     keeps its own name: its mg may be the compound's weight, not the element's.
     Extract ratios ("20:1") and percentages under 90% stay in the key."""
     s = (name or "").replace("®", "").replace("™", "").replace("*", "").lower()
+    whole = re.sub(r"\s+", " ", s).strip()
+    if whole in FULL_NAME_ALIASES:
+        return FULL_NAME_ALIASES[whole]
     s = s.replace("–", "-").replace("—", "-")
     # A short label before a colon is a heading: "Mineral: Zinc (...)", "B1: ...".
     # A colon followed by a digit is an extract ratio ("20:1"), never a heading.
@@ -174,11 +204,14 @@ _DOSE = re.compile(
     r"(?:\s*,\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%\s+of\s+the\s+daily\s+value"
     r"|\s+(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%\s*dv)?\s*$",
     re.IGNORECASE)
-_TO_MG = {"mg": 1.0, "mcg": 0.001, "µg": 0.001, "ug": 0.001, "g": 1000.0}
+# Mass units sum in mcg, the smallest common unit, and are shown in the source unit
+# when every part shares it. IU and RAE/DFE are never converted.
+_IN_MCG = {"mcg": 1, "mg": 1000, "g": 1000000}
 
 
 def parse_dose(dose):
-    """(amount, unit) or (None, reason). Units: "mg", "IU", "mcg RAE", "mcg DFE"."""
+    """(amount, unit) in the source unit, or (None, reason). Units: "mg", "mcg", "g",
+    "IU", "mcg RAE", "mcg DFE"."""
     text = str(dose or "").strip()
     if not text:
         return None, "no dose"
@@ -193,7 +226,7 @@ def parse_dose(dose):
         return amount, f"{unit.replace('µg', 'mcg').replace('ug', 'mcg')} {m.group(4).upper()}"
     if unit == "iu":
         return amount, "IU"
-    return round(amount * _TO_MG[unit], 6), "mg"
+    return amount, {"µg": "mcg", "ug": "mcg"}.get(unit, unit)
 
 
 # --- directions --------------------------------------------------------------------
@@ -300,16 +333,36 @@ def serving_basis(p):
 # --- the order -----------------------------------------------------------------------
 
 def _num_out(x):
-    return int(x) if float(x).is_integer() else round(x, 3)
+    x = round(float(x), 6)
+    return int(x) if x.is_integer() else x
 
 
-def shared_actives(lines, lookup, threshold_mg=0):
-    """Every active carried by two or more distinct products on the order.
+def _family(unit):
+    """Units that may sum together: every mass unit is one family."""
+    return "mass" if unit in _IN_MCG else unit
 
-    `threshold_mg`: drop an overlap whose high total is below it. 0 keeps every one
-    (Glen's ruling lists them all; a threshold is a later filter)."""
-    skipped = []
-    per_product = {}      # slug -> {"name", "low", "high", "actives": {(key, unit): amt}}
+
+# Words that do not say which active a key is: skipped when finding its first
+# significant word. "vitamin" joins the next word ("vitamin b12").
+_NOT_SIGNIFICANT = {"sodium", "na", "trans", "dl", "natural", "organic", "stabilized",
+                    "bio", "enhanced", "bioenhanced", "mixed", "pure", "micellized", "gtf",
+                    "fat", "soluble"}
+
+
+def _first_word(key):
+    toks = [t for t in re.split(r"[^a-z0-9]+", key) if t]
+    for i, t in enumerate(toks):
+        if t == "vitamin" and i + 1 < len(toks):
+            return f"vitamin {toks[i + 1]}"
+        if len(t) > 1 and not t.isdigit() and t not in _NOT_SIGNIFICANT:
+            return t
+    return None
+
+
+def _expand(lines, lookup, skipped):
+    """[(product record, bundle name or None)] with bundles opened into their
+    components. A component that is not live is skipped and recorded."""
+    out = []
     for line in lines or []:
         slug = (line or {}).get("slug")
         try:
@@ -319,60 +372,121 @@ def shared_actives(lines, lookup, threshold_mg=0):
         if not slug:
             skipped.append({"slug": None, "reason": "line has no product"})
             continue
-        if qty <= 0 or slug in per_product:
-            continue      # quantity does not change the daily amount; one entry per product
+        if qty <= 0:
+            skipped.append({"slug": slug, "reason": "quantity is zero"})
+            continue
         p = lookup(slug)
         if not p:
             skipped.append({"slug": slug, "reason": "not in the catalogue"})
             continue
-        rows = p.get("ingredients") or []
-        if not rows:
-            skipped.append({"slug": slug, "reason": "no ingredient rows"})
+        if not p.get("bundle"):
+            out.append((p, None))
+            continue
+        comps = p.get("bundle_component_slugs") or []
+        if not comps:
+            skipped.append({"slug": slug, "reason": "bundle lists no component slugs"})
+        for comp in comps:
+            cslug = (comp or {}).get("slug") if isinstance(comp, dict) else None
+            cp = lookup(cslug) if cslug else None
+            if not cp:
+                skipped.append({"slug": cslug, "in_bundle": p.get("slug") or slug,
+                                "reason": "bundle component not in the catalogue or inactive"})
+            elif cp.get("bundle"):
+                skipped.append({"slug": cslug, "in_bundle": p.get("slug") or slug,
+                                "reason": "bundle inside a bundle is not opened"})
+            else:
+                out.append((cp, p.get("name") or slug))
+    return out
+
+
+def shared_actives(lines, lookup, threshold_mg=0):
+    """Every active carried by two or more distinct products on the order, with
+    `near_misses`: differing actives that share a first significant word, across two
+    or more products, for production to check.
+
+    A bundle line is opened into its components, each its own product, labelled
+    "(in <bundle name>)". A product reached twice counts once: the daily amount comes
+    from the directions, not the number of bottles.
+
+    `threshold_mg`: drop an overlap whose high total is below it, in the overlap's
+    unit. 0 keeps every one (Glen's ruling lists them all)."""
+    skipped = []
+    per_product = {}   # resolved slug -> {"name", "low", "high", "basis", "actives"}
+    for p, bundle in _expand(lines, lookup, skipped):
+        rslug = p.get("slug")
+        if rslug in per_product:
+            continue
+        name = p.get("name") or rslug
+        if bundle:
+            name = f"{name} (in {bundle})"
+        if not (p.get("ingredients") or []):
+            skipped.append({"slug": rslug, "reason": "no ingredient rows"})
             continue
         days, why = parse_directions(p.get("directions"))
         if days is None:
-            skipped.append({"slug": slug, "reason": why})
+            skipped.append({"slug": rslug, "reason": why})
             continue
         basis, why = serving_basis(p)
         if basis is None:
-            skipped.append({"slug": slug, "reason": why})
+            skipped.append({"slug": rslug, "reason": why})
             continue
-        actives = {}
-        for row in rows:
+        actives = {}   # (key, family) -> {"units": set, "mcg"|"amount": n}
+        for row in p.get("ingredients") or []:
             rname = (row or {}).get("name") or ""
             if is_excluded(rname):
                 continue
             amt, unit = parse_dose((row or {}).get("dose"))
             if amt is None:
-                skipped.append({"slug": slug, "ingredient": rname, "reason": unit})
+                skipped.append({"slug": rslug, "ingredient": rname, "reason": unit})
                 continue
             key = active_key(rname)
             if not key:
                 continue
-            actives[(key, unit)] = actives.get((key, unit), 0) + amt
-        per_product[p.get("slug") or slug] = {
-            "name": p.get("name") or slug, "low": days[0], "high": days[1],
-            "basis": basis, "actives": actives}
+            slot = actives.setdefault((key, _family(unit)), {"units": set(), "amount": 0})
+            slot["units"].add(unit)
+            slot["amount"] += amt * _IN_MCG[unit] if unit in _IN_MCG else amt
+        per_product[rslug] = {"name": name, "low": days[0], "high": days[1],
+                              "basis": basis, "actives": actives}
 
     by_active = {}
     for slug, info in per_product.items():
-        for (key, unit), amt in info["actives"].items():
-            by_active.setdefault((key, unit), []).append((slug, info, amt))
+        for (key, fam), slot in info["actives"].items():
+            by_active.setdefault((key, fam), []).append((slug, info, slot))
 
     overlaps = []
-    for (key, unit), items in sorted(by_active.items()):
+    for (key, fam), items in sorted(by_active.items()):
         if len(items) < 2:
             continue
-        prods = [{"slug": s, "name": i["name"], "per_unit_mg": _num_out(a),
-                  "units_per_day_low": i["low"], "units_per_day_high": i["high"],
-                  "basis": i["basis"]}
-                 for s, i, a in items]
-        lo = sum(a * i["low"] for _s, i, a in items)
-        hi = sum(a * i["high"] for _s, i, a in items)
+        units = set().union(*(sl["units"] for _s, _i, sl in items))
+        if fam == "mass":
+            # One source unit throughout: show it. Mixed: show mcg, where it was summed.
+            show = units.pop() if len(units) == 1 else "mcg"
+            div = _IN_MCG[show]
+        else:
+            show, div = fam, 1
+        prods = [{"slug": s, "name": i["name"], "per_unit_mg": _num_out(sl["amount"] / div),
+                  "unit": show, "units_per_day_low": i["low"],
+                  "units_per_day_high": i["high"], "basis": i["basis"]}
+                 for s, i, sl in items]
+        lo = sum(sl["amount"] * i["low"] for _s, i, sl in items) / div
+        hi = sum(sl["amount"] * i["high"] for _s, i, sl in items) / div
         if hi < threshold_mg:
             continue
         basis = (BASIS_STATED if all(p["basis"] == BASIS_STATED for p in prods)
                  else BASIS_ASSUMED)
-        overlaps.append({"active": key, "unit": unit, "basis": basis, "products": prods,
+        overlaps.append({"active": key, "unit": show, "basis": basis, "products": prods,
                          "total_low_mg": _num_out(lo), "total_high_mg": _num_out(hi)})
-    return {"overlaps": overlaps, "skipped": skipped}
+
+    by_word = {}
+    for (key, fam), items in by_active.items():
+        w = _first_word(key)
+        if w:
+            by_word.setdefault(w, {})[(key, fam)] = sorted(s for s, _i, _sl in items)
+    near = []
+    for w, entries in sorted(by_word.items()):
+        prods = set().union(*map(set, entries.values()))
+        if len(entries) >= 2 and len(prods) >= 2:
+            near.append({"word": w, "actives": [
+                {"active": k, "unit_family": f, "products": ps}
+                for (k, f), ps in sorted(entries.items())]})
+    return {"overlaps": overlaps, "near_misses": near, "skipped": skipped}
