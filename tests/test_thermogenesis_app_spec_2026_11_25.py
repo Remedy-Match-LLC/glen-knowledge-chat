@@ -203,6 +203,9 @@ def test_no_other_product_or_key_changes(name):
                                                    "learn_markdown", "note_zinc_dose",
                                                    # Card 1568 caution (tests/test_reverse_age_caution_card_1568.py).
                                                    "warning", "chat_caution", "note_card_1568"})
+    # Card 1285 amygdalin caution, held by tests/test_amygdalin_scaled_warnings_card_1285.py.
+    for s in ("sustain", "breast-support", "vital-energy-be", "rise--shine"):
+        later.setdefault(s, set()).update({"warning", "chat_caution", "note_card_1285"})
     # 5-HTP sentences, cards 1302 and 1303 (tests/test_5htp_warnings_cards_1302_1303.py).
     for s in ("brain-cleanse", "sleep-syntropy"):
         later.setdefault(s, set()).update({"warning", "note_cards_1302_1303"})
