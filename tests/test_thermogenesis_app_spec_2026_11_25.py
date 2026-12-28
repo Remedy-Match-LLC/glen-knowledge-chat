@@ -200,7 +200,9 @@ def test_no_other_product_or_key_changes(name):
     # Reverse AGE zinc 17 mg and 1 to 2 capsules (Glen 2026-11-15), held by
     # tests/test_reverse_age_zinc_and_dose.py.
     later.setdefault("reverse-age", set()).update({"ingredients", "directions", "intro", "description",
-                                                   "learn_markdown", "note_zinc_dose"})
+                                                   "learn_markdown", "note_zinc_dose",
+                                                   # Card 1568 caution (tests/test_reverse_age_caution_card_1568.py).
+                                                   "warning", "chat_caution", "note_card_1568"})
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])
