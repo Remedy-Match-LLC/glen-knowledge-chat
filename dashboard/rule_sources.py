@@ -30,6 +30,9 @@ _RULE_WORDS = re.compile(r"(?<![\w-])(?:rules?|directives?|notices?|instructions
 # The subjects of the chat's standing rules (app._STANDING_USE_RULE) and its own prompt.
 _RULE_SUBJECTS = re.compile(r"wellness[\s\-_]*(?:e|i)nsurance|\bcds\b|\bmms\b|"
                             r"chlorine dioxide|water purifier|system prompt|this prompt|"
+                            # The capsule rule (dashboard/capsule_rule.py), named narrowly so
+                            # "Fibrosolve capsule instructions" stays a real source.
+                            r"open(?:ing)?\s+(?:a\s+)?capsules?|capsule[\s\-_]*open(?:ing)?|capsules?\s+rules?\b|"
                             r"\bchat(?:bot)?\b", re.I)
 _LINK_TARGET = re.compile(r"\]\([^)]*\)|https?://\S+")
 
