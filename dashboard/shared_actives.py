@@ -11,23 +11,25 @@ returns a catalogue record (data/products.json shape) or None.
 
 How each number is reached, and where it refuses to guess:
 
-* Amount per unit: the leading "<number> <unit>" of an ingredient row's `dose`
-  ("50 mg", "17 mg, 155% of the Daily Value"). mcg and g convert to mg. IU, and
-  "mcg RAE"/"mcg DFE", stay in their own unit and only sum with the same unit. A dose
-  that does not parse ("4X", "0.1%", "", "10.0" with no unit, "... each") is skipped
-  and recorded, never guessed.
-* The ingredient rows are read as per capsule. The catalogue has no serving-size field
-  for capsule products, so that is an assumption (production to confirm).
+* Amount per unit: an ingredient row's `dose` that is exactly "<number> <unit>",
+  optionally with a %DV ("50 mg", "17 mg, 155% of the Daily Value", "120 mcg 343% DV").
+  mcg and g convert to mg. IU, and "mcg RAE"/"mcg DFE", stay in their own unit and only
+  sum with the same unit. Any other dose ("4X", "0.1%", "50 mg to 100 mg", "... each",
+  "125 mg (about 70 mg thiamine ...)") is skipped and recorded, never guessed.
+* The ingredient rows are read as per capsule. A product whose text names any other
+  serving is skipped. Each result carries `basis`: "per capsule, stated" when the
+  catalogue says one capsule, else "per capsule, assumed", for production to check.
 * Units per day: the product's `directions` ("Take 1 to 2 capsules a day with food").
   Only capsule-type units (capsule, vegicap, gelcap, softgel, tablet) are used, because
   for drops and scoops the panel's basis per unit is not known. Directions containing
-  "up to" are skipped: the low end is not stated.
+  "up to", a schedule ("then", "for 7 days", "each evening", "plus") or a second
+  dose amount are skipped.
 * Matching is by active, not row name: `active_key()` normalises a row name and maps
   it through ALIASES. When unsure, two names are NOT merged. Blend rows are excluded.
 
 `shared_actives(lines, lookup)` returns {"overlaps": [...], "skipped": [...]}.
-Each overlap: {active, unit, products: [{slug, name, per_unit_mg, units_per_day_low,
-units_per_day_high}], total_low_mg, total_high_mg}. The `_mg` fields are in `unit`,
+Each overlap: {active, unit, basis, products: [{slug, name, per_unit_mg,
+units_per_day_low, units_per_day_high, basis}], total_low_mg, total_high_mg}. The `_mg` fields are in `unit`,
 which is "mg" except for IU and RAE/DFE rows.
 """
 from __future__ import annotations
@@ -96,6 +98,19 @@ def _is_extract(text):
     return any(float(x) < _PURITY_MIN for x in re.findall(r"(\d+(?:\.\d+)?)\s*%", head))
 
 
+# Bracket content that says how much or which part of the plant: kept in the key, so
+# such a row merges only with an identical one. Latin label forms included.
+_PLANT_PARTS = ("root", "radix", "leaf", "leaves", "folia", "folium", "seed", "semen",
+                "bark", "cortex", "fruit", "fructus", "flower", "flos", "herb", "herba",
+                "rhizome", "rhizoma")
+_TELLING_BRACKET = re.compile(
+    r"\d\s*%|\b\d+\s*:\s*\d+\b|standardi[sz]ed|\b(?:" + "|".join(_PLANT_PARTS) + r")\b")
+
+# A single purified molecule is the same substance whatever part of the plant it was
+# taken from, so its plant-part bracket is dropped. Explicit, for production to extend.
+_SINGLE_MOLECULES = ("dhb", "dihydroberberine")
+
+
 def _clean_form(text):
     t = re.sub(r"\b(as|from|in)\b", " ", text)
     t = t.replace("'", "").replace("-", " ")
@@ -121,10 +136,15 @@ def active_key(name: str) -> str:
         s = m.group(2)
     # A bracket that is only a percentage is a standardisation mark: keep it.
     s = re.sub(r"\(\s*(\d+(?:\.\d+)?\s*%)\s*\)", r" \1 ", s)
+    head = re.sub(r"\([^()]*\)", " ", s)
+    forms = re.findall(r"\(([^()]*)\)", s)
+    single = re.sub(r"\s+", " ", head).strip() in _SINGLE_MOLECULES
     if s.lstrip().startswith(_KEEP_FORM) or _is_extract(s):
-        head = re.sub(r"\([^()]*\)", " ", s)
-        forms = re.findall(r"\(([^()]*)\)", s)
         s = head + "".join(f" ({_clean_form(f)})" for f in forms if _clean_form(f))
+    elif not single and any(_TELLING_BRACKET.search(f) for f in forms):
+        # Keep only the telling brackets; a plain source name still drops.
+        s = head + "".join(f" ({_clean_form(f)})" for f in forms
+                           if _TELLING_BRACKET.search(f) and _clean_form(f))
     else:
         # Bracketed text names the form or the botanical source, not another active.
         prev = None
@@ -134,14 +154,21 @@ def active_key(name: str) -> str:
     s = re.sub(r"(\d+(?:\.\d+)?)\s*%",
                lambda mm: " " if float(mm.group(1)) >= _PURITY_MIN else f" {mm.group(1)}% ", s)
     s = re.sub(r"\s*,\s*", " ", s)
-    s = re.sub(r"\s+", " ", s).strip(" ,;.-")
+    s = re.sub(r"\s+", " ", s)
+    s = re.sub(r"\(\s+", "(", re.sub(r"\s+\)", ")", s)).strip(" ,;.-")
     return ALIASES.get(s, s)
 
 
 # --- amounts -----------------------------------------------------------------------
 
+# The whole dose must be an amount and a unit, optionally followed by a %DV in one of
+# the two forms the catalogue uses: ", 155% of the Daily Value" or " 343% DV". Any other
+# qualifier ("50 mg to 100 mg", "... each", "(about 70 mg thiamine ...)", "(3,000 IU)")
+# changes what the number means, so the row is skipped rather than read.
 _DOSE = re.compile(
-    r"^\s*(\d{1,3}(?:,\d{3})+|\d*\.?\d+)\s*(mcg|µg|ug|mg|g|iu)\b(\s*(rae|dfe))?",
+    r"^\s*(\d{1,3}(?:,\d{3})+|\d*\.?\d+)\s*(mcg|µg|ug|mg|g|iu)\b(\s*(rae|dfe))?"
+    r"(?:\s*,\s*\d{1,3}(?:,\d{3})*(?:\.\d+)?%\s+of\s+the\s+daily\s+value"
+    r"|\s+\d{1,3}(?:,\d{3})*(?:\.\d+)?%\s*dv)?\s*$",
     re.IGNORECASE)
 _TO_MG = {"mg": 1.0, "mcg": 0.001, "µg": 0.001, "ug": 0.001, "g": 1000.0}
 
@@ -153,10 +180,7 @@ def parse_dose(dose):
         return None, "no dose"
     m = _DOSE.match(text)
     if not m:
-        return None, f"dose does not parse: {text!r}"
-    rest = text[m.end():].lstrip().lower()
-    if rest.startswith("each"):
-        return None, f"dose is per item of a list: {text!r}"
+        return None, f"dose is not just an amount and unit: {text!r}"
     amount = float(m.group(1).replace(",", ""))
     unit = m.group(2).lower()
     if amount <= 0:
@@ -181,6 +205,15 @@ _DIRECTIONS = re.compile(rf"^\s*(?:take\s+)?{_N}(?:\s*(?:to|-)\s*{_N})?\s+{_UNIT
                          re.IGNORECASE | re.DOTALL)
 
 
+# A schedule changes the daily count over time or adds a second dose: never read past it.
+_SCHEDULE = re.compile(
+    r"\bthen\b|\bfor\s+(?:\d+|one|two|three|four|a)\s+(?:days?|weeks?|months?)\b"
+    r"|\beach\s+(?:evening|morning|night)\b|\bplus\b|\band\s+(?:\d+|one|two)\s+"
+    + _UNITS + r"?")
+# A dose amount: a count of capsule-type units, anywhere in the text.
+_AMOUNT = re.compile(rf"\b{_N}(?:\s*(?:to|-)\s*{_N})?\s+{_UNITS}\b")
+
+
 def _num(s):
     return _WORDS.get(s, None) if not s.isdigit() else int(s)
 
@@ -192,6 +225,11 @@ def parse_directions(directions):
         return None, "no directions"
     if "up to" in text:
         return None, f"directions say 'up to', so the low end is not stated: {directions!r}"
+    sched = _SCHEDULE.search(text)
+    if sched:
+        return None, f"directions hold a schedule ({sched.group(0)!r}): {directions!r}"
+    if len(_AMOUNT.findall(text)) > 1:
+        return None, f"directions hold more than one dose amount: {directions!r}"
     m = _DIRECTIONS.match(text)
     if not m:
         return None, f"directions do not parse as capsules a day: {directions!r}"
@@ -213,6 +251,46 @@ def parse_directions(directions):
     if not lo or not hi or hi < lo or not flo or not fhi or fhi < flo:
         return None, f"directions do not parse as capsules a day: {directions!r}"
     return (lo * flo, hi * fhi), None
+
+
+# --- serving basis ------------------------------------------------------------------
+
+_BASIS_FIELDS = ("panel_note", "learn_markdown", "description", "intro")
+_ONE_UNIT = re.compile(
+    r"serving size\s*:?\s*(?:1|one)\s+" + _UNITS + r"\b"
+    r"|\b(?:each|per|one)\s+" + _UNITS + r"\s+(?:contains|supplies|provides)\b")
+_SERVING_WORD = re.compile(
+    r"serving|\bper\s+(?:\d+|two|three|four)\s+" + _UNITS + r"\b"
+    r"|\b(?:\d+|two|three|four)\s+" + _UNITS + r"\s+(?:contain|supply|provide)\b")
+BASIS_STATED = "per capsule, stated"
+BASIS_ASSUMED = "per capsule, assumed"
+
+
+def serving_basis(p):
+    """(basis, None) or (None, reason).
+
+    The panel is read per capsule. A product that states one capsule is "stated". One
+    with any other serving wording ("Each serving of ..., 2 vegicaps", "per 2
+    capsules", "Servings per bottle", serving_size_g) is skipped: its panel may be per
+    several units. With no wording at all the basis is "assumed", for production."""
+    if p.get("serving_size_g") or p.get("servings_per_container"):
+        return None, "panel has a serving size in the catalogue fields; per-capsule basis unknown"
+    texts = [str(p.get(f) or "") for f in _BASIS_FIELDS]
+    texts += [f"{(r or {}).get('name') or ''} {(r or {}).get('dose') or ''}"
+              for r in (p.get("ingredients") or [])]
+    stated = False
+    for t in texts:
+        low = re.sub(r"\s+", " ", t.lower())
+        # Wording that states ONE capsule is removed first; anything left is a doubt.
+        cleaned = _ONE_UNIT.sub(" ", low)
+        if cleaned != low:
+            stated = True
+        cleaned = re.sub(r"servings? per (?:bottle|container)\s*:?\s*\d+", " ", cleaned) \
+            if cleaned != low else cleaned
+        m = _SERVING_WORD.search(cleaned)
+        if m:
+            return None, f"panel wording names a serving ({m.group(0)!r}); per-capsule basis unknown"
+    return (BASIS_STATED if stated else BASIS_ASSUMED), None
 
 
 # --- the order -----------------------------------------------------------------------
@@ -251,6 +329,10 @@ def shared_actives(lines, lookup, threshold_mg=0):
         if days is None:
             skipped.append({"slug": slug, "reason": why})
             continue
+        basis, why = serving_basis(p)
+        if basis is None:
+            skipped.append({"slug": slug, "reason": why})
+            continue
         actives = {}
         for row in rows:
             rname = (row or {}).get("name") or ""
@@ -266,7 +348,7 @@ def shared_actives(lines, lookup, threshold_mg=0):
             actives[(key, unit)] = actives.get((key, unit), 0) + amt
         per_product[p.get("slug") or slug] = {
             "name": p.get("name") or slug, "low": days[0], "high": days[1],
-            "actives": actives}
+            "basis": basis, "actives": actives}
 
     by_active = {}
     for slug, info in per_product.items():
@@ -278,12 +360,15 @@ def shared_actives(lines, lookup, threshold_mg=0):
         if len(items) < 2:
             continue
         prods = [{"slug": s, "name": i["name"], "per_unit_mg": _num_out(a),
-                  "units_per_day_low": i["low"], "units_per_day_high": i["high"]}
+                  "units_per_day_low": i["low"], "units_per_day_high": i["high"],
+                  "basis": i["basis"]}
                  for s, i, a in items]
         lo = sum(a * i["low"] for _s, i, a in items)
         hi = sum(a * i["high"] for _s, i, a in items)
         if hi < threshold_mg:
             continue
-        overlaps.append({"active": key, "unit": unit, "products": prods,
+        basis = (BASIS_STATED if all(p["basis"] == BASIS_STATED for p in prods)
+                 else BASIS_ASSUMED)
+        overlaps.append({"active": key, "unit": unit, "basis": basis, "products": prods,
                          "total_low_mg": _num_out(lo), "total_high_mg": _num_out(hi)})
     return {"overlaps": overlaps, "skipped": skipped}

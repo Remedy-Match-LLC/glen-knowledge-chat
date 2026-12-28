@@ -40,9 +40,11 @@ CAPS_1 = "1 capsule daily with food, or as guided."
     ("2 g", (2000.0, "mg")),
     ("1.5 mg", (1.5, "mg")),
     ("17 mg, 155% of the Daily Value", (17.0, "mg")),
-    ("125 mg (about 70 mg thiamine, about 5,900% of the Daily Value)", (125.0, "mg")),
     ("400 IU", (400.0, "IU")),
-    ("900 mcg RAE (3,000 IU), 100% of the Daily Value", (900.0, "mcg RAE")),
+    ("900 mcg RAE", (900.0, "mcg RAE")),
+    ("120 mcg 343% DV", (0.12, "mg")),
+    ("34 mg 6% DV", (34.0, "mg")),
+    ("400 IU 100% DV", (400.0, "IU")),
 ])
 def test_a_dose_parses_to_its_leading_amount_and_unit(dose, expect):
     assert S.parse_dose(dose) == expect
@@ -184,20 +186,23 @@ def test_glucose_tolerance_with_reverse_age_from_the_real_catalogue():
     Glucose Tolerance (1 capsule a day): Dihydroberberine 99% 100 mg, Benfotiamine 99%
     125 mg, Na R-lipoate 10 mg. Reverse AGE (1 to 2 capsules a day): DHB 50 mg,
     B1: Benfotiamine 75 mg, Na RALA 10 mg.
-    DHB 100 + 50..100 = 150..200. Benfotiamine 125 + 75..150 = 200..275.
-    Sodium R-lipoate 10 + 10..20 = 20..30."""
+    DHB 100 + 50..100 = 150..200. Sodium R-lipoate 10 + 10..20 = 20..30.
+    Benfotiamine is NOT summed: the Glucose Tolerance dose reads "125 mg (about 70 mg
+    thiamine, about 5,900% of the Daily Value)", a qualified dose, so that row is
+    skipped and recorded (review round 2). Reverse AGE says "Each vegicap contains",
+    so its basis is stated; Glucose Tolerance says nothing, so the overlap is assumed."""
     out = S.shared_actives([{"slug": "glucose-tolerance", "qty": 1},
                             {"slug": "reverse-age", "qty": 2}], _real)
     got = {o["active"]: o for o in out["overlaps"]}
-    assert set(got) == {"dihydroberberine", "benfotiamine", "sodium r-lipoate"}
-    assert out["skipped"] == []
+    assert set(got) == {"dihydroberberine", "sodium r-lipoate"}
+    assert [(x["slug"], x.get("ingredient")) for x in out["skipped"]] == [
+        ("glucose-tolerance", "Benfotiamine 99%")]
     d = got["dihydroberberine"]
     assert (d["unit"], d["total_low_mg"], d["total_high_mg"]) == ("mg", 150, 200)
     assert [(p["slug"], p["per_unit_mg"], p["units_per_day_low"], p["units_per_day_high"])
             for p in d["products"]] == [("glucose-tolerance", 100, 1, 1), ("reverse-age", 50, 1, 2)]
-    b = got["benfotiamine"]
-    assert (b["total_low_mg"], b["total_high_mg"]) == (200, 275)
-    assert [p["per_unit_mg"] for p in b["products"]] == [125, 75]
+    assert d["basis"] == "per capsule, assumed"
+    assert [p["basis"] for p in d["products"]] == ["per capsule, assumed", "per capsule, stated"]
     r = got["sodium r-lipoate"]
     assert (r["total_low_mg"], r["total_high_mg"]) == (20, 30)
     # Carnosine and zinc are Reverse AGE alone; Polyphenols is a blend.
@@ -217,9 +222,9 @@ def test_the_same_product_on_two_lines_is_one_product():
 
 def test_threshold_is_one_parameter_defaulting_to_list_everything():
     lines = [{"slug": "glucose-tolerance", "qty": 1}, {"slug": "reverse-age", "qty": 1}]
-    assert len(S.shared_actives(lines, _real)["overlaps"]) == 3
+    assert len(S.shared_actives(lines, _real)["overlaps"]) == 2
     kept = S.shared_actives(lines, _real, threshold_mg=100)["overlaps"]
-    assert {o["active"] for o in kept} == {"dihydroberberine", "benfotiamine"}
+    assert {o["active"] for o in kept} == {"dihydroberberine"}
 
 
 # --- the app: flag, console route, no client leak ------------------------------------------
@@ -296,8 +301,9 @@ def test_the_console_route_returns_the_overlaps(env, monkeypatch):
     assert r.status_code == 200 and r.headers["Cache-Control"] == "no-store"
     body = r.get_json()
     got = {o["active"]: (o["total_low_mg"], o["total_high_mg"]) for o in body["overlaps"]}
-    assert got == {"dihydroberberine": (150, 200), "benfotiamine": (200, 275),
-                   "sodium r-lipoate": (20, 30)}
+    assert got == {"dihydroberberine": (150, 200), "sodium r-lipoate": (20, 30)}
+    assert all(o["basis"] == "per capsule, assumed" for o in body["overlaps"])
+    assert body["skipped"] and body["skipped"][0]["ingredient"] == "Benfotiamine 99%"
     assert c.get("/api/console/order/999999/shared-actives",
                  headers={"X-Console-Key": "k-test"}).status_code == 404
 
@@ -322,3 +328,109 @@ def test_no_client_surface_names_shared_actives():
         assert "shared_actives" not in (ROOT / rel).read_text(), rel
     assert "shared_actives" not in ROOT.joinpath("app.py").read_text().split(
         "def _invoice_summary(order):", 1)[1].split("\ndef ", 1)[0]
+
+
+# --- review round 2 ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("dose", [
+    "50 mg to 100 mg",                     # a range is not one amount
+    "50 mg each (A, B)",
+    "50 mg, each (A, B)",
+    "125 mg (about 70 mg thiamine, about 5,900% of the Daily Value)",
+    "900 mcg RAE (3,000 IU), 100% of the Daily Value",
+    "200 mcg (8,000 IU)",
+    "2.5 mg (zinc 0.8 mg)",
+    "55 mg per scoop",
+    "100 mg, supplying 10 mg astaxanthin",
+])
+def test_a_dose_with_any_qualifier_is_skipped(dose):
+    amount, reason = S.parse_dose(dose)
+    assert amount is None and reason
+
+
+@pytest.mark.parametrize("text", [
+    "Take 1 capsule daily for 7 days, then 2 capsules daily, or as guided.",
+    "1 capsule daily for 30 days, or as guided.",
+    "1 capsule each evening, or as guided.",
+    "1 capsule daily plus 1 at bedtime.",
+    "1 capsule daily with breakfast and 1 capsule with lunch.",
+    "Take 1 capsule daily. 2 capsules daily may be used when needed.",
+])
+def test_directions_with_a_schedule_or_a_second_amount_are_skipped(text):
+    days, reason = S.parse_directions(text)
+    assert days is None and reason
+
+
+def test_breakfast_and_or_lunch_still_parses():
+    assert S.parse_directions("1 to 2 capsules daily with breakfast and/or lunch, "
+                              "or as guided.") == ((1, 2), None)
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Ashwagandha (root, standardized to 5% withanolides)",
+     "Ashwagandha (leaf, standardized to 10% withanolides)"),
+    ("Ashwagandha (root, standardized to 5% withanolides)", "Ashwagandha"),
+    ("Licorice (Glycyrrhiza glabra) (radix)", "Licorice (Glycyrrhiza glabra)"),
+    ("Zinc Bisglycinate (20% Zn)", "Zinc Bisglycinate"),
+    ("Huang Bai (20:1) (Phellodendron chinense)", "Huang Bai (5:1) (Phellodendron chinense)"),
+    ("Curcumin (Curcuma longa) (rhizome)", "Curcumin (Curcuma longa)"),
+])
+def test_standardisation_and_plant_part_in_brackets_are_kept(a, b):
+    assert S.active_key(a) != S.active_key(b)
+
+
+def test_identical_standardised_rows_still_merge():
+    a = "Ashwagandha (root, standardized to 5% withanolides)"
+    assert S.active_key(a) == S.active_key("Ashwagandha (Root, standardized to 5% Withanolides)")
+
+
+def test_dhb_from_the_bark_is_still_dihydroberberine():
+    assert (S.active_key("DHB (Dihydroberberine) (Phellodendron chinense) (cortex)")
+            == S.active_key("Dihydroberberine 99% (Phellodendron chinense)")
+            == "dihydroberberine")
+
+
+def test_a_panel_per_two_capsules_is_skipped():
+    cat = _cat(a={"name": "A", "directions": CAPS_1_2,
+                  "description": "Each serving of A, 2 vegicaps, combines citicoline 500 mg.",
+                  "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]},
+               b={"name": "B", "directions": CAPS_1,
+                  "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]})
+    out = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "b", "qty": 1}], cat)
+    assert out["overlaps"] == []
+    assert out["skipped"][0]["slug"] == "a" and "serving" in out["skipped"][0]["reason"]
+
+
+@pytest.mark.parametrize("text", ["Per serving: see label.", "Serving size: 2 capsules.",
+                                  "Amounts per 2 capsules.", "Servings per bottle: 15."])
+def test_any_serving_wording_that_is_not_one_capsule_is_skipped(text):
+    cat = _cat(a={"name": "A", "directions": CAPS_1, "panel_note": text,
+                  "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]},
+               b={"name": "B", "directions": CAPS_1,
+                  "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]})
+    out = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "b", "qty": 1}], cat)
+    assert out["overlaps"] == [] and out["skipped"][0]["slug"] == "a"
+
+
+def test_the_basis_is_flagged_assumed_unless_the_panel_says_one_capsule():
+    cat = _cat(a={"name": "A", "directions": CAPS_1,
+                  "description": "Serving size: 1 capsule. Servings per bottle: 30.",
+                  "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]},
+               b={"name": "B", "directions": CAPS_1,
+                  "learn_markdown": "Each vegicap contains: Benfotiamine 50 mg.",
+                  "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]},
+               c={"name": "C", "directions": CAPS_1,
+                  "ingredients": [{"name": "Benfotiamine", "dose": "50 mg"}]})
+    two = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "b", "qty": 1}], cat)
+    [o] = two["overlaps"]
+    assert o["basis"] == "per capsule, stated"
+    assert [p["basis"] for p in o["products"]] == ["per capsule, stated"] * 2
+    three = S.shared_actives([{"slug": "a", "qty": 1}, {"slug": "c", "qty": 1}], cat)
+    [o] = three["overlaps"]
+    assert o["basis"] == "per capsule, assumed"
+
+
+def test_brain_boost_is_skipped_for_its_two_vegicap_serving():
+    out = S.shared_actives([{"slug": "brain-boost", "qty": 1},
+                            {"slug": "reverse-age", "qty": 1}], _real)
+    assert any(s["slug"] == "brain-boost" and "serving" in s["reason"] for s in out["skipped"])
