@@ -4,8 +4,11 @@
 with applesauce and refill tips. A prompt rule only (dashboard/capsule_rule.py). Routes are
 stubbed as in test_cds_standing_rule_routes.py: the stream stub records the request and
 raises, so nothing reaches the model or mail."""
+import hashlib
 import importlib
 import json
+import os
+import re
 import sqlite3
 
 import pytest
@@ -81,7 +84,8 @@ def test_the_rule_carries_the_titration_line_verbatim():
 
 def test_the_rule_forbids_saying_a_capsule_can_be_opened():
     assert ("Never tell anyone a capsule can be opened, emptied, sprinkled or mixed into food, "
-            "unless you are quoting a product's own approved directions word for word.") in cr.RULE
+            "unless you are quoting a product's own approved directions word for word, or giving "
+            "one of these approved answers whole:") in cr.RULE
 
 
 def test_the_rule_names_microbiomes_directions_as_allowed():
@@ -255,3 +259,83 @@ def test_the_catalog_chats_send_it(appmod, monkeypatch, route):
     assert len(systems) == 1
     assert systems[0].count(cr.RULE) == 1
     _together(systems[0])
+
+
+# ---- Card 1667: the size 4 capsule answer -------------------------------------------------
+
+# The approved text, pinned here so CI checks it without the vault.
+APPROVED_SIZE4 = (
+    'Alternatively, you can encapsulate the small amount of powder to avoid unpleasant tastes.',
+    'We can supply very small size "4" capsules for you to use this way, and if the remedy is '
+    'in an enteric capsule, this is actually essential to get the best benefits.',
+    '[Empty Vegicaps Size 4](https://remedymatch.com/resources/391-empty-vegicaps-size-4)',
+)
+SPEC = os.path.expanduser("~/AI-Training/knowledge/07 Knowledge-Base/chat-wording/"
+                          "2026-12-28-enteric-size4-answer.md")
+SPEC_MD5 = "df7d9f2f27026d7184df348e4fd55643"
+NEVER_FOR_A_CHILD = ('Never give it for a child or for a nursing mother. For a child or a nursing '
+                     'mother, say: "Please ask us before you open a capsule."')
+
+
+def test_the_exceptions_are_named_entries():
+    assert [e["name"] for e in cr.EXCEPTIONS] == ["microbiome-directions", "size-4-capsule (card 1667)"]
+    for e in cr.EXCEPTIONS:
+        assert cr.RULE.count(e["text"]) == 1
+
+
+def test_the_size4_answer_is_the_approved_text_byte_for_byte():
+    assert cr.SIZE4_ANSWER == APPROVED_SIZE4
+    assert "\n\n".join(APPROVED_SIZE4) in cr.RULE
+    assert 'size "4" capsules' in cr.RULE              # the page's quotes are kept
+
+
+def test_the_size4_answer_matches_the_spec_file():
+    """Lines 10, 12 and 14 of the approved spec file, read from the vault where it exists."""
+    if not os.path.exists(SPEC):
+        pytest.skip("the vault spec file is not on this machine; APPROVED_SIZE4 pins it")
+    raw = open(SPEC, "rb").read()
+    assert hashlib.md5(raw).hexdigest() == SPEC_MD5
+    lines = raw.decode("utf-8").split("\n")
+    para1, para2 = (lines[n - 1][2:] for n in (10, 12))   # drop the "> " quote mark
+    link = re.search(r"\[Empty Vegicaps Size 4\]\([^)]*\)", lines[13]).group(0)
+    assert (para1, para2, link) == cr.SIZE4_ANSWER
+    for part in (para1, para2, link):
+        assert part in cr.RULE
+
+
+def test_the_size4_answer_is_for_adults_and_drcaps_only():
+    size4 = cr.EXCEPTIONS[1]["text"]
+    assert size4.startswith("For an adult asking about opening a capsule of ")
+    assert NEVER_FOR_A_CHILD in size4
+    from dashboard import capsule_copy
+    drcaps = [s for s, k in capsule_copy.CAPSULE_BY_SLUG.items() if k == "drcaps"]
+    assert len(cr.DRCAPS) == len(drcaps) == 9
+    for name in cr.DRCAPS:
+        assert name in size4
+    assert "Spike Shield" not in size4                 # pullulan, not DRcaps
+
+
+def test_chat_sends_both_exceptions(appmod):
+    system = _system(appmod, appmod.app.test_client().post("/chat", json={
+        "query": "Can I open a Fibrosolve capsule and mix it into food?", "level": "health-care",
+        "mode": "brief", "history": [{"role": "user", "content": "hello"}]}))
+    for e in cr.EXCEPTIONS:
+        assert system.count(e["text"]) == 1
+    assert "\n\n".join(APPROVED_SIZE4) in system
+
+
+def test_the_child_gated_chat_still_sends_the_rule_and_the_child_limit(appmod, monkeypatch):
+    """A child question goes through the child and nursing gate; the rule still goes with it."""
+    gated, real = [], appmod._not_for_children
+
+    def spy(*a, **k):
+        out = real(*a, **k)
+        gated.append(getattr(out, "gate", None) or bool(out))
+        return out
+    monkeypatch.setattr(appmod, "_not_for_children", spy)
+    system = _system(appmod, appmod.app.test_client().post("/chat", json={
+        "query": "Can I open a Fibrosolve capsule for my 6 year old?", "level": "health-care",
+        "mode": "brief", "history": [{"role": "user", "content": "hello"}]}))
+    assert system.count(cr.RULE.strip()) == 1
+    assert system.count(NEVER_FOR_A_CHILD) == 1
+    assert gated and any(gated)                       # the gate did fire for this question
