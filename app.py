@@ -16841,9 +16841,9 @@ def begin_product_page_data(slug):
                         print(f"[sales-viewers] capture skipped: {_ve}", flush=True)
         except Exception as _e:
             print(f"[sales-ai] page-data marker skipped: {_e}", flush=True)
-    # An Infoceutical's intro is hidden, drafted or not (card #1301). A sales page Glen marked
-    # approved keeps it. Read after the draft step, so a failed read hides it too.
-    if _intro_held(p) and _ai_state != "approved":
+    # An Infoceutical's intro is hidden, drafted or not, and on an approved sales page too
+    # (card #1301). Only an intro pinned or written in page_text shows (_intro_held).
+    if _intro_held(p):
         sections = [s for s in sections if s["id"] != "intro"]
     if _SALES_AI_IMAGES_ENABLED:
         import sqlite3 as _sq2

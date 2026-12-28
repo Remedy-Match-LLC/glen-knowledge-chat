@@ -67,9 +67,10 @@ def test_other_products_keep_their_intro(drafts):
 
 
 def test_approved_text_still_shows(drafts, monkeypatch):
-    # A sales page marked approved keeps its intro.
+    # A sales page marked approved hides its intro too: rejuv and ed15-pancreas-driver- are
+    # (card #1301, coordinator ruling 2026-12-28).
     drafts["state"] = "approved"
-    assert next(s for s in page("night")["sections"] if s["id"] == "intro")["body"] == AI_INTRO
+    assert "intro" not in ids(page("night")) and AI_INTRO not in json.dumps(page("night"))
     drafts["state"] = "draft"
     # So does a pinned intro, and an intro in page_text.
     rec = app._PRODUCTS["products"]["night"]
