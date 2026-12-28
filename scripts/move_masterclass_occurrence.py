@@ -32,7 +32,9 @@ the same PATCH, re-reads the occurrence id and the registrant's join link,
 prints both before and after, and deletes the meeting.
 
 Exit codes: 0 done, dry run, or nothing to do. 2 refused, nothing changed by
-this run. 3 moved, but registrant join links changed or could not be compared.
+this run. 3 moved (this run or before), but the join links the portal stores
+(live_event_series_registrations for free-masterclass, masterclass_registrations
+for the event) differ from Zoom's registrants, or Zoom would not list them.
 """
 import argparse
 import hashlib
@@ -118,7 +120,7 @@ def _occurrence_at(meeting, when):
 # ── reading the current state ───────────────────────────────────────────────
 
 def read_state(cx, zoom, token, *, event_id, from_date, to_date, start, duration,
-               from_start=None):
+               from_start=None, group_start=time(15, 0)):
     """Everything the dry run prints and --apply needs. Pure read."""
     from_start = from_start or start
     old_at = datetime.combine(from_date, from_start, tzinfo=HST)
@@ -151,9 +153,21 @@ def read_state(cx, zoom, token, *, event_id, from_date, to_date, start, duration
 
     cal = _one(cx, 'SELECT id,start,"end",status,zoom_occurrence_id FROM calendar_events '
                    "WHERE google_event_id=?", (f"masterclass-{event_id}",))
-    groups = _all(cx, 'SELECT id,summary,start,status FROM calendar_events '
-                      "WHERE status='visible' AND lower(summary) LIKE '%group coaching%' "
-                      "AND start LIKE ? ORDER BY id", (from_date.isoformat() + "%",))
+    # Exactly ONE row: the group-coaching series occurrence at this exact start.
+    # A hidden one counts, so a rerun after the hide still finds it.
+    gc_series = _one(cx, "SELECT zoom_meeting_id FROM live_event_series WHERE series_key=?",
+                     ("group-coaching",))
+    gc_meeting = str((gc_series or {}).get("zoom_meeting_id") or "").strip()
+    if not gc_meeting:
+        raise Refused("group-coaching series row missing")
+    gc_start = _naive(datetime.combine(from_date, group_start, tzinfo=HST))
+    gc_rows = _all(cx, 'SELECT id,summary,start,status FROM calendar_events '
+                       "WHERE lower(summary) LIKE '%group coaching%' AND start=? "
+                       "AND zoom_meeting_id=? AND status IN ('visible','hidden') "
+                       "ORDER BY id", (gc_start, gc_meeting))
+    if len(gc_rows) != 1:
+        raise Refused(f"{len(gc_rows)} group-coaching series rows at {gc_start}, need exactly 1")
+    groups = [g for g in gc_rows if g["status"] == "visible"]
 
     regs = {"masterclass_registrations": None, "portal_event_registrations": None,
             "series_registrations": None}
@@ -213,17 +227,63 @@ def read_state(cx, zoom, token, *, event_id, from_date, to_date, start, duration
             "old_at": old_at, "new_at": new_at, "new_end": new_end,
             "duration": int(duration), "occ_old": occ_old, "occ_new": occ_new,
             "zoom_state": zoom_state, "db_done": db_done, "calendar_row": cal,
-            "group_rows": groups, "registrations": regs}
+            "group_rows": groups, "group_row": gc_rows[0], "registrations": regs}
 
 
-def registrant_links(zoom, token, meeting_id, occurrence_id):
-    """{registrant id: join-link fingerprint}, or None if Zoom would not list them."""
+def stored_links(cx, event_id):
+    """The join links the portal SERVES: [(source, registrant id, email, link)].
+
+    These are the baseline, never a Zoom listing taken this run. A rerun after
+    a partial apply reads Zoom after the move, so a Zoom-to-Zoom comparison
+    would see no change even when every link rotated.
+    """
+    out = []
+    if _table_exists(cx, "live_event_series_registrations"):
+        for r in _all(cx, "SELECT zoom_registrant_id,email,zoom_join_url "
+                          "FROM live_event_series_registrations WHERE series_key=?",
+                      (SERIES_SLUG,)):
+            if r.get("zoom_join_url"):
+                out.append(("series", str(r.get("zoom_registrant_id") or ""),
+                            (r.get("email") or "").strip().lower(), r["zoom_join_url"]))
+    if _table_exists(cx, "masterclass_registrations"):
+        for r in _all(cx, "SELECT zoom_registrant_id,email,zoom_join_url "
+                          "FROM masterclass_registrations WHERE event_id=?", (event_id,)):
+            if r.get("zoom_join_url"):
+                out.append(("event", str(r.get("zoom_registrant_id") or ""),
+                            (r.get("email") or "").strip().lower(), r["zoom_join_url"]))
+    return out
+
+
+def compare_links(cx, zoom, token, meeting_id, occurrence_id, event_id, out=print):
+    """Stored links against Zoom's current registrants. True if all match.
+
+    Matched by registrant id, then by email. Prints counts and fingerprints only.
+    """
+    stored = stored_links(cx, event_id)
     try:
-        rows = zoom.list_registrants(token, meeting_id, occurrence_id=occurrence_id)
+        listed = zoom.list_registrants(token, meeting_id, occurrence_id=occurrence_id)
     except Exception:
-        return None
-    return {str(r.get("id") or r.get("registrant_id") or r.get("email") or i):
-            _fingerprint(r.get("join_url")) for i, r in enumerate(rows)}
+        out(f"join links NOT compared: Zoom would not list registrants. "
+            f"{len(stored)} stored links unchecked.")
+        return False
+    by_id = {str(r.get("id") or r.get("registrant_id") or ""): r for r in listed}
+    by_email = {(r.get("email") or "").strip().lower(): r for r in listed}
+    counts = {"series": [0, 0, 0], "event": [0, 0, 0]}   # same, changed, missing
+    for source, rid, email, link in stored:
+        z = (by_id.get(rid) if rid else None) or by_email.get(email)
+        if z is None:
+            counts[source][2] += 1
+            out(f"  {source} link {_fingerprint(link)}: registrant not in Zoom")
+        elif (z.get("join_url") or "") == link:
+            counts[source][0] += 1
+        else:
+            counts[source][1] += 1
+            out(f"  {source} link {_fingerprint(link)} -> Zoom {_fingerprint(z.get('join_url'))}")
+    for source, label in (("series", f"{SERIES_SLUG} series"), ("event", f"event {event_id}")):
+        same, changed, missing = counts[source]
+        out(f"stored {label} join links vs Zoom: {same} unchanged, {changed} changed, "
+            f"{missing} not found in Zoom")
+    return all(c[1] == 0 and c[2] == 0 for c in counts.values())
 
 
 def describe(state, out=print):
@@ -254,7 +314,8 @@ def describe(state, out=print):
             out(f"Group Coaching to hide: calendar_events {g['id']} at {g['start']} "
                 f"(status {g['status']} -> hidden)")
     else:
-        out(f"Group Coaching to hide: none visible on {state['old_at']:%Y-%m-%d}")
+        g = state["group_row"]
+        out(f"Group Coaching calendar_events {g['id']} at {g['start']}: already hidden")
     mr = regs["masterclass_registrations"]
     if mr is None:
         out(f"registrations on event {e['id']}: table missing")
@@ -304,7 +365,8 @@ def run(cx, zoom, token, args, out=print):
     start = time.fromisoformat(args.start)
     from_start = time.fromisoformat(args.from_start) if args.from_start else None
     kw = dict(event_id=args.event_id, from_date=from_date, to_date=to_date,
-              start=start, duration=args.duration, from_start=from_start)
+              start=start, duration=args.duration, from_start=from_start,
+              group_start=time.fromisoformat(args.group_start))
     try:
         state = read_state(cx, zoom, token, **kw)
     except Refused as exc:
@@ -313,16 +375,15 @@ def run(cx, zoom, token, args, out=print):
     describe(state, out)
 
     if state["db_done"]:
-        out("already done: Zoom and the database both show the move. Nothing to do.")
-        return 0
-
-    occ_for_links = state["occ_old"] or state["occ_new"]
-    before = registrant_links(zoom, token, state["meeting_id"],
-                              occ_for_links.get("occurrence_id"))
-    out("Zoom registrants on this occurrence: "
-        + ("could not list" if before is None else f"{len(before)} (join links fingerprinted)"))
+        out("already done: Zoom and the database both show the move. Nothing to move.")
+        ok = compare_links(cx, zoom, token, state["meeting_id"],
+                           state["occ_new"].get("occurrence_id"), state["event"]["id"], out)
+        return 0 if ok else 3
 
     if not args.apply:
+        occ_now = state["occ_old"] or state["occ_new"]
+        compare_links(cx, zoom, token, state["meeting_id"],
+                      occ_now.get("occurrence_id"), state["event"]["id"], out)
         out("[dry run] nothing changed. Re-run with --apply to move it.")
         return 0
 
@@ -362,14 +423,11 @@ def run(cx, zoom, token, args, out=print):
     out(f"database: event {state['event']['id']} moved, "
         f"{len(state['group_rows'])} Group Coaching row(s) hidden.")
 
-    after = registrant_links(zoom, token, state["meeting_id"], new_occ_id)
-    if before is None or after is None:
-        out("registrant join links NOT compared: Zoom would not list registrants.")
-        return 3
-    changed = [k for k in before if after.get(k) != before[k]]
-    out(f"registrant join links: {len(before)} before, {len(after)} after, "
-        f"{len(changed)} changed")
-    return 3 if changed or len(after) < len(before) else 0
+    ok = compare_links(cx, zoom, token, state["meeting_id"], new_occ_id,
+                       state["event"]["id"], out)
+    if not ok:
+        out("JOIN LINKS DIFFER from what the portal serves. Investigate before class.")
+    return 0 if ok else 3
 
 
 # ── probe ───────────────────────────────────────────────────────────────────
@@ -455,6 +513,8 @@ def build_parser():
     ap.add_argument("--start", default="14:00", help="new start, HST")
     ap.add_argument("--from-start", default="", help="old start, HST (default: --start)")
     ap.add_argument("--duration", type=int, default=120)
+    ap.add_argument("--group-start", default="15:00",
+                    help="start of the one Group Coaching row to hide, HST, on --from")
     ap.add_argument("--event-id", type=int, default=20)
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", default=True)

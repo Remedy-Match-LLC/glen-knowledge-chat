@@ -111,7 +111,10 @@ def _seed(path):
         cx.execute("INSERT INTO masterclass_registrations (event_id,email,name,is_member,"
                    "amount_cents,paid,created_at,zoom_registrant_id,zoom_join_url,"
                    "zoom_occurrence_id) VALUES (20,?,?,0,0,1,'',?,?,?)",
-                   (email, f"Person {i}", f"r{i}", f"https://zoom.test/w/1?tk={i}", OLD_OCC))
+                   (email, f"Person {i}", f"r{i}", f"https://zoom.test/w/1?tk={'ab'[i-1]}",
+                    OLD_OCC))
+        live_event_series.set_registration(cx, "free-masterclass", email, f"r{i}",
+                                           f"https://zoom.test/w/1?tk={'ab'[i-1]}")
     cx.execute("INSERT INTO calendar_events (google_cal_id,google_event_id,summary,start,"
                '"end",status,zoom_meeting_id,zoom_occurrence_id,zoom_registration_required) '
                "VALUES ('community','zoom-gc','Group Coaching','2026-12-30T15:00:00',"
@@ -292,3 +295,81 @@ def test_update_occurrence_sends_patch_with_occurrence_query():
     assert seen["url"] == f"https://api.zoom.us/v2/meetings/{MEETING}?occurrence_id={OLD_OCC}"
     assert b'"duration": 120' in seen["body"]
     assert b'"start_time": "2026-12-30T00:00:00Z"' in seen["body"]
+
+
+def _rotate_first_link(zoom):
+    zoom.registrants[0]["join_url"] = "https://zoom.test/w/1?tk=ROTATED"
+
+
+def test_rerun_after_partial_apply_with_rotated_links_exits_3(cx):
+    """The reviewer's case: PATCH landed, links rotated, DB not written, then --apply."""
+    zoom = FakeZoom()
+    zoom.update_occurrence("tok", MEETING, OLD_OCC, "2026-12-30T00:00:00Z", 120)
+    _rotate_first_link(zoom)
+    zoom.patches.clear()
+    lines = []
+    assert mover.run(cx, zoom, "tok", _args("--apply"), out=lines.append) == 3
+    assert zoom.patches == []
+    text = "\n".join(lines)
+    assert "series join links vs Zoom: 1 unchanged, 1 changed" in text
+    assert "event 20 join links vs Zoom: 1 unchanged, 1 changed" in text
+    assert "ROTATED" not in text and "tk=" not in text and "example.test" not in text
+
+
+def test_rerun_after_full_apply_still_exits_3_when_links_rotated(cx):
+    zoom = FakeZoom()
+    assert mover.run(cx, zoom, "tok", _args("--apply"), out=lambda *_: None) == 0
+    _rotate_first_link(zoom)
+    lines = []
+    assert mover.run(cx, zoom, "tok", _args("--apply"), out=lines.append) == 3
+    assert any("already done" in line for line in lines)
+
+
+def test_registrant_missing_from_zoom_exits_3(cx):
+    zoom = FakeZoom()
+    real_patch = zoom.update_occurrence
+
+    def patch_and_drop(*a, **k):
+        status = real_patch(*a, **k)
+        zoom.registrants.pop()
+        return status
+
+    zoom.update_occurrence = patch_and_drop
+    lines = []
+    assert mover.run(cx, zoom, "tok", _args("--apply"), out=lines.append) == 3
+    assert any("1 not found in Zoom" in line for line in lines)
+
+
+def _add_gc(cx, start, meeting="11111111111", status="visible", key="extra"):
+    cx.execute("INSERT INTO calendar_events (google_cal_id,google_event_id,summary,start,"
+               '"end",status,zoom_meeting_id) VALUES (\'community\',?,\'Group Coaching\','
+               "?,?,?,?)", (key, start, start, status, meeting))
+    cx.commit()
+
+
+def test_group_coaching_hide_ignores_other_times_and_non_series_rows(cx):
+    _add_gc(cx, "2026-12-30T10:00:00", key="gc-morning")              # same day, other time
+    _add_gc(cx, "2026-12-30T15:00:00", meeting="99999999999", key="gc-other")  # not the series
+    assert mover.run(cx, FakeZoom(), "tok", _args("--apply"), out=lambda *_: None) == 0
+    statuses = dict(cx.execute("SELECT google_event_id,status FROM calendar_events").fetchall())
+    assert statuses["zoom-gc"] == "hidden"
+    assert statuses["gc-morning"] == "visible"
+    assert statuses["gc-other"] == "visible"
+
+
+def test_group_coaching_hide_refuses_two_matching_rows(cx):
+    _add_gc(cx, "2026-12-30T15:00:00", key="gc-dup")
+    zoom, lines = FakeZoom(), []
+    before = _snapshot(cx)
+    assert mover.run(cx, zoom, "tok", _args("--apply"), out=lines.append) == 2
+    assert zoom.patches == [] and _snapshot(cx) == before
+    assert any("2 group-coaching series rows" in line for line in lines)
+
+
+def test_group_coaching_hide_refuses_no_matching_row(cx):
+    cx.execute("DELETE FROM calendar_events WHERE google_event_id='zoom-gc'")
+    cx.commit()
+    zoom, lines = FakeZoom(), []
+    assert mover.run(cx, zoom, "tok", _args("--apply"), out=lines.append) == 2
+    assert zoom.patches == []
+    assert any("0 group-coaching series rows" in line for line in lines)
