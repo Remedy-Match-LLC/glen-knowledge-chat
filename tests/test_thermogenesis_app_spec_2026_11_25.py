@@ -207,6 +207,7 @@ def test_no_other_product_or_key_changes(name):
     later.setdefault("shields-up", set()).update({"ingredients", "ingredients_source", "enrichment_note", "note"})
     # Card 1655 danshen caution on standalone Lycopene, held by tests/test_danshen_caution_card_1655.py.
     later.setdefault("lycopene", set()).update({"warning", "note_card_1655"})
+    later.setdefault("ocuflow-daytime", set()).update({"warning", "note_card_1655"})
     for slug in old:
         if slug in later:
             moved = {k for k in set(old[slug]) | set(new[slug])

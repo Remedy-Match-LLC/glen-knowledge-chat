@@ -6141,7 +6141,8 @@
    "content_since": "2026-10-09T23:04:21Z"
   },
   "ocuflow-daytime": {
-   "warning": "Consult your health professional before use if you take prescription medications, especially blood thinners, blood pressure or blood sugar medicines. Also consult first if you have a bleeding disorder, low blood pressure or a hormone-sensitive condition, or are pregnant, breastfeeding, or planning surgery. This formula may affect bleeding, blood pressure, blood sugar and how some medications are processed.",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. The ginkgo in this formula has been linked to bleeding when taken with aspirin or clopidogrel (Plavix). Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula. Consult your health professional before use if you take any other prescription medicine, especially blood pressure or blood sugar medicines. Also consult first if you have low blood pressure or a hormone-sensitive condition, or are pregnant or breastfeeding. This formula may affect bleeding, blood pressure, blood sugar and how some medications are processed.",
+   "note_card_1655": "Card 1655 (Glen, 2026-12-28T21:00:47Z): caution on every product holding salvianolic acid. Text is v4's After for OcuFlow Daytime, marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md (card 1456), word for word. Live text matched v4's Before.",
    "chat_caution": true,
    "name": "OcuFlow Daytime",
    "price_cents": 7000,

@@ -4,11 +4,10 @@ marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md (cards 1
 
 The set is production's store-to-FileMaker mapping of 28 Dec. Five of the eight already
 carried card 1453's danshen paragraph. Standalone Lycopene had no caution and takes the v4
-Lycopene paragraph word for word. Two were held back for a wording ruling, because each
-fits neither pattern cleanly: Macular Wellness Lycopene already carries a different danshen
-sentence, and OcuFlow Daytime's v4 text rewords its live lines. Those two are pinned
-unchanged here and marked as expected failures, strict, so landing their text forces this
-file to be updated.
+Lycopene paragraph word for word. OcuFlow Daytime's live caution matched v4's Before, so it
+takes v4's After whole (marketing confirmed, card 1456). Macular Wellness Lycopene's live
+caution no longer matches v4's Before (its surgery lines were reworded since), so it is held
+and pinned unchanged until its text is settled.
 
 Every check reads the page through the app's own route, /begin/product-page-data/<slug>.
 """
@@ -46,7 +45,24 @@ BEFORE = {
     "lycopene": "",
 }
 SERVED = sorted(BEFORE)
-HELD = ["macular-wellness-lycopene", "ocuflow-daytime"]
+
+# v4, section OcuFlow Daytime, After, word for word. It replaces the live caution.
+DAYTIME_V4 = (
+    "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B "
+    "in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to "
+    "strengthen the effect of warfarin. The ginkgo in this formula has been linked to bleeding "
+    "when taken with aspirin or clopidogrel (Plavix). Ask your health professional before use if "
+    "you take any other medicine that thins the blood or prevents clots. Examples are aspirin, "
+    "clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and "
+    "rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or "
+    "are planning surgery. Tell your surgeon or dentist that you take this formula. Consult your "
+    "health professional before use if you take any other prescription medicine, especially "
+    "blood pressure or blood sugar medicines. Also consult first if you have low blood pressure "
+    "or a hormone-sensitive condition, or are pregnant or breastfeeding. This formula may affect "
+    "bleeding, blood pressure, blood sugar and how some medications are processed."
+)
+REPLACED = {"ocuflow-daytime": DAYTIME_V4}
+HELD = ["macular-wellness-lycopene"]
 
 # sha256 of each warning on origin/main, 2026-12-28 (bd40eb9f). Empty string for none.
 _NONE = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -57,9 +73,8 @@ UNCHANGED = {
     "macular-wellness-zeaxanthin": "a0063a6f9b4b6ddad023e234619872b9872ffe6f724203e1e6c00f4beac52e57",
     "lutein": _NONE,
     "salvianolic-acid": _NONE,
-    # In the set, held for a wording ruling.
+    # In the set, held: live text no longer matches v4's Before.
     "macular-wellness-lycopene": "22e13baa09bca68d332f5cd9714fe35fb9874b904f0223ea53617ea31710fb06",
-    "ocuflow-daytime": "15134357158a652da9c59be1e81894cf7ec1cbf939e7c9b4389cace9a05d3e0f",
 }
 
 
@@ -87,8 +102,13 @@ def _caution(client, slug):
     return secs[0]["body"] if secs else ""
 
 
+def _load(name):
+    d = json.load(open(os.path.join(ROOT, "data", name), encoding="utf-8"))
+    return d.get("products", d)
+
+
 def test_the_set_is_eight():
-    assert len(SERVED) + len(HELD) == 8
+    assert len(SERVED) + len(REPLACED) + len(HELD) == 8
 
 
 @pytest.mark.parametrize("slug", SERVED)
@@ -116,8 +136,26 @@ def test_excluded_and_held_slugs_are_unchanged(client, slug):
     assert hashlib.sha256(served.encode()).hexdigest() == UNCHANGED[slug], slug
 
 
-@pytest.mark.xfail(strict=True, reason="Held for a wording ruling on card 1655: the v4 text "
-                   "rewords live lines on these two pages.")
-@pytest.mark.parametrize("slug", HELD)
-def test_held_slugs_do_not_serve_it_yet(client, slug):
-    assert DANSHEN in _caution(client, slug)
+@pytest.mark.parametrize("slug", sorted(REPLACED))
+def test_replaced_pages_serve_v4_after_verbatim(client, slug):
+    assert _caution(client, slug) == REPLACED[slug]
+    assert DANSHEN in REPLACED[slug] and "\u2014" not in REPLACED[slug]
+    assert _load("products.json")[slug]["warning"] == REPLACED[slug]
+    assert _load("products-manual-corrections.json")[slug]["warning"] == REPLACED[slug]
+
+
+@pytest.mark.parametrize("slug", sorted(REPLACED))
+def test_a_rebuild_keeps_the_replaced_text(tmp_path, monkeypatch, slug):
+    # As PR #2483: strip the caution from the seed, so only the corrections replay can
+    # restore it.
+    import shutil
+    from scripts import apply_enrichment as ae
+    for name, attr in (("products.json", "PRODUCTS"), ("products-enrich-clean.json", "CLEAN"),
+                       ("products-manual-corrections.json", "CORRECTIONS")):
+        shutil.copy(os.path.join(ROOT, "data", name), tmp_path / name)
+        monkeypatch.setattr(ae, attr, str(tmp_path / name))
+    seed = json.load(open(tmp_path / "products.json"))
+    seed["products"][slug].pop("warning", None)
+    json.dump(seed, open(tmp_path / "products.json", "w"), indent=1, ensure_ascii=False)
+    ae.main()
+    assert json.load(open(tmp_path / "products.json"))["products"][slug]["warning"] == REPLACED[slug]
