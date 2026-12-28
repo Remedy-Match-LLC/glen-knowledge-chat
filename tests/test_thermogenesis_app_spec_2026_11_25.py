@@ -206,6 +206,8 @@ def test_no_other_product_or_key_changes(name):
     # 5-HTP sentences, cards 1302 and 1303 (tests/test_5htp_warnings_cards_1302_1303.py).
     for s in ("brain-cleanse", "sleep-syntropy"):
         later.setdefault(s, set()).update({"warning", "note_cards_1302_1303"})
+    # The same sentence on Vagus Nerve Support, cards 1661 and 1665 (tests/test_vagus_5htp_card_1661.py).
+    later.setdefault("vagus-nerve-support", set()).update({"warning", "note_cards_1661_1665"})
     # FileMaker 469's list, held by tests/test_shields_up_filemaker_469.py.
     later.setdefault("shields-up", set()).update({"ingredients", "ingredients_source", "enrichment_note", "note"})
     for slug in old:
