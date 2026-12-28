@@ -171,8 +171,8 @@ def active_key(name: str) -> str:
 _DOSE = re.compile(
     r"^\s*(\d{1,3}(?:,\d{3})+|\d*\.?\d+)\s*(mcg|µg|ug|mg|g|iu)\b(\s*(rae|dfe))?"
     r"(?:\s*\([^()]*\))?"
-    r"(?:\s*,\s*\d{1,3}(?:,\d{3})*(?:\.\d+)?%\s+of\s+the\s+daily\s+value"
-    r"|\s+\d{1,3}(?:,\d{3})*(?:\.\d+)?%\s*dv)?\s*$",
+    r"(?:\s*,\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%\s+of\s+the\s+daily\s+value"
+    r"|\s+(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%\s*dv)?\s*$",
     re.IGNORECASE)
 _TO_MG = {"mg": 1.0, "mcg": 0.001, "µg": 0.001, "ug": 0.001, "g": 1000.0}
 

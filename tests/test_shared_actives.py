@@ -45,6 +45,8 @@ CAPS_1 = "1 capsule daily with food, or as guided."
     ("120 mcg 343% DV", (0.12, "mg")),
     ("34 mg 6% DV", (34.0, "mg")),
     ("400 IU 100% DV", (400.0, "IU")),
+    ("60 mcg 2500% DV", (0.06, "mg")),
+    ("125 mg (about 70 mg thiamine), 5900% of the Daily Value", (125.0, "mg")),
 ])
 def test_a_dose_parses_to_its_leading_amount_and_unit(dose, expect):
     assert S.parse_dose(dose) == expect
