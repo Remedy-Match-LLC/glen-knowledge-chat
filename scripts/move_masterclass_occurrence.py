@@ -471,13 +471,15 @@ def main(argv=None):
     from dashboard import zoom
     token = zoom.get_token(os.environ["ZOOM_ACCOUNT_ID"], os.environ["ZOOM_CLIENT_ID"],
                            os.environ["ZOOM_CLIENT_SECRET"])
-    import app as appmod
     if args.probe:
+        # No app import: importing app runs its seeds and migrations against LOG_DB, and
+        # the probe must touch no app table, wherever it is run from.
         if "@" not in (args.probe_email or ""):
             print("--probe needs --probe-email")
             return 2
-        return probe(zoom, token, host=appmod.GLEN_ZOOM_USER, email=args.probe_email,
-                     start_at=_next_probe_start(datetime.now(HST)))
+        return probe(zoom, token, host=os.environ.get("GLEN_ZOOM_USER", "me"),
+                     email=args.probe_email, start_at=_next_probe_start(datetime.now(HST)))
+    import app as appmod
     from dashboard import db
     with db.connect(appmod.LOG_DB) as cx:
         return run(cx, zoom, token, args)
