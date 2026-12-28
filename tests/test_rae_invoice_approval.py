@@ -1334,3 +1334,15 @@ def test_a_console_owner_name_cannot_be_minted(env, monkeypatch):
     r = env["staff"]("post", "/api/access-tokens",
                      json={"name": name, "scope": "workspace:squat", "note": "owner magic-link session"})
     assert r.status_code == 403
+
+
+def test_a_stale_header_yields_to_glens_cookie(env):
+    oid = env["create"]()
+    env["c"].set_cookie(env["app"].CONSOLE_COOKIE, GLEN_TOK)
+    try:
+        r = env["c"].post(f"/api/console/order/{oid}/approve", json={"fingerprint": _fp(env, oid)},
+                          headers={"X-Console-Key": "old-rotated-key"})
+    finally:
+        env["c"].delete_cookie(env["app"].CONSOLE_COOKIE)
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert env["order"](oid)["rae_approved_by"] == "glen"

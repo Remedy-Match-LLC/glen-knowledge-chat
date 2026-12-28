@@ -67474,7 +67474,13 @@ def _invoice_approver_identity():
     approver in his own name (card 1598, 2026-12-28; card 1584: "don't wait for Rae").
     His own sign-in is the email-link login, whose token carries scope workspace:glen.
     The master key still names nobody, so it is still refused, and so is any VA. Only
-    the approve route uses this: every other Rae-only check keeps _rae_identity."""
+    the approve route uses this: every other Rae-only check keeps _rae_identity.
+
+    Known limit (blind review, 2026-12-28): Glen's sign-in link is emailed to a mailbox
+    the server and Claude sessions can read (the inbox routes, the Gmail connector). So
+    an approval as Glen is as strong as access to that mailbox, unlike Rae's, whose mail
+    neither can read. It stops a script or the master key approving by accident; it does
+    not stop someone who deliberately drives his sign-in."""
     if _rae_identity():
         return "rae"
     masters = {k for k in (CONSOLE_SECRET, dashboard.CONSOLE_SECRET) if k}
@@ -67485,6 +67491,8 @@ def _invoice_approver_identity():
     # does not approve (review round 2). The cookie is read only when the header is
     # empty or is the master key.
     key = (request.headers.get("X-Console-Key", "") or "").strip()
+    if key and key not in masters and not _role_for_token(key):
+        key = ""                       # a stale header yields to the cookie, as for Rae
     if not key or key in masters:
         key = _cookie_console_key()
     if not key or key in masters:
