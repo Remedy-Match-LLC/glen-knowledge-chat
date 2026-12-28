@@ -51,6 +51,12 @@ def test_a_rebuild_keeps_it(tmp_path, monkeypatch):
                        ("products-manual-corrections.json", "CORRECTIONS")):
         shutil.copy(os.path.join(ROOT, "data", name), tmp_path / name)
         monkeypatch.setattr(ae, attr, str(tmp_path / name))
+    # Strip the caution from the seed, so only the corrections replay can restore it
+    # (review round 2: a seeded copy passed without the replay).
+    seed = json.load(open(tmp_path / "products.json"))
+    for k in ("warning", "chat_caution", "note_card_1568"):
+        seed["products"][SLUG].pop(k, None)
+    json.dump(seed, open(tmp_path / "products.json", "w"), indent=1, ensure_ascii=False)
     ae.main()
     r = json.load(open(tmp_path / "products.json"))["products"][SLUG]
     assert r["warning"] == _w() and r["chat_caution"] is True
@@ -74,7 +80,19 @@ def test_the_chat_quotes_it_and_never_says_there_is_none(appmod, q):
     assert "### Reverse AGE" in block
     assert "has no caution" not in block
     assert "carries no caution for Reverse AGE" not in block
-    assert FIRST in block
+    assert _w() in block
+
+
+@pytest.mark.parametrize("member", [False, True])
+@pytest.mark.parametrize("q", ["Can I take Reverse AGE with metformin?",
+                               "Is Reverse AGE safe in pregnancy?"])
+def test_the_live_chat_block_never_says_there_is_none(appmod, q, member):
+    # The live path links the caution on safety questions; the members' chat quotes it.
+    block = appmod.named_product_facts_block(q, member=member)
+    assert "### Reverse AGE" in block
+    assert "carries no caution for Reverse AGE" not in block and "has no caution" not in block
+    if member:
+        assert _w() in block
 
 
 def test_the_store_page_shows_it(appmod):
