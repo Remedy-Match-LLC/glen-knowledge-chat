@@ -16,7 +16,6 @@ import hashlib
 import importlib
 import json
 import os
-import re
 
 import pytest
 
@@ -87,10 +86,6 @@ UNCHANGED = {
 }
 
 
-def _sentences(text):
-    return [s for s in re.split(r"(?<=\.)\s+", text.strip()) if s]
-
-
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
     mp = pytest.MonkeyPatch()
@@ -125,17 +120,16 @@ def test_the_page_serves_the_danshen_warfarin_sentence(client, slug):
     assert DANSHEN in _caution(client, slug)
 
 
-@pytest.mark.parametrize("slug", SERVED)
-def test_the_page_keeps_every_earlier_sentence(client, slug):
-    served = _caution(client, slug)
-    for s in _sentences(BEFORE[slug]):
-        assert s in served, (slug, s)
+@pytest.mark.parametrize("slug", sorted(s for s in SERVED if BEFORE[s]))
+def test_already_warned_pages_are_unchanged(client, slug):
+    # Review round 2: full equality, so no sentence can be added, dropped or reworded.
+    assert _caution(client, slug) == BEFORE[slug]
 
 
 def test_standalone_lycopene_is_v4_word_for_word(client):
     assert _caution(client, "lycopene") == LYCOPENE_V4
-    p = json.load(open(os.path.join(ROOT, "data", "products.json"), encoding="utf-8"))["products"]
-    assert p["lycopene"]["warning"] == LYCOPENE_V4
+    assert _load("products.json")["lycopene"]["warning"] == LYCOPENE_V4
+    assert _load("products-manual-corrections.json")["lycopene"]["warning"] == LYCOPENE_V4
     assert "—" not in LYCOPENE_V4
 
 
@@ -155,8 +149,11 @@ def test_replaced_pages_serve_v4_after_verbatim(client, slug):
     assert _load("products-manual-corrections.json")[slug]["warning"] == REPLACED[slug]
 
 
-@pytest.mark.parametrize("slug", sorted(REPLACED))
-def test_a_rebuild_keeps_the_replaced_text(tmp_path, monkeypatch, slug):
+REBUILT = {**REPLACED, "lycopene": LYCOPENE_V4}
+
+
+@pytest.mark.parametrize("slug", sorted(REBUILT))
+def test_a_rebuild_keeps_the_new_text(tmp_path, monkeypatch, slug):
     # As PR #2483: strip the caution from the seed, so only the corrections replay can
     # restore it.
     import shutil
@@ -166,7 +163,11 @@ def test_a_rebuild_keeps_the_replaced_text(tmp_path, monkeypatch, slug):
         shutil.copy(os.path.join(ROOT, "data", name), tmp_path / name)
         monkeypatch.setattr(ae, attr, str(tmp_path / name))
     seed = json.load(open(tmp_path / "products.json"))
+    source = seed["products"][slug].get("ingredients_source")
     seed["products"][slug].pop("warning", None)
     json.dump(seed, open(tmp_path / "products.json", "w"), indent=1, ensure_ascii=False)
     ae.main()
-    assert json.load(open(tmp_path / "products.json"))["products"][slug]["warning"] == REPLACED[slug]
+    out = json.load(open(tmp_path / "products.json"))["products"][slug]
+    assert out["warning"] == REBUILT[slug]
+    # The corrections entry must not relabel where the ingredient list came from.
+    assert out.get("ingredients_source") == source

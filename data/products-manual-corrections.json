@@ -6162,5 +6162,10 @@
     },
     "note_card_1559": "Glen, 2026-12-24, card 1559: \"take the pairing sentence off Learn more\". page_text.learn is the served Learn more text of 2026-12-24 with that one sentence removed and nothing else changed. Card 1548 (\"Leave it\") still governs the rest of the page; the old formula text waits for the reformulation.",
     "note": "Glen, 2026-12-23, card 1542 (approved, no changes): the page matches the jar, a pure powder with one ingredient. Panel from the November 2025 label: Amino Acids (from White Fish) 500 mg; 80 g, 160 scoops. Intro (What this does) and description (Overview) are his approved words, one sentence per paragraph."
+  },
+  "lycopene": {
+    "ingredients_source": "fmp_new",
+    "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
+    "note_card_1655": "Card 1655 (Glen, 2026-12-28T21:00:47Z): caution on every product holding salvianolic acid. Text from marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md v4, section Lycopene, word for word."
   }
 }
