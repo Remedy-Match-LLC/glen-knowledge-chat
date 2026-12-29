@@ -1129,3 +1129,80 @@ def test_a_markdown_link_is_its_text_and_its_slug_counts(appmod):
     got = appmod._fixed_answer("Can I open the Microbiome capsules?",
                                ["I take [this one](/products/fibrosolve)."])
     assert got.startswith(GUARD)
+
+
+# ---- Second-model review, final points (coordinator, 2026-12-29) -------------------------
+
+@pytest.mark.parametrize("key,slug", [
+    ("relax", "stress-release"),           # a retired slug, as an old order line carries it
+    ("Fibrosolve", "fibrosolve"),          # a product name
+    ("fibrosolve", "fibrosolve"),          # the slug itself
+])
+def test_a_known_key_becomes_its_canonical_slug(appmod, key, slug):
+    assert _served(slug)
+    assert appmod._fixed_answer_known([key]) == [slug]
+    got = appmod._fixed_answer("Can I open the capsules?", [], known=[key])
+    assert _caution(slug) in got, (key, got[:300])
+
+
+def test_an_invoice_line_by_code_carries_its_caution(scoped, monkeypatch):
+    monkeypatch.setattr(scoped, "_invoice_order_for_token", lambda t: {
+        "id": 1, "email": "a@example.invalid", "items": [{"code": "relax", "qty": 1}]})
+    r = scoped.app.test_client().post("/api/invoice/x/chat", json={
+        "message": "Can I open the capsules?", "history": []})
+    assert _caution("stress-release") in r.get_json()["reply"]
+
+
+@pytest.mark.parametrize("question", [
+    "Can Fibrosolve capsules be opened?",
+    "Can Fibrosolve be opened?",
+    "Can the capsules be emptied?",
+    "Can Spike Shield capsules be split?",
+    "Can I take Fibrosolve without the capsule?",
+    "Can I take the powder out of the capsule?",
+    "Can I take Fibrosolve without swallowing the capsule?",
+])
+def test_passive_and_left_out_forms_reach_the_classifier(appmod, question):
+    appmod._fixed_answer(question, [])
+    assert _capsule_calls(appmod), question
+
+
+def test_the_two_named_forms_are_answered(appmod):
+    assert appmod._fixed_answer("Can Fibrosolve capsules be opened?", []) == _case3("fibrosolve")
+    assert appmod._fixed_answer("Can I take Fibrosolve without the capsule?", []) == _case3("fibrosolve")
+
+
+@pytest.mark.parametrize("said", [
+    "My product is a different brand called Microbiome.",
+    "I bought a generic probiotic.",
+    "I got it from the pharmacy.",
+    "Mine is store-bought.",
+    "It is from another company.",
+])
+def test_another_source_withholds_microbiomes_directions(appmod, said):
+    got = appmod._fixed_answer("Can I open the Microbiome capsules?", [said])
+    assert got.startswith(GUARD), (said, got[:200])
+    for line in FIXTURE["microbiome"]:
+        assert line not in got
+
+
+def test_full_report_done_carries_the_new_rows_id(appmod):
+    c = appmod.app.test_client(use_cookies=False)
+    first = c.post("/chat", json={"query": LOGS[0][1], "history": [], "session_id": "fx-id"},
+                   headers={"Cookie": "amg_session=fx-id"})
+    brief_id = _events(first)[-1]["log_id"]
+    r = c.post("/full-report", json={"log_id": brief_id, "session_id": "fx-id"},
+               headers={"Cookie": "amg_session=fx-id"})
+    done = _events(r)[-1]
+    assert done["done"] is True and done["log_id"] != brief_id
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        answer, mode = cx.execute("SELECT answer, mode FROM query_log WHERE id=?",
+                                  (done["log_id"],)).fetchone()
+    assert (answer, mode) == (_case3("fibrosolve"), "full")
+
+
+def test_kept_as_is_a_known_microbiome_still_gets_its_directions(appmod):
+    """Coordinator, 2026-12-29: kept. A visitor who bought Microbiome and asks how to open it
+    gets its directions."""
+    assert appmod._fixed_answer("Can I open the Microbiome capsules?", [],
+                                known=["microbiome"]).startswith(CASE2)

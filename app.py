@@ -6779,7 +6779,15 @@ def _fixed_answer_known(keys):
         key = str(key or "").strip()
         if not key:
             continue
-        found = [key] if _get_product(key) else list(_fixed_answer_slugs(key) or [])
+        # Always the canonical catalogue slug: a retired slug, a code or a name each becomes
+        # the live record's slug, whose caution is the one served.
+        p = _get_product(key)
+        if p:
+            found = [p["slug"]]
+        else:
+            live = _resolve_remedy_slug({"name": key})
+            found = [live] if live else [x for x in (_live_slug(t) for t in _fixed_answer_slugs(key) or [])
+                                          if x]
         if not found:
             raise LookupError(f"known product not in the catalogue: {key[:60]!r}")
         out += found
@@ -22167,13 +22175,16 @@ def _full_report_stream(log_id, query, level, session_id,
         if _fixed:
             # Logged before it is sent, as /chat logs a code-written answer. A new row: the
             # brief answer this report came from stays as it was shown.
+            _fixed_log_id = log_id
             try:
-                log_query(query, level, _fixed, session_id=session_id, mode="full")
+                _fixed_log_id = log_query(query, level, _fixed, session_id=session_id,
+                                          mode="full") or log_id
             except Exception as e:  # noqa: BLE001
                 print(f"[fixed-answer] full report not logged: {e!r}", flush=True)
             yield sse({"token": _fixed})
+            # The row that holds this answer, so feedback and follow-ups attach to it.
             yield sse({"done": True, "sources": [], "chunks_retrieved": 0,
-                       "log_id": log_id, "mode": "full"})
+                       "log_id": _fixed_log_id, "mode": "full"})
             return
         try:
             q_vec = embed(query)
@@ -73718,8 +73729,8 @@ def api_invoice_chat(token):
     # Code writes the whole answer (dashboard/fixed_answers.py): the guard line only, since
     # this chat names no Remedy Match address.
     _fixed = _fixed_answer(_msg, _history_user_turns(body.get("history") or []), scoped=True,
-                           known=[i.get("slug") or i.get("name") for i in order.get("items") or []
-                                  if isinstance(i, dict)])
+                           known=[i.get("slug") or i.get("code") or i.get("name")
+                                  for i in order.get("items") or [] if isinstance(i, dict)])
     result = {"reply": _fixed, "suggested_slugs": []} if _fixed else _with_closing_lines(
         _chat.scoped_reply(_msg, body.get("history") or [], _offered, overlay=_ally_ov),
         _msg, body.get("history"))

@@ -171,11 +171,25 @@ _SHOPPING = re.compile(
     r"(?:order|cart|basket|account|subscription|autoship|shipment|list|wishlist)\b", re.I)
 
 
+# The passive ("Can Fibrosolve capsules be opened?") and the capsule left out.
+_PASSIVE = re.compile(r"\b(?:be\s+)?(?:opened|emptied|split(?:\s+open)?)\b", re.I)
+_LEFT_OUT = re.compile(
+    r"\b(?:without|out of)\s+(?:(?:the|a|its|their|my|each|one)\s+)?" + _CAP + r"\b"
+    r"|\btak(?:e|es|ing)\b(?:\s+\S+){0,4}?\s+without swallowing\b", re.I)
+_CAPWORD_ONLY = re.compile(r"\b" + _CAP + r"\b", re.I)
+
+
 def opening_verb_with_object(asked, text):
-    """An opening verb followed, within four words, by what is opened."""
+    """An opening verb followed, within four words, by what is opened; or a capsule, or a
+    catalogue capsule product, within four words before a passive "be opened"; or the
+    capsule left out."""
     text = _SHOPPING.sub(" ", text)
-    if _TAKE.search(text):
+    if _TAKE.search(text) or _LEFT_OUT.search(text):
         return True
+    for m in _PASSIVE.finditer(text):
+        window = " ".join(text[:m.start()].split()[-4:])
+        if _CAPWORD_ONLY.search(window) or any(_is_capsule(asked, slug) for slug in _named(asked, window)):
+            return True
     for m in _VERB.finditer(text):
         window = " ".join(text[m.end():].split()[:4])
         if _OBJECT.search(window):
@@ -235,6 +249,10 @@ _SOMEONE_ELSE = re.compile(
     r"sisters?|friends?|aunt|uncle|nieces?|nephews?|boyfriend|girlfriend|fianc\w*|cousins?|"
     r"clients?|patients?|parents?|in-laws?|mother-in-law|father-in-law|family|roommate|neighbou?r)\b",
     re.I)
+# Another maker's product of the same name, or one from a shop.
+_OTHER_SOURCE = re.compile(
+    r"\b(?:brands?|different|another company|other company|generic|store[- ]?bought|"
+    r"pharmac(?:y|ies)|drug ?store|chemist|amazon|costco|walmart|health food store)\b", re.I)
 _CONDITION = re.compile(
     r"\b(?:feeding tube|g-?tube|ng tube|peg tube|tube fe\w*|crohn\w*|colitis|ibd|transplant\w*|"
     r"immuno ?compromised|immune ?compromised|immuno ?suppress\w*|immune ?suppress\w*|chemo\w*|"
@@ -285,7 +303,8 @@ def microbiome_alone(asked, now, before):
     if any(s != "microbiome" for s in named):
         return False
     for t in turns:
-        if (_SOMETHING_ELSE.search(_MICROBIOME_PHRASE.sub(" ", t)) or _pregnant(t)
+        if (_SOMETHING_ELSE.search(_MICROBIOME_PHRASE.sub(" ", t)) or _OTHER_SOURCE.search(t)
+                or _pregnant(t)
                 or _ANIMAL.search(t) or _SOMEONE_ELSE.search(t) or _CONDITION.search(t)):
             return False
     if _pregnant(q) or _ANIMAL.search(q):
