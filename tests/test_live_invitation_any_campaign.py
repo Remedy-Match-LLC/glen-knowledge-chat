@@ -1,0 +1,244 @@
+"""GET /api/console/live-invitation for any campaign, not only the community one.
+
+Marketing's check_week_sent.py read only weekly-live-community-<date>, so it was blind to
+weekly-live-masterclass-<date>. These pin the three forms: ?date alone (unchanged),
+?campaign_id, and ?date&all=1, each with rows=1, and the 500 on a database error.
+"""
+import os
+import sqlite3
+
+import pytest
+
+os.environ.setdefault("OPENAI_API_KEY", "test-key")
+os.environ.setdefault("PINECONE_API_KEY", "test-key")
+
+from dashboard import email_suppression as es
+from dashboard import live_invitation_record as lir
+
+DAY = "2026-12-30"
+COMMUNITY = f"weekly-live-community-{DAY}"
+MASTER = f"weekly-live-masterclass-{DAY}"
+CLAIM_ONLY = f"weekly-live-special-{DAY}"
+OTHER_DAY = "weekly-live-masterclass-2027-01-06"
+URL = "/api/console/live-invitation"
+HEAD = {"X-Console-Key": "route-key"}
+
+
+def _seed(path):
+    cx = sqlite3.connect(path)
+    cx.execute("CREATE TABLE weekly_live_invitation_runs (campaign_id TEXT PRIMARY KEY,"
+               "target_date TEXT,campaign_name TEXT,subject TEXT,status TEXT,"
+               "counts_json TEXT,started_at TEXT,updated_at TEXT)")
+    cx.execute("CREATE TABLE weekly_live_invitation_recipients (id INTEGER PRIMARY KEY "
+               "AUTOINCREMENT,campaign_id TEXT,email TEXT,contact_id TEXT,message_id TEXT,"
+               "status TEXT,error TEXT,queued_at TEXT,updated_at TEXT,"
+               "UNIQUE(campaign_id,email))")
+    cx.execute("CREATE TABLE weekly_live_invitation_day_claims (target_date TEXT NOT NULL,"
+               "email TEXT NOT NULL,campaign_id TEXT NOT NULL,claimed_at TEXT,"
+               "PRIMARY KEY(target_date,email))")
+    cx.execute("CREATE TABLE people (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE,"
+               " first_name TEXT DEFAULT '', name TEXT DEFAULT '', tags TEXT DEFAULT '[]')")
+    es.init_table(cx)
+    es.add(cx, "c.bounced@example.com", "hard", "test", "test")
+    cx.execute("INSERT INTO weekly_live_invitation_runs VALUES (?,?,?,?,?,?,?,?)",
+               (COMMUNITY, DAY, "c", "s", "verified_sent", '{"transport": "ses"}',
+                "2026-12-29T10:00", "2026-12-29T11:00"))
+    for email, status in (("c.one@example.com", "sent"), ("c.two@example.com", "sending"),
+                          ("c.bounced@example.com", "suppressed")):
+        cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status)"
+                   " VALUES (?,?,?)", (COMMUNITY, email, status))
+    # MasterClass on the same date: recipient rows only, no run row and no claim, so
+    # all=1 can find it only through the recipients table's date suffix.
+    for email, status in (("m.one@example.com", "queued"), ("m.two@example.com", "sent")):
+        cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status)"
+                   " VALUES (?,?,?)", (MASTER, email, status))
+    # Only a day claim, nothing else: still discovered by all=1.
+    cx.execute("INSERT INTO weekly_live_invitation_day_claims VALUES (?,?,?,?)",
+               (DAY, "s.one@example.com", CLAIM_ONLY, "t"))
+    # Another date entirely: never listed for DAY.
+    cx.execute("INSERT INTO weekly_live_invitation_recipients (campaign_id,email,status)"
+               " VALUES (?,?,?)", (OTHER_DAY, "x@example.com", "sent"))
+    cx.commit()
+    cx.close()
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    import app as appmod
+    path = str(tmp_path / "chat_log.db")
+    _seed(path)
+    monkeypatch.setattr(appmod, "LOG_DB", path)
+    monkeypatch.setattr(appmod, "CONSOLE_SECRET", "route-key")
+    return appmod.app.test_client()
+
+
+def _get(client, query):
+    return client.get(f"{URL}?{query}", headers=HEAD)
+
+
+# ── 1. ?date alone is unchanged ─────────────────────────────────────────────
+
+def test_date_alone_returns_exactly_the_old_community_record(client):
+    r = _get(client, f"date={DAY}")
+    assert r.status_code == 200
+    assert r.get_json() == {
+        "ok": True, "campaign_id": COMMUNITY,
+        "run": {"status": "verified_sent", "started_at": "2026-12-29T10:00",
+                "updated_at": "2026-12-29T11:00", "transport": "ses"},
+        "recipients": 3, "by_status": {"sent": 1, "sending": 1, "suppressed": 1},
+        "reached": 1, "uncertain": 1}
+
+
+def test_date_alone_with_rows(client):
+    body = _get(client, f"date={DAY}&rows=1").get_json()
+    by = {row["email"]: row for row in body["rows"]}
+    assert set(by) == {"c.one@example.com", "c.two@example.com", "c.bounced@example.com"}
+    assert by["c.bounced@example.com"]["suppression"] == "hard"
+    assert "recorded" not in body
+
+
+def test_date_alone_still_rejects_a_bad_date(client):
+    assert _get(client, "date=next").status_code == 400
+    assert client.get(f"{URL}?date={DAY}").status_code == 401
+
+
+# ── 2. ?campaign_id ─────────────────────────────────────────────────────────
+
+def test_a_masterclass_campaign_id_reads_its_own_rows(client):
+    body = _get(client, f"campaign_id={MASTER}").get_json()
+    assert body["campaign_id"] == MASTER and body["run"] is None
+    assert (body["recipients"], body["reached"], body["uncertain"]) == (2, 2, 0)
+    assert body["recorded"] is True and "rows" not in body
+    assert "@" not in str(body)
+
+
+def test_campaign_id_with_rows(client):
+    body = _get(client, f"campaign_id={MASTER}&rows=1").get_json()
+    assert sorted(r["email"] for r in body["rows"]) == ["m.one@example.com",
+                                                       "m.two@example.com"]
+
+
+def test_the_community_id_matches_the_date_form(client):
+    by_id = _get(client, f"campaign_id={COMMUNITY}").get_json()
+    by_date = _get(client, f"date={DAY}").get_json()
+    assert by_id.pop("recorded") is True
+    assert by_id == by_date
+
+
+def test_an_unknown_valid_id_is_a_zero_record_not_a_404(client):
+    r = _get(client, "campaign_id=weekly-live-nothing-2027-02-03")
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body["ok"] is True and body["recorded"] is False and body["run"] is None
+    assert (body["recipients"], body["reached"], body["uncertain"]) == (0, 0, 0)
+    assert body["by_status"] == {}
+
+
+@pytest.mark.parametrize("bad", [
+    "Weekly-live-community-2026-12-30",       # uppercase
+    "weekly_live_community-2026-12-30",       # underscore
+    "weekly-live-community-2026-02-30",       # not a real date
+    "weekly-live-community-2026-1-30",        # not ISO
+    "weekly-live-community",                  # no date
+    "2026-12-30",                             # nothing before the date
+    "-2026-12-30",
+    "weekly-live-community-2026-12-30-extra", # date not at the end
+    "weekly-live-community-2026-12-30%0A",    # trailing newline
+    "weekly-live-community-2026-12-3%D9%A0",  # a non-ASCII digit
+    "weekly live-2026-12-30",
+    "",
+    "a" * 70 + "-2026-12-30",                 # 81 characters
+])
+def test_a_bad_campaign_id_is_a_400(client, bad):
+    assert _get(client, f"campaign_id={bad}").status_code == 400
+
+
+def test_eighty_characters_is_allowed(client):
+    cid = "a" * 69 + "-2026-12-30"
+    assert len(cid) == 80
+    assert _get(client, f"campaign_id={cid}").status_code == 200
+
+
+def test_date_must_match_the_campaign_ids_date(client):
+    assert _get(client, f"campaign_id={MASTER}&date=2026-12-23").status_code == 400
+    r = _get(client, f"campaign_id={MASTER}&date={DAY}")
+    assert r.status_code == 200 and r.get_json()["recipients"] == 2
+
+
+def test_campaign_id_and_all_together_is_a_400(client):
+    assert _get(client, f"campaign_id={MASTER}&date={DAY}&all=1").status_code == 400
+
+
+# ── 3. ?date&all=1 ──────────────────────────────────────────────────────────
+
+def test_all_lists_every_campaign_on_the_date(client):
+    body = _get(client, f"date={DAY}&all=1").get_json()
+    assert body["ok"] is True and body["date"] == DAY
+    by = {c["campaign_id"]: c for c in body["campaigns"]}
+    assert set(by) == {COMMUNITY, MASTER, CLAIM_ONLY}
+    assert by[MASTER]["recipients"] == 2 and by[MASTER]["recorded"] is True
+    assert by[COMMUNITY]["reached"] == 1 and by[COMMUNITY]["run"]["transport"] == "ses"
+    assert by[CLAIM_ONLY]["recorded"] is False and by[CLAIM_ONLY]["recipients"] == 0
+    assert "@" not in str(body)
+    one = dict(by[COMMUNITY])
+    one.pop("recorded")
+    assert one == _get(client, f"date={DAY}").get_json()
+
+
+def test_all_with_rows(client):
+    body = _get(client, f"date={DAY}&all=1&rows=1").get_json()
+    by = {c["campaign_id"]: c for c in body["campaigns"]}
+    assert len(by[COMMUNITY]["rows"]) == 3 and len(by[MASTER]["rows"]) == 2
+    assert by[CLAIM_ONLY]["rows"] == []
+
+
+def test_all_on_an_empty_date_is_an_empty_list(client):
+    body = _get(client, "date=2027-03-03&all=1").get_json()
+    assert body == {"ok": True, "date": "2027-03-03", "campaigns": []}
+
+
+def test_all_finds_a_run_with_no_rows(client, tmp_path):
+    import app as appmod
+    cx = sqlite3.connect(appmod.LOG_DB)
+    cx.execute("INSERT INTO weekly_live_invitation_runs (campaign_id,target_date,status) "
+               "VALUES ('weekly-live-runonly-2027-01-13','2027-01-13','started')")
+    cx.commit()
+    cx.close()
+    body = _get(client, "date=2027-01-13&all=1").get_json()
+    assert [c["campaign_id"] for c in body["campaigns"]] == [
+        "weekly-live-runonly-2027-01-13"]
+    assert body["campaigns"][0]["recorded"] is True
+
+
+def test_all_needs_a_valid_date(client):
+    assert _get(client, "all=1").status_code == 400
+    assert _get(client, "date=2026-13-01&all=1").status_code == 400
+
+
+# ── 5. a database error is a 500, on every form ─────────────────────────────
+
+@pytest.mark.parametrize("query", [f"date={DAY}", f"campaign_id={MASTER}",
+                                   f"date={DAY}&all=1", f"date={DAY}&all=1&rows=1"])
+def test_a_database_error_is_a_500(client, monkeypatch, query):
+    def broken(*a, **k):
+        raise sqlite3.OperationalError("no such table: weekly_live_invitation_runs")
+    monkeypatch.setattr(lir, "summary_for_campaign", broken)
+    monkeypatch.setattr(lir, "campaigns_on", broken)
+    try:
+        r = _get(client, query)
+    except sqlite3.OperationalError:
+        return                      # propagated: not an empty answer
+    assert r.status_code == 500
+
+
+def test_a_missing_claims_table_is_a_500_not_an_empty_list(client):
+    import app as appmod
+    cx = sqlite3.connect(appmod.LOG_DB)
+    cx.execute("DROP TABLE weekly_live_invitation_day_claims")
+    cx.commit()
+    cx.close()
+    try:
+        r = _get(client, f"date={DAY}&all=1")
+    except sqlite3.OperationalError:
+        return
+    assert r.status_code == 500
