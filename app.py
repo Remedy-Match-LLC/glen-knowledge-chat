@@ -5423,7 +5423,7 @@ def _names_a_product(turns):
     verdict = None
     try:
         r = _cl.with_options(timeout=3, max_retries=0).messages.create(
-            model="claude-haiku-4-5-20251001", max_tokens=3, system=_NAMES_A_PRODUCT_SYSTEM,
+            model="claude-haiku-4-5-20251001", max_tokens=3, temperature=0, system=_NAMES_A_PRODUCT_SYSTEM,
             messages=[{"role": "user", "content": sent}])
         verdict = {"yes": True, "no": False}.get((r.content[0].text or "").strip().lower())
     except Exception as e:  # noqa: BLE001 - never break chat; no answer means no 2a
@@ -5532,6 +5532,31 @@ def _remember_gate_context(text, unreadable=False):
         _no_2a_here()
 
 
+def _for_2a_only(check):
+    """Card #1669: a read that only 2a needs waits until the gate has found a nursing turn,
+    so every other turn makes no extra read, takes no lock and creates no table."""
+    try:
+        if has_request_context():
+            g.gate_deferred = [*(getattr(g, "gate_deferred", None) or []), check]
+    except Exception:  # noqa: BLE001 - never break chat
+        _no_2a_here()
+
+
+def _run_2a_reads():
+    try:
+        checks = list(getattr(g, "gate_deferred", None) or []) if has_request_context() else []
+        if checks:
+            g.gate_deferred = []
+    except Exception:  # noqa: BLE001
+        _no_2a_here()
+        return
+    for check in checks:
+        try:
+            check()
+        except Exception:  # noqa: BLE001 - unread, so no 2a
+            _no_2a_here()
+
+
 def _gate_context():
     try:
         return list(getattr(g, "gate_context", None) or []) if has_request_context() else []
@@ -5555,12 +5580,14 @@ def _ally_memory(subject):
     if ov:
         _remember_gate_context(ov)
     elif (subject or "").strip():
-        try:
-            if ash_ally.ENABLED():
-                with db.connect(LOG_DB) as cx:
-                    ash_ally.ash_map.get(cx, subject)
-        except Exception:  # noqa: BLE001 - unread, so no 2a
-            _no_2a_here()
+        def check():
+            try:
+                if ash_ally.ENABLED():
+                    with db.connect(LOG_DB) as cx:
+                        ash_ally.ash_map.get(cx, subject)
+            except Exception:  # noqa: BLE001 - unread, so no 2a
+                _no_2a_here()
+        _for_2a_only(check)
     return ov
 
 
@@ -6015,6 +6042,7 @@ def _nursing_decision(barred, query, answer, shown, cautions):
     that name out. 2a fails closed: it shows only when nothing matched AND the small model
     says no product is named or pointed to anywhere, the answer included, AND the route
     can see the conversation. Otherwise, the matched cautions, if any, then the contact lines."""
+    _run_2a_reads()                                    # only now, for a nursing turn under the gate
     query = str(query if query is not None else getattr(barred, "query", "") or "")
     convo = _guard_conversation(query, getattr(barred, "every", ()))
     if convo is None:
@@ -11415,7 +11443,7 @@ def chat():
         return jsonify({"error": "Empty query"}), 400
     _remember_gate_turns(_history_user_turns(history))
     _remember_guard_turns(history)                       # card #1669: every turn, both sides
-    _earlier_upload_means_no_2a(history, session_id=session_id)          # card #1669
+    _for_2a_only(lambda: _earlier_upload_means_no_2a(history, session_id=session_id))   # card #1669
 
     # Card #1669: the log holds the answer as the gate sent it, as the portal stores it,
     # without the follow-up marker lines the page reads and does not show.
@@ -11481,9 +11509,11 @@ def chat():
             try:
                 _member_ctx = _member_context_for_email(_member_email)
                 _member_block = _format_member_context_block(_member_active, _member_ctx)
+                _remember_gate_context(_member_block)                          # card #1669
                 context_str = _member_block + "\n\n" + (context_str or "")
             except Exception as _mc_err:
                 print(f"[chat] member-context inject failed: {_mc_err!r}", flush=True)
+                _no_2a_here()                                                  # card #1669
         # ── end member overlay ────────────────────────────────────────────────
 
         # Test seam: capture context_str immediately after member-context
@@ -12248,7 +12278,7 @@ def begin_match_chat():
         attachment_blocks, _ = _normalize_attachments(raw_images, raw_documents)
     _remember_gate_turns(_history_user_turns(history))
     _remember_guard_turns(history)                       # card #1669: every turn, both sides
-    _earlier_upload_means_no_2a(history, session_id=session_id)          # card #1669
+    _for_2a_only(lambda: _earlier_upload_means_no_2a(history, session_id=session_id))   # card #1669
 
     def generate():
         extracted_text = ""
@@ -12285,8 +12315,10 @@ def begin_match_chat():
                 if mc.get("voice_scan_summary"): bits.append("Voice scan: " + str(mc["voice_scan_summary"]))
                 if bits:
                     personal_block = "PERSONAL CONTEXT (apply only if this remedy is for THEM):\n" + "\n".join(bits) + "\n\n"
+                    _remember_gate_context(personal_block)                     # card #1669
             except Exception as e:
                 print(f"[match] personal ctx: {e!r}", flush=True)
+                _no_2a_here()                                                  # card #1669
 
         whom_line = {
             "me": "This match is FOR THE PERSON THEMSELVES.",
@@ -21922,7 +21954,7 @@ def begin_concierge_chat():
 
     _remember_gate_turns(_history_user_turns(history))
     _remember_guard_turns(history)                       # card #1669: every turn, both sides
-    _earlier_upload_means_no_2a(history, session_id=session_id)          # card #1669
+    _for_2a_only(lambda: _earlier_upload_means_no_2a(history, session_id=session_id))   # card #1669
 
     def generate():
         if not is_member(session_id, email):
@@ -41405,7 +41437,7 @@ def api_portal_chat(token):
         email, portal.get("name") or "", query)
     _remember_gate_turns(_history_user_turns(history))
     _remember_guard_turns(history)                       # card #1669: every turn, both sides
-    _earlier_upload_means_no_2a(history, portal_email=email)             # card #1669
+    _for_2a_only(lambda: _earlier_upload_means_no_2a(history, portal_email=email))      # card #1669
 
     def generate():
         if cart_added:

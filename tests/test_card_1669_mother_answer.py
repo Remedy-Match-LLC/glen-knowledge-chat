@@ -1329,3 +1329,64 @@ def test_a_failed_earlier_upload_read_means_no_2a(chat, monkeypatch):
     with chat.app.test_request_context():
         chat._earlier_upload_means_no_2a([], session_id="s")
         assert chat._2a_withheld_by_route() is True
+
+
+# ── round 13: what the prompt carries about the person ─────────────────────────────────────
+def _earlier_session_asked_reverse_age(chat, email):
+    with chat.sqlite3.connect(chat.LOG_DB) as cx:
+        cx.execute("INSERT INTO query_log (ts, query, level, answer, session_id, email) VALUES (?, ?, 'l', ?, ?, ?)",
+                   (chat.datetime.now(chat.timezone.utc).isoformat(), "Is Reverse AGE good for my energy?",
+                    "It may help.", "an-earlier-session", email))
+
+
+def test_chat_member_block_from_an_earlier_session_gives_the_caution_and_no_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    email = "member-1669@example.invalid"
+    _earlier_session_asked_reverse_age(chat, email)
+    monkeypatch.setattr(chat, "_email_from_cookie", lambda name: email if name == "rm_member_email" else "")
+    monkeypatch.setattr(chat, "_active_membership_for_email", lambda e: {"days_remaining": 30, "tier": "member"})
+    assert "Reverse AGE" in chat._format_member_context_block({"days_remaining": 30}, chat._member_context_for_email(email))
+    text, _ = _events(_post_chat(chat, session_id="a-new-session-1669"))
+    assert _caution_no_2a(chat, text), text
+
+
+def test_match_personal_block_from_an_earlier_session_gives_the_caution_and_no_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    email = "match-1669@example.invalid"
+    _earlier_session_asked_reverse_age(chat, email)
+    monkeypatch.setattr(chat, "_proved_email", lambda: email)
+    r = chat.app.test_client().post("/begin/match/chat", json={
+        "query": NURSE_ENERGY, "level": "self-healing", "for_whom": "me", "session_id": "a-new-match-1669",
+        "history": [{"role": "user", "content": "hello"}]})
+    text, _ = _events(r)
+    assert _caution_no_2a(chat, text), text
+
+
+# ── round 13: the reads only 2a needs wait for a nursing turn ──────────────────────────────
+def _spy_2a_reads(chat, monkeypatch):
+    calls = []
+    real = chat._earlier_upload_means_no_2a
+    monkeypatch.setattr(chat, "_earlier_upload_means_no_2a", lambda *a, **k: calls.append("uploads") or real(*a, **k))
+    real_get = chat.ash_ally.ash_map.get
+    monkeypatch.setattr(chat.ash_ally.ash_map, "get", lambda *a, **k: calls.append("memory") or real_get(*a, **k))
+    monkeypatch.setattr(chat.ash_ally, "ENABLED", lambda: True)
+    monkeypatch.setattr(chat.ash_ally, "ally_overlay", lambda db, who: "")
+    monkeypatch.setattr(chat.ash_ally, "record_turn", lambda *a, **k: None)   # its own read, after the answer
+    monkeypatch.setattr(chat, "_proved_email", lambda: "spy-1669@example.invalid")
+    return calls
+
+
+@pytest.mark.parametrize("q,reads", [("I can't sleep, what helps?", []),
+                                     (LOG_4161, []),
+                                     (NURSE_ENERGY, ["uploads", "memory"])])
+def test_the_2a_reads_happen_only_for_a_nursing_turn(chat, monkeypatch, q, reads):
+    _check_says(chat, monkeypatch, False)
+    calls = _spy_2a_reads(chat, monkeypatch)
+    _events(_post_chat(chat, query=q, session_id="spy-session-1669"))
+    assert sorted(calls) == sorted(reads), calls
+
+
+def test_the_check_asks_at_temperature_zero(chat, monkeypatch):
+    haiku = _Haiku(chat, monkeypatch, reply="no")
+    chat._names_a_product([("visitor", NURSE_ENERGY)])
+    assert haiku.sent[0]["temperature"] == 0
