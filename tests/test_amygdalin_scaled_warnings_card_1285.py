@@ -179,6 +179,35 @@ def test_the_record_and_its_correction_carry_it(slug):
     assert e in ("", current(slug)), slug
 
 
+# Breast Support's entries as origin/main held them on 2026-12-28 (1118fde1). Card 1725 changed
+# only the three vinpocetine products, so any change here fails. The sha256 values pin the
+# committed copy itself, so editing the fixture to match a change also fails.
+BREAST_SUPPORT_FIXTURE = os.path.join(ROOT, "tests", "fixtures", "breast-support-entries-2026-12-28.json")
+BREAST_SUPPORT_SHA = {
+    "products.json": "2596878d62abdab43db6034dc27a4cd85b4460a1ba7fd05a2fb779a8a1a9138a",
+    "products-manual-corrections.json": "4ac137652476495e032d2cd74b94d6ceb6fd0cafbe973b5a94c04dc51463cf5d",
+}
+
+
+def _canon(entry):
+    return json.dumps(entry, sort_keys=True, ensure_ascii=False).encode("utf-8")
+
+
+@pytest.mark.parametrize("name", sorted(BREAST_SUPPORT_SHA))
+def test_breast_support_is_unchanged_in_both_files(name):
+    pinned = json.load(open(BREAST_SUPPORT_FIXTURE, encoding="utf-8"))[name]
+    assert hashlib.sha256(_canon(pinned)).hexdigest() == BREAST_SUPPORT_SHA[name]
+    assert _canon(_load(name)["breast-support"]) == _canon(pinned)
+
+
+@pytest.mark.parametrize("slug", sorted(CARD_1725))
+def test_the_record_and_its_correction_agree_on_the_card_1725_text(slug):
+    # apply_enrichment.main() replays the corrections over products.json, and the app serves
+    # products.json. Both must hold the approved text, or the next run changes the page.
+    assert _load("products.json")[slug]["warning"] == CARD_1725[slug]
+    assert _load("products-manual-corrections.json")[slug]["warning"] == CARD_1725[slug]
+
+
 def test_b17_products_are_untouched():
     for slug in ("b17-max", "b17-syntropy"):
         w = _load("products.json")[slug].get("warning") or ""
