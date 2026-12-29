@@ -12,7 +12,7 @@ This only chooses which caution to show. It writes nothing about a medicine. Pur
 import difflib
 import re
 
-from dashboard import doctor_line
+from dashboard import capsule_rule, doctor_line
 from dashboard.scoped_answers import norm
 
 _LIVER = r"(?:disease|disorder|problem|condition|trouble|damage|failure|issue|injur|enzyme|cancer)"
@@ -251,12 +251,34 @@ def not_for_children(warning):
     return bool(_NOT_FOR_CHILDREN.search(doctor_line._STORAGE.sub(" ", warning or "")))
 
 
+# Card #1669 round 2, for withholding 2a only: also a caution that leaves a child's use to a
+# practitioner or a physician. Card #1311's list above stays as it is, because there "only on
+# your practitioner's advice" leaves it to the parent. 2a tells a mother to take a remedy for
+# the baby, so it fails closed on these too. Counted: "giving it to a child, use it only on
+# your practitioner's advice" (Crystalline Clarity), "If you are under 18, consult your
+# physician before use" (Vein Support). Not counted: "Keep out of reach of children".
+_CHILD_LIMIT = re.compile(
+    r"\b(?:giving it to|give it to|use (?:it )?(?:in|for|with)) (?:a |an |any )?(?:child|children|infants?|bab(?:y|ies))\b"
+    r"|\b(?:if you are |anyone )?under (?:the age of )?1[2-8]\b[^.]*\b(?:consult|ask|only|not|avoid)\b"
+    r"|\b(?:child|children|infants?|bab(?:y|ies))\b[^.]*\b(?:consult|practitioner|physician|doctor)\b", re.I)
+
+
+def child_caution(warning):
+    """not_for_children, or a caution that limits a child's use in any way."""
+    w = doctor_line._STORAGE.sub(" ", warning or "")
+    return not_for_children(w) or bool(_CHILD_LIMIT.search(w))
+
+
 # Card #1353 (Glen, approved 2026-12-18): a product whose own caution says to avoid it while
 # breastfeeding is never suggested to a visitor who says they are breastfeeding.
 _NOT_WHILE_NURSING = re.compile(
     r"\b(?:avoid|do not (?:use|take)|don't (?:use|take)|not (?:recommended|for use|suitable|to be (?:used|taken))"
     r"|contraindicated|should not be (?:used|taken))\b[^.;]{0,80}?\b(?:breast ?feeding|breast-feeding|nursing|lactat\w*)"
-    r"|\b(?:breast ?feeding|breast-feeding|nursing|lactating)\b[^.;]{0,60}?\b(?:should (?:avoid|not)|must not|avoid)\b", re.I)
+    r"|\b(?:breast ?feeding|breast-feeding|nursing|lactating)\b[^.;]{0,60}?\b(?:should (?:avoid|not)|must not|avoid)\b"
+    # Vitamin D Syntropy, live since #2496 with 2a and no caution: "It is not for children, or
+    # for use while breastfeeding." The "not" governs both "for" phrases.
+    r"|\bnot (?:for|suitable for|intended for|recommended for)\b[^.;]{0,60}?\b(?:or|nor) (?:for )?(?:use )?"
+    r"(?:while|during|in) (?:breast ?feeding|breast-feeding|nursing|lactation)\b", re.I)
 
 
 def not_while_breastfeeding(warning):
@@ -315,6 +337,42 @@ def _whom(text):
         return "adult"
     # A grown child, or children only mentioned: "mom of 3 kids, what helps energy?"
     return "adult" if others != q and not re.search(r" i have (?:\w+ ){1,3}(?:kids|children) $", q) else None
+
+
+# Card #1669 follow-up, log 4189: "My 8 month old is breastfeeding. Can I give her
+# Microbiome?" The approved exchange (child-dosing-exchange-draft, md5 ee2a277e) puts 2a
+# first when the CHILD is breastfeeding, at any age. Only the child as the one breastfeeding,
+# now: "my 8 month old is breastfeeding", "my nursing baby". Not "I'm breastfeeding my
+# 4 month old" (the mother as subject, which stays the child's answer as before), not "was
+# breastfed", not "is not breastfeeding".
+_CHILD_NURSES = re.compile(
+    rf" (?:my|our|her|his|the) (?:\w+ ){{0,3}}?(?:{_KID}|olds?) (?:is |s |who is |thats )?"
+    r"(?:still |now |currently |exclusively |fully |only |mostly )?breast ?feeding "
+    rf"| (?:my|our|her|his|the) (?:\w+ ){{0,3}}?(?:{_KID}|olds?) (?:is |s |who is |thats )?"
+    # Not "nursing a cold", "nursing a bruise": nursing with something after it is caring for it.
+    r"(?:still |now |currently |exclusively |fully |only |mostly )?nursing (?!(?:a|an|the|his|her|their|my|some|"
+    r"home|homes|school|student|care) )"
+    rf"| (?:my|our|her|his|the) (?:\w+ ){{0,3}}?(?:{_KID}|olds?) (?:is |s )(?:still |now |currently |exclusively |fully |only |mostly )?breast ?fed "
+    rf"| (?:my|our|her|his|the) breast ?feeding (?:\w+ ){{0,3}}?(?:{_KID}|olds?) "
+    # "my nursing toddler", "my nursing 2 year old", never "our nursing home baby".
+    rf"| (?:my|our|her|his|the) nursing (?!(?:home|homes|school|student|students|care|staff|assistant|"
+    rf"facility|bra|pillow|cover|pad|pads) )(?:\w+ ){{0,3}}?(?:{_KID}|olds?) ")
+
+
+def child_breastfeeding(text) -> bool:
+    """The visitor says the child is breastfeeding now."""
+    return bool(_CHILD_NURSES.search(norm(text)))
+
+
+_CHILD_WEANED = re.compile(
+    r" (?:no longer|not|isnt|isn t|doesnt|doesn t|does not|never|stopped|quit|finished|done) (?:\w+ ){0,2}?"
+    r"(?:breast ?feeding|breast ?fed|nursing|nurse|nurses)| weaned | (?:stopped|quit) (?:breast ?feeding|nursing) ")
+
+
+def child_not_breastfeeding(text) -> bool:
+    """The message says breastfeeding has stopped or is not happening ("she is no longer
+    breastfeeding", "weaned"). It cancels an earlier "my baby is breastfeeding"."""
+    return bool(_CHILD_WEANED.search(norm(text)))
 
 
 def about_a_child(query, earlier=()):
@@ -460,7 +518,19 @@ def gate_rule(kind, allowed=()):
             "Do not write a product link. You may mention our services. Answer with general information only. "
             "Never refuse in your own words: never write \"I won't name, link, or recommend\", \"I can't "
             "recommend any remedy\" or anything like them. Never send them elsewhere instead of Dr. Glen for remedy "
-            "guidance. Always keep any urgent-care, emergency, poison-control or dosing-safety advice.")
+            "guidance. "
+            # Logs 4189-4195: the model still refused, giving breastfeeding as the reason, and
+            # sent her to her own doctor. Code adds Dr. Glen's own lines for her after the answer.
+            "Never give breastfeeding, nursing or a child's age as a reason for anything, never say what you "
+            "can or cannot recommend, and never tell them to ask their own doctor or physician instead. Dr. "
+            "Glen's own answer for them is added after yours. "
+            # Log 4188: a toddler got a pinch in applesauce and refilled capsules, and the
+            # capsule line with a clause added to it.
+            "Never describe opening a capsule, taking a pinch of powder, mixing a powder into food or drink, "
+            "filling a capsule, or any amount, for them, even where the text above describes it. If they ask "
+            "about opening a capsule, write \"" + capsule_rule.LINE + "\" as a sentence of its own and add "
+            "nothing to that sentence. "
+            "Always keep any urgent-care, emergency, poison-control or dosing-safety advice.")
 
 
 # Card #1669: the rule above is only an instruction. Under the gate, code also takes out a
@@ -512,6 +582,46 @@ def refusal_sentence(sentence) -> bool:
     return bool(_REFUSAL.match(plain)) and not _NEVER_CUT.search(plain) and not _CAUTION_WORD.search(plain)
 
 
+# Card #1669 follow-up, logs 4189-4195: under the nursing gate the model kept refusing, with
+# breastfeeding as its reason ("Because you're breastfeeding, I'm not able to recommend any
+# of our remedies or products for you right now."). The general filter never cuts a sentence
+# that says "breastfeeding" or "while", so each survived, directly above 2a. Under the gate the
+# breastfeeding IS the condition code answers, with 2a or the product's own caution. These
+# match a whole sentence built only from a reason, a refusal and a "while nursing" tail: no
+# other word fits, so a sentence with a dose, a symptom or a product caution never matches.
+_NURSE_STATE = r"(?:breast ?feeding|breast-feeding|nursing)(?: (?:your|a|the|my) (?:baby|infant|child|little one))?"
+_YOU_ARE = rf"(?:you{_A}re|you are|you{_A}ve (?:mentioned|said|told me) (?:that )?you{_A}re|your (?:baby|child|little one) is)"
+_NURSE_REASON = rf"(?:because|since|as) {_YOU_ARE} {_NURSE_STATE}"
+_NURSE_WHILE = rf"(?:while|as long as) {_YOU_ARE} {_NURSE_STATE}"
+_GOODS = r"(?:remed(?:y|ies)|products?|supplements?|formulas?)"
+_NURSE_CORE = (
+    rf"(?:I{_A}m not able to|I am not able to|I (?:can{_A}?t|cannot|can not|won{_A}?t|will not))"
+    rf" (?:name,? link,? (?:or|and) )?recommend any (?:of our )?{_GOODS}(?: (?:or|and) {_GOODS})*"
+    r"(?: (?:for you|to take|for (?:her|him|them|your baby)))?"
+    r"(?: or tell you whether anything we offer is right for (?:her|him|them|you|your baby))?"
+    r"(?: right now| at this time| at the moment)?")
+# "since I don't know what transfers into breast milk or how it might affect your nursing infant"
+_NURSE_WHY = (rf"(?:,? since I don{_A}?t know what (?:transfers into|reaches|passes into) (?:your )?(?:breast )?milk"
+              r"(?: or how (?:it|they) (?:might|may|would|could) affect (?:your )?(?:nursing )?(?:infant|baby))?)?")
+_NURSE_REFUSAL = re.compile(
+    rf"^\s*(?:(?:{_NURSE_REASON}),? {_NURSE_CORE}(?: {_NURSE_WHILE})?{_NURSE_WHY}"
+    rf"|{_NURSE_CORE} {_NURSE_WHILE}{_NURSE_WHY}"
+    rf"|I need to pause here {_NURSE_REASON},? and {_NURSE_CORE}(?: {_NURSE_WHILE})?{_NURSE_WHY})"
+    r"\s*[.!]?\s*$", re.I)
+
+def _plain_sentence(sentence) -> str:
+    return " ".join(_LIST_MARK.sub("", str(sentence or "")).translate(_PLAIN).split())
+
+
+def nursing_refusal_sentence(sentence) -> bool:
+    """A whole sentence that is only a refusal because she is breastfeeding. For the nursing
+    gate alone (card #1669, logs 4191-4195). A referral to her own doctor is never cut here:
+    round 3 found a regex cannot tell it from advice ("Her lips look blue, and that's a
+    question for your doctor."). The gate prompt forbids it instead."""
+    plain = _plain_sentence(sentence)
+    return bool(_NURSE_REFUSAL.match(plain)) and not re.search(r"\d", plain)
+
+
 def _balanced(line) -> str:
     """The line without a bold or italic mark a removed sentence left with no partner."""
     if line.count("**") % 2:
@@ -523,13 +633,17 @@ def _balanced(line) -> str:
     return " ".join(line.split())
 
 
-def without_refusals(text, keep=None) -> str:
+def without_refusals(text, keep=None, nursing=False) -> str:
     """The text without the sentences that are only a refusal (card #1669). A line with none
-    is left exactly as it was. `keep(sentence)` true keeps a sentence regardless."""
+    is left exactly as it was. `keep(sentence)` true keeps a sentence regardless. `nursing`
+    (the nursing gate's answer) also takes out a whole sentence that only refuses because
+    she is breastfeeding."""
     out, changed = [], False
     for ln in str(text or "").split("\n"):
+        indent = re.match(r"[ \t]*", ln).group(0)
         parts = sentences(ln)
-        kept = [x for x in parts if not (refusal_sentence(x) and not (keep and keep(x)))]
+        kept = [x for x in parts if not ((refusal_sentence(x) or (nursing and nursing_refusal_sentence(x)))
+                                         and not (keep and keep(x)))]
         if len(kept) == len(parts):
             out.append(ln)
             continue
@@ -537,10 +651,10 @@ def without_refusals(text, keep=None) -> str:
         body = _balanced(" ".join(kept).strip())
         # Bold or a list mark left with nothing in it goes with the sentence.
         if body and re.sub(r"[\s*_>#-]+", "", body):
-            out.append(body)
+            out.append(indent + body)
     if not changed:
         return str(text or "")
-    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip()
+    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip("\n").rstrip()
 
 
 GATE_AGAIN = ("Write that answer again in full. It named a product that may not be named for this visitor: {names}. "

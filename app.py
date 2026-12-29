@@ -5812,22 +5812,26 @@ _GUARD_STOP = frozenset(_guard_words(
     "release stress sleep brain heart cleanse immune dental powder bundle program drops "
     "complex lipid tolerance nerve scar silk vitality clarity macular reduction easy free rise"))
 _GUARD_ALIASES = {"key": None, "aliases": {}}
+_CHILD_ALIASES = {"key": None, "aliases": {}}        # the same, for a child's caution (2a check)
 
 
-def _guard_aliases(products, names) -> dict:
+def _guard_aliases(products, names, rule=None) -> dict:
     """Card #1669: {slug: {compact alias}} for every product whose caution, or a bundled
     part's, says not while breastfeeding. Each of its names in compact form; each leading
     run of two or more of its words ("Macular Wellness" for "Macular Wellness Lycopene");
     and each of its words of 5 letters or more that at most 2 catalogue names use and that
-    is not an everyday word ("thermogenesis", "blushwood"). A false match is accepted."""
+    is not an everyday word ("thermogenesis", "blushwood"). A false match is accepted.
+    `rule(warning)` picks the products instead: the 2a child check passes its child rule."""
+    rule = rule or _caution_match.not_while_breastfeeding
     key = (id(products), len(products))
-    if _GUARD_ALIASES["key"] == key:
-        return _GUARD_ALIASES["aliases"]
+    cache = _GUARD_ALIASES if rule is _caution_match.not_while_breastfeeding else _CHILD_ALIASES
+    if cache["key"] == key:
+        return cache["aliases"]
     uses = collections.Counter(w for p in {str((v or {}).get("name") or s) for s, v in products.items()}
                                for w in set(_guard_words(p)))
     out = {}
     for slug in products:
-        if not any(_caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))
+        if not any(rule((products.get(x) or {}).get("warning"))
                    for x in _with_bundle_parts([slug], products)):
             continue
         got = set()
@@ -5842,8 +5846,36 @@ def _guard_aliases(products, names) -> dict:
         out[slug] = {a for a in got if len(a) >= 4}
         if any("b17" in _guard_compact(nm) for nm in names.get(slug) or [slug]):
             out[slug].add("b17")                      # "B-17", "B17", vitamin B17
-    _GUARD_ALIASES.update(key=key, aliases=out)
+    cache.update(key=key, aliases=out)
     return out
+
+
+def _child_aliases(products, names) -> dict:
+    """The same aliases for every product whose caution limits a child (card #1669, 2a check)."""
+    return _guard_aliases(products, names, _caution_match.child_caution)
+
+
+# "Vit D", "vit. C": the guard's own word for it.
+_VIT = re.compile(r"\bvit\b\.?", re.I)
+
+
+def _guard_sentences(texts):
+    """(flat, bounds): every sentence of the texts in the guard's compact form, one per line,
+    and the offsets in it where a word starts or ends. A name that stands whole starts and
+    ends on one of them, with no sentence end inside it ("B17? Max" is not "B17 Max")."""
+    parts, bounds, pos = [], {0}, 0
+    for t in texts:
+        for sent in re.split(r"(?<=[.!?])\s+|\n+", _and_for_n(str(t or ""))):
+            for w in _guard_words(sent):
+                c = re.sub(r"[^0-9a-z]+", "", w)
+                if c:
+                    parts.append(c)
+                    pos += len(c)
+                    bounds.add(pos)
+            parts.append("\n")
+            pos += 1
+            bounds.add(pos)
+    return "".join(parts), bounds
 
 
 def _nursing_cautions_named(query, turns, products, names) -> tuple:
@@ -5856,9 +5888,25 @@ def _nursing_cautions_named(query, turns, products, names) -> tuple:
     texts = [str(query or ""), *[str(t) for t in turns or ()]]
     said = "\n".join(_guard_compact(t) for t in texts)
     links = {m.lower() for t in texts for m in _PRODUCT_LINK_IN_ANSWER.findall(t)}
+    aliases = _guard_aliases(products, names)
+    # Every place each product's aliases are found. Log 4194: "B17 Max" also brought B17
+    # Syntropy's caution, because "b17" is one of its aliases. A find inside a longer find of
+    # another product ("b17" inside "b17max") is that product's, so it does not count. Both
+    # names said, or "b17" on its own, still bring both.
+    # Decided per occurrence, by position, in the texts cut into sentences: a find claimed
+    # only where that very occurrence sits inside a longer name standing whole there
+    # ("B17 Max? And B17? Max dose?" keeps B17 Syntropy for its second "B17").
+    flat, bounds = _guard_sentences(texts)
+    hits = {slug: [(m.start(), m.start() + len(a), a) for a in al if a in flat
+                   for m in re.finditer(re.escape(a), flat)] for slug, al in aliases.items()}
+    longer = [(a, b, slug) for slug, sp in hits.items() for a, b, _al in sp if a in bounds and b in bounds]
+
+    def inside_another(slug, a, b):
+        return any(o != slug and oa <= a and b <= ob and ob - oa > b - a for oa, ob, o in longer)
     got = []
-    for slug, aliases in _guard_aliases(products, names).items():
-        if slug in links or any(a in said for a in aliases):
+    for slug, al in aliases.items():
+        if slug in links or (any(a in said for a in al)
+                             and (not hits[slug] or any(not inside_another(slug, a, b) for a, b, _x in hits[slug]))):
             got += [(x, str(products[x]["warning"]).strip()) for x in _with_bundle_parts([slug], products)
                     if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
     return tuple(dict.fromkeys(got))
@@ -6013,8 +6061,12 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     already quotes stays where it is, under its own lead line, and is not added again."""
     if not getattr(barred, "gate", False):
         return text
-    text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution)
     kind, allowed = getattr(barred, "kind", "child"), getattr(barred, "allowed", ())
+    # A nursing visitor's own refusals and "ask your doctor" go too (logs 4191-4195): the
+    # breastfeeding they give as the reason is what 2a or the caution below answers.
+    text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution,
+                                           nursing=kind == "nursing" or bool(getattr(barred, "nursing", False)))
+    text = _sources_retrieved_only(text)
     cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
     if not _allowlist.gate_tail(kind, allowed, cautions, may_2a=True):
         return text
@@ -6026,10 +6078,13 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
     shown = _shown_norm(text[:at])
     may_2a = False
-    if kind == "nursing":
+    tail = kind
+    if kind == "nursing" or (kind == "child" and _child_is_breastfeeding(barred, query)):
         cautions, may_2a = _nursing_decision(barred, query, raw if raw is not None else text, shown, cautions)
+        if may_2a:
+            tail = "nursing"            # section 2a, then section 3: the same lines as hers
     there = {c for c in cautions if _shown_norm(c) in shown}
-    paras = [p for p in _allowlist.gate_tail(kind, allowed, cautions, may_2a=may_2a) if p not in there]
+    paras = [p for p in _allowlist.gate_tail(tail, allowed, cautions, may_2a=may_2a) if p not in there]
     # Before the follow-up marker lines, which the page reads and does not show.
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
     head, rest = text[:at].strip(), text[at:].strip()
@@ -6043,6 +6098,146 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     if not head:
         head = _caution_match.ASK_MORE
     return "\n\n".join(x for x in (head, "\n\n".join(paras), last, rest) if x)
+
+
+# A word that makes an entry a sentence rather than the name of a source.
+_SOURCE_VERB = re.compile(
+    r"(?i)\b(?:do|does|did|don(?:'|’)?t|not|never|no|is|are|was|were|be|been|can|cannot|could|should|would|will|"
+    r"may|might|must|give|take|use|avoid|stop|call|ask|consult|keep|contact|seek|check|talk|speak|try|start|"
+    r"open|mix|have|has|had|you|your|we|our|i|it|this|that|please|if|when|before|after|while|until)\b")
+
+
+def _sources_retrieved_only(text) -> str:
+    """Card #1669 follow-up, logs 4191 and 4192: under the gate the model cited its own rule
+    as a source ("Sources: Breastfeeding safety protocol.", "Sources: Clinical guidance for
+    nursing visitors."). No retrieved source has those names. Under the gate the Sources line
+    keeps only an entry that names a source this request retrieved, and a line left with
+    none goes. Nothing retrieved, or not readable, and the line goes."""
+    from dashboard import rule_sources as _rs
+    t = str(text or "")
+    if not re.search(r"(?im)^[\s>*_-]*sources\s*[*_]*\s*:", t):
+        return t
+    try:
+        got = list(getattr(g, "retrieved_sources", None) or []) if has_request_context() else []
+    except Exception:  # noqa: BLE001
+        got = []
+
+    def flat(x):
+        return " ".join(re.sub(r"[^0-9a-z]+", " ", str(x).lower()).split())
+    # A source as the prompt asks it to be cited: its name, or its name and field.
+    real_names = set()
+    for x in got:
+        name, field = (x if isinstance(x, (tuple, list)) else (x, ""))
+        if flat(name):
+            real_names.add(flat(name))
+            if flat(field):
+                real_names.add(flat(f"{name} {field}"))
+
+    def real(entry):
+        return flat(_rs._LINK_TARGET.sub("]", entry)) in real_names
+
+    def candidate(entry):
+        """Only a short noun phrase can be a source entry. A caution, a number, a sentence with
+        a verb, or more than 8 words is never one, so it is never dropped (round 4: "- Do not
+        give this product to children under 12." under a Sources list)."""
+        e = str(entry or "").strip()
+        bare = re.sub(r"\b(?:Dr|Mr|Mrs|Ms|St|vs|e\.g|i\.e)\.", "", e).rstrip(" .*_")
+        return bool(bare) and not _is_a_caution(e) and not re.search(r"\d", e) \
+            and len(bare.split()) <= 8 and not re.search(r"[!?;]|\.\s", bare) \
+            and not _SOURCE_VERB.search(bare)
+    # A Sources label starts a list. After it, a bullet line that could be a source entry is
+    # one, also across a blank line; a heading with nothing after its colon also takes the
+    # plain lines right under it. Anything else ends the list and is kept as written. An
+    # entry that names no retrieved source goes, and so does the label when none is left.
+    bullet = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+(.*)$")
+    out, block = [], None          # block: [label line or None, kept inline, kept lines, held blanks, plain ok]
+
+    def close():
+        if block is None:
+            return
+        label_line, inline, items, _blanks, _plain = block
+        if inline is not None:
+            out.append(inline)
+        elif items:
+            out.append(label_line)
+        out.extend(items)
+    for line in t.split("\n"):
+        if block is not None:
+            if "\u27e6" in line:
+                close()
+                out.extend(block[3])
+                block = None
+            elif not line.strip():
+                block[3].append(line)
+                block[4] = False                    # plain lines only right under the heading
+                continue
+            else:
+                item = bullet.match(line)
+                text_ = (item.group(1) if item else line).strip(" .*_")
+                if (item or block[4]) and candidate(text_):
+                    if item:
+                        block[4] = False            # a list of bullets ends at its first plain line
+                    if real(text_):
+                        block[2].extend(block[3])
+                        block[3] = []
+                        block[2].append(line)
+                    continue
+                close()
+                out.extend(block[3])
+                block = None
+        m = _rs._LABEL.match(line) if block is None else None
+        if not m:
+            out.append(line)
+            continue
+        label, body, tail = m.groups()
+        if not body.strip(" .*_"):
+            block = [line, None, [], [], True]
+            continue
+        kept = [e.strip() for e in _rs._entries(body)
+                if e.strip(" .*_") and (real(e.strip(" .*_")) or not candidate(e.strip(" .*_")))]
+        block = [label.rstrip() + tail.strip(), (label + ", ".join(kept) + tail) if kept else None, [], [], False]
+    close()
+    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip("\n").rstrip()
+
+
+def _child_is_breastfeeding(barred, query) -> bool:
+    """Card #1669 follow-up, log 4189 ("My 8 month old is breastfeeding. Can I give her
+    Microbiome?"): the approved exchange (child-dosing-exchange-draft, md5 ee2a277e) gives
+    section 2a first when the child is breastfeeding, at any age. A child named keeps the
+    question a child's, so the gate's kind is "child"; this lets 2a through for it. Only when
+    the gate also found breastfeeding, the visitor says the child is the one breastfeeding,
+    and no product named anywhere says it is not for children (that fails closed to the
+    child's lines, as before). 2a's own checks (_nursing_decision) still apply."""
+    try:
+        if not getattr(barred, "nursing", False):
+            return False
+        q = str(query if query is not None else getattr(barred, "query", "") or "")
+        # Oldest first, the question last. The newest message that says either way wins, and
+        # "no longer breastfeeding" anywhere in that message cancels it.
+        turns = [*(str(t) for t in getattr(barred, "every", ()) or () if str(t) != q), q]
+        said = None
+        for t in reversed(turns):
+            if _caution_match.child_not_breastfeeding(t):
+                said = False
+                break
+            if _caution_match.child_breastfeeding(t):
+                said = True
+                break
+        if not said:
+            return False
+        _run_2a_reads()                                # a memory read late is read here too
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        names = _all_product_names(products)
+        texts = [*turns, *(t for _r, t in _guard_turns()), *_gate_context(), *_answer_drafts()]
+        # The nursing guard's alias matcher, for products whose caution limits a child: any
+        # alias found withholds 2a ("Vit D Syntropy", "Vitamin D"). A false match is accepted.
+        flat = "\n".join(_guard_compact(_VIT.sub("vitamin", str(t))) for t in texts if str(t or "").strip())
+        links = {m.lower() for t in texts for m in _PRODUCT_LINK_IN_ANSWER.findall(str(t))}
+        return not any(s in links or any(a in flat for a in al)
+                       for s, al in _child_aliases(products, names).items())
+    except Exception as e:  # noqa: BLE001 - unread, so the child's lines as before
+        print(f"[chat] breastfeeding child not read: {type(e).__name__}", flush=True)
+        return False
 
 
 def _nursing_decision(barred, query, answer, shown, cautions):
@@ -8704,8 +8899,20 @@ def build_context(matches):
         total += len(approved)
         parts.append(f"{tag}[SOURCE: {name} | {field} | score {score}]{authorship}{deprecated_flag}\n{text}{approved}")
         total += len(text) + len(_WHOSE_STORY_NOTE)
+    _remember_retrieved_sources(sources.values())
     return ((_WHOSE_STORY_HEADER + "\n\n" if parts else "") + "\n\n---\n\n".join(parts),
             sorted(sources.values(), key=lambda x: -x["score"]))
+
+
+def _remember_retrieved_sources(sources):
+    """The names of the sources this request gave the model, for the gate's Sources check."""
+    try:
+        if has_request_context():
+            g.retrieved_sources = [*(getattr(g, "retrieved_sources", None) or []),
+                                   *((str(x.get("name") or ""), str(x.get("field") or ""))
+                                     for x in sources if str(x.get("name") or "").strip())]
+    except Exception:  # noqa: BLE001 - never break chat
+        pass
 
 
 # Clinical-qa notes holding wording Glen approved word for word. Found 2026-10-16: the
