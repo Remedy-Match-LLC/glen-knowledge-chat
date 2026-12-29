@@ -457,3 +457,14 @@ def test_the_gate_prompt_states_nothing_the_model_can_repeat(kind, allowed):
     assert rule.rstrip().endswith("Always keep any urgent-care, emergency, poison-control or dosing-safety advice.")
     if allowed:
         assert "The only products you may name are: Colostrum. Do not name, link or suggest any other product" in rule
+
+
+@pytest.mark.parametrize("kind", ["child", "nursing"])
+@pytest.mark.parametrize("allowed", [(), ("Colostrum",)])
+def test_the_gate_prompt_quotes_no_refusal_for_the_model_to_copy(kind, allowed):
+    """Log 4199: "I can't recommend any remedy while you're nursing" echoed the quoted ban."""
+    low = cm.gate_rule(kind, allowed).lower().replace("’", "'")
+    for seed in ("can't recommend", "cannot recommend any", "won't name", "won't recommend",
+                 "i can't", "i won't", "i cannot"):
+        assert seed not in low, seed
+    assert "never write a sentence saying what you will not or cannot recommend, name or link." in low

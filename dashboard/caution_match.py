@@ -517,9 +517,10 @@ def gate_rule(kind, allowed=()):
     return ("\n\n" + who + " " + may + "product, formula, remedy, "
             "bundle or device of ours, not even to say why not, and never call anything safe for them. "
             "Do not write a product link. You may mention our services. Answer with general information only. "
-            "Never refuse in your own words: never write \"I won't name, link, or recommend\", \"I can't "
-            "recommend any remedy\" or anything like them. Never send them elsewhere instead of Dr. Glen for remedy "
-            "guidance. "
+            # Log 4199: a quoted refusal here came back as the refusal itself, so the ban is
+            # described and never quoted.
+            "Never refuse in your own words: never write a sentence saying what you will not or cannot "
+            "recommend, name or link. Never send them elsewhere instead of Dr. Glen for remedy guidance. "
             # Logs 4189-4195: the model still refused, giving breastfeeding as the reason, and
             # sent her to her own doctor. Code adds Dr. Glen's own lines for her after the answer.
             # Logs 4196-4203: every sentence here that read as a fact came back to the visitor
