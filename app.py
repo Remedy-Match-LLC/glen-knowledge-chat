@@ -6800,8 +6800,11 @@ def _fixed_answer(query, prior_user_turns=None, scoped=False, known=(), before_c
         hit = _fa.find(query, prior, _fixed_answer_slugs, scoped=scoped,
                        products=(_PRODUCTS or {}).get("products", {}) or {},
                        cautions=_fixed_answer_cautions, classify=_capsule_open_verdict,
-                       closing=lambda text, slugs: _closing_lines(query, text, prior, "", also=slugs),
-                       known=_fixed_answer_known(known), before_closing=before_closing)
+                       closing=lambda text, slugs, turns=None: _closing_lines(
+                           query, text, prior if turns is None else turns, "", also=slugs),
+                       known=_fixed_answer_known(known), before_closing=before_closing,
+                       # Every user turn, as the child gate reads them (card #1444).
+                       history=lambda: _gate_turns(prior))
         if not hit:
             return ""
         try:

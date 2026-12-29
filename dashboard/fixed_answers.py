@@ -66,7 +66,10 @@ class Asked:
     `known`: catalogue slugs the route already knows the visitor has or is looking at (the
     concierge's purchase, the portal protocol, an invoice's lines). Their cautions are given.
     `before_closing`: a line the route puts before the closing lines, as its ordinary path
-    does (the portal's warning-sign line)."""
+    does (the portal's warning-sign line).
+    `history()`: every user turn of the chat, the source the child gate reads. It may raise;
+    then Microbiome's directions are not given.
+    `links`: catalogue slugs named by link targets, in the question and in earlier turns."""
     query: str
     earlier: tuple
     resolve: Callable
@@ -77,6 +80,9 @@ class Asked:
     closing: Callable = None
     known: tuple = ()
     before_closing: str = ""
+    history: Callable = None
+    query_links: tuple = ()
+    earlier_links: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -101,19 +107,37 @@ def _plain(text):
     links and markup gone, curly quotes made plain, contractions closed up ("can't" is
     "cant"), spaces collapsed. Case is kept: a one-word product name needs its capital."""
     s = html.unescape(str(text or "")).replace("’", "'").replace("‘", "'")
+    s = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", s)      # [text](url) is its text
     s = re.sub(r"\]\([^)]*\)", "]", s)
     s = re.sub(r"[*_`#>\[\]]+", " ", s)
     s = re.sub(r"(?<=\w)'(?=t\b)", "", s)
     return re.sub(r"\s+", " ", s).strip()
 
 
+_LINK = re.compile(r"\]\(\s*([^)\s]+)[^)]*\)")
+
+
+def link_slugs(text, products):
+    """The catalogue slugs a text's markdown links point at: the last path segment of each
+    link target, when it is a catalogue slug."""
+    out = []
+    for url in _LINK.findall(html.unescape(str(text or ""))):
+        seg = re.split(r"[?#]", url)[0].rstrip("/").rsplit("/", 1)[-1].lower()
+        if seg in (products or {}):
+            out.append(seg)
+    return out
+
+
 def find(query, earlier=(), resolve=lambda text: [], scoped=False, products=None, cautions=None,
-         classify=None, closing=None, known=(), before_closing=""):
+         classify=None, closing=None, known=(), before_closing="", history=None):
     """The first entry that matches, as a Hit, or None. Never raises: a failure is None,
     and the chat answers as it did before. See Asked for the callables."""
+    products = products or {}
     asked = Asked(_plain(query), tuple(_plain(t) for t in earlier or ()), resolve, scoped,
-                  products or {}, cautions, classify, closing,
-                  tuple(dict.fromkeys(s for s in known or () if s)), before_closing or "")
+                  products, cautions, classify, closing,
+                  tuple(dict.fromkeys(s for s in known or () if s)), before_closing or "",
+                  history, tuple(link_slugs(query, products)),
+                  tuple(s for t in earlier or () for s in link_slugs(t, products)))
     for entry in TABLE:
         try:
             state = entry.matches(asked)
@@ -130,16 +154,36 @@ def find(query, earlier=(), resolve=lambda text: [], scoped=False, products=None
 
 _CAP = r"(?:capsules?|caps|vegicaps?|softgels?|gel ?caps?|pills?|tablets?)"
 _CAPWORD = re.compile(r"\b" + _CAP + r"\b", re.I)
-# The pre-filter: broad on purpose, with word boundaries ("add" is never "address"). The
-# small model decides.
-_OPENING_WORDS = re.compile(
-    r"\b(?:open\w*|empt\w*|sprinkl\w*|mix\w*|dissolv\w*|crush\w*|chew\w*|powder\w*|contents?|apart|"
-    r"out of (?:the |a |one |my |its |their |each )?" + _CAP + r"|without the capsule|together with|"
-    r"add(?:s|ed|ing)?(?:\s+\S+){0,5}?\s+to|"
-    # "put … in" only when what is put is a powder, the contents or a capsule.
-    r"put(?:s|ting)?\s+(?:(?:the|a|some|my|its|that|this|one|all|\w+'s)\s+)?(?:\w+\s+){0,2}?"
-    r"(?:powder|contents?|" + _CAP + r")(?:\s+\S+){0,4}?\s+in(?:to)?)\b",
-    re.I)
+# The pre-filter: an opening verb with what is opened within four words after it: a
+# capsule, the powder, the contents, "it" or "them", or a catalogue capsule product. Word
+# boundaries throughout ("add" is never "address"). The small model decides the rest.
+_VERB = re.compile(
+    r"\b(?:open(?:s|ed|ing)?|empt(?:y|ies|ied|ying)|sprinkl(?:e|es|ed|ing)|mix(?:es|ed|ing)?|"
+    r"dissolv(?:e|es|ed|ing)|crush(?:es|ed|ing)?|chew(?:s|ed|ing)?|pull(?:s|ed|ing)? apart|"
+    r"break(?:s|ing)? (?:open|apart)|tak(?:e|es|ing) apart|stir(?:s|red|ring)?|pour(?:s|ed|ing)?|"
+    r"add(?:s|ed|ing)?|put(?:s|ting)?|tip(?:s|ped|ping)?|scoop(?:s|ed|ing)?)\b", re.I)
+# "take" only with the powder or the contents: "take it with food" is no opening question.
+_TAKE = re.compile(r"\btak(?:e|es|ing)\b(?:\s+\S+){0,3}?\s+(?:the\s+)?(?:powder|contents)\b", re.I)
+_OBJECT = re.compile(r"\b(?:" + _CAP[3:-1] + r"|powder|contents?|it|them)\b", re.I)
+# Adding to an order is shopping, not opening.
+_SHOPPING = re.compile(
+    r"\b(?:add|put)\w*\b(?:\s+\S+){0,5}?\s+(?:to|in|into|on)\s+(?:my|the|your|our|this)?\s*"
+    r"(?:order|cart|basket|account|subscription|autoship|shipment|list|wishlist)\b", re.I)
+
+
+def opening_verb_with_object(asked, text):
+    """An opening verb followed, within four words, by what is opened."""
+    text = _SHOPPING.sub(" ", text)
+    if _TAKE.search(text):
+        return True
+    for m in _VERB.finditer(text):
+        window = " ".join(text[m.end():].split()[:4])
+        if _OBJECT.search(window):
+            return True
+        if any(_is_capsule(asked, slug) for slug in _named(asked, window)):
+            return True
+    return False
+
 
 QUESTION = ("Is the visitor asking whether they may open a capsule, or take, mix, sprinkle, "
             "chew, crush or dissolve its contents rather than swallowing it whole?")
@@ -178,10 +222,31 @@ _ANIMAL = re.compile(
     r"foals?|birds?|parrots?|rabbits?|bunn(?:y|ies)|goats?|cows?|calf|calves|sheep|pigs?|"
     r"chickens?|hens?|ducks?|hamsters?|gerbils?|guinea pigs?|ferrets?|mice|mouse|rats?|"
     r"chinchillas?|hedgehogs?|lizards?|reptiles?|snakes?|turtles?|tortoises?|fish|livestock|"
-    r"animals?|vets?|veterinar\w*|canine|feline|equine)\b", re.I)
+    r"mares?|geldings?|stallions?|colts?|fill(?:y|ies)|labs?|labradors?|retrievers?|shepherds?|"
+    r"terriers?|poodles?|beagles?|bulldogs?|spaniels?|collies?|husk(?:y|ies)|dachshunds?|"
+    r"chihuahuas?|pugs?|corgis?|pit ?bulls?|rottweilers?|dobermans?|schnauzers?|doodles?|"
+    r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten) (?:year|month|week)s? old (?!me|myself)"
+    r"|animals?|vets?|veterinar\w*|canine|feline|equine)\b", re.I)
+# Someone other than the visitor, or a condition, anywhere earlier: conservative on purpose.
+_SOMEONE_ELSE = re.compile(
+    r"\b(?:he|she|hes|shes|him|his|her|hers)\b"
+    r"|\b(?:my|our|a)\s+(?:\w+\s+)?(?:mother|mom|mum|mama|father|dad|papa|husband|wife|partner|"
+    r"spouse|son|sons|daughters?|child|children|kids?|bab(?:y|ies)|toddler|infant|grand\w+|brothers?|"
+    r"sisters?|friends?|aunt|uncle|nieces?|nephews?|boyfriend|girlfriend|fianc\w*|cousins?|"
+    r"clients?|patients?|parents?|in-laws?|mother-in-law|father-in-law|family|roommate|neighbou?r)\b",
+    re.I)
+_CONDITION = re.compile(
+    r"\b(?:feeding tube|g-?tube|ng tube|peg tube|tube fe\w*|crohn\w*|colitis|ibd|transplant\w*|"
+    r"immuno ?compromised|immune ?compromised|immuno ?suppress\w*|immune ?suppress\w*|chemo\w*|"
+    r"radiation|cancer|leuk(?:a)?emia|lymphoma|hiv|aids|neutropeni\w*|sepsis|septic|"
+    r"hospital\w*|icu|nicu|surgery|post-?op|ostomy|colostomy|ileostomy|short bowel|pancreatitis|"
+    r"central line|picc|port|dialysis|premature|preemie|sibo|c\.? ?diff\w*|valve|"
+    r"heart (?:valve|surgery|disease))\b", re.I)
 
 
-_CONCEIVING = re.compile(r"\btrying to (?:conceive|get pregnant|have a baby)\b", re.I)
+_CONCEIVING = re.compile(
+    r"\b(?:trying to (?:conceive|get pregnant|have a baby)|trying for a baby|get(?:ting)? pregnant|"
+    r"ivf|iui|in vitro|fertility (?:treatment|clinic|drugs?|medication)|ttc)\b", re.I)
 
 
 def _pregnant(text):
@@ -191,21 +256,45 @@ def _pregnant(text):
     return "pregnancy" in doctor_line.kinds(text) or bool(_CONCEIVING.search(text))
 
 
+def _full_history(asked):
+    """Every user turn, normalised, and the slugs their links name. Raises when unread."""
+    if asked.history is None:
+        raise LookupError("no history source")
+    raw = [str(t) for t in asked.history() or [] if str(t or "").strip()]
+    links = [s for t in raw for s in link_slugs(t, asked.products)]
+    return [_plain(t) for t in raw], links
+
+
 def microbiome_alone(asked, now, before):
-    """Microbiome's own directions apply: the question fits MICROBIOME_TEMPLATE, nothing in
-    the last three turns or the route could be the capsule meant, she is not pregnant, and
-    no animal is involved. When unsure, False, and the guard answer is given."""
+    """Microbiome's own directions apply: the question fits MICROBIOME_TEMPLATE, and nothing
+    in the whole chat (the turns the child gate reads) or the route could be another
+    capsule, a pregnancy, an animal, someone else, a condition, a medicine, or anything
+    today's closing lines would add. When unsure, or the history cannot be read, False,
+    and the guard answer is given."""
     q = asked.query
     if not microbiome_template(q):
         return False
-    recent = [q, *asked.earlier[-3:]]
-    if any(s != "microbiome" for s in [*now, *before, *asked.known]):
+    try:
+        turns, links = _full_history(asked)
+    except Exception as e:  # noqa: BLE001 - unread history: the guard answer
+        print(f"[fixed-answer] history not read, no Microbiome directions: {e!r}", flush=True)
         return False
-    if any(_SOMETHING_ELSE.search(_MICROBIOME_PHRASE.sub(" ", t)) for t in asked.earlier[-3:]):
+    turns = [t for t in turns if t != q]
+    named = [*now, *before, *asked.known, *asked.query_links, *asked.earlier_links, *links]
+    named += [s for t in turns for s in _named(asked, t)]
+    if any(s != "microbiome" for s in named):
         return False
-    if any(_pregnant(t) for t in [q, *asked.earlier]):
+    for t in turns:
+        if (_SOMETHING_ELSE.search(_MICROBIOME_PHRASE.sub(" ", t)) or _pregnant(t)
+                or _ANIMAL.search(t) or _SOMEONE_ELSE.search(t) or _CONDITION.search(t)):
+            return False
+    if _pregnant(q) or _ANIMAL.search(q):
         return False
-    return not any(_ANIMAL.search(t) for t in recent)
+    if asked.closing:
+        body = "\n\n".join(MICROBIOME)
+        if asked.closing(body, ["microbiome"], [*turns]):
+            return False
+    return True
 
 
 def _is_capsule(asked, slug):
@@ -225,11 +314,12 @@ class _Seen:
 
 
 def passes_prefilter(asked):
-    """An opening word in the question, and a capsule, a pill or a catalogue capsule product
-    in it, the last three turns or what the route knows."""
-    if not _OPENING_WORDS.search(asked.query):
+    """An opening verb with its object in the question, and a capsule, a pill or a catalogue
+    capsule product in it or the last three turns. What the route knows does not count:
+    it does not lower the bar."""
+    if not opening_verb_with_object(asked, asked.query):
         return False
-    if any(_is_capsule(asked, s) for s in asked.known):
+    if any(_is_capsule(asked, s) for s in asked.query_links):
         return True
     for t in [asked.query, *asked.earlier[-3:]]:
         if _CAPWORD.search(t) or any(_is_capsule(asked, s) for s in _named(asked, t)):
@@ -243,8 +333,8 @@ def asks_about_opening(asked):
         return None
     if asked.classify([*asked.earlier[-3:], asked.query]) is not True:
         return None
-    now = _named(asked, asked.query)
-    before = [s for t in asked.earlier[-3:] for s in _named(asked, t)]
+    now = list(dict.fromkeys([*_named(asked, asked.query), *asked.query_links]))
+    before = [s for t in asked.earlier[-3:] for s in _named(asked, t)] + list(asked.earlier_links)
     microbiome = microbiome_alone(asked, now, before)
     slugs = list(dict.fromkeys([*now, *before, *asked.known, *(["microbiome"] if microbiome else [])]))
     return _Seen(tuple(slugs), microbiome)
