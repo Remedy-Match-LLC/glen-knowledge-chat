@@ -348,15 +348,15 @@ def _whom(text):
 _CHILD_NURSES = re.compile(
     rf" (?:my|our|her|his|the) (?:\w+ ){{0,3}}?(?:{_KID}|olds?) (?:is |s |who is |thats )?"
     r"(?:still |now |currently |exclusively |fully |only |mostly )?breast ?feeding "
-    # "Nursing" alone also names a job: only a baby nurses.
-    r"| (?:my|our|her|his|the) (?:\w+ ){0,3}?(?:bab(?:y|ies)|infants?|newborns?|olds?) (?:is |s |who is |thats )?"
+    rf"| (?:my|our|her|his|the) (?:\w+ ){{0,3}}?(?:{_KID}|olds?) (?:is |s |who is |thats )?"
     # Not "nursing a cold", "nursing a bruise": nursing with something after it is caring for it.
     r"(?:still |now |currently |exclusively |fully |only |mostly )?nursing (?!(?:a|an|the|his|her|their|my|some|"
     r"home|homes|school|student|care) )"
     rf"| (?:my|our|her|his|the) (?:\w+ ){{0,3}}?(?:{_KID}|olds?) (?:is |s )(?:still |now |currently |exclusively |fully |only |mostly )?breast ?fed "
     rf"| (?:my|our|her|his|the) breast ?feeding (?:\w+ ){{0,3}}?(?:{_KID}|olds?) "
-    # "my nursing baby", never "our nursing home baby": nothing between the two words.
-    rf"| (?:my|our|her|his|the) nursing (?:bab(?:y|ies)|infants?|newborns?|\w+ month olds?|\w+ week olds?) ")
+    # "my nursing toddler", "my nursing 2 year old", never "our nursing home baby".
+    rf"| (?:my|our|her|his|the) nursing (?!(?:home|homes|school|student|students|care|staff|assistant|"
+    rf"facility|bra|pillow|cover|pad|pads) )(?:\w+ ){{0,3}}?(?:{_KID}|olds?) ")
 
 
 def child_breastfeeding(text) -> bool:

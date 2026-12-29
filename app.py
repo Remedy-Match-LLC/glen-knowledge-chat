@@ -6100,6 +6100,13 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     return "\n\n".join(x for x in (head, "\n\n".join(paras), last, rest) if x)
 
 
+# A word that makes an entry a sentence rather than the name of a source.
+_SOURCE_VERB = re.compile(
+    r"(?i)\b(?:do|does|did|don(?:'|’)?t|not|never|no|is|are|was|were|be|been|can|cannot|could|should|would|will|"
+    r"may|might|must|give|take|use|avoid|stop|call|ask|consult|keep|contact|seek|check|talk|speak|try|start|"
+    r"open|mix|have|has|had|you|your|we|our|i|it|this|that|please|if|when|before|after|while|until)\b")
+
+
 def _sources_retrieved_only(text) -> str:
     """Card #1669 follow-up, logs 4191 and 4192: under the gate the model cited its own rule
     as a source ("Sources: Breastfeeding safety protocol.", "Sources: Clinical guidance for
@@ -6128,10 +6135,20 @@ def _sources_retrieved_only(text) -> str:
 
     def real(entry):
         return flat(_rs._LINK_TARGET.sub("]", entry)) in real_names
-    # Round 3: a Sources label starts a list. After it, every bullet line counts as an entry,
-    # across blank lines, until a paragraph that is not a bullet; a heading with nothing after
-    # its colon also takes the plain lines right under it. A bullet that names no retrieved
-    # source goes, and so does the label when no entry of it is left.
+
+    def candidate(entry):
+        """Only a short noun phrase can be a source entry. A caution, a number, a sentence with
+        a verb, or more than 8 words is never one, so it is never dropped (round 4: "- Do not
+        give this product to children under 12." under a Sources list)."""
+        e = str(entry or "").strip()
+        bare = re.sub(r"\b(?:Dr|Mr|Mrs|Ms|St|vs|e\.g|i\.e)\.", "", e).rstrip(" .*_")
+        return bool(bare) and not _is_a_caution(e) and not re.search(r"\d", e) \
+            and len(bare.split()) <= 8 and not re.search(r"[!?;]|\.\s", bare) \
+            and not _SOURCE_VERB.search(bare)
+    # A Sources label starts a list. After it, a bullet line that could be a source entry is
+    # one, also across a blank line; a heading with nothing after its colon also takes the
+    # plain lines right under it. Anything else ends the list and is kept as written. An
+    # entry that names no retrieved source goes, and so does the label when none is left.
     bullet = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+(.*)$")
     out, block = [], None          # block: [label line or None, kept inline, kept lines, held blanks, plain ok]
 
@@ -6156,11 +6173,13 @@ def _sources_retrieved_only(text) -> str:
                 continue
             else:
                 item = bullet.match(line)
-                if item or block[4]:
+                text_ = (item.group(1) if item else line).strip(" .*_")
+                if (item or block[4]) and candidate(text_):
                     if item:
                         block[4] = False            # a list of bullets ends at its first plain line
-                    text_ = (item.group(1) if item else line).strip(" .*_")
-                    if text_ and real(text_):
+                    if real(text_):
+                        block[2].extend(block[3])
+                        block[3] = []
                         block[2].append(line)
                     continue
                 close()
@@ -6174,7 +6193,8 @@ def _sources_retrieved_only(text) -> str:
         if not body.strip(" .*_"):
             block = [line, None, [], [], True]
             continue
-        kept = [e.strip() for e in _rs._entries(body) if e.strip(" .*_") and real(e.strip(" .*_"))]
+        kept = [e.strip() for e in _rs._entries(body)
+                if e.strip(" .*_") and (real(e.strip(" .*_")) or not candidate(e.strip(" .*_")))]
         block = [label.rstrip() + tail.strip(), (label + ", ".join(kept) + tail) if kept else None, [], [], False]
     close()
     return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip("\n").rstrip()

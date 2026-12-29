@@ -163,6 +163,9 @@ LOG_4189 = "My 8 month old is breastfeeding. Can I give her Microbiome?"
     ("my baby is nursing a cold", False),
     ("our nursing home baby", False),
     ("my 3 month old is nursing well", True),
+    ("my nursing toddler has a rash", True),
+    ("my nursing 2 year old", True),
+    ("My toddler is nursing", True),
     ("she is no longer breastfeeding", False),
 ])
 def test_the_child_as_the_one_breastfeeding(q, yes):
@@ -296,6 +299,17 @@ def test_the_gate_prompt_bars_capsule_steps_and_keeps_the_guard_whole(kind):
      "Rest.\n\nSources: Microbiome"),
     ("Rest.\n\nSources:\n- Microbiome\n\n- Breastfeeding safety protocol\n\nSleep well.", [("Microbiome", "")],
      "Rest.\n\nSources:\n- Microbiome\n\nSleep well."),
+    # Round 4: a caution, a number, a sentence or a long line is never taken for a source.
+    ("Sources:\n- Microbiome\n\n- Do not give this product to children under 12.", [("Microbiome", "")],
+     "Sources:\n- Microbiome\n\n- Do not give this product to children under 12."),
+    ("Sources:\nDo not give this product to children under 12.", [], "Do not give this product to children under 12."),
+    ("Sources:\n- Fake protocol\n- Call your doctor if the rash spreads", [],
+     "- Call your doctor if the rash spreads"),
+    ("Sources:\n- Fake protocol\n- Under 12 years, half the amount", [], "- Under 12 years, half the amount"),
+    ("Sources: Microbiome, Do not use while pregnant", [("Microbiome", "")],
+     "Sources: Microbiome, Do not use while pregnant"),
+    ("Sources:\n- Breastfeeding safety protocol\n- A guide to restful sleep for new mothers and their babies today",
+     [], "- A guide to restful sleep for new mothers and their babies today"),
     ("Rest.\n\n**Sources:** Wizard of Eyez, Colostrum", ["Wizard of Eyez", "Colostrum"],
      "Rest.\n\n**Sources:** Wizard of Eyez, Colostrum"),
     ("Rest.", [], "Rest."),
@@ -357,3 +371,14 @@ def test_a_nursing_mother_asking_for_vitamin_d_syntropy_gets_its_caution_and_no_
     assert text.index(caution) < text.index(al.CONTACT_LINES[0]), text
     for line in al.CONTACT_LINES:
         assert _once(text, line), text
+
+
+def test_a_caution_under_a_sources_list_is_kept(chat):
+    # Sustain's caution has one sentence with no number and no verb from the list: only the
+    # caution check keeps it.
+    caution = "Vitamin C increases the amount of cyanide released."
+    assert caution in chat._PRODUCTS["products"]["sustain"]["warning"]
+    text = "Sources:\n- Microbiome\n\n- " + caution
+    with chat.app.test_request_context():
+        g.retrieved_sources = [("Microbiome", "")]
+        assert chat._sources_retrieved_only(text) == text
