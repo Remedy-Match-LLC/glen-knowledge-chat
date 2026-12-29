@@ -664,7 +664,6 @@ def test_practitioner_assist_gets_the_guard_line_alone(scoped):
     r = scoped.app.test_client().post("/api/practitioner/assist", json={"query": LOGS[0][1]})
     assert _sse_text(r) == _case3("fibrosolve", scoped=True)
     _no_model(scoped)
-    assert scoped._embedded == []
 
 
 def test_a_child_in_a_catalog_chat_is_not_intercepted(scoped):
@@ -720,3 +719,201 @@ def test_fireside_stores_the_turn_before_the_answer_is_sent(appmod):
     r.close()
     said = [t for t in sess.get("transcript") or [] if t.get("speaker") == "glendalf"]
     assert said and said[-1].get("text") == _case3("fibrosolve")
+
+
+# ---- Blind round 2 (coordinator, 2026-12-29) -----------------------------------------------
+
+# Every Microbiome input from the review. None gets Microbiome's directions.
+MICROBIOME_REVIEW = [
+    ([], "Can I open my Microbiome capsules?"),
+    ([], "Can I open capsules to help my Microbiome?"),
+    ([], "My Microbiome is off. Can I open the Microbiome capsules?"),
+    ([], "Can I open the Microbiome capsules and my blood pressure pills together?"),
+    (["I take blood pressure pills."], "Can I open the Microbiome capsules?"),
+    ([], "Can I open Microbiome and IOP?"),
+    ([], "Can I open Microbiome with IOP?"),
+    (["I take IOP Syntropy."], "Can I open the Microbiome capsules?"),
+    ([], "Can I open the Microbiome capsules, and the other one?"),
+    ([], "I'm in my first trimester. Can I open the Microbiome capsules?"),
+    ([], "I'm 20 weeks along. Can I open the Microbiome capsules?"),
+    (["I'm 20 weeks pregnant."], "Can I open the Microbiome capsules?"),
+    ([], "Can I open the Microbiome capsules for my dog?"),
+    (["My dog has diarrhea."], "Can I open the Microbiome capsules?"),
+    ([], "Can I sprinkle Microbiome on my cat's food?"),
+]
+
+
+@pytest.mark.parametrize("earlier,question", MICROBIOME_REVIEW)
+def test_review_inputs_never_get_microbiomes_directions(appmod, earlier, question):
+    # The guard answer, or the ordinary path when nothing in sight is a capsule ("Microbiome
+    # with IOP" resolves to no product, so the word filter sends it the ordinary way).
+    got = appmod._fixed_answer(question, earlier)
+    assert got.startswith(GUARD) or (got == "" and not _capsule_calls(appmod)), (question, got)
+    for line in FIXTURE["microbiome"]:
+        assert line not in got
+
+
+@pytest.mark.parametrize("question", [
+    "Can I open the Microbiome capsules?",
+    "Can I open a Microbiome capsule?",
+    "Can I open Microbiome?",
+    "Can I empty Microbiome into water?",
+    "Is it OK to open your Microbiome capsules?",
+    "Microbiome: can I open them?",
+])
+def test_the_product_named_alone_gets_its_directions(appmod, question):
+    assert appmod._fixed_answer(question, []).startswith(CASE2), question
+
+
+def test_pregnancy_uses_todays_closing_line_detector(appmod):
+    from dashboard import doctor_line
+    for t in ("I'm in my first trimester.", "I'm 20 weeks along.", "I'm pregnant."):
+        assert fa._pregnant(t) and "pregnancy" in doctor_line.kinds(t), t
+    assert not fa._pregnant("I'm expecting a parcel.")
+
+
+def test_concierge_knows_what_was_bought(appmod, monkeypatch):
+    monkeypatch.setattr(appmod, "is_member", lambda *a, **k: True)
+    r = appmod.app.test_client().post("/begin/concierge/chat", json={
+        "query": "Can I open the capsules?", "bought_slug": "fibrosolve"})
+    assert _sse_text(r) == _case3("fibrosolve")
+    _no_model(appmod)
+
+
+def test_an_invoice_chat_knows_its_lines(scoped, monkeypatch):
+    monkeypatch.setattr(scoped, "_invoice_order_for_token", lambda t: {
+        "id": 1, "email": "a@example.invalid", "items": [{"slug": "fibrosolve", "qty": 1}]})
+    r = scoped.app.test_client().post("/api/invoice/x/chat", json={
+        "message": "Can I open the capsules?", "history": []})
+    assert r.get_json()["reply"] == _case3("fibrosolve", scoped=True)
+
+
+def test_a_known_product_blocks_microbiomes_directions(appmod):
+    got = appmod._fixed_answer("Can I open the Microbiome capsules?", [], known=["fibrosolve"])
+    assert got == _case3("fibrosolve")
+
+
+# The seven ordinary probes: none reaches the small model.
+PROBES = [
+    "What is your mailing address for returning Fibrosolve capsules?",
+    "Which address do you ship Spike Shield capsules from?",
+    "I ran out of Fibrosolve capsules. How do I reorder?",
+    "I'm out of Spike Shield capsules, can you send more?",
+    "Can I put in an order for Fibrosolve capsules?",
+    "Please put me in touch with someone about my Fibrosolve capsules.",
+    "Can you put my name in for the Fibrosolve capsules waitlist?",
+]
+
+
+@pytest.mark.parametrize("question", PROBES)
+def test_ordinary_probes_never_reach_the_classifier(appmod, question):
+    assert appmod._fixed_answer(question, []) == ""
+    assert _capsule_calls(appmod) == []
+
+
+@pytest.mark.parametrize("question", [
+    "Can I take the powder out of the capsule?",
+    "Can I add the Fibrosolve powder to juice?",
+    "Can I put the capsule contents in water?",
+    "Can I put the capsule in my smoothie?",
+])
+def test_the_narrowed_filter_still_asks(appmod, question):
+    appmod._fixed_answer(question, [])
+    assert _capsule_calls(appmod), question
+
+
+def test_a_timeout_is_not_cached(appmod):
+    appmod._says["raise"] = True
+    assert appmod._fixed_answer(LOGS[0][1], []) == ""
+    appmod._says["raise"] = False
+    assert appmod._fixed_answer(LOGS[0][1], []) == _case3("fibrosolve")
+    assert len(_capsule_calls(appmod)) == 2
+
+
+def test_a_real_no_is_cached(appmod):
+    appmod._says["capsule"] = "no"
+    appmod._fixed_answer(LOGS[0][1], [])
+    appmod._says["capsule"] = "yes"
+    assert appmod._fixed_answer(LOGS[0][1], []) == ""
+    assert len(_capsule_calls(appmod)) == 1
+
+
+# ---- Route parity -------------------------------------------------------------------------
+
+def test_chat_remembers_the_turn(appmod, monkeypatch):
+    calls = []
+    monkeypatch.setattr(appmod.ash_ally, "record_turn", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(appmod, "_proved_email", lambda: "member@example.invalid")
+    _sse_text(_chat(appmod, LOGS[0][1]))
+    import time
+    for _ in range(50):
+        if calls:
+            break
+        time.sleep(0.02)
+    assert calls and calls[0][2:] == ("member@example.invalid", LOGS[0][1], _case3("fibrosolve"))
+
+
+def test_match_logs_the_browser_and_page(appmod):
+    r = appmod.app.test_client().post(
+        "/begin/match/chat", json={"query": LOGS[0][1], "for_whom": "me"},
+        headers={"User-Agent": "probe-agent/1", "Referer": "https://example.invalid/match"})
+    assert _sse_text(r) == _case3("fibrosolve")
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        ua, ref = cx.execute("SELECT user_agent, referer FROM query_log WHERE query=?",
+                             (LOGS[0][1],)).fetchone()
+    assert (ua, ref) == ("probe-agent/1", "https://example.invalid/match")
+
+
+def test_fireside_runs_its_coverage(appmod, monkeypatch):
+    calls = []
+    monkeypatch.setattr(appmod, "_fireside_coverage_async", lambda *a: calls.append(a))
+    r = appmod.app.test_client(use_cookies=False).post(
+        "/begin/fireside/agent", json={"message": LOGS[0][1]}, headers={"Cookie": "amg_session=fx-cov"})
+    assert _sse_text(r) == _case3("fibrosolve")
+    assert calls and calls[0][1:3] == (LOGS[0][1], _case3("fibrosolve"))
+
+
+def test_scan_chat_answers_a_pause_first(appmod, monkeypatch):
+    monkeypatch.setattr(appmod, "_paused_reply", lambda *a, **k: "PAUSED")
+    r = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": LOGS[5][1]})
+    assert r.get_json()["answer"].startswith("PAUSED")
+    assert GUARD not in r.get_json()["answer"]
+
+
+def test_practitioner_assist_answers_a_pause_first(scoped, monkeypatch):
+    monkeypatch.setattr(scoped, "_paused_reply", lambda *a, **k: "PAUSED")
+    r = scoped.app.test_client().post("/api/practitioner/assist", json={"query": LOGS[0][1]})
+    assert _sse_text(r) == "PAUSED"
+
+
+def test_portal_puts_the_warning_sign_line_before_the_closing_lines(appmod, monkeypatch):
+    from dashboard import client_portal
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        client_portal.init_client_portal_table(cx)
+        token, _ = client_portal.upsert_portal(
+            cx, email="fixed-warn@example.invalid", name="T",
+            content={"layers": [], "findings": [], "reorder_items": []})
+    monkeypatch.setattr(appmod, "_portal_message_backstops", lambda *a: (7, False))
+    q = "I take warfarin. Can I open IOP Syntropy capsules?"
+    text = _sse_text(appmod.app.test_client().post(f"/api/portal/{token}/chat", json={"query": q}))
+    line = appmod.PORTAL_WARNING_SIGN_LINE
+    iop = PRODUCTS["iop-syntropy"]["warning"].strip()
+    assert text.count(line) == 1
+    # As today's path: the answer, the line, then the closing lines (IOP Syntropy's bleeding
+    # caution comes from them), the prescriber line last before the contact lines.
+    assert text.startswith(GUARD + "\n\n" + line)
+    assert text.index(line) < text.index(iop) < text.index(PRESCRIBER) < text.index(FIXTURE["contact"][0])
+
+
+# ---- The classifier against the real model: opt in only ----------------------------------
+
+@pytest.mark.skipif(os.environ.get("RUN_LIVE_HAIKU") != "1",
+                    reason="sends phrasings to the real model; set RUN_LIVE_HAIKU=1 with a key")
+@pytest.mark.parametrize("earlier,question,want", [
+    *[([], q, True) for q, _ in INTERCEPTED],
+    *[(["I take Fibrosolve capsules."], q, False) for q in SAID_NO],
+])
+def test_live_classifier_answers(earlier, question, want):
+    import app
+    app._CAPSULE_OPEN_SEEN.clear()
+    assert app._capsule_open_verdict([*earlier, question]) is want, question

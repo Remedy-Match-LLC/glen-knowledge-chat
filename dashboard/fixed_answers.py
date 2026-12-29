@@ -62,7 +62,11 @@ class Asked:
     `classify(turns)`: the small model's verdict on the last turn, True, False or None.
     `cautions(slugs)`: the caution paragraphs for those products.
     `closing(text, slugs)`: the closing lines today's path adds (app._closing_lines).
-    `scoped`: a practitioner, client-code or invoice chat, which names no Remedy Match address."""
+    `scoped`: a practitioner, client-code or invoice chat, which names no Remedy Match address.
+    `known`: catalogue slugs the route already knows the visitor has or is looking at (the
+    concierge's purchase, the portal protocol, an invoice's lines). Their cautions are given.
+    `before_closing`: a line the route puts before the closing lines, as its ordinary path
+    does (the portal's warning-sign line)."""
     query: str
     earlier: tuple
     resolve: Callable
@@ -71,6 +75,8 @@ class Asked:
     cautions: Callable = None
     classify: Callable = None
     closing: Callable = None
+    known: tuple = ()
+    before_closing: str = ""
 
 
 @dataclass(frozen=True)
@@ -102,11 +108,12 @@ def _plain(text):
 
 
 def find(query, earlier=(), resolve=lambda text: [], scoped=False, products=None, cautions=None,
-         classify=None, closing=None):
+         classify=None, closing=None, known=(), before_closing=""):
     """The first entry that matches, as a Hit, or None. Never raises: a failure is None,
     and the chat answers as it did before. See Asked for the callables."""
     asked = Asked(_plain(query), tuple(_plain(t) for t in earlier or ()), resolve, scoped,
-                  products or {}, cautions, classify, closing)
+                  products or {}, cautions, classify, closing,
+                  tuple(dict.fromkeys(s for s in known or () if s)), before_closing or "")
     for entry in TABLE:
         try:
             state = entry.matches(asked)
@@ -123,17 +130,77 @@ def find(query, earlier=(), resolve=lambda text: [], scoped=False, products=None
 
 _CAP = r"(?:capsules?|caps|vegicaps?|softgels?|gel ?caps?|pills?|tablets?)"
 _CAPWORD = re.compile(r"\b" + _CAP + r"\b", re.I)
-# The pre-filter: broad on purpose. The small model decides.
+# The pre-filter: broad on purpose, with word boundaries ("add" is never "address"). The
+# small model decides.
 _OPENING_WORDS = re.compile(
-    r"\b(?:open\w*|empt\w*|sprinkl\w*|mix\w*|dissolv\w*|crush\w*|chew\w*|powder\w*|contents?|"
-    r"apart|out of|without the capsule|add\w*(?:\s+\S+){0,5}?\s+to|put\w*(?:\s+\S+){0,5}?\s+in(?:to)?)\b",
+    r"\b(?:open\w*|empt\w*|sprinkl\w*|mix\w*|dissolv\w*|crush\w*|chew\w*|powder\w*|contents?|apart|"
+    r"out of (?:the |a |one |my |its |their |each )?" + _CAP + r"|without the capsule|together with|"
+    r"add(?:s|ed|ing)?(?:\s+\S+){0,5}?\s+to|"
+    # "put … in" only when what is put is a powder, the contents or a capsule.
+    r"put(?:s|ting)?\s+(?:(?:the|a|some|my|its|that|this|one|all|\w+'s)\s+)?(?:\w+\s+){0,2}?"
+    r"(?:powder|contents?|" + _CAP + r")(?:\s+\S+){0,4}?\s+in(?:to)?)\b",
     re.I)
-# Coordinator and knowledge, 2026-12-29: a pregnant visitor never gets Microbiome's
-# opening directions.
-_PREGNANT = re.compile(r"\b(?:pregnan\w*|expecting|trying to conceive)\b", re.I)
 
 QUESTION = ("Is the visitor asking whether they may open a capsule, or take, mix, sprinkle, "
             "chew, crush or dissolve its contents rather than swallowing it whole?")
+
+# ---- Case 2, Microbiome: only when nothing else could be meant (blind round 2) ------------
+
+# The product, not the word.
+_MICROBIOME_PRODUCT = re.compile(
+    r"\bmicrobiome\s+(?:capsules?|caps)\b"
+    r"|\b(?:the|your)\s+microbiome\b"
+    r"|\b(?:open|opening|empty|emptying|sprinkle|sprinkling)\s+(?:the\s+|a\s+|one\s+)?microbiome\b"
+    r"|\bmicrobiome\b[\s,:;.?!-]+(?:can|could|may|should|do|is it (?:ok|okay|safe|fine) to)\s+"
+    r"(?:i|we|you)?\s*(?:open|empty|sprinkle)\s+(?:it|them|one|the capsules?)\b", re.I)
+# The word, not the product.
+_MICROBIOME_WORD = re.compile(
+    r"\bmy\s+microbiome\b|\bmicrobiome\s+(?:health|is|was|isnt|needs|balance)\b", re.I)
+_MICROBIOME_PHRASE = re.compile(
+    r"\b(?:the\s+|your\s+|these\s+|those\s+)?microbiome\s+(?:capsules?|caps)\b", re.I)
+# Anything else that could be the capsule meant.
+_SOMETHING_ELSE = re.compile(
+    r"\b(?:" + _CAP[3:-1] + r"|caps|medicines?|medications?|meds|drugs?|antibiotics?|"
+    r"probiotics?|prescriptions?|prescribed|rx|supplements?|vitamins?|other|another|both|either)\b",
+    re.I)
+# An unknown name beside "and", "or" or "with": "Microbiome and IOP".
+_NAME_AFTER = re.compile(r"\b(?:and|or|with|plus)\s+(?:(?:my|the|some|your|a)\s+)?([A-Z][\w'-]*)")
+_NAME_BEFORE = re.compile(r"\b([A-Z][\w'-]*)\s+(?=(?:and|or|with|plus)\b)")
+_NOT_A_NAME = {"microbiome", "i", "im", "i'm"}
+_ANIMAL = re.compile(
+    r"\b(?:dogs?|doggy|pupp(?:y|ies)|pups?|cats?|kitt(?:en|ens|y)|pets?|horses?|ponies|pony|"
+    r"foals?|birds?|parrots?|rabbits?|bunn(?:y|ies)|goats?|cows?|calf|calves|sheep|pigs?|"
+    r"chickens?|hens?|animals?|vets?|veterinar\w*|canine|feline|equine)\b", re.I)
+
+
+_CONCEIVING = re.compile(r"\btrying to (?:conceive|get pregnant|have a baby)\b", re.I)
+
+
+def _pregnant(text):
+    """The detector today's closing-line code uses (dashboard/doctor_line.py), plus trying to
+    conceive, which the coordinator named in the round before and that detector does not see."""
+    from dashboard import doctor_line
+    return "pregnancy" in doctor_line.kinds(text) or bool(_CONCEIVING.search(text))
+
+
+def microbiome_alone(asked, now, before):
+    """Microbiome's own directions apply: the question names the product, nothing else
+    could be the capsule meant, she is not pregnant, and no animal is involved. When
+    unsure, False, and the guard answer is given."""
+    q = asked.query
+    if not _MICROBIOME_PRODUCT.search(q) or _MICROBIOME_WORD.search(q):
+        return False
+    recent = [q, *asked.earlier[-3:]]
+    if any(s != "microbiome" for s in [*now, *before, *asked.known]):
+        return False
+    if any(_SOMETHING_ELSE.search(_MICROBIOME_PHRASE.sub(" ", t)) for t in recent):
+        return False
+    for m in [*_NAME_AFTER.finditer(q), *_NAME_BEFORE.finditer(q)]:
+        if m.group(1).lower() not in _NOT_A_NAME:
+            return False
+    if any(_pregnant(t) for t in [q, *asked.earlier]):
+        return False
+    return not any(_ANIMAL.search(t) for t in recent)
 
 
 def _is_capsule(asked, slug):
@@ -148,15 +215,17 @@ def _named(asked, text):
 
 @dataclass(frozen=True)
 class _Seen:
-    slugs: tuple          # every catalogue product named now and in the last three turns
+    slugs: tuple          # every catalogue product named now, in the last three turns, or known
     microbiome: bool      # case 2 applies
 
 
 def passes_prefilter(asked):
     """An opening word in the question, and a capsule, a pill or a catalogue capsule product
-    in it or the last three turns."""
+    in it, the last three turns or what the route knows."""
     if not _OPENING_WORDS.search(asked.query):
         return False
+    if any(_is_capsule(asked, s) for s in asked.known):
+        return True
     for t in [asked.query, *asked.earlier[-3:]]:
         if _CAPWORD.search(t) or any(_is_capsule(asked, s) for s in _named(asked, t)):
             return True
@@ -171,14 +240,9 @@ def asks_about_opening(asked):
         return None
     now = _named(asked, asked.query)
     before = [s for t in asked.earlier[-3:] for s in _named(asked, t)]
-    caps_now = [s for s in now if _is_capsule(asked, s)]
-    caps_before = {s for s in before if _is_capsule(asked, s)}
-    pregnant = any(_PREGNANT.search(t) for t in [asked.query, *asked.earlier])
-    # Microbiome's directions only when this question names Microbiome and no other capsule
-    # product is named in it or in the last three turns. Never by inheritance, never in
-    # pregnancy.
-    microbiome = caps_now == ["microbiome"] and caps_before <= {"microbiome"} and not pregnant
-    return _Seen(tuple(dict.fromkeys(now + before)), microbiome)
+    microbiome = microbiome_alone(asked, now, before)
+    slugs = list(dict.fromkeys([*now, *before, *asked.known, *(["microbiome"] if microbiome else [])]))
+    return _Seen(tuple(slugs), microbiome)
 
 
 def capsule_case(seen, asked):
@@ -203,11 +267,15 @@ def _closing(asked, text, slugs):
     return asked.closing(text, list(slugs)) if asked.closing else ""
 
 
+def _before_closing(asked):
+    return "\n\n" + asked.before_closing if asked.before_closing else ""
+
+
 def capsule_answer(asked, seen):
     case = capsule_case(seen, asked)
     if case == "microbiome":
         body = "\n\n".join((*MICROBIOME, *_cautions(asked, seen.slugs)))
-        return "2-microbiome", body + _closing(asked, body, seen.slugs)
+        return "2-microbiome", body + _before_closing(asked) + _closing(asked, body, seen.slugs)
     if case == "drcaps" and CASE1_APPROVED:      # pragma: no cover - not approved yet
         raise NotImplementedError("case 1 waits for Glen's approval of its lead-in")
     label = "1-drcaps-as-3" if case == "drcaps" else "3-other"
@@ -215,7 +283,7 @@ def capsule_answer(asked, seen):
     # The practitioner, client-code and invoice chats may name no Remedy Match address, so
     # they get no contact lines.
     body = "\n\n".join((GUARD, *_cautions(asked, seen.slugs)))
-    body += _closing(asked, body, seen.slugs)
+    body += _before_closing(asked) + _closing(asked, body, seen.slugs)
     return label, "\n\n".join((body, *(() if asked.scoped else CONTACT)))
 
 
