@@ -59,8 +59,9 @@ DRCAPS = _names(SIZE4_SLUGS)
 # Named approved answers. Each is one entry; add a third the same way.
 EXCEPTIONS = [
     {"name": "microbiome-directions",
-     "text": ("Microbiome's approved directions are one such case: quote them whole and word for "
-              "word, including the step to close the capsule and swallow it.")},
+     "text": ("Microbiome is the only product whose directions say to open a capsule: quote them "
+              "whole and word for word, including the step to close the capsule and swallow it. "
+              "No other product's directions allow it, and there is no other approved answer.")},
     {"name": "size-4-capsule (card 1667)",
      "text": ("For an adult asking about opening a capsule of " + ", ".join(DRCAPS) + ", you may "
               "give this answer word for word, and nothing wider:\n\n" + "\n\n".join(SIZE4_ANSWER)
@@ -73,8 +74,7 @@ EXCEPTIONS = [
 def _rule(exceptions):
     return (
         "\n\nOPENING CAPSULES: Never tell anyone a capsule can be opened, emptied, sprinkled or "
-        "mixed into food, unless you are quoting a product's own approved directions word for "
-        "word, or giving one of these approved answers whole:\n"
+        "mixed into food, with this exception only:\n"
         + "\n".join("- " + e["text"] for e in exceptions) + "\n"
         "Otherwise, if asked, say: \"" + LINE + "\" "
         "Never describe, on your own, a product as enteric or delayed-release; you may quote a "
@@ -83,9 +83,14 @@ def _rule(exceptions):
         "or list it as a source.")
 
 
-RULE = _rule(EXCEPTIONS)
+# 2026-12-29, live fault: knowledge's live reads (logs 4168-4172) showed the model paraphrasing and
+# widening the size 4 answer, and saying "Yes, you can open" a capsule. Until a code-written answer
+# replaces it, the size 4 answer is left out of the prompt everywhere. SIZE4_ANSWER and DRCAPS are
+# kept for that build.
+_PROMPT_EXCEPTIONS = [e for e in EXCEPTIONS if e["name"] == "microbiome-directions"]
+RULE = _rule(_PROMPT_EXCEPTIONS)
 
 # For practitioner_chat.scoped_reply (practitioner, client and invoice chats). That module
 # forbids Remedy Match links and products off the catalogue it is given, so the size 4 answer,
 # which links Empty Vegicaps, is left out there. Microbiome's directions stay.
-SCOPED_RULE = _rule([e for e in EXCEPTIONS if e["name"] == "microbiome-directions"])
+SCOPED_RULE = _rule(_PROMPT_EXCEPTIONS)
