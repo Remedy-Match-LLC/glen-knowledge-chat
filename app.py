@@ -4820,6 +4820,7 @@ def _chat_prior_user_turns(history, session_id) -> list:
         return turns
     except Exception as e:
         print(f"[chat] prior turns for the snippet filter failed: {e!r}", flush=True)
+        _no_2a_here()                          # card #1669: unread, so no 2a
         return []
 
 
@@ -5394,6 +5395,32 @@ def _nursing_turn(text):
     return verdict
 
 
+def _guard_texts(query, every=()):
+    """Every turn the breastfeeding guard reads, in no particular order: the route's whole
+    conversation when it kept one, the visitor's turns the gate read, and the question."""
+    return list(dict.fromkeys([*(t for _r, t in _guard_turns()),
+                               *(str(t) for t in every or () if str(t or "").strip()), str(query or "")]))
+
+
+def _no_2a_here():
+    """Something this request was given could not be read, so a product her caution bars
+    could be hiding in it: no 2a on it (card #1669, kept under card #1715)."""
+    try:
+        if has_request_context():
+            g.no_2a = True
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _2a_withheld_by_route() -> bool:
+    """No 2a when the route said it cannot see the conversation, or a read of it failed, or
+    there is no request to know the conversation from (card #1669: fail closed)."""
+    try:
+        return (not has_request_context()) or bool(getattr(g, "no_2a", False))
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _nursing_now(query, every):
     """The word lists find breastfeeding; the small model confirms each turn they flag.
     Unread by the model, the word lists stand, so the gate fails closed."""
@@ -5414,6 +5441,198 @@ def _remember_gate_turns(user_turns):
             g.gate_turns = [str(t) for t in user_turns or [] if str(t or "").strip()]
     except Exception:  # noqa: BLE001 - never break chat
         pass
+
+
+def _remember_guard_turns(turns):
+    """Card #1669: the whole conversation this route has, the visitor's turns and the chat's,
+    in order and with no window, kept for the breastfeeding guard alone. `turns` are dicts
+    with "role" and "content", or "speaker" and "text", or (role, text) pairs. Each call
+    gives the route's whole conversation, so it replaces what an earlier call kept."""
+    try:
+        if not has_request_context():
+            return
+        got = []
+        for t in turns or []:
+            if isinstance(t, dict):
+                role = t.get("role") or t.get("speaker") or ""
+                text = t.get("content") if "content" in t else t.get("text")
+            elif isinstance(t, (tuple, list)) and len(t) == 2:
+                role, text = t
+            else:
+                role, text = "", t
+            text = str(text or "")
+            if text.strip():
+                got.append(("visitor" if str(role) in ("user", "traveler", "visitor") else "chat", text))
+        if got:
+            g.guard_turns = got
+    except Exception:  # noqa: BLE001 - never break chat
+        _no_2a_here()
+
+
+def _remember_gate_context(text, unreadable=False):
+    """Card #1669: what the chat was given besides the conversation, as text: a product just
+    bought, an uploaded file or label photo's text, the portal's page details, the stored
+    memory note, a member block. The name matcher reads it for a product whose caution bars
+    breastfeeding (card #1715). Something given that cannot be read as text means no 2a."""
+    try:
+        if not has_request_context():
+            return
+        if unreadable:
+            _no_2a_here()
+        t = str(text or "")
+        if t.strip():
+            g.gate_context = [*(getattr(g, "gate_context", None) or []), t]
+    except Exception:  # noqa: BLE001 - never break chat
+        _no_2a_here()
+
+
+def _for_2a_only(check):
+    """Card #1669: a read that only 2a needs waits until the gate has found a nursing turn,
+    so every other turn makes no extra read, takes no lock and creates no table."""
+    try:
+        if has_request_context():
+            g.gate_deferred = [*(getattr(g, "gate_deferred", None) or []), check]
+    except Exception:  # noqa: BLE001 - never break chat
+        _no_2a_here()
+
+
+def _run_2a_reads():
+    try:
+        checks = list(getattr(g, "gate_deferred", None) or []) if has_request_context() else []
+        if checks:
+            g.gate_deferred = []
+    except Exception:  # noqa: BLE001
+        _no_2a_here()
+        return
+    for check in checks:
+        try:
+            check()
+        except Exception:  # noqa: BLE001 - unread, so no 2a
+            _no_2a_here()
+
+
+def _gate_context():
+    try:
+        return list(getattr(g, "gate_context", None) or []) if has_request_context() else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _attachments_for_gate(text, given, some_lost=False):
+    """An upload's extracted text for 2a; an upload that gave no text, or an extraction
+    error, means no 2a."""
+    t = str(text or "")
+    bad = not t.strip() or t.startswith("[attachment-extraction-error")
+    _remember_gate_context("" if bad else t, unreadable=bool(given) and (bad or some_lost))
+    return text
+
+
+def _ally_memory(ov, subject):
+    """The memory overlay a route just read with ash_ally.ally_overlay, for the identity that
+    route proved (`subject`, never an email from the request), remembered for 2a (card
+    #1669). The overlay gives "" on any error, so for a nursing turn the same subject is read
+    again: a memory found then is read for a barred product, and a failed read means no 2a."""
+    if ov:
+        _remember_gate_context(ov)
+    elif (subject or "").strip():
+        def check():
+            # The overlay said nothing: blank, off, or its read failed. Read again. A memory
+            # found now is what the model did not see, but the matcher reads it all the same,
+            # for a product whose caution bars breastfeeding (card #1715).
+            try:
+                if not ash_ally.ENABLED():
+                    return
+                with db.connect(LOG_DB) as cx:
+                    memory = ash_ally.ash_map.get(cx, subject)
+                if memory and not ash_ally._is_blank(memory):
+                    _remember_gate_context(ash_ally.ash_map.context_block(memory))
+            except Exception:  # noqa: BLE001 - unread, so no 2a
+                _no_2a_here()
+        _for_2a_only(check)
+    return ov
+
+
+_ATTACHED_MARK = "[Attached: "      # the portal's stored thread names a file sent with a message
+
+
+def _earlier_upload_means_no_2a(history, session_id="", portal_email=""):
+    """Card #1669: a file sent in an earlier turn is not read again for 2a, so any sign of
+    one means no 2a. The signs the app keeps: a query_log row of this session with an image
+    count or extracted file text, and "[Attached: name]" that the portal adds to a message
+    in its stored thread (and so in a history built from it). The website's own history
+    carries no sign of an upload. A failed read means no 2a too."""
+    try:
+        if any(_ATTACHED_MARK in str((t.get("content") or t.get("text") or "") if isinstance(t, dict) else t)
+               for t in history or []):
+            _no_2a_here()
+            return
+        with _db_lock, db.connect(LOG_DB) as cx:
+            if session_id and cx.execute(
+                    "SELECT 1 FROM query_log WHERE session_id = ? AND (COALESCE(image_count, 0) > 0 "
+                    "OR COALESCE(extracted_image_data, '') <> '') LIMIT 1", (session_id,)).fetchone():
+                _no_2a_here()
+                return
+            if portal_email:
+                from dashboard import portal_chat as _pcm
+                _pcm.init_table(cx)                    # as the route does before it stores a turn
+                if cx.execute("SELECT 1 FROM portal_chat_messages WHERE email = ? AND content LIKE ? LIMIT 1",
+                              (portal_email, "%" + _ATTACHED_MARK + "%")).fetchone():
+                    _no_2a_here()
+    except Exception as e:  # noqa: BLE001 - unread, so no 2a
+        print(f"[chat] earlier uploads not read: {type(e).__name__}", flush=True)
+        _no_2a_here()
+
+
+def _remember_answer_draft(text):
+    """Card #1669: every answer the model wrote for this request, kept as written, before any
+    cut. The matcher reads every draft for a barred product (card #1715), not only what is
+    left to show."""
+    try:
+        if has_request_context() and str(text or "").strip():
+            g.answer_drafts = [*(getattr(g, "answer_drafts", None) or []), str(text)]
+    except Exception:  # noqa: BLE001 - never break chat
+        _no_2a_here()
+
+
+def _answer_drafts():
+    try:
+        return list(getattr(g, "answer_drafts", None) or []) if has_request_context() else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _guard_turns():
+    """The kept conversation, as (role, text) pairs in order."""
+    try:
+        return list(getattr(g, "guard_turns", None) or []) if has_request_context() else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _without_fixed_lines(text) -> str:
+    """A turn with card #1669's fixed lines taken out, before it goes back to the model, so
+    the model never learns to write them itself."""
+    t = str(text or "")
+    if not any(line in t for line in _allowlist.FIXED_LINES):
+        return t
+    for line in sorted(_allowlist.FIXED_LINES, key=len, reverse=True):
+        t = t.replace(line, "")
+    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", t).strip()
+
+
+def _history_without_fixed_lines(history, key="content"):
+    """A browser or stored history with the fixed lines out of every turn (card #1669)."""
+    if not isinstance(history, list):
+        return history
+    out = []
+    for t in history:
+        if isinstance(t, dict) and isinstance(t.get(key), str):
+            c = _without_fixed_lines(t.get(key))
+            if t.get(key).strip() and not c.strip():
+                continue                    # nothing but fixed lines: never an empty message
+            t = {**t, key: c}
+        out.append(t)
+    return out
 
 
 def _history_user_turns(history, user_role="user", key="content", role_key="role"):
@@ -5462,11 +5681,13 @@ def _not_for_children(query, prior_user_turns=None, offers=False) -> dict:
     to name it and brings its caution. `offers` keeps it in: no button or catalog offers it."""
     try:
         earlier = [str(t) for t in (prior_user_turns or [])[-8:]]
+        every = _gate_turns(prior_user_turns)
         child, nursing = _gate_audience(query, prior_user_turns)
         kind = "child" if child else "nursing" if nursing else None
         if not kind:
             return {}
-        return _gate_list(query, earlier, kind, child, nursing, offers, (_PRODUCTS or {}).get("products", {}) or {})
+        return _gate_list(query, earlier, kind, child, nursing, offers, (_PRODUCTS or {}).get("products", {}) or {},
+                          every=every)
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] child and nursing gate failed, every product barred: {e!r}", flush=True)
         # Fails closed only when the question is plainly about a child or nursing.
@@ -5500,7 +5721,7 @@ def _all_product_names(products) -> dict:
     return _NAMES_OF["names"]
 
 
-def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
+def _gate_list(query, earlier, kind, child, nursing, offers, products, every=()) -> dict:
     audiences = [a for a, on in (("child", child), ("nursing", nursing)) if on]
     allowed = _allowlist.allowed_for(audiences, lambda: db.connect(LOG_DB))
     rules = ([_caution_match.not_for_children] if child else []) + (
@@ -5517,8 +5738,7 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
         asked = set()
         # "why not?" goes back to the last message that named one.
         for t in [str(query or "")] + (earlier[::-1] if _caution_match.points_back(query) else []):
-            asked = {s for s in cautioned if any(_caution_match.asked_about(t, n) for n in cautioned[s])
-                     or s in {m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(t)}}
+            asked = _asked_in(t, cautioned)
             if asked:
                 break
         cautioned = {s: n for s, n in cautioned.items() if s not in _with_bundle_parts(asked, products)}
@@ -5530,7 +5750,118 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
     out.gate = bool(gate)
     out.allowed = sorted(html.unescape(str((products.get(s) or {}).get("name") or s)).strip()
                          for s in allowed if s not in out)
+    if nursing:
+        # Also when a child is named too: that question stays a child's, and still gets the caution,
+        # of a product in the conversation or in what the chat was given (card #1669).
+        out.nursing = True
+        convo = [*earlier, *every, *(t for _r, t in _guard_turns()), *_gate_context()]
+        out.nursing_cautions = _nursing_cautions_named(query, convo, products, names)
+    out.query, out.every = str(query or ""), tuple(every or ())
     return out
+
+
+def _asked_in(text, candidates) -> set:
+    """The slugs among `candidates` ({slug: [names]}) the visitor's message asks about: the
+    gate's own test for a product she named (asked_about), or its page linked."""
+    links = {m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(str(text or ""))}
+    return {s for s in candidates if any(_caution_match.asked_about(text, n) for n in candidates[s]) or s in links}
+
+
+def _guard_words(text) -> list:
+    """Card #1669: the words of a text for the guard. Lowercase, no markdown, no dot inside a
+    word ("A.G.E." is "age"), "&" and "+" are "and", and a trailing "'s" or plural "s" is
+    dropped. Both the conversation and the product names go through it."""
+    t = html.unescape(html.unescape(str(text or ""))).replace("\u2122", "").replace("\u00ae", "")
+    t = re.sub(r"(?<=\w)\.(?=\w)", "", t).lower()
+    t = re.sub(r"[&+]", " and ", t)
+    t = re.sub(r"[*_`\[\]#>()\-\u2010-\u2015]", " ", t)
+    out = []
+    for w in re.findall(r"[\w'\u2019]+|[^\w\s]", t):
+        w = re.sub(r"['\u2019]s$", "", w).strip("'\u2019")
+        if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        if w:
+            out.append(w)
+    return out
+
+
+def _guard_norm(text) -> str:
+    """The guard's words, one space apart, with a space at each end."""
+    return " " + " ".join(_guard_words(text)) + " "
+
+
+_N_FOR_AND = re.compile(r"(?<![^\s\-])['\u2018\u2019`]?n['\u2018\u2019`]?(?![^\s\-])")
+
+
+def _and_for_n(text) -> str:
+    """ "Rise n Shine", "Rise-n-Shine", "Rise \u2018n\u2019 Shine": the "n" is "and"."""
+    return _N_FOR_AND.sub(" and ", str(html.unescape(str(text or ""))).lower())
+
+
+def _guard_compact(text) -> str:
+    """The guard's words run together with nothing between them: "B-17 Max", "B 17 Max" and
+    "b17max" are all "b17max", "Rise n Shine" is "riseandshine"."""
+    t = _and_for_n(text)
+    return re.sub(r"[^0-9a-z]+", "", "".join(_guard_words(t)))
+
+
+# Everyday words never stand for a product on their own, however rare in the catalogue.
+_GUARD_STOP = frozenset(_guard_words(
+    "builder sustain moisturize solve perfect vital pulse health rhythm section shine breast "
+    "blood reverse detox synergy thyroid glucose cinnamon relief energy wellness support "
+    "release stress sleep brain heart cleanse immune dental powder bundle program drops "
+    "complex lipid tolerance nerve scar silk vitality clarity macular reduction easy free rise"))
+_GUARD_ALIASES = {"key": None, "aliases": {}}
+
+
+def _guard_aliases(products, names) -> dict:
+    """Card #1669: {slug: {compact alias}} for every product whose caution, or a bundled
+    part's, says not while breastfeeding. Each of its names in compact form; each leading
+    run of two or more of its words ("Macular Wellness" for "Macular Wellness Lycopene");
+    and each of its words of 5 letters or more that at most 2 catalogue names use and that
+    is not an everyday word ("thermogenesis", "blushwood"). A false match is accepted."""
+    key = (id(products), len(products))
+    if _GUARD_ALIASES["key"] == key:
+        return _GUARD_ALIASES["aliases"]
+    uses = collections.Counter(w for p in {str((v or {}).get("name") or s) for s, v in products.items()}
+                               for w in set(_guard_words(p)))
+    out = {}
+    for slug in products:
+        if not any(_caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))
+                   for x in _with_bundle_parts([slug], products)):
+            continue
+        got = set()
+        for nm in names.get(slug) or [slug]:
+            words = _guard_words(_and_for_n(nm))
+            got.add(_guard_compact(nm))
+            # A run that ends on "and" is not a name: "rise and", "free and".
+            got.update(_guard_compact(" ".join(words[:i])) for i in range(2, len(words))
+                       if words[i - 1] not in ("and", "of", "the", "for"))
+            got.update(_guard_compact(w) for w in words
+                       if len(re.sub(r"[^a-z]", "", w)) >= 5 and uses[w] <= 2 and w not in _GUARD_STOP)
+        out[slug] = {a for a in got if len(a) >= 4}
+        if any("b17" in _guard_compact(nm) for nm in names.get(slug) or [slug]):
+            out[slug].add("b17")                      # "B-17", "B17", vitamin B17
+    _GUARD_ALIASES.update(key=key, aliases=out)
+    return out
+
+
+def _nursing_cautions_named(query, turns, products, names) -> tuple:
+    """Card #1669: (slug, caution) of each product named anywhere in the conversation, the
+    visitor's turns and the chat's, whose served caution says not while breastfeeding. Her
+    answer is then that caution, never "take it for the baby" (section 2a).
+
+    Any name, any case, on whole words. A false match is accepted: it shows a caution where
+    2a would have gone. A miss would show 2a beside a product her caution bars."""
+    texts = [str(query or ""), *[str(t) for t in turns or ()]]
+    said = "\n".join(_guard_compact(t) for t in texts)
+    links = {m.lower() for t in texts for m in _PRODUCT_LINK_IN_ANSWER.findall(t)}
+    got = []
+    for slug, aliases in _guard_aliases(products, names).items():
+        if slug in links or any(a in said for a in aliases):
+            got += [(x, str(products[x]["warning"]).strip()) for x in _with_bundle_parts([slug], products)
+                    if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
+    return tuple(dict.fromkeys(got))
 
 
 class _Barred(dict):
@@ -5540,6 +5871,10 @@ class _Barred(dict):
     gate = False
     allowed = ()
     rules = ()
+    nursing_cautions = ()
+    nursing = False
+    query = ""
+    every = ()
 
 
 def _bar_wording(barred):
@@ -5633,7 +5968,144 @@ def _caution_sentences(slugs):
 
 
 def _without_barred(text, barred, query) -> str:
-    """The answer with the barred products taken out, and the one sentence that says why."""
+    """The answer with the barred products taken out, the one sentence that says why, and
+    under the allow-list the lines of card #1669 after it."""
+    barred = _with_cautions_carried(text, barred, query)
+    return _with_gate_tail(_without_barred_only(text, barred, query), barred, query, raw=text)
+
+
+def _with_cautions_carried(text, barred, query):
+    """Card #1669, final round: a nursing visitor's barred set as it stands now. A route's
+    stream sets its gate before an upload or the memory is read, so its last pass would not
+    know their cautions and would cut one already shown wherever it names another barred
+    product (Sleep Syntropy, Brain Cleanse, Nerve Pulse, Lipid Zyme, Scar Silk). The
+    cautions of products in what the chat was given by now, and every breastfeeding caution
+    already in the answer, are carried forward, so none is ever cut."""
+    if not (getattr(barred, "gate", False) and (getattr(barred, "nursing", False)
+                                                or getattr(barred, "kind", "") == "nursing")):
+        return barred
+    try:
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        flat = _shown_norm(text)
+        shown = [(s, str(p.get("warning")).strip()) for s, p in products.items()
+                 if p.get("warning") and _caution_match.not_while_breastfeeding(p.get("warning"))
+                 and _shown_norm(p["warning"]) in flat]
+        given = _nursing_cautions_named("", _gate_context(), products, _all_product_names(products))
+        have = tuple(getattr(barred, "nursing_cautions", ()) or ())
+        more = tuple(x for x in dict.fromkeys([*given, *shown]) if x not in have)
+        if not more:
+            return barred
+        out = _Barred(barred)
+        out.__dict__.update(barred.__dict__)
+        out.nursing_cautions = tuple(dict.fromkeys([*have, *more]))
+        return out
+    except Exception as e:  # noqa: BLE001 - never break chat; the pass goes on as it was
+        print(f"[chat] cautions not carried: {type(e).__name__}", flush=True)
+        return barred
+
+
+def _with_gate_tail(text, barred, query=None, raw=None) -> str:
+    """Card #1669: under the gate, the answer without the sentences that are only a refusal,
+    then the fixed lines after it, each its own paragraph, word for word and never passed to
+    the model. Every gated path calls _without_barred, some twice on the same answer, so every
+    copy of a fixed line already there is taken out first, hidden markers too, and the block
+    is added once, in order, at the end of what the page shows. A product caution the answer
+    already quotes stays where it is, under its own lead line, and is not added again."""
+    if not getattr(barred, "gate", False):
+        return text
+    text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution)
+    kind, allowed = getattr(barred, "kind", "child"), getattr(barred, "allowed", ())
+    cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
+    if not _allowlist.gate_tail(kind, allowed, cautions, may_2a=True):
+        return text
+    # Every fixed line of every block, whichever block an earlier pass added: the scan chat
+    # reads the same answer twice, with different turns (review round 5).
+    for p in sorted(set(_allowlist.FIXED_LINES), key=len, reverse=True):
+        text = text.replace(p, "")
+    text = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", text)
+    at = text.index("\u27e6") if "\u27e6" in text else len(text)
+    shown = _shown_norm(text[:at])
+    may_2a = False
+    if kind == "nursing":
+        cautions, may_2a = _nursing_decision(barred, query, raw if raw is not None else text, shown, cautions)
+    there = {c for c in cautions if _shown_norm(c) in shown}
+    paras = [p for p in _allowlist.gate_tail(kind, allowed, cautions, may_2a=may_2a) if p not in there]
+    # Before the follow-up marker lines, which the page reads and does not show.
+    at = text.index("\u27e6") if "\u27e6" in text else len(text)
+    head, rest = text[:at].strip(), text[at:].strip()
+    # Glen's prescriber or caregiver line stays last (cards #1430, #1457): the fixed lines go
+    # before it, and the line's own "already there" check still sees it at the end.
+    last = ""
+    for line in (_doctor_line_mod.PRESCRIBER, _doctor_line_mod.CAREGIVER):
+        if head.endswith(line):
+            head, last = head[:-len(line)].strip(), line
+            break
+    if not head:
+        head = _caution_match.ASK_MORE
+    return "\n\n".join(x for x in (head, "\n\n".join(paras), last, rest) if x)
+
+
+def _nursing_decision(barred, query, answer, shown, cautions):
+    """(cautions, may 2a show) for a nursing visitor under the gate.
+
+    Card #1715 (Glen, 2026-12-29): "I would rather see the information shared more freely
+    when applicable". 2a and the age line show UNLESS the name matcher finds a barred
+    product, one whose own caution says not while breastfeeding, anywhere it can look: the
+    conversation, everything the chat was given (a purchase, an upload, page details, the
+    memory note, a member block), every draft of the answer and the answer itself. A
+    product that is not barred withholds nothing.
+
+    A barred product named in the conversation or in what the chat was given gets its
+    caution instead of 2a. One named only in the answer was taken out of it by the gate, so
+    its caution is not added (that would name it again): it only means no 2a. A caution that
+    bars her already on the page counts too. Something the matcher could not read means no
+    2a (card #1669): an unreadable upload, a failed history or memory read, an earlier
+    upload, no request context."""
+    _run_2a_reads()                                    # only now, for a nursing turn under the gate
+    query = str(query if query is not None else getattr(barred, "query", "") or "")
+    said = []
+    for a in [*_answer_drafts(), str(answer or "")]:   # every draft, then the answer read here
+        a = _without_fixed_lines(a)
+        for w in _nursing_barring_cautions():          # a quoted caution's own words name no product
+            a = a.replace(w, " ")
+        if a.strip() and a not in said:
+            said.append(a)
+    products = (_PRODUCTS or {}).get("products", {}) or {}
+    names = _all_product_names(products)
+    given = _gate_context()                            # bought, uploads, page, memory, member block
+    found = [w for _s, w in _nursing_cautions_named(
+        query, [*given, *_guard_texts(query, getattr(barred, "every", ()))], products, names)]
+    cautions = list(dict.fromkeys([*cautions, *found,
+                                   *(w for w in _nursing_barring_cautions() if _shown_norm(w) in shown)]))
+    in_answer = _nursing_cautions_named("", said, products, names)
+    return cautions, not (cautions or in_answer or _2a_withheld_by_route())
+
+
+def _shown_norm(text) -> str:
+    """Text as the page shows it, for "is this caution already there": no markdown or
+    blockquote marks, straight quotes, one space between words."""
+    t = re.sub(r"(?m)^\s*>+\s?", "", str(text or ""))
+    t = t.translate(str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'}))
+    t = re.sub(r"[*_`]", "", t)
+    return " ".join(t.split())
+
+
+_NURSING_BARRING = {"key": None, "cautions": ()}
+
+
+def _nursing_barring_cautions() -> tuple:
+    """The served caution of every product whose caution says not while breastfeeding."""
+    products = (_PRODUCTS or {}).get("products", {}) or {}
+    key = (id(products), len(products))
+    if _NURSING_BARRING["key"] != key:
+        got = [str(p.get("warning") or "").strip() for p in products.values()]
+        _NURSING_BARRING.update(key=key, cautions=tuple(dict.fromkeys(
+            w for w in got if w and _caution_match.not_while_breastfeeding(w))))
+    return _NURSING_BARRING["cautions"]
+
+
+def _without_barred_only(text, barred, query) -> str:
+    """_without_barred before the lines of card #1669."""
     why_line = _bar_wording(barred)[1]
     if _names_one_of(text, barred):
         print(f"[chat] barred product ({getattr(barred, 'kind', 'child')}) taken out of an answer", flush=True)
@@ -5642,11 +6114,25 @@ def _without_barred(text, barred, query) -> str:
             # A quoted caution sits on its own line under the lead line that names the
             # product, so it names nothing itself. Take out the caution text of every barred
             # product not kept, except words a kept caution also says (round 3, card #1444).
-            kept = {s for s in asked if _bars_this_visitor(s, barred)}
+            kept = {s for s in asked if _bars_this_visitor(s, barred)} | {
+                s for s, _w in getattr(barred, "nursing_cautions", ()) or ()}   # card #1669 quotes them
             keep_words = set(_caution_sentences(kept))
+            # A kept caution is held whole while the others are cut: Breast Support's whole
+            # caution sits inside Sustain's, and must not be cut out of it (review round 5).
+            products = (_PRODUCTS or {}).get("products", {}) or {}
+            whole = sorted({w for x in _with_bundle_parts(sorted(kept), products)
+                            if len(w := " ".join(str((products.get(x) or {}).get("warning") or "").split())) > 20},
+                           key=len, reverse=True)
+            held = {}
+            for i, w in enumerate(whole):
+                if w in text:
+                    held[f"\x00kept{i}\x00"] = w
+                    text = text.replace(w, f"\x00kept{i}\x00")
             for w in _caution_sentences(set(barred) - kept):
                 if w not in keep_words:
                     text = text.replace(w, "")
+            for k, w in held.items():
+                text = text.replace(k, w)
         text = _caution_match.without(text, lambda t: _gate_names(t, barred, asked))
     elif not why_line or why_line in text or not _caution_match.asks_for_something(query, text):
         return text
@@ -5666,13 +6152,14 @@ def _without_barred(text, barred, query) -> str:
     return text
 
 
-def _child_safe_answer(ask, barred, query, limit=None) -> str:
+def _child_safe_answer(ask, barred, query, limit=None, gate_tail=True) -> str:
     """The model's answer with none of the barred products in it: asked again once when it
     names one, and then what still names one is taken out. `ask(extra, until)` returns the
     whole text. `limit` is the seconds the page waits for a first word: too late to ask
     again, the first answer is cleaned instead."""
     started = time.monotonic()
     text = ask(None, started + limit if limit else None)
+    _remember_answer_draft(text)                       # card #1669: 2a reads every draft
     spent = time.monotonic() - started
     if _names_one_of(text, barred) and (limit is None or spent < limit / 2):
         print("[chat] not-for-children product in a child answer: asked again", flush=True)
@@ -5684,8 +6171,11 @@ def _child_safe_answer(ask, barred, query, limit=None) -> str:
         except Exception as e:  # noqa: BLE001 - the first answer is still there
             print(f"[chat] second child answer failed: {e!r}", flush=True)
             again = ""
+        _remember_answer_draft(again)
         text = again if again.strip() else text
-    return _without_barred(text, barred, query)
+    # A caller that still cuts or judges the answer adds card #1669's lines itself, after that:
+    # a cut to whole sentences, or the judge, must never reach them.
+    return _without_barred(text, barred, query) if gate_tail else _without_barred_only(text, barred, query)
 
 
 # ---- Card #1444: the last check before anything reaches the visitor -------------------
@@ -5769,17 +6259,19 @@ def _gate_json(payload, query, prior_user_turns):
     return out
 
 
-def _gate_events(events, query, prior_user_turns):
+def _gate_events(events, query, prior_user_turns, on_sent=None):
     """A route's server-sent events, read by the gate (card #1444). For a child or a nursing
     visitor the answer is held whole, cleaned, then sent as one piece; every other event
     loses what names a barred product. Anything else streams as it was. `prior_user_turns`
-    may be a callable, read when the stream starts."""
+    may be a callable, read when the stream starts. `on_sent(text)` is told the answer as it
+    was sent, so a route can log what the visitor saw (card #1669)."""
     try:
         prior = prior_user_turns() if callable(prior_user_turns) else prior_user_turns
     except Exception as e:  # noqa: BLE001 - never break chat
         # A failed history read still gates on the question itself (review round 2).
         print(f"[chat] gate history not read: {e!r}", flush=True)
         prior = []
+        _no_2a_here()                                  # card #1669: unread, so no 2a
     try:
         barred, picks = _gate_barred(query, prior)
     except Exception as e:  # noqa: BLE001 - never break chat
@@ -5796,6 +6288,11 @@ def _gate_events(events, query, prior_user_turns):
         text = "".join(held)
         held.clear()
         clean = _without_barred(text, barred, query) if barred else text
+        if on_sent is not None:
+            try:
+                on_sent(clean)
+            except Exception as e:  # noqa: BLE001 - never break chat
+                print(f"[chat] sent answer not logged: {e!r}", flush=True)
         return sse({"token": clean}) if clean.strip() else None
 
     for ev in events:
@@ -5850,7 +6347,7 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
                 yield piece
             return
         got = []
-        for tok in _client_tokens_raw(query, prior_user_turns, limit if limit else budget / 2, **call):
+        for tok in _client_tokens_raw(query, prior_user_turns, limit if limit else budget / 2, gate_tail=False, **call):
             got.append(tok)
             if time.monotonic() - started > budget / 2:
                 # Too slow to judge and still answer in time: it ends at its last whole sentence.
@@ -5872,7 +6369,7 @@ def _client_tokens(query, prior_user_turns, limit=None, **call):
         yield from _client_tokens_raw(query, prior_user_turns, limit, **call)
 
 
-def _client_tokens_raw(query, prior_user_turns, limit=None, **call):
+def _client_tokens_raw(query, prior_user_turns, limit=None, gate_tail=True, **call):
     """_client_tokens before anything is taken out for vouching."""
     barred = _not_for_children(query, prior_user_turns)
     if not barred:
@@ -5897,7 +6394,7 @@ def _client_tokens_raw(query, prior_user_turns, limit=None, **call):
             if extra or not until or not got:
                 raise
         return "" if extra else _caution_match.whole_sentences("".join(got))
-    yield _child_safe_answer(ask, barred, query, limit)
+    yield _child_safe_answer(ask, barred, query, limit, gate_tail=gate_tail)
 
 
 def _closing_lines(query, answer, prior_user_turns=None, last_reply="", also=()) -> str:
@@ -5920,7 +6417,7 @@ def _client_text(query, prior_user_turns, **call) -> str:
     def ask(extra, _until):
         msg = _cl.messages.create(**{**call, "messages": call["messages"] + (extra or [])})
         return (msg.content[0].text or "") if msg.content else ""
-    text = _child_safe_answer(ask, barred, query) if barred else ask(None, None)
+    text = _child_safe_answer(ask, barred, query, gate_tail=not careful) if barred else ask(None, None)
     if not careful:
         return text
     text = _careful(text, _ask_again(call, text))
@@ -6047,8 +6544,13 @@ def _careful(text, ask_again=None, judge_again=True, deadline=None, fallback=Tru
 def _report_said(log_id) -> list:
     """What the visitor said in the chat a full report came from."""
     try:
-        return [t for r, t in _report_turns(log_id)()[0] if r == "user"]
+        turns, uploaded = _report_turns(log_id)()
+        _remember_guard_turns(turns)                   # card #1669: the chat's answers too
+        if uploaded:
+            _no_2a_here()                              # card #1669: a file came, not read for 2a
+        return [t for r, t in turns if r == "user"]
     except Exception:  # noqa: BLE001 - a report still answers its own question
+        _no_2a_here()                                  # card #1669: unread, so no 2a
         return []
 
 
@@ -6058,6 +6560,7 @@ def _catalog_for(message, history, catalog, overlay=""):
     said = [str(t.get("content") or "") for t in history if isinstance(t, dict)
             and t.get("role") == "user"] if isinstance(history, list) else []
     _remember_gate_turns(said)
+    _remember_guard_turns(history if isinstance(history, list) else [])      # card #1669
     if _no_vouching.applies(message, said):
         overlay = (overlay or "") + _no_vouching.RULE
     barred = _not_for_children(message, said)       # one they asked about can be explained
@@ -6088,6 +6591,7 @@ def _with_closing_lines(result, message, history):
         return {**result, "reply": caution}
     barred = _not_for_children(message, said)
     if barred:
+        _remember_answer_draft(reply)              # card #1669: 2a reads what the model wrote
         reply = _without_barred(reply, barred, message)
         result = {**result, "suggested_slugs": [s for s in result.get("suggested_slugs") or []
                                                 if s not in _not_for_children(message, said, offers=True)]}
@@ -6850,8 +7354,9 @@ def _portal_scoped_reply(email, query, q_vec, uploaded=False):
             # The chat's own earlier replies lose his wrong Proton address (card #1412).
             from dashboard import portal_concierge as _pcz_s
             turns = [("user", m.get("content") or "") if m.get("role") == _pc_thread.CLIENT
-                     else ("assistant", _pcz_s.scrub_proton(m.get("content") or ""))
+                     else ("assistant", _without_fixed_lines(_pcz_s.scrub_proton(m.get("content") or "")))
                      for m in _pc_thread.list_messages(cx, email, limit=40)]
+            turns = [t for t in turns if t[0] == "user" or t[1].strip()]
         # A file sent earlier is named in the stored message, never its contents.
         return turns, any(r == "user" and "[Attached: " in t for r, t in turns)
     return _scoped_reply(query, _read, q_vec, uploaded=uploaded)
@@ -6868,7 +7373,8 @@ def _session_turns(session_id, history):
                 "SELECT query, answer, extracted_image_data, image_count FROM query_log "
                 "WHERE session_id=? AND ts>=? ORDER BY id DESC LIMIT 20",
                 (session_id, since)).fetchall() if session_id else []
-        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", a))]
+        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", _without_fixed_lines(a)))
+                 if str(t[1] or "").strip()]
         turns += [(t.get("role"), t.get("content")) for t in history or [] if isinstance(t, dict)]
         return turns, any(up or n for _, _, up, n in rows)
     _read.history = history      # for a pause, when the log cannot be read
@@ -6892,7 +7398,8 @@ def _report_turns(log_id):
                 "SELECT query, answer, extracted_image_data, image_count FROM query_log "
                 "WHERE session_id=? AND id<? AND ts>=? ORDER BY id DESC LIMIT 20",
                 (row[0], log_id, since)).fetchall() if row[0] else []
-        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", a))]
+        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", _without_fixed_lines(a)))
+                 if str(t[1] or "").strip()]
         return turns, any(up or n for up, n in [row[2:4]] + [r[2:4] for r in rows])
     return _read
 
@@ -8783,11 +9290,13 @@ def begin_fireside_agent():
 
     this_turn = prior_turns + 1
     system = fireside_agent.build_system(coverage, this_turn, message)
+    transcript = _history_without_fixed_lines(transcript, key="text")      # card #1669
     messages = fireside_agent.build_messages(transcript, message)
     full = []
     _traveler = [str(t.get("text") or "") for t in transcript
                  if isinstance(t, dict) and t.get("speaker") == "traveler"]
     _remember_gate_turns(_traveler)
+    _remember_guard_turns(transcript)                    # card #1669: the traveler's and Glendalf's
     # Code writes the whole answer (dashboard/fixed_answers.py), with no model call.
     _fixed = _fixed_answer(message, _traveler)
     if _fixed:
@@ -8839,6 +9348,7 @@ def begin_fireside_agent():
         clean, hooked = fireside_agent.parse_hook("".join(full))
         clean = _store_links_text(clean)
         if careful:
+            _remember_answer_draft("".join(full))   # card #1669: before _careful cuts any of it
             clean = _careful("".join(shown))
             _fb = _gate_fb or _not_for_children(message, _traveler)
             if _fb:
@@ -11025,7 +11535,7 @@ def chat():
 
     data      = request.get_json() or {}
     query     = (data.get("query") or "").strip()
-    history   = data.get("history") or []
+    history   = _history_without_fixed_lines(data.get("history") or [])   # card #1669
     level     = (data.get("level") or "self-healing").strip().lower()
     name      = (data.get("name") or "").strip()
     email     = (data.get("email") or "").strip()
@@ -11147,6 +11657,22 @@ def chat():
     if not query:
         return jsonify({"error": "Empty query"}), 400
     _remember_gate_turns(_history_user_turns(history))
+    _remember_guard_turns(history)                       # card #1669: every turn, both sides
+    _for_2a_only(lambda: _earlier_upload_means_no_2a(history, session_id=session_id))   # card #1669
+
+    # Card #1669: the log holds the answer as the gate sent it, as the portal stores it,
+    # without the follow-up marker lines the page reads and does not show.
+    _sent_log = {"id": None}
+
+    def _log_as_sent(text):
+        if not _sent_log["id"]:
+            return
+        from dashboard.chat_cta import parse_cta as _pc, strip_leading_label_text as _sl
+        shown = _pc(_sl(text.split("\u27e6")[0].strip()))[0]
+        with _db_lock, db.connect(LOG_DB) as cx:
+            cx.execute("UPDATE query_log SET answer = ?, word_count = ? WHERE id = ?",
+                       (shown[:8000], len(shown.split()), _sent_log["id"]))
+            cx.commit()
 
     def generate():
         # Step A — attachment extraction (if any images/PDFs attached, run the
@@ -11156,6 +11682,8 @@ def chat():
         if attachment_blocks:
             yield sse({"status": f"Reading {len(attachment_blocks)} attachment(s)…"})
             extracted_text = extract_attachment_content(attachment_blocks, query)
+        _attachments_for_gate(extracted_text, raw_images or raw_documents,      # card #1669
+                              some_lost=len(attachment_blocks) < len(raw_images) + len(raw_documents))
 
         # Combine the user question with extracted attachment text for embedding
         # so retrieval can match on label/scan/lab content too.
@@ -11196,9 +11724,11 @@ def chat():
             try:
                 _member_ctx = _member_context_for_email(_member_email)
                 _member_block = _format_member_context_block(_member_active, _member_ctx)
+                _remember_gate_context(_member_block)                          # card #1669
                 context_str = _member_block + "\n\n" + (context_str or "")
             except Exception as _mc_err:
                 print(f"[chat] member-context inject failed: {_mc_err!r}", flush=True)
+                _no_2a_here()                                                  # card #1669
         # ── end member overlay ────────────────────────────────────────────────
 
         # Test seam: capture context_str immediately after member-context
@@ -11225,11 +11755,16 @@ def chat():
                        ORDER BY id DESC LIMIT 3""",
                     (session_id,),
                 ).fetchall()
+            _logged = []
             for r in reversed(rows):  # oldest → newest
                 if r["query"]:
-                    messages.append({"role": "user", "content": r["query"]})
-                if r["answer"]:
-                    messages.append({"role": "assistant", "content": r["answer"]})
+                    _logged.append({"role": "user", "content": r["query"]})
+                # Card #1669: the fixed lines never go back to the model.
+                _a = _without_fixed_lines(r["answer"]) if r["answer"] else ""
+                if _a.strip():
+                    _logged.append({"role": "assistant", "content": _a})
+            messages.extend(_logged)
+            _remember_guard_turns(_logged)               # card #1669: the guard reads them too
         for turn in history[-6:]:
             if turn.get("role") in ("user", "assistant") and turn.get("content"):
                 messages.append({"role": turn["role"], "content": turn["content"]})
@@ -11283,7 +11818,7 @@ def chat():
         # surface the soft opt-in. Decided BEFORE the stream so gated content
         # never partially leaks. Members are unaffected (no classifier call).
         _system = get_system_prompt(level)
-        _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
+        _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _memory_email), _memory_email)
         if _ally_ov:
             _system = _ally_ov + "\n\n" + _system
         # Before the Terms, a question that touches an opted-in caution gets the caution
@@ -11401,6 +11936,7 @@ def chat():
             image_count=len(attachment_blocks),
             cta_type=(_cta or {}).get("type"), cta_rung=_rung,
         )
+        _sent_log["id"] = log_id                     # card #1669: the gate logs what it sent
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,
@@ -11539,7 +12075,8 @@ def chat():
 
     resp = Response(
         stream_with_context(_gate_events(
-            generate(), query, lambda: _chat_prior_user_turns(history, session_id))),
+            generate(), query, lambda: _chat_prior_user_turns(history, session_id),
+            on_sent=_log_as_sent)),
         content_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -11899,7 +12436,7 @@ def begin_match_chat():
         return "", 200
     data    = request.get_json() or {}
     query   = (data.get("query") or "").strip()
-    history = data.get("history") or []
+    history = _history_without_fixed_lines(data.get("history") or [])   # card #1669
     for_whom = (data.get("for_whom") or "").strip().lower()   # "me" | "someone-else" | ""
     name    = (data.get("name") or "").strip()
     email   = (data.get("email") or "").strip().lower()
@@ -11955,6 +12492,8 @@ def begin_match_chat():
             }), 400
         attachment_blocks, _ = _normalize_attachments(raw_images, raw_documents)
     _remember_gate_turns(_history_user_turns(history))
+    _remember_guard_turns(history)                       # card #1669: every turn, both sides
+    _for_2a_only(lambda: _earlier_upload_means_no_2a(history, session_id=session_id))   # card #1669
     # Code writes the whole answer (dashboard/fixed_answers.py); an upload goes the ordinary way.
     _fixed = "" if (raw_images or raw_documents) else _fixed_answer(
         query, _chat_prior_user_turns(history, session_id))
@@ -11979,6 +12518,8 @@ def begin_match_chat():
         if attachment_blocks:
             yield sse({"status": f"Reading {len(attachment_blocks)} attachment(s)…"})
             extracted_text = extract_attachment_content(attachment_blocks, query)
+        _attachments_for_gate(extracted_text, raw_images or raw_documents,      # card #1669
+                              some_lost=len(attachment_blocks) < len(raw_images) + len(raw_documents))
         emb_input = (f"{query}\n\nATTACHMENT CONTENT:\n{extracted_text}"
                      if extracted_text else query)
         try:
@@ -12007,8 +12548,10 @@ def begin_match_chat():
                 if mc.get("voice_scan_summary"): bits.append("Voice scan: " + str(mc["voice_scan_summary"]))
                 if bits:
                     personal_block = "PERSONAL CONTEXT (apply only if this remedy is for THEM):\n" + "\n".join(bits) + "\n\n"
+                    _remember_gate_context(personal_block)                     # card #1669
             except Exception as e:
                 print(f"[match] personal ctx: {e!r}", flush=True)
+                _no_2a_here()                                                  # card #1669
 
         whom_line = {
             "me": "This match is FOR THE PERSON THEMSELVES.",
@@ -12056,7 +12599,7 @@ def begin_match_chat():
             _match_system = _REMEDY_MATCH_SYSTEM + _EDUCATE_ONLY_POLICY
             yield sse({"gate": True})
         _ally_subject = _memory_email if for_whom != "someone-else" else ""
-        _ally_ov = ash_ally.ally_overlay(LOG_DB, _ally_subject)
+        _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _ally_subject), _ally_subject)
         if _ally_ov:
             _match_system = _ally_ov + "\n\n" + _match_system
         _match_system += _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
@@ -21604,7 +22147,7 @@ def begin_concierge_chat():
         return "", 200
     data = request.get_json() or {}
     query = (data.get("query") or "").strip()
-    history = data.get("history") or []
+    history = _history_without_fixed_lines(data.get("history") or [])   # card #1669
     bought_slug = (data.get("bought_slug") or "").strip()
     bought = _get_product(bought_slug) if bought_slug else None
     session_id = (request.cookies.get("amg_session")
@@ -21633,13 +22176,18 @@ def begin_concierge_chat():
     priors = (_PAIRINGS.get("pairings", {}) or {}).get(bought_slug, []) if bought_slug else []
     priors_block = (f"SUGGESTED COMPLEMENTS for {bought['name'] if bought else 'their purchase'} "
                     f"(offer these first, one at a time): {', '.join(priors)}\n\n") if priors else ""
+    # Card #1669: what she just bought, and what the chat is told to offer, are read for 2a.
+    _remember_gate_context(f"They just bought: {bought['name'] if bought else bought_slug}.\n{priors_block}"
+                           if bought_slug else priors_block, unreadable=bool(bought_slug and not bought))
 
     _memory_email = _proved_email()   # never an email typed into the request
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _memory_email), _memory_email)
     _sys_concierge = (_ally_ov + "\n\n" + _CONCIERGE_SYSTEM) if _ally_ov else _CONCIERGE_SYSTEM
     _sys_concierge += _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
 
     _remember_gate_turns(_history_user_turns(history))
+    _remember_guard_turns(history)                       # card #1669: every turn, both sides
+    _for_2a_only(lambda: _earlier_upload_means_no_2a(history, session_id=session_id))   # card #1669
 
     def generate():
         if not is_member(session_id, email):
@@ -21661,6 +22209,8 @@ def begin_concierge_chat():
         if attachment_blocks:
             yield sse({"status": f"Reading {len(attachment_blocks)} attachment(s)…"})
             extracted_text = extract_attachment_content(attachment_blocks, query)
+        _attachments_for_gate(extracted_text, raw_images or raw_documents,      # card #1669
+                              some_lost=len(attachment_blocks) < len(raw_images) + len(raw_documents))
 
         if raw_images or raw_documents:
             # This chat logs nothing else. A later Kloud question must know a file came.
@@ -31932,7 +32482,7 @@ def api_practitioner_chat():
     # Only act on a client this practitioner actually owns (authorization re-checked
     # every turn — client_email from the request is never trusted). Empty/unowned -> "".
     _subject = client_email if (client_email and _pp.client_belongs_to_practitioner(pid, client_email)) else ""
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, _subject)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _subject), _subject)
 
     catalog = _build_ff_catalog()
     # Code writes the whole answer (dashboard/fixed_answers.py): the guard line only, since
@@ -32069,11 +32619,11 @@ def api_client_chat(code):
                                  "to use the assistant."}), 403
 
     message = body.get("message") or ""
-    history = body.get("history") or []
+    history = _history_without_fixed_lines(body.get("history") or [])   # card #1669
 
     catalog = _build_ff_catalog()
     _memory_email = _proved_email()   # never the email in the request body
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _memory_email), _memory_email)
     _offered, _ally_ov = _catalog_for(message, history, catalog, _ally_ov)
     # Code writes the whole answer (dashboard/fixed_answers.py): the guard line only, since
     # this chat names no Remedy Match address.
@@ -37795,6 +38345,8 @@ def _portal_chat_files(email, ids):
                 text = ""
         kind = "PDF document" if d["content_type"] == "application/pdf" else "photo"
         names.append(d["filename"] or kind)
+        if not text:
+            _no_2a_here()                      # card #1669: a file with no text, so no 2a
         parts.append(f"File {n}: {d['filename'] or kind} ({kind})\n"
                      + (text[:6000] if text else "(This file could not be read.)"))
     if not parts:
@@ -41084,7 +41636,7 @@ def api_portal_chat(token):
         return "", 200
     data = request.get_json() or {}
     query = (data.get("query") or "").strip()
-    history = data.get("history") or []
+    history = _history_without_fixed_lines(data.get("history") or [])   # card #1669
     raw_page = data.get("page_context") or {}
     page_context = {}
     if isinstance(raw_page, dict):
@@ -41155,6 +41707,10 @@ def api_portal_chat(token):
                              product_name=_portal_chat_product_name,
                              directions_for=_portal_chat_approved_directions)
     ctx["paid_member"] = _is_paid_member(email)   # one Biofield price, not two (#1412)
+    try:
+        _remember_gate_context(json.dumps(ctx, default=str, ensure_ascii=False))   # card #1669
+    except Exception:  # noqa: BLE001 - unread, so no 2a
+        _no_2a_here()
     _sys = _pcz.system_prompt(ctx) + _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
     # Dr. Glen's numbered questions for this client (Glen, 2026-11-12). Best effort:
     # a failed read leaves the chat as it was.
@@ -41173,8 +41729,10 @@ def api_portal_chat(token):
         _qsec = _pq.prompt_section(_open_qs)
         if _qsec:
             _sys += "\n\n" + _qsec
+        _remember_gate_context(_qsec)                                          # card #1669
     except Exception as e:
         print(f"[portal-questions] read failed: {type(e).__name__}", flush=True)
+        _no_2a_here()                                                          # card #1669
     if page_context:
         page_lines = [f"Current portal panel: {page_context.get('panel', 'unknown')}."]
         if page_context.get("title"):
@@ -41184,12 +41742,15 @@ def api_portal_chat(token):
         _sys += ("\n\nPAGE AWARENESS:\n" + "\n".join(page_lines) +
                  "\nUse this only to orient the member, explain the visible page, and suggest a relevant next step. "
                  "Do not claim they clicked, read, or completed anything merely because it is visible.")
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
+        _remember_gate_context("\n".join(page_lines))                         # card #1669
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, email), email)
     if _ally_ov:
         _sys = _ally_ov + "\n\n" + _sys
     # Code writes the whole answer (dashboard/fixed_answers.py), with no retrieval and no
     # model call. A message carrying a file goes the ordinary way.
     _remember_gate_turns(_history_user_turns(history))
+    _remember_guard_turns(history)                       # card #1669: every turn, both sides
+    _for_2a_only(lambda: _earlier_upload_means_no_2a(history, portal_email=email))      # card #1669
     # Warning-sign and healing-crisis backstops, handed off before the reply streams. Read
     # here so a code-written answer carries the warning-sign line where the model's does.
     _warning_item_id, _flagged = _portal_message_backstops(
@@ -41242,8 +41803,10 @@ def api_portal_chat(token):
     _files_sec, _file_names = "", []
     try:
         _files_sec, _file_names = _portal_chat_files(email, data.get("files"))
+        _attachments_for_gate(_files_sec, data.get("files"))                   # card #1669
     except Exception as e:
         print(f"[portal-chat-files] read failed: {type(e).__name__}", flush=True)
+        _no_2a_here()                                                          # card #1669
     if _files_sec:
         _sys += PORTAL_UPLOAD_RULES
         # Before the passages: their header says no person below is the visitor, and these
@@ -41316,6 +41879,11 @@ def api_portal_chat(token):
         if _mtail:
             answer += _mtail
             yield sse({"token": _mtail})
+        # Card #1669: stored as the visitor saw it, after the gate the stream ends with.
+        try:
+            answer = _gate_text(answer, query, _history_user_turns(history))
+        except Exception as e:  # noqa: BLE001 - the stream's own gate still ran
+            print(f"[portal-chat] gate before store failed: {e!r}", flush=True)
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,
@@ -50596,15 +51164,20 @@ def member_scan_analysis_chat():
     else:
         system = system + _EDUCATE_ONLY_POLICY
 
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, email), email)
     if _ally_ov:
         system = _ally_ov + "\n\n" + system
 
+    # A visitor with no member cookie is remembered by address and browser (round 3).
+    _who = email or "anon:" + hashlib.sha256(
+        f"{request.headers.get('X-Forwarded-For', request.remote_addr)}|{request.headers.get('User-Agent', '')}".encode()
+    ).hexdigest()[:24]
+    # Card #1669: this page sends no history and its answers are not kept across workers,
+    # so nobody can know what was said before. A nursing visitor here never gets 2a ("take
+    # it for the baby"), only the cautions of products she names and the contact lines.
+    # A safe miss: 2a is withheld where it might have been fine.
+    _no_2a_here()
     try:
-        # A visitor with no member cookie is remembered by address and browser (round 3).
-        _who = email or "anon:" + hashlib.sha256(
-            f"{request.headers.get('X-Forwarded-For', request.remote_addr)}|{request.headers.get('User-Agent', '')}".encode()
-        ).hexdigest()[:24]
         _turns = _scan_chat_turns(_who, q)
         # A paused subject is answered first, as today. Then code writes the whole answer
         # (dashboard/fixed_answers.py), with no model call.
@@ -73860,17 +74433,18 @@ def api_invoice_chat(token):
     email = (order.get("email") or "").strip().lower()
     body = request.get_json(silent=True) or {}
     catalog = _build_ff_catalog()
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, email), email)
     _msg = body.get("message") or ""
-    _offered, _ally_ov = _catalog_for(_msg, body.get("history") or [], catalog, _ally_ov)
+    _hist = _history_without_fixed_lines(body.get("history") or [])            # card #1669
+    _offered, _ally_ov = _catalog_for(_msg, _hist, catalog, _ally_ov)
     # Code writes the whole answer (dashboard/fixed_answers.py): the guard line only, since
     # this chat names no Remedy Match address.
-    _fixed = _fixed_answer(_msg, _history_user_turns(body.get("history") or []), scoped=True,
+    _fixed = _fixed_answer(_msg, _history_user_turns(_hist), scoped=True,
                            known=[i.get("slug") or i.get("code") or i.get("name")
                                   for i in order.get("items") or [] if isinstance(i, dict)])
     result = {"reply": _fixed, "suggested_slugs": []} if _fixed else _with_closing_lines(
-        _chat.scoped_reply(_msg, body.get("history") or [], _offered, overlay=_ally_ov),
-        _msg, body.get("history"))
+        _chat.scoped_reply(_msg, _hist, _offered, overlay=_ally_ov),
+        _msg, _hist)
     try:
         import threading as _t
         _t.Thread(target=ash_ally.record_turn,

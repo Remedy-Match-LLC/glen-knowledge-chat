@@ -453,9 +453,94 @@ def gate_rule(kind, allowed=()):
     who = ("THE VISITOR IS BREASTFEEDING." if kind == "nursing" else "THIS QUESTION IS ABOUT A CHILD.")
     may = ("The only products you may name are: " + "; ".join(allowed) + ". "
            if allowed else "No product is cleared for them. ")
+    # Card #1669: services are never withheld (card #1497), and the model never writes a
+    # refusal or sends the visitor elsewhere. Code adds the contact lines after the answer.
     return ("\n\n" + who + " " + may + "Do not name, link or suggest any other product, formula, remedy, "
-            "bundle, device or service of ours, not even to say why not, and never call anything safe for them. "
-            "Do not write a product link. Answer with general information only.")
+            "bundle or device of ours, not even to say why not, and never call anything safe for them. "
+            "Do not write a product link. You may mention our services. Answer with general information only. "
+            "Never refuse in your own words: never write \"I won't name, link, or recommend\", \"I can't "
+            "recommend any remedy\" or anything like them. Never send them elsewhere instead of Dr. Glen for remedy "
+            "guidance. Always keep any urgent-care, emergency, poison-control or dosing-safety advice.")
+
+
+# Card #1669: the rule above is only an instruction. Under the gate, code also takes out a
+# sentence that is ONLY one of these refusals, matched whole from its first word to its full
+# stop, and nothing else. Sending her to a pediatrician or a doctor is left to the rule: such
+# a sentence can carry safety advice ("check with your pediatrician right away if ...").
+_A = r"(?:'|’)"
+_FOR_KID = r"(?:them|him|her|your (?:child|toddler|baby|son|daughter|kid))"
+_REFUSAL_CLAUSE = (
+    rf"(?:I (?:won{_A}?t|will not|can{_A}?t|cannot|can not) (?:name,? link,? (?:or|and) )?recommend "
+    rf"any (?:remed(?:y|ies)|products?)(?: for {_FOR_KID})?"
+    r"|no product (?:of ours|we offer) is cleared for (?:young )?children"
+    rf"|I (?:can{_A}?t|cannot|can not) give you (?:any )?guidance for your (?:child|toddler|baby|son|daughter|kid))")
+# Whole sentence: one clause, or two joined by "and" as in log 4161, with its "not even to
+# explain why" tail.
+_REFUSAL = re.compile(
+    rf"^\s*{_REFUSAL_CLAUSE}(?:,? and {_REFUSAL_CLAUSE})*"
+    r"(?:\s*(?:—|–|--|-|,)\s*not even to (?:explain|say) why)?\s*[.!]?\s*$", re.I)
+# Never taken out, whatever else it says: a number, a unit, a limit or a condition.
+_NEVER_CUT = re.compile(
+    r"\d|\b(?:mg|mcg|ml|g|kg|lbs?|teaspoons?|tsp|tablespoons?|tbsp|drops?|capsules?|doses?|"
+    r"more than|over|under|before|after|if|unless|until|when|while)\b", re.I)
+# Nor one with a caution word.
+_CAUTION_WORD = re.compile(
+    r"\b(?:do not (?:use|take|give)|don't (?:use|take|give)|avoid|not for children|pregnan\w*|breast ?feeding|"
+    r"nursing|lactat\w*|caution|warning|interact\w*|allerg\w*|side effects?|emergency|urgent|poison)\b", re.I)
+# A full stop after these is not a sentence end.
+_NOT_AN_END = re.compile(r"(?:\b(?:dr|mr|mrs|ms|st|vs|e\.g|i\.e|etc|no|approx)|\d)\.$", re.I)
+
+
+def sentences(line):
+    """A line cut into sentences, never at "Dr.", "e.g.", "i.e.", "Mr.", "Mrs.", "St.", "vs."
+    or inside a number. Joined back with single spaces they give the line."""
+    out, start = [], 0
+    for m in re.finditer(r"[.!?]+[\"')\]*_]*(?=\s+\S)", line):
+        if m.group(0)[0] == "." and _NOT_AN_END.search(line[start:m.start() + 1]):
+            continue
+        out.append(line[start:m.end()].strip())
+        start = m.end()
+    out.append(line[start:].strip())
+    return [x for x in out if x]
+
+
+_LIST_MARK = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+")
+
+
+def refusal_sentence(sentence) -> bool:
+    plain = " ".join(_LIST_MARK.sub("", str(sentence or "")).translate(_PLAIN).split())
+    return bool(_REFUSAL.match(plain)) and not _NEVER_CUT.search(plain) and not _CAUTION_WORD.search(plain)
+
+
+def _balanced(line) -> str:
+    """The line without a bold or italic mark a removed sentence left with no partner."""
+    if line.count("**") % 2:
+        line = line.replace("**", "")
+    if len(re.findall(r"(?<![\w*])\*(?!\*)|(?<!\*)\*(?![\w*])", line)) % 2:
+        line = re.sub(r"(?<!\*)\*(?!\*)", "", line)
+    if len(re.findall(r"(?<!\w)_|_(?!\w)", line)) % 2:
+        line = re.sub(r"(?<!\w)_|_(?!\w)", "", line)
+    return " ".join(line.split())
+
+
+def without_refusals(text, keep=None) -> str:
+    """The text without the sentences that are only a refusal (card #1669). A line with none
+    is left exactly as it was. `keep(sentence)` true keeps a sentence regardless."""
+    out, changed = [], False
+    for ln in str(text or "").split("\n"):
+        parts = sentences(ln)
+        kept = [x for x in parts if not (refusal_sentence(x) and not (keep and keep(x)))]
+        if len(kept) == len(parts):
+            out.append(ln)
+            continue
+        changed = True
+        body = _balanced(" ".join(kept).strip())
+        # Bold or a list mark left with nothing in it goes with the sentence.
+        if body and re.sub(r"[\s*_>#-]+", "", body):
+            out.append(body)
+    if not changed:
+        return str(text or "")
+    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip()
 
 
 GATE_AGAIN = ("Write that answer again in full. It named a product that may not be named for this visitor: {names}. "

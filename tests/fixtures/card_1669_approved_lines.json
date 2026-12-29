@@ -1,0 +1,23 @@
+{
+  "card": 1669,
+  "approved": "2026-12-28T22:48:34Z",
+  "source": {
+    "path": "knowledge/07 Knowledge-Base/chat-wording/2026-12-28-child-dosing-exchange-draft.md",
+    "md5": "ee2a277e72eb22bf40777ec13d28d321"
+  },
+  "contact_lines_source": {
+    "card": 1643,
+    "path": "knowledge/07 Knowledge-Base/chat-wording/2026-12-28-child-dosing-answer-draft.md",
+    "section": "The answer the chat gives",
+    "md5": "2a204178c197da0d933dd04966c8df4a"
+  },
+  "nursing_lines": [
+    "With most remedies, Dr. Glen typically has the mother take the remedy for the baby, so it reaches the baby through breast milk.",
+    "Please ask Dr. Glen before you start it, so he can check it suits you too."
+  ],
+  "age_weight_line": "When you contact Dr. Glen's team, please include your child's age and weight, so he can guide the amount.",
+  "contact_lines": [
+    "To reach Dr. Glen's team, email support@remedymatch.com.",
+    "If you would rather talk, or get no reply, call our office at (808) 217-9647 (Hawai'i time)."
+  ]
+}
