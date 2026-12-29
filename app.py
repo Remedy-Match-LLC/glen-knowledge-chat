@@ -5575,13 +5575,36 @@ def _asked_in(text, candidates) -> set:
     return {s for s in candidates if any(_caution_match.asked_about(text, n) for n in candidates[s]) or s in links}
 
 
+def _guard_words(text) -> list:
+    """Card #1669: the words of a text for the guard. Lowercase, no markdown, no dot inside a
+    word ("A.G.E." is "age"), "&" and "+" are "and", and a trailing "'s" or plural "s" is
+    dropped. Both the conversation and the product names go through it."""
+    t = html.unescape(html.unescape(str(text or ""))).replace("\u2122", "").replace("\u00ae", "")
+    t = re.sub(r"(?<=\w)\.(?=\w)", "", t).lower()
+    t = re.sub(r"[&+]", " and ", t)
+    t = re.sub(r"[*_`\[\]#>()\-\u2010-\u2015]", " ", t)
+    out = []
+    for w in re.findall(r"[\w'\u2019]+|[^\w\s]", t):
+        w = re.sub(r"['\u2019]s$", "", w).strip("'\u2019")
+        if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]
+        if w:
+            out.append(w)
+    return out
+
+
 def _guard_norm(text) -> str:
-    """Card #1669: lowercase words with no markdown, and no dot inside a word, so
-    "**Reverse A.G.E.**" reads "reverse age"."""
-    t = html.unescape(str(text or "")).replace("\u2122", "").replace("\u00ae", "")
-    t = re.sub(r"(?<=\w)\.(?=\w)", "", t)
-    t = re.sub(r"[*_`\[\]#>()\-\u2010-\u2015]", " ", t.lower())
-    return " " + " ".join(re.findall(r"[\w'\u2019]+|[^\w\s]", t)) + " "
+    """The guard's words, one space apart, with a space at each end."""
+    return " " + " ".join(_guard_words(text)) + " "
+
+
+def _guard_named(name, said, joined) -> bool:
+    words = _guard_words(name)
+    if not words:
+        return False
+    run = "".join(words)
+    run = run[:-1] if len(run) > 3 and run.endswith("s") and not run.endswith("ss") else run
+    return f" {' '.join(words)} " in said or (len(words) > 1 and run in joined)
 
 
 def _nursing_cautions_named(query, turns, products, names) -> tuple:
@@ -5591,7 +5614,10 @@ def _nursing_cautions_named(query, turns, products, names) -> tuple:
 
     Any name, any case, on whole words. A false match is accepted: it shows a caution where
     2a would have gone. A miss would show 2a beside a product her caution bars."""
-    said = _guard_norm("\n".join([str(query or ""), *[str(t) for t in turns or ()]]))
+    words = _guard_words("\n".join([str(query or ""), *[str(t) for t in turns or ()]]))
+    said = " " + " ".join(words) + " "
+    # A name written without its spaces, "ReverseAGE", is the same name.
+    joined = {w for w in words if len(w) > 5}
     links = {m.lower() for t in [query, *(turns or ())] for m in _PRODUCT_LINK_IN_ANSWER.findall(str(t or ""))}
     got = []
     for slug in products:
@@ -5599,7 +5625,7 @@ def _nursing_cautions_named(query, turns, products, names) -> tuple:
                  if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
         if not parts:
             continue
-        if slug in links or any((n := _guard_norm(nm).strip()) and f" {n} " in said for nm in names.get(slug) or [slug]):
+        if slug in links or any(_guard_named(nm, said, joined) for nm in names.get(slug) or [slug]):
             got += [(x, str(products[x]["warning"]).strip()) for x in parts]
     return tuple(dict.fromkeys(got))
 
@@ -6859,7 +6885,7 @@ def _portal_scoped_reply(email, query, q_vec, uploaded=False):
             # The chat's own earlier replies lose his wrong Proton address (card #1412).
             from dashboard import portal_concierge as _pcz_s
             turns = [("user", m.get("content") or "") if m.get("role") == _pc_thread.CLIENT
-                     else ("assistant", _pcz_s.scrub_proton(m.get("content") or ""))
+                     else ("assistant", _without_fixed_lines(_pcz_s.scrub_proton(m.get("content") or "")))
                      for m in _pc_thread.list_messages(cx, email, limit=40)]
         # A file sent earlier is named in the stored message, never its contents.
         return turns, any(r == "user" and "[Attached: " in t for r, t in turns)
@@ -41095,6 +41121,11 @@ def api_portal_chat(token):
         if _mtail:
             answer += _mtail
             yield sse({"token": _mtail})
+        # Card #1669: stored as the visitor saw it, after the gate the stream ends with.
+        try:
+            answer = _gate_text(answer, query, _history_user_turns(history))
+        except Exception as e:  # noqa: BLE001 - the stream's own gate still ran
+            print(f"[portal-chat] gate before store failed: {e!r}", flush=True)
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,

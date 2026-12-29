@@ -448,10 +448,11 @@ def test_the_block_is_once_and_in_order_whatever_the_answer_held(chat, answer):
 
 
 # ── the guard reads what the gate reads ───────────────────────────────────────
-# The guard uses the gate's own check, asked_about, not a stricter one. Safety is one-sided
-# here: a miss would show "take it for the baby" beside a product her caution bars, while a
-# false match only shows that product's caution instead of 2a. So "heart health worries",
-# which that check reads as the product Heart Health, gets Heart Health's caution.
+# The guard matches the names of products whose caution bars breastfeeding anywhere in the
+# conversation, in any case, on whole words (_guard_words). Safety is one-sided here: a miss
+# would show "take it for the baby" beside a product her caution bars, while a false match
+# only shows that product's caution instead of 2a. So "heart health worries" gets Heart
+# Health's caution.
 @pytest.mark.parametrize("route", ["chat", "report"])
 def test_heart_health_worries_get_what_the_gate_s_own_check_gives(chat, route):
     q = "I'm breastfeeding and have heart health worries"
@@ -710,3 +711,43 @@ def test_stored_turns_lose_the_fixed_lines(chat):
     assert chat._without_fixed_lines(TAILED) == "Rest early."
     assert chat._history_without_fixed_lines([{"role": "assistant", "content": TAILED}]) == [
         {"role": "assistant", "content": "Rest early."}]
+
+
+# ── round 7: names however written ───────────────────────────────────────────
+@pytest.mark.parametrize("q,history,slug", [
+    ("I'm breastfeeding. Is Rise and Shine ok for my energy?", None, "rise--shine"),
+    ("I'm breastfeeding. Is Free and Easy ok?", None, "free-and-easy"),
+    ("I'm breastfeeding. Is Free &amp; Easy ok?", None, "free-and-easy"),
+    ("I'm breastfeeding. Is Rise + Shine ok?", None, "rise--shine"),
+    (NURSE_ENERGY, [{"role": "user", "content": "I feel cold."},
+                    {"role": "assistant", "content": "Thermogenesis's blend of herbs warms many people."}], "thermogenesis"),
+    ("I'm breastfeeding. Is Reverse AGE's formula ok?", None, "reverse-age"),
+    ("I'm breastfeeding. Are Reverse AGEs ok?", None, "reverse-age"),
+    ("I'm breastfeeding. Is ReverseAGE ok?", None, "reverse-age"),
+])
+def test_a_name_however_it_is_written(chat, q, history, slug):
+    history = history or [{"role": "user", "content": "hello"}]
+    text, _ = _events(_post(chat, "chat", q, history))
+    assert _caution_only(chat, text, slug), text
+
+
+def test_the_portal_s_stored_answers_lose_the_fixed_lines(chat, monkeypatch):
+    from dashboard import portal_chat
+    seen = []
+    monkeypatch.setattr(portal_chat, "list_messages", lambda cx, email, limit=40: [
+        {"role": portal_chat.CLIENT, "content": NURSING}, {"role": "assistant", "content": TAILED}])
+    monkeypatch.setattr(chat, "_scoped_reply", lambda q, read, *a, **k: seen.append(read()[0]) or "")
+    chat._portal_scoped_reply("a@example.invalid", "and what else?", None)
+    assert seen and seen[0][1] == ("assistant", "Rest early.")
+
+
+@pytest.mark.parametrize("q", [NURSING, LOG_4161, NURSING_REVERSE_AGE])
+def test_the_portal_stores_what_the_visitor_saw(chat, q):
+    import sqlite3
+    from dashboard import portal_chat
+    text, _ = _events(_post(chat, "portal", q))
+    assert al.CONTACT_LINES[0] in text
+    with sqlite3.connect(chat.LOG_DB) as cx:
+        stored = [m["content"] for m in portal_chat.list_messages(cx, "route-test@example.invalid", limit=40)
+                  if m.get("role") != portal_chat.CLIENT]
+    assert stored and stored[-1] == text, (stored[-1:], text)
