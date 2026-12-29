@@ -1579,6 +1579,468 @@ def run_correction(args, *, portal_check=None, find_contact=None, send=None, sle
     return 3 if final == "stopped_unknown" else (0 if final == "verified_queued" else 2)
 
 
+# ---------------------------------------------------------------------------
+# Group Coaching change, one-off (--group-coaching-change-1614). Glen approved card 1614
+# at 2026-12-28T19:20:08Z. The wording is the vault's
+# marketing/04 Copy/group-coaching-change-email-2026-12-28/change.md, copied byte for byte
+# to data/group-coaching-change-1614.md and pinned by md5: a changed file refuses.
+#
+# Audience: the registrants of the recurring "Group Coaching" Zoom meeting, read live,
+# minus the host's and test addresses, minus the weekly invitation's own suppression gate.
+# SES only, whatever LIVE_INVITE_TRANSPORT says. Same ledger tables, its own campaign id,
+# and NO day claim, so it neither blocks nor is blocked by the MasterClass invitation.
+# --dry-run or --send must be given, as in every mode. --send needs --expect-count and
+# --expect-hashes matching the dry run's final list.
+# ---------------------------------------------------------------------------
+GCC_CAMPAIGN_ID = "group-coaching-change-2026-12-29"
+GCC_CAMPAIGN_NAME = "Group Coaching Change | card 1614"
+GCC_DATE = datetime(2026, 12, 29).date()
+# The email announces the MasterClass at this time; after it the copy is wrong.
+GCC_SEND_DEADLINE = datetime(2026, 12, 29, 14, 0, tzinfo=HST)
+GCC_COPY_PATH = Path(__file__).resolve().parents[1] / "data" / "group-coaching-change-1614.md"
+GCC_COPY_MD5 = "7e5ea26640bf9d5145d0ed60ccae6809"
+GCC_GREETING = "Aloha {first name},"
+GCC_SERIES_KEY = "group-coaching"
+_GCC_SOURCE = {}
+
+
+def _gcc_copy_source(path=None):
+    """(subject, body template) from the pinned file. Refuses unless its md5 matches."""
+    import hashlib
+    path = Path(path or GCC_COPY_PATH)
+    raw = path.read_bytes()
+    digest = hashlib.md5(raw).hexdigest()
+    if digest != GCC_COPY_MD5:
+        raise RuntimeError(f"group coaching change copy md5 is {digest}, expected "
+                           f"{GCC_COPY_MD5}; refusing to send unapproved wording")
+    if digest in _GCC_SOURCE:
+        return _GCC_SOURCE[digest]
+    lines = raw.decode("utf-8").split("\n")
+    filled = [i for i, line in enumerate(lines) if line.strip()]
+    if len(filled) < 3 or not lines[filled[0]].startswith("#"):
+        raise RuntimeError("group coaching change copy: first line is not a title")
+    subject_line = lines[filled[1]]
+    if not subject_line.startswith("Subject: "):
+        raise RuntimeError("group coaching change copy: no Subject line after the title")
+    if lines[filled[2]] != GCC_GREETING:
+        raise RuntimeError("group coaching change copy: the body does not start "
+                           f"with {GCC_GREETING!r}")
+    subject = subject_line[len("Subject: "):].strip()
+    template = "\n".join(lines[filled[2]:]).rstrip("\n")
+    if "{" in template.replace(GCC_GREETING, "", 1) or "}" in template.replace(GCC_GREETING, "", 1):
+        raise RuntimeError("group coaching change copy has a placeholder other than "
+                           "{first name}")
+    _GCC_SOURCE[digest] = (subject, template)
+    return subject, template
+
+
+def _gcc_subject(target_date=None):
+    return _gcc_copy_source()[0]
+
+
+def _gcc_copy(first_name, portal_url="", eligible=False, target_date=None, email="", *,
+              footer=True):
+    """The same arguments as _copy, so _refuse_em_dash can check it. Only the greeting
+    varies: the weekly invitation's rule, a real first name or plain "Aloha,"."""
+    _subject, template = _gcc_copy_source()
+    first_name = (first_name or "").strip()
+    if _built_from_address(first_name, email):
+        first_name = ""
+    greeting = f"Aloha {first_name}," if first_name else "Aloha,"
+    text = template.replace(GCC_GREETING, greeting, 1)
+    body_html = _html_body(text, None)
+    if email and footer:
+        from dashboard import unsubscribe as _un
+        text = text + _un.footer_text(email, UNSUB_SCOPE)
+        body_html = body_html + _un.footer_html(email, UNSUB_SCOPE)
+    return text, body_html
+
+
+def _sha8(email):
+    import hashlib
+    return hashlib.sha256((email or "").strip().lower().encode()).hexdigest()[:8]
+
+
+def _gcc_host_addresses(meeting=None):
+    """Glen's and Rae's own addresses, as the code already names them, plus the meeting's
+    Zoom host and this email's own sender and reply-to."""
+    from dashboard import customers as _cust
+    from dashboard import ses_mail
+    out = set(_cust._OWN_EMAILS) | set(email_suppression.INTERNAL_STAFF_ADDRESSES)
+    out |= set(getattr(appmod, "_CONSOLE_OWNER_SCOPES", {}) or {})
+    try:
+        out |= set(appmod._console_owner_emails())
+    except Exception:
+        pass
+    for value in (getattr(appmod, "EVOX_RAE_EMAIL", ""), os.environ.get("RAE_EMAIL", ""),
+                  os.environ.get("GLEN_EMAIL", ""), os.environ.get("GLEN_CONSULT_EMAIL", ""),
+                  os.environ.get("GLEN_ZOOM_USER", ""), ses_mail.REPLY_TO,
+                  "drglen@mail.remedymatch.com", (meeting or {}).get("host_email") or ""):
+        out.add(value)
+    out = {_email(e) for e in out}
+    out.discard("")
+    return out
+
+
+_GCC_TEST_WORD = re.compile(r"\btest\b", re.I)
+
+
+def _gcc_is_test(email, *names):
+    """A test registration: an address that can never be delivered or a known seed row
+    (inbox._is_undeliverable), "test" as a word in a name ("Portal Test"), or "test" as a
+    part of the address before the @ ("glen+test@", "zztest+x@")."""
+    from dashboard import inbox as _inbox
+    if _inbox._is_undeliverable(email):
+        return True
+    if any(_GCC_TEST_WORD.search(str(n or "")) for n in names):
+        return True
+    local = email.split("@", 1)[0]
+    return any(part == "test" or part.startswith("zztest")
+               for part in re.split(r"[.+_\-]", local))
+
+
+def _gcc_registrants():
+    """(registrants, meeting) for the recurring Group Coaching Zoom meeting, read live.
+    The meeting id is the group-coaching series row's, the one the portal and the weekly
+    gate use. Refuses unless Zoom confirms it is a recurring meeting named Group Coaching,
+    distinct from the free MasterClass series."""
+    from dashboard import zoom   # after `import app` at the top: gevent patches first
+    with appmod.db.connect(appmod.LOG_DB) as cx:
+        rows = {r[0]: str(r[1] or "").strip() for r in cx.execute(
+            "SELECT series_key,zoom_meeting_id FROM live_event_series "
+            "WHERE series_key IN ('group-coaching','free-masterclass')").fetchall()}
+    meeting_id = rows.get(GCC_SERIES_KEY, "")
+    if not meeting_id:
+        raise RuntimeError("group-coaching series row has no Zoom meeting id")
+    if meeting_id == rows.get("free-masterclass", ""):
+        raise RuntimeError("Group Coaching and MasterClass share a Zoom meeting id")
+    token = zoom.get_token(os.environ["ZOOM_ACCOUNT_ID"], os.environ["ZOOM_CLIENT_ID"],
+                           os.environ["ZOOM_CLIENT_SECRET"])
+    meeting = zoom.get_meeting(token, meeting_id)
+    if str(meeting.get("meeting_id") or "") != meeting_id:
+        raise RuntimeError("Zoom returned a different meeting than the series row names")
+    if int(meeting.get("type") or 0) != 8:
+        raise RuntimeError("the Group Coaching Zoom meeting is not a recurring meeting")
+    if "group coaching" not in str(meeting.get("topic") or "").lower():
+        raise RuntimeError("the group-coaching series meeting is not titled Group Coaching")
+    return zoom.list_registrants(token, meeting_id), meeting
+
+
+GCC_FILTER_ORDER = ("removed_no_valid_email", "removed_duplicate", "removed_host",
+                   "removed_test", "removed_ses_suppression", "removed_email_optout",
+                   "removed_ghl_dnd", "removed_hub_unsubscribe")
+# Review round 2, card 1614: in this mode a hub unsubscribe excludes everyone, paid
+# members and certification students included. The weekly modes keep their waiver.
+GCC_NO_WAIVER = frozenset()
+GCC_UNRESOLVED = ("unknown", "sending")
+
+
+GCC_PAID_HUB_UNSUB_MESSAGE = "paid member removed by hub unsubscribe only: needs Glen"
+
+
+def _gcc_block_reason(cx, email, hub_tags=None):
+    """suppression_reason, but the hub unsubscribe is read from the COMBINED tags of every
+    people row for the address (review round 3). suppression_reason reads one row, so a
+    case-variant second row tagged unsubscribed was missed. Database errors raise."""
+    email = _email(email)
+    reason = email_suppression.suppression_reasons(cx, [email]).get(email)
+    if reason is not None:
+        return reason
+    if hub_tags is None:
+        hub_tags = []
+        for row in cx.execute("SELECT tags FROM people WHERE lower(trim(email))=?",
+                              (email,)).fetchall():
+            hub_tags.extend(email_suppression._tags_of(row[0]))
+    if email_suppression.has_unsubscribed_tag(hub_tags):
+        return email_suppression.UNSUBSCRIBED_TAG
+    return None
+
+
+def _gcc_filter(cx, registrants, hosts, hub, paid=frozenset()):
+    """[(email, hub first name)] in address order, and the counts. Filters run in the
+    order of GCC_FILTER_ORDER; each person is counted by the first filter that removes
+    them. The suppression filters are suppression_reason split by reason, with no
+    paid-member waiver: any hub unsubscribe removes the person. Those removals are also
+    split into paid (paid or certification, `paid`) and unpaid, for the report."""
+    counts = {"registrants_before_filtering": len(registrants)}
+    counts.update({key: 0 for key in GCC_FILTER_ORDER})
+    hub_unsub = {"paid": [], "unpaid": []}
+    kept, seen = [], set()
+    for reg in registrants:
+        email = _email(reg.get("email"))
+        if not email:
+            counts["removed_no_valid_email"] += 1
+            continue
+        if email in seen:
+            counts["removed_duplicate"] += 1
+            continue
+        seen.add(email)
+        if email in hosts:
+            counts["removed_host"] += 1
+            continue
+        first, name, _tags = hub.get(email, ("", "", []))
+        if _gcc_is_test(email, reg.get("first_name"), reg.get("last_name"), first, name):
+            counts["removed_test"] += 1
+            continue
+        reason = _gcc_block_reason(cx, email, _tags)
+        if reason is not None:
+            key = {"optout": "removed_email_optout", "ghl-dnd": "removed_ghl_dnd",
+                   email_suppression.UNSUBSCRIBED_TAG: "removed_hub_unsubscribe"
+                   }.get(reason, "removed_ses_suppression")
+            counts[key] += 1
+            if key == "removed_hub_unsubscribe":
+                hub_unsub["paid" if email in paid else "unpaid"].append(email)
+            continue
+        kept.append((email, first))
+    kept.sort()
+    for side in ("paid", "unpaid"):
+        counts[f"removed_hub_unsubscribe_{side}"] = len(hub_unsub[side])
+        counts[f"removed_hub_unsubscribe_{side}_sha256_8"] = sorted(
+            _sha8(e) for e in hub_unsub[side])
+    counts["final_count"] = len(kept)
+    counts["no_first_name"] = sum(1 for _e, first in kept if not (first or "").strip())
+    return kept, counts
+
+
+def _gcc_unresolved(cx):
+    """Rows of this campaign that may or may not have been sent: 'unknown' or 'sending'."""
+    marks = ",".join("?" * len(GCC_UNRESOLVED))
+    return int(cx.execute("SELECT COUNT(*) FROM weekly_live_invitation_recipients "
+                          f"WHERE campaign_id=? AND status IN ({marks})",
+                          (GCC_CAMPAIGN_ID, *GCC_UNRESOLVED)).fetchone()[0] or 0)
+
+
+def _gcc_parse_hashes(raw):
+    """The --expect-hashes list as a set. Commas or colons separate; each is 8 hex chars."""
+    parts = [p.strip().lower() for p in re.split(r"[,:]", raw or "") if p.strip()]
+    bad = [p for p in parts if not re.fullmatch(r"[0-9a-f]{8}", p)]
+    if bad:
+        raise RuntimeError(f"--expect-hashes holds {len(bad)} value(s) that are not "
+                           "8-character hashes")
+    if len(set(parts)) != len(parts):
+        raise RuntimeError("--expect-hashes repeats a hash")
+    return set(parts)
+
+
+def _gcc_past_cutoff(clock):
+    return clock() >= GCC_SEND_DEADLINE
+
+
+# A row claimed but not sent because the cutoff passed between the claim and the send.
+# Neither a hold state nor a retryable one: _claim never takes it again, so no rerun mails
+# that person, and every rerun is refused anyway because the cutoff has passed.
+GCC_CUTOFF_STATUS = "cutoff_unsent"
+
+
+def _gcc_send_one_person(connect, email, first, waived, subject, send_one, clock):
+    """Check, claim, build, send and record one person. No portal token and no day claim.
+    Returns the row's final status, 'held' when another run holds the row, or 'cutoff'
+    when the cutoff passed after the claim: nothing was sent and the row is marked."""
+    with connect() as cx:
+        if (_suppressed_for_invitation(cx, email, waived)
+                or _gcc_block_reason(cx, email) is not None):
+            _record_suppressed(cx, GCC_CAMPAIGN_ID, email)
+            return ("held" if _existing_status(cx, GCC_CAMPAIGN_ID, email) in HOLD_STATES
+                    else "suppressed")
+        if not _claim(cx, GCC_CAMPAIGN_ID, email):
+            return "held"
+    try:
+        text, body_html = _gcc_copy(first, "", False, GCC_DATE, email, footer=False)
+        if any(bad in (text + body_html).lower()
+               for bad in ("practicebetter", "practice better", "skool", "zoom.us/")):
+            raise RuntimeError("deprecated or private destination found in the copy")
+    except Exception as exc:
+        with connect() as cx:
+            _record_recipient(cx, GCC_CAMPAIGN_ID, email, "", "", "failed",
+                              f"before send: {type(exc).__name__}")
+        raise
+    # Review round 4: the last check, after the claim was committed, right before SES.
+    if _gcc_past_cutoff(clock):
+        with connect() as cx:
+            _record_recipient(cx, GCC_CAMPAIGN_ID, email, "", "", GCC_CUTOFF_STATUS,
+                              "cutoff passed after the claim; not sent")
+        return "cutoff"
+    status, message_id, error = send_one(email, subject, text, body_html)
+    with connect() as cx:
+        _record_recipient(cx, GCC_CAMPAIGN_ID, email, "", message_id, status, error)
+    return status
+
+
+def run_group_coaching_change(args, *, send_one=None, sleep=None, clock=None):
+    target_date = datetime.fromisoformat(args.date).date()
+    if target_date != GCC_DATE:
+        raise RuntimeError(f"--group-coaching-change-1614 is for --date {GCC_DATE}")
+    subject, _template = _gcc_copy_source()
+    _refuse_em_dash(subject, GCC_DATE, _gcc_copy)
+    expect = getattr(args, "expect_count", None)
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    if args.send:
+        if expect is None:
+            raise RuntimeError("--send needs --expect-count N, the dry run's final_count")
+        if getattr(args, "expect_hashes", None) is None:
+            raise RuntimeError("--send needs --expect-hashes, the dry run's expect_hashes")
+        if _gcc_past_cutoff(clock):
+            raise RuntimeError("the MasterClass this email announces has started; "
+                               "refusing to send it now")
+        _require_ses_on()
+    steps, wait_minutes, complaint_max = _ramp_config(args)
+    send_one = send_one or _ses_send_one
+    sleep = sleep or time.sleep
+    registrants, meeting = _gcc_registrants()
+    hosts = _gcc_host_addresses(meeting)
+    hub = _hub_people()
+    waived = GCC_NO_WAIVER
+    # Read only to report which hub-unsubscribed registrants are paid; it waives nothing.
+    paid, certification = _authoritative_access_sets()
+    connect = lambda: appmod.db.connect(appmod.LOG_DB)
+    with connect() as cx:
+        final_list, counts = _gcc_filter(cx, registrants, hosts, hub, paid | certification)
+        _init_run_tables(cx)
+        sendable = []
+        counts["already_sent"] = 0
+        # Review round 2: a row that may have been sent must be resolved by a person
+        # before ANY send, so the whole run refuses while one exists.
+        counts["unresolved_rows"] = _gcc_unresolved(cx)
+        for email, first in final_list:
+            prior = _existing_status(cx, GCC_CAMPAIGN_ID, email)
+            if prior in HOLD_STATES:
+                counts["already_sent"] += 1
+            else:
+                sendable.append((email, first))
+    counts["would_send"] = len(sendable)
+    plan = [end - start for start, end in _step_slices(len(sendable), steps)]
+    report = {"transport": "ses", "campaign_id": GCC_CAMPAIGN_ID, "subject": subject,
+              "counts": counts, "recipients_sha256_8": [_sha8(e) for e, _f in final_list],
+              # The exact --expect-hashes value. render-script-job.py refuses commas in an
+              # argument, so the colon form is the one to pass through that runner.
+              "expect_hashes": ",".join(_sha8(e) for e, _f in final_list),
+              "expect_hashes_render_runner": ":".join(_sha8(e) for e, _f in final_list),
+              "step_sizes": plan, "step_wait_minutes": wait_minutes,
+              "complaint_max": complaint_max, "sender": FROM_ADDRESS}
+    if args.dry_run:
+        print(json.dumps({"status": ("DRY_RUN_UNRESOLVED_ROWS" if counts["unresolved_rows"]
+                                     else "DRY_RUN"), **report}, sort_keys=True))
+        return 0
+    if counts["unresolved_rows"]:
+        print(json.dumps({"status": "refused_unresolved_rows",
+                          "unresolved_rows": counts["unresolved_rows"],
+                          "campaign_id": GCC_CAMPAIGN_ID,
+                          "detail": f"{counts['unresolved_rows']} ledger row(s) are unknown "
+                                    "or sending; resolve them before any send. "
+                                    "Nobody was mailed."}, sort_keys=True), flush=True)
+        return 6
+    if (counts["removed_hub_unsubscribe_paid"]
+            and getattr(args, "paid_hub_unsub_decided", None) != "exclude"):
+        print(json.dumps({"status": "refused_paid_hub_unsubscribe",
+                          "detail": GCC_PAID_HUB_UNSUB_MESSAGE,
+                          "removed_hub_unsubscribe_paid":
+                              counts["removed_hub_unsubscribe_paid"],
+                          "campaign_id": GCC_CAMPAIGN_ID}, sort_keys=True), flush=True)
+        print(GCC_PAID_HUB_UNSUB_MESSAGE, flush=True)
+        return 8
+    wanted = _gcc_parse_hashes(args.expect_hashes)
+    have = {_sha8(e) for e, _f in final_list}
+    if wanted != have:
+        added, missing = sorted(have - wanted), sorted(wanted - have)
+        raise RuntimeError("the final recipients differ from --expect-hashes: added "
+                           f"{','.join(added) or 'none'}; missing "
+                           f"{','.join(missing) or 'none'}; nobody was mailed")
+    if int(expect) != counts["final_count"]:
+        raise RuntimeError(f"--expect-count {expect} does not match the final count "
+                           f"{counts['final_count']}; nobody was mailed")
+
+    with connect() as cx:
+        _refuse_if_running(cx, GCC_CAMPAIGN_ID)
+        cx.execute(
+            "INSERT INTO weekly_live_invitation_runs "
+            "(campaign_id,target_date,campaign_name,subject,status,counts_json,started_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id) DO UPDATE SET "
+            "campaign_name=excluded.campaign_name,subject=excluded.subject,"
+            "status=excluded.status,counts_json=excluded.counts_json,updated_at=excluded.updated_at",
+            (GCC_CAMPAIGN_ID, GCC_DATE.isoformat(), GCC_CAMPAIGN_NAME, subject, "sending",
+             json.dumps({**counts, "transport": "ses"}, sort_keys=True), _now(), _now()))
+        cx.commit()
+        resumed = _campaign_reputation(cx, GCC_CAMPAIGN_ID)["sent"] > 0
+    counts.update({"sent": 0, "failed": 0, "unknown": 0, "suppressed": 0,
+                   "held_by_other_run": 0, "complaints": 0, "hard_bounces": 0,
+                   "steps_done": 0, "left_unsent_at_cutoff": 0})
+    final, failures_in_a_row = None, 0
+    try:
+        for step_no, (start, end) in enumerate(_step_slices(len(sendable), steps), start=1):
+            if (step_no > 1 or resumed) and wait_minutes:
+                _touch_run(connect, GCC_CAMPAIGN_ID)
+                sleep(wait_minutes * 60)
+                _touch_run(connect, GCC_CAMPAIGN_ID)
+            if _gcc_past_cutoff(clock):
+                final = "stopped_cutoff"
+                counts["left_unsent_at_cutoff"] = len(sendable) - start
+                break
+            with connect() as cx:
+                rep = _campaign_reputation(cx, GCC_CAMPAIGN_ID)
+            counts["complaints"], counts["hard_bounces"] = rep["complaints"], rep["hard_bounces"]
+            if _over_threshold(rep, complaint_max):
+                final = "halted_complaints"
+                break
+            for index in range(start, end):
+                email, first = sendable[index]
+                if _gcc_past_cutoff(clock):
+                    # Nobody after this point is claimed or marked: they stay unsent.
+                    final = "stopped_cutoff"
+                    counts["left_unsent_at_cutoff"] = len(sendable) - index
+                    break
+                status = _gcc_send_one_person(connect, email, first, waived, subject,
+                                              send_one, clock)
+                if status == "cutoff":
+                    final = "stopped_cutoff"
+                    counts["left_unsent_at_cutoff"] = len(sendable) - index
+                    break
+                if status == "held":
+                    counts["held_by_other_run"] += 1
+                    continue
+                counts[status] = counts.get(status, 0) + 1
+                if status == "unknown":
+                    final = "stopped_unknown"
+                    break
+                failures_in_a_row = failures_in_a_row + 1 if status == "failed" else 0
+                if failures_in_a_row >= MAX_CONSECUTIVE_FAILURES:
+                    final = "stopped_failures"
+                    break
+                sleep(SES_PAUSE_SECONDS)
+            counts["steps_done"] = step_no
+            print(json.dumps({"campaign_id": GCC_CAMPAIGN_ID, "transport": "ses",
+                              "step": step_no, "step_size": end - start,
+                              "sent_total": counts["sent"], "failed_total": counts["failed"],
+                              "complaints_before_step": rep["complaints"],
+                              "time_hst": datetime.now(HST).isoformat()},
+                             sort_keys=True), flush=True)
+            if final:
+                break
+    except BaseException:
+        with connect() as cx:
+            cx.execute("UPDATE weekly_live_invitation_runs SET status=?,counts_json=?,"
+                       "updated_at=? WHERE campaign_id=?",
+                       ("stopped_error", json.dumps({**counts, "transport": "ses"},
+                                                    sort_keys=True), _now(), GCC_CAMPAIGN_ID))
+            cx.commit()
+        raise
+    with connect() as cx:
+        rep = _campaign_reputation(cx, GCC_CAMPAIGN_ID)
+        counts["complaints"], counts["hard_bounces"] = rep["complaints"], rep["hard_bounces"]
+        counts["unresolved_rows"] = _gcc_unresolved(cx)
+        if final is None:
+            final = ("verified_sent" if counts["failed"] == 0
+                     and counts["held_by_other_run"] == 0
+                     and counts["unresolved_rows"] == 0 else "needs_attention")
+        cx.execute("UPDATE weekly_live_invitation_runs SET status=?,counts_json=?,updated_at=? "
+                   "WHERE campaign_id=?",
+                   (final, json.dumps({**counts, "transport": "ses"}, sort_keys=True), _now(),
+                    GCC_CAMPAIGN_ID))
+        cx.commit()
+    print(json.dumps({"status": final, **report, "counts": counts}, sort_keys=True))
+    return {"verified_sent": 0, "needs_attention": 2, "stopped_unknown": 3,
+            "halted_complaints": 4, "stopped_failures": 5, "stopped_cutoff": 7}[final]
+
+
 def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -1611,13 +2073,43 @@ def main():
                         help=f"SES halt above this complaint fraction ({COMPLAINT_MAX_ENV})")
     parser.add_argument("--expect-transport", dest="expect_transport", choices=TRANSPORTS,
                         default=None, help="refuse unless the transport flag resolves to this")
+    parser.add_argument("--group-coaching-change-1614", dest="group_coaching_change_1614",
+                        action="store_true",
+                        help="card 1614: the Group Coaching change email to the Group "
+                             "Coaching Zoom registrants, through SES; --date 2026-12-29")
+    parser.add_argument("--expect-count", dest="expect_count", type=int, default=None,
+                        help="with --group-coaching-change-1614 --send: the dry run's "
+                             "final_count; any other number refuses")
+    parser.add_argument("--paid-hub-unsub-decided", dest="paid_hub_unsub_decided",
+                        choices=("exclude",), default=None,
+                        help="with --group-coaching-change-1614 --send: Glen decided that "
+                             "paid members unsubscribed in the hub only are left out")
+    parser.add_argument("--expect-hashes", dest="expect_hashes", default=None,
+                        help="with --group-coaching-change-1614 --send: the dry run's "
+                             "expect_hashes (commas or colons); any difference refuses")
     args = parser.parse_args()
     try:
         # The launcher passes this with --transport. A sender from before the SES path
         # rejects the unknown argument, so a job sent ahead of the deploy cannot quietly
         # run the GHL path instead.
-        if args.expect_transport and _transport() != args.expect_transport:
+        if args.group_coaching_change_1614:
+            # This mode always sends through SES, whatever LIVE_INVITE_TRANSPORT says, so
+            # --expect-transport is checked against the transport actually used.
+            if args.expect_transport and args.expect_transport != "ses":
+                raise RuntimeError(f"--group-coaching-change-1614 sends through ses, "
+                                   f"expected {args.expect_transport}")
+        elif args.expect_transport and _transport() != args.expect_transport:
             raise RuntimeError(f"transport is {_transport()}, expected {args.expect_transport}")
+        if args.group_coaching_change_1614:
+            if (args.masterclass_only or args.correction or args.test_to
+                    or args.only_list):
+                raise RuntimeError("--group-coaching-change-1614 runs alone: no "
+                                   "--masterclass-only, --correction, --test-to or --only-list")
+            raise SystemExit(run_group_coaching_change(args))
+        if (args.expect_count is not None or args.paid_hub_unsub_decided is not None
+                or args.expect_hashes is not None):
+            raise RuntimeError("--expect-count, --expect-hashes and --paid-hub-unsub-decided "
+                               "are only for --group-coaching-change-1614")
         if args.test_to:
             if args.correction:
                 raise RuntimeError("--test-to cannot be combined with --correction")
