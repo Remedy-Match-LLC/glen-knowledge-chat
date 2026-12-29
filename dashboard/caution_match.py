@@ -509,21 +509,27 @@ def bar_wording(kind):
 
 def gate_rule(kind, allowed=()):
     who = ("THE VISITOR IS BREASTFEEDING." if kind == "nursing" else "THIS QUESTION IS ABOUT A CHILD.")
-    may = ("The only products you may name are: " + "; ".join(allowed) + ". "
-           if allowed else "No product is cleared for them. ")
+    # Logs 4196-4203: "No product is cleared for them." came back to the visitor word for word.
+    may = ("The only products you may name are: " + "; ".join(allowed) + ". Do not name, link or suggest any other "
+           if allowed else "Do not name, link or suggest any ")
     # Card #1669: services are never withheld (card #1497), and the model never writes a
     # refusal or sends the visitor elsewhere. Code adds the contact lines after the answer.
-    return ("\n\n" + who + " " + may + "Do not name, link or suggest any other product, formula, remedy, "
+    return ("\n\n" + who + " " + may + "product, formula, remedy, "
             "bundle or device of ours, not even to say why not, and never call anything safe for them. "
             "Do not write a product link. You may mention our services. Answer with general information only. "
-            "Never refuse in your own words: never write \"I won't name, link, or recommend\", \"I can't "
-            "recommend any remedy\" or anything like them. Never send them elsewhere instead of Dr. Glen for remedy "
-            "guidance. "
+            # Log 4199: a quoted refusal here came back as the refusal itself, so the ban is
+            # described and never quoted.
+            "Never refuse in your own words: never write a sentence saying what you will not or cannot "
+            "recommend, name or link. Never send them elsewhere instead of Dr. Glen for remedy guidance. "
             # Logs 4189-4195: the model still refused, giving breastfeeding as the reason, and
             # sent her to her own doctor. Code adds Dr. Glen's own lines for her after the answer.
+            # Logs 4196-4203: every sentence here that read as a fact came back to the visitor
+            # as one ("No product is cleared for use while breastfeeding", "Dr. Glen's response
+            # for you will appear separately"). So each is an instruction, and none promises
+            # anything after the answer: often only a caution follows.
             "Never give breastfeeding, nursing or a child's age as a reason for anything, never say what you "
-            "can or cannot recommend, and never tell them to ask their own doctor or physician instead. Dr. "
-            "Glen's own answer for them is added after yours. "
+            "can or cannot recommend, and never tell them to ask their own doctor or physician instead. "
+            "Never promise a follow-up, a later or separate answer, or Dr. Glen's own answer. "
             # Log 4188: a toddler got a pinch in applesauce and refilled capsules, and the
             # capsule line with a clause added to it.
             "Never describe opening a capsule, taking a pinch of powder, mixing a powder into food or drink, "
@@ -539,10 +545,12 @@ def gate_rule(kind, allowed=()):
 # a sentence can carry safety advice ("check with your pediatrician right away if ...").
 _A = r"(?:'|’)"
 _FOR_KID = r"(?:them|him|her|your (?:child|toddler|baby|son|daughter|kid))"
+_ANY_GOODS = r"(?:remed(?:y|ies)|products?|supplements?|formulas?)"
 _REFUSAL_CLAUSE = (
-    rf"(?:I (?:won{_A}?t|will not|can{_A}?t|cannot|can not) (?:name,? link,? (?:or|and) )?recommend "
-    rf"any (?:remed(?:y|ies)|products?)(?: for {_FOR_KID})?"
-    r"|no product (?:of ours|we offer) is cleared for (?:young )?children"
+    rf"(?:I (?:won{_A}?t|will not|can{_A}?t|cannot|can not) (?:name,? link,? (?:or|and) )?(?:recommend|suggest) "
+    rf"any (?:of our )?{_ANY_GOODS}(?: (?:or|and) {_ANY_GOODS})?(?: of ours)?(?: for (?:you|{_FOR_KID}))?"
+    r"(?: right now| at this time| at the moment)?"
+    r"|no product(?: of ours| we offer)? is cleared for (?:young )?children"
     rf"|I (?:can{_A}?t|cannot|can not) give you (?:any )?guidance for your (?:child|toddler|baby|son|daughter|kid))")
 # Whole sentence: one clause, or two joined by "and" as in log 4161, with its "not even to
 # explain why" tail.
@@ -589,24 +597,34 @@ def refusal_sentence(sentence) -> bool:
 # breastfeeding IS the condition code answers, with 2a or the product's own caution. These
 # match a whole sentence built only from a reason, a refusal and a "while nursing" tail: no
 # other word fits, so a sentence with a dose, a symptom or a product caution never matches.
-_NURSE_STATE = r"(?:breast ?feeding|breast-feeding|nursing)(?: (?:your|a|the|my) (?:baby|infant|child|little one))?"
+_NURSE_ONE = r"(?:breast ?feeding|breast-feeding|nursing)"
+_NURSE_STATE = rf"{_NURSE_ONE}(?: (?:or|and) {_NURSE_ONE})?(?: (?:your|a|the|my) (?:baby|infant|child|little one))?"
 _YOU_ARE = rf"(?:you{_A}re|you are|you{_A}ve (?:mentioned|said|told me) (?:that )?you{_A}re|your (?:baby|child|little one) is)"
 _NURSE_REASON = rf"(?:because|since|as) {_YOU_ARE} {_NURSE_STATE}"
 _NURSE_WHILE = rf"(?:while|as long as) {_YOU_ARE} {_NURSE_STATE}"
 _GOODS = r"(?:remed(?:y|ies)|products?|supplements?|formulas?)"
+_NOW = r"(?: right now| at this time| at the moment)?"
 _NURSE_CORE = (
+    # Log 4201: "I cannot give you guidance on whether any product is right for you while ..."
+    rf"(?:I (?:can{_A}?t|cannot|can not) give you (?:any )?guidance on whether any {_GOODS} is right for you"
+    r"|"
     rf"(?:I{_A}m not able to|I am not able to|I (?:can{_A}?t|cannot|can not|won{_A}?t|will not))"
     rf" (?:name,? link,? (?:or|and) )?recommend any (?:of our )?{_GOODS}(?: (?:or|and) {_GOODS})*"
     r"(?: (?:for you|to take|for (?:her|him|them|your baby)))?"
     r"(?: or tell you whether anything we offer is right for (?:her|him|them|you|your baby))?"
-    r"(?: right now| at this time| at the moment)?")
+    r"(?: right now| at this time| at the moment)?)")
 # "since I don't know what transfers into breast milk or how it might affect your nursing infant"
 _NURSE_WHY = (rf"(?:,? since I don{_A}?t know what (?:transfers into|reaches|passes into) (?:your )?(?:breast )?milk"
               r"(?: or how (?:it|they) (?:might|may|would|could) affect (?:your )?(?:nursing )?(?:infant|baby))?)?")
+# Logs 4200, 4201, 4203: "No product is cleared for use while breastfeeding." The model's
+# echo of the old gate prompt, with nothing after the nursing words.
+_NURSE_CLEARED = (rf"no product(?: of ours| we offer)? is cleared for (?:use )?"
+                  rf"(?:while (?:you{_A}re |you are )?|during )?{_NURSE_STATE}")
 _NURSE_REFUSAL = re.compile(
-    rf"^\s*(?:(?:{_NURSE_REASON}),? {_NURSE_CORE}(?: {_NURSE_WHILE})?{_NURSE_WHY}"
-    rf"|{_NURSE_CORE} {_NURSE_WHILE}{_NURSE_WHY}"
-    rf"|I need to pause here {_NURSE_REASON},? and {_NURSE_CORE}(?: {_NURSE_WHILE})?{_NURSE_WHY})"
+    rf"^\s*(?:(?:{_NURSE_REASON}),? {_NURSE_CORE}(?: {_NURSE_WHILE})?{_NOW}{_NURSE_WHY}"
+    rf"|{_NURSE_CORE} {_NURSE_WHILE}{_NOW}{_NURSE_WHY}"
+    rf"|{_NURSE_CLEARED}{_NOW}"
+    rf"|I need to pause here {_NURSE_REASON},? and {_NURSE_CORE}(?: {_NURSE_WHILE})?{_NOW}{_NURSE_WHY})"
     r"\s*[.!]?\s*$", re.I)
 
 def _plain_sentence(sentence) -> str:

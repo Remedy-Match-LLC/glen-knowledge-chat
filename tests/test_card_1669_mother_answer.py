@@ -129,7 +129,8 @@ def test_the_gate_rule_no_longer_withholds_services_or_lets_the_model_refuse():
         rule = cm.gate_rule(kind)
         assert "service of ours" not in rule and "service" in rule
         assert "product, formula, remedy, bundle or device of ours" in rule
-        assert "I won't name, link, or recommend" in rule and "I can't recommend any remedy" in rule
+        assert ("Never refuse in your own words: never write a sentence saying what you will not or cannot "
+                "recommend, name or link.") in rule
         assert "Never send them elsewhere instead of Dr. Glen for remedy guidance." in rule
         assert "Always keep any urgent-care, emergency, poison-control or dosing-safety advice." in rule
         assert "pediatrician" not in rule

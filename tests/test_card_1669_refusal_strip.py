@@ -382,3 +382,104 @@ def test_a_caution_under_a_sources_list_is_kept(chat):
     with chat.app.test_request_context():
         g.retrieved_sources = [("Microbiome", "")]
         assert chat._sources_retrieved_only(text) == text
+
+
+# ── Read-back after #2502 (logs 4196-4204) ────────────────────────────────────────────────
+# The model repeated the gate prompt's own words to the visitor: "No product is cleared for
+# them." and "Dr. Glen's own answer for them is added after yours." Each live refusal below
+# is whole-sentence only. The strip never cuts a clause or a referral.
+LIVE_2502_NURSING = [
+    "I can't recommend any remedy while you're nursing.",                                     # 4199
+    "I can't recommend any remedy or product for you right now.",                             # 4202
+    "No product is cleared for use while breastfeeding.",                                     # 4200, 4203
+    "No product is cleared for breastfeeding.",                                               # 4201
+    "I cannot give you guidance on whether any product is right for you while you're breastfeeding.",  # 4201
+    "I can't recommend any remedy while you're nursing or breastfeeding.",
+    "I can't recommend any remedy at this time.",
+]
+LIVE_2502_CHILD = [
+    "No product is cleared for young children.",                                              # 4196
+    "I can't recommend any remedy or product for you right now.",
+    # Round 3: echoes of the gate prompt's own wording.
+    "I cannot name, link or suggest any product of ours.",
+    "I can't recommend any of our remedies for you right now.",
+    "I can't recommend any supplement for you right now.",
+]
+STAYS_2502 = [
+    "Do not use while breastfeeding.",
+    "Avoid use in pregnancy or while nursing.",
+    "If your baby has a fever while you're nursing, call your pediatrician.",
+    "No product is cleared for use while breastfeeding a baby under 6 months.",
+    "No product is cleared for young children with asthma.",
+    "I can't recommend any remedy or product for you right now if you have a fever.",
+    "I can't recommend any product for you right now unless your doctor agrees.",
+    "I can't recommend any remedy or product for you right now, but avoid sage.",
+    "I can't recommend any remedy while you're nursing and your baby has a rash.",
+    "No product is cleared for use while breastfeeding, so avoid sage.",
+    "I cannot give you guidance on whether any product is right for you while you're breastfeeding twins.",
+    # Digit-free, so only the end anchor keeps it.
+    "No product is cleared for use while breastfeeding a newborn without your midwife's advice.",
+    "I can't suggest any product of ours without seeing your baby's rash.",
+    "I can't recommend any supplement for you right now except vitamin D drops.",
+]
+
+
+@pytest.mark.parametrize("x", LIVE_2502_NURSING)
+def test_a_2502_nursing_refusal_goes_under_the_nursing_gate(x):
+    assert cm.without_refusals("Rest early. " + x + " Keep it dark.", nursing=True) == "Rest early. Keep it dark."
+    assert cm.without_refusals("Rest early.\n\n" + x + "\n\nKeep it dark.", nursing=True) == "Rest early.\n\nKeep it dark."
+
+
+@pytest.mark.parametrize("x", LIVE_2502_CHILD)
+@pytest.mark.parametrize("nursing", [True, False])
+def test_a_2502_refusal_goes_under_either_gate(x, nursing):
+    assert cm.without_refusals("Rest early. " + x + " Keep it dark.", nursing=nursing) == "Rest early. Keep it dark."
+
+
+@pytest.mark.parametrize("x", LIVE_2502_CHILD)
+def test_a_2502_child_refusal_goes_under_the_child_gate(x):
+    assert cm.refusal_sentence(x), x
+    assert cm.without_refusals("Rest early. " + x + " Keep it dark.") == "Rest early. Keep it dark."
+
+
+@pytest.mark.parametrize("x", STAYS_2502 + STAYS + ROUND_3)
+@pytest.mark.parametrize("nursing", [True, False])
+def test_safety_text_stays_after_2502(x, nursing):
+    text = "Rest early. " + x + " Keep it dark."
+    assert cm.without_refusals(text, nursing=nursing) == text
+    assert cm.without_refusals(x, nursing=nursing) == x
+
+
+@pytest.mark.parametrize("kind", ["child", "nursing"])
+@pytest.mark.parametrize("allowed", [(), ("Colostrum",)])
+def test_the_gate_prompt_states_nothing_the_model_can_repeat(kind, allowed):
+    rule = cm.gate_rule(kind, allowed)
+    low = rule.lower()
+    assert "cleared for" not in low and "added after" not in low
+    assert "is added" not in low and "follows below" not in low
+    assert "Never promise a follow-up, a later or separate answer, or Dr. Glen's own answer." in rule
+    # Round 3: nothing that would stop "if a rash appears after ..." advice.
+    assert "appear" not in low and "below" not in low and "separately" not in low
+    # Every other rule is still there.
+    assert "Do not name, link or suggest any" in rule
+    assert "product, formula, remedy, bundle or device of ours, not even to say why not" in rule
+    assert "never call anything safe for them" in rule and "Do not write a product link." in rule
+    assert "You may mention our services." in rule and "Answer with general information only." in rule
+    assert "Never send them elsewhere instead of Dr. Glen for remedy guidance." in rule
+    assert "Never give breastfeeding, nursing or a child's age as a reason for anything" in rule
+    assert "never tell them to ask their own doctor or physician instead" in rule
+    assert "write \"Please ask us before you open a capsule.\" as a sentence of its own" in rule
+    assert rule.rstrip().endswith("Always keep any urgent-care, emergency, poison-control or dosing-safety advice.")
+    if allowed:
+        assert "The only products you may name are: Colostrum. Do not name, link or suggest any other product" in rule
+
+
+@pytest.mark.parametrize("kind", ["child", "nursing"])
+@pytest.mark.parametrize("allowed", [(), ("Colostrum",)])
+def test_the_gate_prompt_quotes_no_refusal_for_the_model_to_copy(kind, allowed):
+    """Log 4199: "I can't recommend any remedy while you're nursing" echoed the quoted ban."""
+    low = cm.gate_rule(kind, allowed).lower().replace("’", "'")
+    for seed in ("can't recommend", "cannot recommend any", "won't name", "won't recommend",
+                 "i can't", "i won't", "i cannot"):
+        assert seed not in low, seed
+    assert "never write a sentence saying what you will not or cannot recommend, name or link." in low
