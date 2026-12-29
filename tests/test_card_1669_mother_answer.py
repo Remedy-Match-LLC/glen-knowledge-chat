@@ -1449,3 +1449,62 @@ def test_fireside_s_draft_is_read_before_careful_cuts_it(chat, monkeypatch, said
     assert _shows_2a(text) is shows, text
     for line in al.CONTACT_LINES:
         assert _once(text, line), text
+
+
+# ── round 15: a child and nursing at once; a memory read only on the retry ─────────────────
+NURSING_A_BABY = "I'm breastfeeding my four-month-old, what helps my energy?"
+
+
+def test_a_child_and_nursing_question_gets_the_caution_of_a_concierge_purchase(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    assert chat._not_for_children(NURSING_A_BABY, []).kind == "child"
+    caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
+    for bought, has in (("reverse-age", True), ("", False)):
+        r = chat.app.test_client().post("/begin/concierge/chat", json={
+            "query": NURSING_A_BABY, "bought_slug": bought, "history": [{"role": "user", "content": "hello"}]})
+        text, _ = _events(r)
+        assert (text.count(caution) == 1) is has, text
+        assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+
+
+@pytest.mark.parametrize("summary,caution_slug", [("She takes Reverse AGE daily.", "reverse-age"),
+                                                  ("She takes Microbiome daily.", None)])
+def test_a_memory_found_only_on_the_retry_is_read_for_2a(chat, monkeypatch, summary, caution_slug):
+    _check_says(chat, monkeypatch, False)
+    monkeypatch.setattr(chat, "_proved_email", lambda: "retry-1669@example.invalid")
+    monkeypatch.setattr(chat.ash_ally, "ENABLED", lambda: True)
+    monkeypatch.setattr(chat.ash_ally, "record_turn", lambda *a, **k: None)
+    reads = []
+
+    def get(cx, who):
+        reads.append(who)
+        if len(reads) == 1:
+            raise RuntimeError("first read fails")              # inside ally_overlay, which says nothing
+        return {"summary": summary, "dimensions": {}}
+    monkeypatch.setattr(chat.ash_ally.ash_map, "get", get)
+    text, _ = _events(_post_chat(chat))
+    assert len(reads) == 2, reads
+    assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    if caution_slug:
+        assert text.count(chat._PRODUCTS["products"][caution_slug]["warning"].strip()) == 1, text
+
+
+def test_a_blank_memory_on_the_retry_still_allows_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    monkeypatch.setattr(chat, "_proved_email", lambda: "retry-blank-1669@example.invalid")
+    monkeypatch.setattr(chat.ash_ally, "ENABLED", lambda: True)
+    monkeypatch.setattr(chat.ash_ally, "record_turn", lambda *a, **k: None)
+    monkeypatch.setattr(chat.ash_ally.ash_map, "get", lambda cx, who: {"summary": "", "dimensions": {}})
+    text, _ = _events(_post_chat(chat))
+    assert _shows_2a(text), text
+
+
+def test_a_child_and_nursing_question_gets_the_caution_of_an_upload(chat, monkeypatch):
+    """The upload is read inside the stream, before the answer's own gate reads the turn."""
+    _check_says(chat, monkeypatch, False)
+    _upload(chat, monkeypatch, REVERSE_AGE_ON_LABEL)
+    text, _ = _events(_post_chat(chat, query=NURSING_A_BABY, images=["data:image/png;base64,AAAA"],
+                                 images_consented=True))
+    caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
+    assert text.count(caution) == 1 and not _shows_2a(text), text
+    assert text.endswith("\n\n".join(al.CONTACT_LINES)), text

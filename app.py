@@ -5581,10 +5581,20 @@ def _ally_memory(subject):
         _remember_gate_context(ov)
     elif (subject or "").strip():
         def check():
+            # The overlay said nothing: blank, off, or its read failed. Read again. A memory
+            # found now is what the model did not see, but 2a reads it all the same, and one
+            # that names any product means no 2a.
             try:
-                if ash_ally.ENABLED():
-                    with db.connect(LOG_DB) as cx:
-                        ash_ally.ash_map.get(cx, subject)
+                if not ash_ally.ENABLED():
+                    return
+                with db.connect(LOG_DB) as cx:
+                    memory = ash_ally.ash_map.get(cx, subject)
+                if memory and not ash_ally._is_blank(memory):
+                    note = ash_ally.ash_map.context_block(memory)
+                    _remember_gate_context(note)
+                    products = (_PRODUCTS or {}).get("products", {}) or {}
+                    if _names_one_of(note, _all_product_names(products)):
+                        _no_2a_here()
             except Exception:  # noqa: BLE001 - unread, so no 2a
                 _no_2a_here()
         _for_2a_only(check)
@@ -5780,8 +5790,9 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products, every=())
     out.allowed = sorted(html.unescape(str((products.get(s) or {}).get("name") or s)).strip()
                          for s in allowed if s not in out)
     if nursing:
-        # Also when a child is named too: that question stays a child's, and still gets the caution.
-        convo = [*earlier, *every, *(t for _r, t in _guard_turns())]
+        # Also when a child is named too: that question stays a child's, and still gets the caution,
+        # of a product in the conversation or in what the chat was given (card #1669).
+        convo = [*earlier, *every, *(t for _r, t in _guard_turns()), *_gate_context()]
         out.nursing_cautions = _nursing_cautions_named(query, convo, products, names)
     out.query, out.every = str(query or ""), tuple(every or ())
     return out
