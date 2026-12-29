@@ -5564,6 +5564,37 @@ def _ally_memory(subject):
     return ov
 
 
+_ATTACHED_MARK = "[Attached: "      # the portal's stored thread names a file sent with a message
+
+
+def _earlier_upload_means_no_2a(history, session_id="", portal_email=""):
+    """Card #1669: a file sent in an earlier turn is not read again for 2a, so any sign of
+    one means no 2a. The signs the app keeps: a query_log row of this session with an image
+    count or extracted file text, and "[Attached: name]" that the portal adds to a message
+    in its stored thread (and so in a history built from it). The website's own history
+    carries no sign of an upload. A failed read means no 2a too."""
+    try:
+        if any(_ATTACHED_MARK in str((t.get("content") or t.get("text") or "") if isinstance(t, dict) else t)
+               for t in history or []):
+            _no_2a_here()
+            return
+        with _db_lock, db.connect(LOG_DB) as cx:
+            if session_id and cx.execute(
+                    "SELECT 1 FROM query_log WHERE session_id = ? AND (COALESCE(image_count, 0) > 0 "
+                    "OR COALESCE(extracted_image_data, '') <> '') LIMIT 1", (session_id,)).fetchone():
+                _no_2a_here()
+                return
+            if portal_email:
+                from dashboard import portal_chat as _pcm
+                _pcm.init_table(cx)                    # as the route does before it stores a turn
+                if cx.execute("SELECT 1 FROM portal_chat_messages WHERE email = ? AND content LIKE ? LIMIT 1",
+                              (portal_email, "%" + _ATTACHED_MARK + "%")).fetchone():
+                    _no_2a_here()
+    except Exception as e:  # noqa: BLE001 - unread, so no 2a
+        print(f"[chat] earlier uploads not read: {type(e).__name__}", flush=True)
+        _no_2a_here()
+
+
 def _remember_answer_draft(text):
     """Card #1669: every answer the model wrote for this request, kept as written, before any
     cut. 2a is decided on what the model said, not only on what is left to show."""
@@ -6475,8 +6506,10 @@ def _careful(text, ask_again=None, judge_again=True, deadline=None, fallback=Tru
 def _report_said(log_id) -> list:
     """What the visitor said in the chat a full report came from."""
     try:
-        turns = _report_turns(log_id)()[0]
+        turns, uploaded = _report_turns(log_id)()
         _remember_guard_turns(turns)                   # card #1669: the chat's answers too
+        if uploaded:
+            _no_2a_here()                              # card #1669: a file came, not read for 2a
         return [t for r, t in turns if r == "user"]
     except Exception:  # noqa: BLE001 - a report still answers its own question
         _no_2a_here()                                  # card #1669: unread, so no 2a
@@ -11382,6 +11415,7 @@ def chat():
         return jsonify({"error": "Empty query"}), 400
     _remember_gate_turns(_history_user_turns(history))
     _remember_guard_turns(history)                       # card #1669: every turn, both sides
+    _earlier_upload_means_no_2a(history, session_id=session_id)          # card #1669
 
     # Card #1669: the log holds the answer as the gate sent it, as the portal stores it,
     # without the follow-up marker lines the page reads and does not show.
@@ -12214,6 +12248,7 @@ def begin_match_chat():
         attachment_blocks, _ = _normalize_attachments(raw_images, raw_documents)
     _remember_gate_turns(_history_user_turns(history))
     _remember_guard_turns(history)                       # card #1669: every turn, both sides
+    _earlier_upload_means_no_2a(history, session_id=session_id)          # card #1669
 
     def generate():
         extracted_text = ""
@@ -21887,6 +21922,7 @@ def begin_concierge_chat():
 
     _remember_gate_turns(_history_user_turns(history))
     _remember_guard_turns(history)                       # card #1669: every turn, both sides
+    _earlier_upload_means_no_2a(history, session_id=session_id)          # card #1669
 
     def generate():
         if not is_member(session_id, email):
@@ -41369,6 +41405,7 @@ def api_portal_chat(token):
         email, portal.get("name") or "", query)
     _remember_gate_turns(_history_user_turns(history))
     _remember_guard_turns(history)                       # card #1669: every turn, both sides
+    _earlier_upload_means_no_2a(history, portal_email=email)             # card #1669
 
     def generate():
         if cart_added:

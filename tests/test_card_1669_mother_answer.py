@@ -1266,3 +1266,66 @@ def test_a_failed_prior_turns_read_means_no_2a(chat, monkeypatch):
     with chat.app.test_request_context():
         assert chat._chat_prior_user_turns([], "s-1669") == []
         assert chat._2a_withheld_by_route() is True
+
+
+# ── round 12: a file sent in an earlier turn ───────────────────────────────────────────────
+def _log_row(chat, sid, image_count=0, extracted=""):
+    with chat.sqlite3.connect(chat.LOG_DB) as cx:
+        cx.execute("INSERT INTO query_log (ts, query, level, answer, session_id, extracted_image_data, image_count) "
+                   "VALUES (?, 'what is this?', 'l', 'It is a label.', ?, ?, ?)",
+                   (chat.datetime.now(chat.timezone.utc).isoformat(), sid, extracted, image_count))
+
+
+@pytest.mark.parametrize("route", ["chat", "match", "concierge"])
+@pytest.mark.parametrize("count,extracted,shows", [(1, "", False), (0, "Bottle label: Kloud Mini", False), (0, "", True)])
+def test_an_upload_in_an_earlier_turn_of_the_session_means_no_2a(chat, monkeypatch, route, count, extracted, shows):
+    _check_says(chat, monkeypatch, False)
+    sid = f"earlier-upload-{route}-{count}-{bool(extracted)}"
+    _log_row(chat, sid, count, extracted)
+    path = {"chat": "/chat", "match": "/begin/match/chat", "concierge": "/begin/concierge/chat"}[route]
+    r = chat.app.test_client().post(path, json={
+        "query": NURSE_ENERGY, "level": "self-healing", "mode": "brief", "for_whom": "me", "session_id": sid,
+        "history": [{"role": "user", "content": "what is this?"}, {"role": "assistant", "content": "It is a label."}]})
+    text, _ = _events(r)
+    assert _shows_2a(text) is shows, text
+    assert text.endswith("\n\n".join(al.CONTACT_LINES)), text
+
+
+def test_the_portal_attached_mark_in_history_means_no_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    history = [{"role": "user", "content": "What does this say?\n[Attached: label.jpg]"},
+               {"role": "assistant", "content": "It lists the ingredients."}]
+    text, _ = _events(_post(chat, "portal", NURSE_ENERGY, history))
+    assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    text, _ = _events(_post(chat, "portal", NURSE_ENERGY, [history[1]]))
+    assert _shows_2a(text), text
+
+
+def test_the_portal_stored_thread_with_a_file_means_no_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    _post(chat, "portal", "hello")                                          # makes the portal
+    from dashboard import portal_chat as pc
+    with chat.sqlite3.connect(chat.LOG_DB) as cx:
+        pc.init_table(cx)
+        pc.add_message(cx, "route-test@example.invalid", pc.CLIENT, "Here it is\n[Attached: label.jpg]")
+    text, _ = _events(_post(chat, "portal", NURSE_ENERGY, []))
+    assert not _shows_2a(text), text
+
+
+def test_an_earlier_report_upload_means_no_2a(chat, monkeypatch):
+    _model_says(chat, monkeypatch, "Rest early.")
+    monkeypatch.setattr(chat, "_scoped_reply", lambda *a, **k: "")
+    for up, shows in ((False, True), (True, False)):
+        monkeypatch.setattr(chat, "_report_turns", lambda _id, up=up: (lambda: ([("user", "hello")], up)))
+        with chat.app.test_request_context():
+            out = chat._generate_full_answer(NURSE_ENERGY, "self-healing", log_id=1)[0]
+        assert _shows_2a(out) is shows, out
+
+
+def test_a_failed_earlier_upload_read_means_no_2a(chat, monkeypatch):
+    def down(*a, **k):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(chat.db, "connect", down)
+    with chat.app.test_request_context():
+        chat._earlier_upload_means_no_2a([], session_id="s")
+        assert chat._2a_withheld_by_route() is True
