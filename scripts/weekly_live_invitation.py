@@ -1589,7 +1589,8 @@ def run_correction(args, *, portal_check=None, find_contact=None, send=None, sle
 # minus the host's and test addresses, minus the weekly invitation's own suppression gate.
 # SES only, whatever LIVE_INVITE_TRANSPORT says. Same ledger tables, its own campaign id,
 # and NO day claim, so it neither blocks nor is blocked by the MasterClass invitation.
-# A dry run by default. --send needs --expect-count equal to the dry run's final count.
+# --dry-run or --send must be given, as in every mode. --send needs --expect-count and
+# --expect-hashes matching the dry run's final list.
 # ---------------------------------------------------------------------------
 GCC_CAMPAIGN_ID = "group-coaching-change-2026-12-29"
 GCC_CAMPAIGN_NAME = "Group Coaching Change | card 1614"
@@ -1825,9 +1826,16 @@ def _gcc_past_cutoff(clock):
     return clock() >= GCC_SEND_DEADLINE
 
 
-def _gcc_send_one_person(connect, email, first, waived, subject, send_one):
+# A row claimed but not sent because the cutoff passed between the claim and the send.
+# Neither a hold state nor a retryable one: _claim never takes it again, so no rerun mails
+# that person, and every rerun is refused anyway because the cutoff has passed.
+GCC_CUTOFF_STATUS = "cutoff_unsent"
+
+
+def _gcc_send_one_person(connect, email, first, waived, subject, send_one, clock):
     """Check, claim, build, send and record one person. No portal token and no day claim.
-    Returns the row's final status, or 'held' when another run holds the row."""
+    Returns the row's final status, 'held' when another run holds the row, or 'cutoff'
+    when the cutoff passed after the claim: nothing was sent and the row is marked."""
     with connect() as cx:
         if (_suppressed_for_invitation(cx, email, waived)
                 or _gcc_block_reason(cx, email) is not None):
@@ -1846,6 +1854,12 @@ def _gcc_send_one_person(connect, email, first, waived, subject, send_one):
             _record_recipient(cx, GCC_CAMPAIGN_ID, email, "", "", "failed",
                               f"before send: {type(exc).__name__}")
         raise
+    # Review round 4: the last check, after the claim was committed, right before SES.
+    if _gcc_past_cutoff(clock):
+        with connect() as cx:
+            _record_recipient(cx, GCC_CAMPAIGN_ID, email, "", "", GCC_CUTOFF_STATUS,
+                              "cutoff passed after the claim; not sent")
+        return "cutoff"
     status, message_id, error = send_one(email, subject, text, body_html)
     with connect() as cx:
         _record_recipient(cx, GCC_CAMPAIGN_ID, email, "", message_id, status, error)
@@ -1974,7 +1988,12 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, clock=None):
                     final = "stopped_cutoff"
                     counts["left_unsent_at_cutoff"] = len(sendable) - index
                     break
-                status = _gcc_send_one_person(connect, email, first, waived, subject, send_one)
+                status = _gcc_send_one_person(connect, email, first, waived, subject,
+                                              send_one, clock)
+                if status == "cutoff":
+                    final = "stopped_cutoff"
+                    counts["left_unsent_at_cutoff"] = len(sendable) - index
+                    break
                 if status == "held":
                     counts["held_by_other_run"] += 1
                     continue
@@ -2073,7 +2092,13 @@ def main():
         # The launcher passes this with --transport. A sender from before the SES path
         # rejects the unknown argument, so a job sent ahead of the deploy cannot quietly
         # run the GHL path instead.
-        if args.expect_transport and _transport() != args.expect_transport:
+        if args.group_coaching_change_1614:
+            # This mode always sends through SES, whatever LIVE_INVITE_TRANSPORT says, so
+            # --expect-transport is checked against the transport actually used.
+            if args.expect_transport and args.expect_transport != "ses":
+                raise RuntimeError(f"--group-coaching-change-1614 sends through ses, "
+                                   f"expected {args.expect_transport}")
+        elif args.expect_transport and _transport() != args.expect_transport:
             raise RuntimeError(f"transport is {_transport()}, expected {args.expect_transport}")
         if args.group_coaching_change_1614:
             if (args.masterclass_only or args.correction or args.test_to

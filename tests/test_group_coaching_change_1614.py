@@ -543,3 +543,43 @@ def test_a_missing_person_refuses_and_is_named(rig):
 def test_the_colon_form_of_the_hashes_is_accepted(rig):
     assert rig.go(expect_hashes=_hashes(FINAL, ":")) == 0
     assert sorted(m["email"] for m in rig.sent) == FINAL
+
+
+# ── review round 4: the cutoff after the claim, --expect-transport ────────────
+
+def test_a_cutoff_between_the_claim_and_the_send_marks_the_row_and_stops(rig, monkeypatch,
+                                                                         capsys):
+    from zoneinfo import ZoneInfo
+    hst = ZoneInfo("Pacific/Honolulu")
+    rig.clock.now = datetime(2026, 12, 29, 13, 59, tzinfo=hst)
+    real_claim = rig.weekly._claim
+
+    def claim_then_tick(cx, campaign_id, email):
+        won = real_claim(cx, campaign_id, email)     # committed inside _claim
+        rig.clock.now = datetime(2026, 12, 29, 14, 0, tzinfo=hst)
+        return won
+    monkeypatch.setattr(rig.weekly, "_claim", claim_then_tick)
+    assert rig.go() == 7
+    assert rig.sent == []
+    assert _rows(rig.path) == {ANA: "cutoff_unsent"}     # BEN never claimed
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert report["status"] == "stopped_cutoff"
+    assert report["counts"]["left_unsent_at_cutoff"] == 2
+    # The marked row is never claimed again by a later run.
+    cx = sqlite3.connect(rig.path)
+    assert real_claim(cx, "group-coaching-change-2026-12-29", ANA) is False
+    cx.close()
+
+
+def test_expect_transport_is_checked_against_ses_in_this_mode(monkeypatch):
+    weekly = _weekly()
+    day = ["--dry-run", "--date", "2026-12-29", "--group-coaching-change-1614"]
+    monkeypatch.setenv("LIVE_INVITE_TRANSPORT", "ghl")     # the env does not decide here
+    assert _main(weekly, monkeypatch, day + ["--expect-transport", "ses"]) == ["gcc"]
+    assert _main(weekly, monkeypatch, day + ["--expect-transport", "ghl"],
+                 refusal="--group-coaching-change-1614 sends through ses, "
+                         "expected ghl") == []
+    # The other modes still check the environment's transport.
+    assert _main(weekly, monkeypatch, ["--dry-run", "--date", "2026-12-29",
+                                       "--expect-transport", "ses"],
+                 refusal="transport is ghl, expected ses") == []
