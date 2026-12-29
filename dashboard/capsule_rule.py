@@ -83,9 +83,14 @@ def _rule(exceptions):
         "or list it as a source.")
 
 
-RULE = _rule(EXCEPTIONS)
+# 2026-12-29, live fault: knowledge's live reads (logs 4168-4172) showed the model paraphrasing and
+# widening the size 4 answer, and saying "Yes, you can open" a capsule. Until a code-written answer
+# replaces it, the size 4 answer is left out of the prompt everywhere. SIZE4_ANSWER and DRCAPS are
+# kept for that build.
+_PROMPT_EXCEPTIONS = [e for e in EXCEPTIONS if e["name"] == "microbiome-directions"]
+RULE = _rule(_PROMPT_EXCEPTIONS)
 
 # For practitioner_chat.scoped_reply (practitioner, client and invoice chats). That module
 # forbids Remedy Match links and products off the catalogue it is given, so the size 4 answer,
 # which links Empty Vegicaps, is left out there. Microbiome's directions stay.
-SCOPED_RULE = _rule([e for e in EXCEPTIONS if e["name"] == "microbiome-directions"])
+SCOPED_RULE = _rule(_PROMPT_EXCEPTIONS)
