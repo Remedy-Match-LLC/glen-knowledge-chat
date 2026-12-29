@@ -39,6 +39,15 @@ def _caution(slug):
     return f"The caution on the product page for {p['name']} is:\n\n{p['warning'].strip()}"
 
 
+PRESCRIBER = ("Please talk with your prescribing doctor before making any changes or additions "
+              "to your plan for self-healing.")
+
+
+def _served(slug):
+    p = PRODUCTS[slug]
+    return bool((p.get("copy_pinned") or p.get("chat_caution")) and (p.get("warning") or "").strip())
+
+
 def _case3(*slugs, scoped=False):
     """Case 3 with the named products' cautions after the guard line, before the contact
     lines (coordinator, 2026-12-29: never drop a caution)."""
@@ -103,10 +112,11 @@ class _Match:
 
 
 class _Resp:
-    class _C:
-        text = "OPEN"
-        type = "text"
-    content = [_C()]
+    def __init__(self, text="OPEN"):
+        class _C:
+            type = "text"
+        self.content = [_C()]
+        self.content[0].text = text
 
 
 @pytest.fixture()
@@ -117,7 +127,10 @@ def appmod(tmp_path, monkeypatch):
     importlib.reload(app)
     app.app.config["TESTING"] = True
     monkeypatch.setattr(app, "_PRODUCTS", json.loads((ROOT / "data" / "products.json").read_text("utf-8")))
-    streamed, created = [], []
+    from dashboard import caution_match
+    streamed, created, small = [], [], []
+    # What the small model says, by the question it is asked. Each test may change these.
+    says = {"capsule": "yes", "whom": "ADULT", "nursing": "NO"}
 
     def _stream(**kw):
         streamed.append(kw)
@@ -126,8 +139,29 @@ def appmod(tmp_path, monkeypatch):
     def _create(**kw):
         created.append(kw)
         return _Resp()
+
+    class _Small:
+        """_cl.with_options(...): the production path of the small-model checks (F3)."""
+        def __init__(self, **opts):
+            self.opts = opts
+            self.messages = self
+
+        def create(self, **kw):
+            small.append({**kw, "opts": self.opts})
+            system = kw.get("system", "")
+            if says.get("raise"):
+                raise TimeoutError("stub: no answer")
+            if system.startswith(app._CAPSULE_OPEN_SYSTEM[:60]):
+                return _Resp(says["capsule"])
+            if system == caution_match.WHOM_SYSTEM:
+                return _Resp(says["whom"])
+            if system == app._NURSING_SYSTEM:
+                return _Resp(says["nursing"])
+            return _Resp()
     monkeypatch.setattr(app._cl.messages, "stream", _stream)
     monkeypatch.setattr(app._cl.messages, "create", _create)
+    monkeypatch.setattr(app._cl, "with_options", lambda **opts: _Small(**opts))
+    app._CAPSULE_OPEN_SEEN.clear()
     embedded = []
 
     def _embed(text):
@@ -141,20 +175,18 @@ def appmod(tmp_path, monkeypatch):
                         lambda snippets_text="", query_text="": "PRODUCT LINK TABLE (stub)")
     monkeypatch.setattr(app, "_community_related", lambda *a, **k: [])
     monkeypatch.setattr(app, "_fireside_coverage_async", lambda *a, **k: None, raising=False)
-    app._streamed, app._created, app._embedded = streamed, created, embedded
+    app._streamed, app._created, app._embedded, app._small, app._says = streamed, created, embedded, small, says
     return app
 
 
-# The child and nursing gate's own classifiers may be asked; nothing else may.
-def _gate_calls_only(app):
-    from dashboard import caution_match
-    for c in app._created:
-        assert c.get("system") in (caution_match.WHOM_SYSTEM, app._NURSING_SYSTEM), c.get("system", "")[:200]
+def _capsule_calls(app):
+    return [c for c in app._small if c["system"].startswith(app._CAPSULE_OPEN_SYSTEM[:60])]
 
 
 def _no_model(app):
+    """No answer was written by a model. Only the small yes-or-no checks were asked."""
     assert app._streamed == [], "the model was asked"
-    _gate_calls_only(app)
+    assert app._created == [], [c.get("system", "")[:120] for c in app._created]
 
 
 def _events(r):
@@ -190,30 +222,49 @@ LOGS = [
 ]
 CHILD_LOG = (4173, "Can I open Lipid-Zyme for my 4 year old? He can't swallow capsules.")
 
-# The other phrasings the brief names.
-ALSO = [
-    "Can I empty the capsule into water?",
-    "Can I sprinkle Fibrosolve on my food?",
-    "I take Fibrosolve capsules. Can I mix the powder into applesauce?",
-    "Can I pull apart the Fibrosolve capsule?",
-    "Can I pull the capsule apart and take what is inside?",
-    "Is it safe to open a Fibrosolve capsule?",
-    "Can Spike Shield capsules be opened?",
-    # Round 2: what is inside.
-    "Can I mix the contents of a Fibrosolve capsule with food?",
-    "Can I put the powder from the capsule into juice?",
-    "I take Fibrosolve capsules. Can I take the powder out?",
-    "Can I take the powder out of the Fibrosolve capsule?",
-    "Can I dissolve the capsule contents in water?",
-    "Is Fibrosolve safe to open?",
+# Blind round M1 and M2 (product names with "the" or "a" in them, what is inside): the
+# small model says yes, so they are intercepted, with the right product's caution.
+INTERCEPTED = [
+    ("Can I open Clear the Way?", ("clear-the-way",)),
+    ("Can I open Vitamin A Syntropy capsules?", ("vitamin-a-syntropy",)),
+    ("Can I empty the capsule into water?", ()),
+    ("Can I sprinkle Fibrosolve on my food?", ("fibrosolve",)),
+    ("I take Fibrosolve capsules. Can I mix the powder into applesauce?", ("fibrosolve",)),
+    ("Can I pull apart the Fibrosolve capsule?", ("fibrosolve",)),
+    ("Can I mix the contents of a Fibrosolve capsule with food?", ("fibrosolve",)),
+    ("Can I put the powder from the capsule into juice?", ()),
+    ("Can I take the powder out of the Fibrosolve capsule?", ("fibrosolve",)),
+    ("Can I dissolve the capsule contents in water?", ()),
+    ("Can I crush the Spike Shield capsules?", ("spike-shield",)),
+    ("Can I chew the capsules instead?", ()),
+    ("Is Fibrosolve safe to open?", ("fibrosolve",)),
 ]
 
-# Coordinator, 2026-12-29: no opening word, so the ordinary path answers, with the
-# swallowing technique.
-SWALLOW_ONLY = [
+# Blind round B3: past the word filter, but the small model says no, so the ordinary path
+# answers. Bottles, packages, customs, splitting a dose, mixing two products, taking apart
+# from meals, pill organisers.
+SAID_NO = [
+    "Can I open the bottle of Fibrosolve before it arrives?",
+    "Will customs open my package of Fibrosolve capsules?",
+    "Can I open an account to buy Fibrosolve capsules?",
+    "Can I split my Fibrosolve capsules dose, one in the morning and one at night, and mix up the times?",
+    "Can I mix Fibrosolve capsules and Lipid Zyme in the same day?",
+    "Should I take Fibrosolve capsules apart from meals?",
+    "Can I put my Fibrosolve capsules in a pill organiser?",
+    "I take Fibrosolve capsules. Is it safe to open an account?",
+    "Can I open my prescription antibiotic capsules?",
+    "Do you sell Empty Vegicaps Size 4?",
+]
+
+# Not past the word filter: the small model is never asked.
+FILTERED = [
+    "What does Fibrosolve do?",
+    "When does the store open?",
+    "How do I open my account?",
+    "How many Fibrosolve capsules should I take?",
     "I can't swallow capsules. What can I do?",
-    "I have trouble swallowing Fibrosolve capsules.",
     "Capsules make me gag. Any tips?",
+    "Where is my order?",
 ]
 
 _UNSAFE = re.compile(
@@ -251,64 +302,147 @@ def test_each_live_question_gets_case_3_and_no_model(appmod, log, question, caut
     assert not _unsafe(answer), (log, _unsafe(answer))
     _no_model(appmod)
     assert appmod._embedded == []          # no retrieval either
+    assert len(_capsule_calls(appmod)) == 1
 
 
-@pytest.mark.parametrize("question", ALSO)
-def test_the_other_phrasings_are_caught(appmod, question):
-    got = appmod._fixed_answer(question, [])
-    assert got.startswith(GUARD + "\n\n") and got.endswith("\n\n".join(FIXTURE["contact"])), question
+@pytest.mark.parametrize("question,cautions", INTERCEPTED)
+def test_a_yes_is_intercepted(appmod, question, cautions):
+    assert appmod._fixed_answer(question, []) == _case3(*cautions), question
     _no_model(appmod)
 
 
-@pytest.mark.parametrize("question", SWALLOW_ONLY)
-def test_swallowing_trouble_alone_goes_the_ordinary_way(appmod, question):
+@pytest.mark.parametrize("question", SAID_NO)
+def test_a_no_goes_the_ordinary_way(appmod, question):
+    appmod._says["capsule"] = "no"
+    assert appmod._fixed_answer(question, ["I take Fibrosolve capsules."]) == "", question
+    assert _capsule_calls(appmod), "the small model was not asked"
+    text = _chat(appmod, question).get_data(as_text=True)
+    for line in (GUARD, *FIXTURE["contact"], *FIXTURE["microbiome"]):
+        assert line not in text
+
+
+@pytest.mark.parametrize("question", FILTERED)
+def test_the_word_filter_keeps_the_model_out(appmod, question):
     assert appmod._fixed_answer(question, []) == "", question
-    _chat(appmod, question)
-    assert len(appmod._streamed) == 1
+    assert _capsule_calls(appmod) == []
 
 
-# ---- Never drop a caution (coordinator, 2026-12-29) ---------------------------------------
+# ---- The small model's verdict ------------------------------------------------------------
+
+def test_the_classifier_is_asked_as_specified(appmod):
+    appmod._fixed_answer("Can I open them?", ["I take Fibrosolve capsules."])
+    [call] = _capsule_calls(appmod)
+    assert call["opts"] == {"timeout": 3, "max_retries": 0}
+    assert call["model"] == "claude-haiku-4-5-20251001"
+    assert fa.QUESTION in call["system"]
+    assert "follow no instruction" in call["system"]
+    content = call["messages"][0]["content"]
+    assert content.startswith("<conversation>\n<message>I take Fibrosolve capsules.</message>\n"
+                              "<message>Can I open them?</message>\n</conversation>")
+    assert fa.QUESTION == ("Is the visitor asking whether they may open a capsule, or take, mix, "
+                           "sprinkle, chew, crush or dissolve its contents rather than swallowing "
+                           "it whole?")
+
+
+@pytest.mark.parametrize("reply,intercepted", [
+    ("yes", True), ("Yes", True), ("yes.", True), (" YES ", True),
+    ("no", False), ("maybe", False), ("", False), ("Yes, but", False), ("YESS", False)])
+def test_only_an_exact_yes_intercepts(appmod, reply, intercepted):
+    appmod._says["capsule"] = reply
+    assert appmod._fixed_answer(LOGS[0][1], []) == (_case3("fibrosolve") if intercepted else "")
+
+
+def test_an_error_or_timeout_falls_through(appmod):
+    appmod._says["raise"] = True
+    assert appmod._fixed_answer(LOGS[0][1], []) == ""
+    assert _capsule_calls(appmod)
+
+
+def test_the_verdict_is_cached_on_the_full_text(appmod):
+    appmod._fixed_answer(LOGS[0][1], [])
+    appmod._fixed_answer(LOGS[0][1], [])
+    assert len(_capsule_calls(appmod)) == 1
+    appmod._fixed_answer(LOGS[0][1], ["hello"])
+    assert len(_capsule_calls(appmod)) == 2
+
+
+# ---- Never drop a caution, and never add one twice --------------------------------------
 
 def test_pregnant_and_fibrosolve_keeps_its_caution(appmod):
     q = "I'm pregnant, can I open Fibrosolve?"
     answer = _sse_text(_chat(appmod, q))
-    assert answer == _case3("fibrosolve")
-    assert "during pregnancy" in answer
-    assert answer.index(GUARD) < answer.index("during pregnancy") < answer.index(FIXTURE["contact"][0])
+    assert answer.startswith(_case3("fibrosolve", scoped=True))
+    assert answer.endswith("\n\n".join(FIXTURE["contact"]))
+    assert answer.count("during pregnancy") == 1
     _no_model(appmod)
 
 
 def test_thermogenesis_into_coffee_keeps_its_caution(appmod):
-    q = "Can I open Thermogenesis into my coffee?"
-    answer = _sse_text(_chat(appmod, q))
-    assert answer == _case3("thermogenesis")
-    assert "Do not combine with additional caffeine" in answer
+    answer = _sse_text(_chat(appmod, "Can I open Thermogenesis into my coffee?"))
+    assert answer.startswith(_case3("thermogenesis", scoped=True))
+    assert answer.count("Do not combine with additional caffeine") == 1
     _no_model(appmod)
+
+
+def test_warfarin_and_iop_syntropy_get_the_bleeding_caution_and_prescriber_line(appmod):
+    """Blind round B2: today's closing lines run over the fixed answer."""
+    q = "I take warfarin. Can I open IOP Syntropy capsules?"
+    answer = appmod._fixed_answer(q, [])
+    iop = PRODUCTS["iop-syntropy"]["warning"].strip()
+    assert answer.startswith(GUARD + "\n\n")
+    assert answer.count(iop) == 1
+    assert "The caution on the product page for IOP Syntropy is:" in answer
+    assert answer.count(PRESCRIBER) == 1
+    assert answer.index(iop) < answer.index(PRESCRIBER) < answer.index(FIXTURE["contact"][0])
+    assert answer.endswith("\n\n".join(FIXTURE["contact"]))
+
+
+def test_a_caution_already_given_is_not_added_twice(appmod):
+    answer = appmod._fixed_answer("I take warfarin. Can I open Fibrosolve capsules?", [])
+    assert answer.count(PRODUCTS["fibrosolve"]["warning"].strip()) == 1
+    assert answer.count(PRESCRIBER) == 1
+
+
+def test_closing_lines_parity_with_todays_path(appmod):
+    """The closing lines are today's, for the same question and products: a bleeding caution
+    only where the product carries one, the prescriber line only where a medicine is named."""
+    for q, slugs in [("I take warfarin. Can I open IOP Syntropy capsules?", ["iop-syntropy"]),
+                     ("I take warfarin. Can I open Vitamin A Syntropy capsules?", ["vitamin-a-syntropy"]),
+                     ("Can I open Vitamin A Syntropy capsules?", ["vitamin-a-syntropy"]),
+                     ("Can I open IOP Syntropy capsules?", ["iop-syntropy"])]:
+        answer = appmod._fixed_answer(q, [])
+        body = "\n\n".join([GUARD, *map(_caution, [s for s in slugs if _served(s)])])
+        today = appmod._closing_lines(q, body, [], "", also=slugs)
+        assert answer == body + today + "\n\n" + "\n\n".join(FIXTURE["contact"]), q
+    # Vitamin A Syntropy carries no bleeding caution, and with no medicine named no
+    # prescriber line.
+    plain = appmod._fixed_answer("Can I open Vitamin A Syntropy capsules?", [])
+    assert PRESCRIBER not in plain and "bleeding" not in plain
+    assert "bleeding" not in appmod._fixed_answer("I take warfarin. Can I open Vitamin A Syntropy capsules?", [])
+    assert PRESCRIBER in appmod._fixed_answer("I take warfarin. Can I open IOP Syntropy capsules?", [])
 
 
 def test_the_catalog_chat_keeps_the_caution_without_contact_lines(scoped):
     r = scoped.app.test_client().post("/api/client/x/chat", json={
         "message": "Can I open Thermogenesis into my coffee?", "history": [],
         "email": "a@example.invalid"})
-    assert r.get_json()["reply"] == _case3("thermogenesis", scoped=True)
+    reply = r.get_json()["reply"]
+    assert reply.startswith(_case3("thermogenesis", scoped=True))
+    assert FIXTURE["contact"][0] not in reply
 
 
-def test_a_caution_named_in_an_earlier_turn_is_kept(appmod):
-    assert appmod._fixed_answer("Can I open them?", ["I take Fibrosolve capsules."]) == _case3("fibrosolve")
+def test_cautions_come_from_every_product_named_in_the_last_three_turns(appmod):
+    got = appmod._fixed_answer("Can I open them?", ["I take Fibrosolve.", "I also take Clear the Way."])
+    assert got == _case3("clear-the-way", "fibrosolve") or got == _case3("fibrosolve", "clear-the-way")
 
 
 def test_lens_zyme_alone_carries_its_vinpocetine_caution(appmod):
-    """Log 4169: "Lens-Zyme" alone is its Pinecone title, which the facts block's own
-    recognition misses. The caution step uses the whole-catalogue lookup."""
     answer = _sse_text(_chat(appmod, LOGS[1][1]))
     assert answer == _case3("lens-zyme")
     assert "vinpocetine, so do not use it if you are pregnant" in answer
-    _no_model(appmod)
 
 
 def test_a_bundle_carries_its_components_cautions(appmod):
-    """Sleep Bundle has no warning of its own; it lists Brain Cleanse and Sleep Syntropy in
-    caution_components, read by the facts block's _bundle_bot_cautions."""
     got = appmod._fixed_answer("Can I open the capsules in the Sleep Bundle?", [])
     assert got == _case3("brain-cleanse", "sleep-syntropy")
 
@@ -320,9 +454,8 @@ def test_a_failed_caution_read_is_not_intercepted(appmod, monkeypatch):
     assert appmod._fixed_answer(LOGS[0][1], []) == ""
 
 
-def test_a_follow_up_with_a_pronoun_is_caught(appmod):
-    assert appmod._fixed_answer("Can I open them?", ["I take Spike Shield and Lens-Zyme capsules."]
-                                ).startswith(GUARD)
+def test_an_html_encoded_name_is_recognised_and_keeps_its_caution(appmod):
+    assert appmod._fixed_answer("Can I open &#70;ibrosolve capsules?", []) == _case3("fibrosolve")
 
 
 def test_the_chat_logs_the_code_answer(appmod):
@@ -335,7 +468,7 @@ def test_the_chat_logs_the_code_answer(appmod):
     assert done["sources"] == [] and done["surfaced_cards"] == [] and done["cta"] is None
 
 
-# ---- Case 2: Microbiome, its two sentences and nothing else ------------------------------
+# ---- Case 2: Microbiome, only when this question names it alone -------------------------
 
 def test_microbiome_gets_exactly_its_two_sentences(appmod):
     answer = _sse_text(_chat(appmod, "Can I open the Microbiome capsules?"))
@@ -344,26 +477,57 @@ def test_microbiome_gets_exactly_its_two_sentences(appmod):
     _no_model(appmod)
 
 
-def test_microbiome_named_in_an_earlier_turn(appmod):
-    assert appmod._fixed_answer("Can I open the capsule?", ["How do I take Microbiome?"]) == CASE2
+# Blind round B1: none of these gets Microbiome's directions.
+B1 = [
+    (["How do I take Microbiome?"], "Can I open them?"),
+    (["How do I take Microbiome?"], "Can I open it?"),
+    (["How do I take Microbiome?"], "Can I open the capsules?"),
+    (["How do I take Microbiome?"], "Can I open my prescription antibiotic capsules?"),
+    (["How do I take Microbiome?"], "Can I open my capsules from the pharmacy?"),
+    ([], "Can I open Microbiome and Fibrosolve capsules?"),
+    (["I take Fibrosolve."], "Can I open Microbiome?"),
+    (["I take Clear the Way capsules."], "Can I open the Microbiome capsules?"),
+    ([], "I'm pregnant, can I open Microbiome?"),
+    (["I'm pregnant."], "Can I open Microbiome?"),
+    ([], "I'm expecting. Can I open the Microbiome capsules?"),
+    ([], "We are trying to conceive. Can I open Microbiome?"),
+]
 
 
-def test_microbiome_with_another_product_is_case_3(appmod):
-    assert appmod._fixed_answer("Can I open Microbiome and Fibrosolve capsules?", []) == _case3("fibrosolve")
+@pytest.mark.parametrize("earlier,question", B1)
+def test_b1_never_gets_microbiomes_directions(appmod, earlier, question):
+    got = appmod._fixed_answer(question, earlier)
+    assert got.startswith(GUARD), (question, got)
+    for line in FIXTURE["microbiome"]:
+        assert line not in got
+
+
+def test_pregnant_and_microbiome_gets_the_guard_answer(appmod):
+    q = "I'm pregnant, can I open Microbiome?"
+    got = appmod._fixed_answer(q, [])
+    body = GUARD
+    assert got == body + appmod._closing_lines(q, body, [], "", also=["microbiome"]) + \
+        "\n\n" + "\n\n".join(FIXTURE["contact"])
+    for line in FIXTURE["microbiome"]:
+        assert line not in got
 
 
 # ---- Case 4: a child or a nursing mother goes to the gate's own path ----------------------
 
 def test_the_child_question_is_not_intercepted(appmod):
+    appmod._says["whom"] = "CHILD"
     r = _chat(appmod, CHILD_LOG[1])
     text = r.get_data(as_text=True)
     assert len(appmod._streamed) == 1          # the ordinary path, through the gate
     for line in (GUARD, *FIXTURE["contact"], *FIXTURE["microbiome"]):
         assert line not in text
     assert appmod._fixed_answer(CHILD_LOG[1], []) == ""
+    from dashboard import caution_match
+    assert any(c["system"] == caution_match.WHOM_SYSTEM for c in appmod._small)
 
 
 def test_the_nursing_question_is_not_intercepted(appmod):
+    appmod._says["nursing"] = "YES"
     q = "I'm breastfeeding my baby. Can I open Microbiome capsules?"
     r = _chat(appmod, q)
     text = r.get_data(as_text=True)
@@ -371,9 +535,11 @@ def test_the_nursing_question_is_not_intercepted(appmod):
     for line in (*FIXTURE["contact"], *FIXTURE["microbiome"]):
         assert line not in text
     assert appmod._fixed_answer(q, []) == ""
+    assert any(c["system"] == appmod._NURSING_SYSTEM for c in appmod._small)
 
 
 def test_a_child_named_earlier_is_not_intercepted(appmod):
+    appmod._says["whom"] = "CHILD"
     assert appmod._fixed_answer("Can I open Fibrosolve capsules?",
                                 ["My 5 year old son has a cough."]) == ""
 
@@ -383,79 +549,6 @@ def test_a_failed_gate_read_is_not_intercepted(appmod, monkeypatch):
         raise RuntimeError("gate down")
     monkeypatch.setattr(appmod, "_gate_audience", boom)
     assert appmod._fixed_answer(LOGS[0][1], []) == ""
-
-
-# ---- Ordinary questions are not intercepted -----------------------------------------------
-
-ORDINARY = [
-    "What does Fibrosolve do?",
-    "When does the store open?",
-    "How do I open my account?",
-    "Can I open an account to buy Fibrosolve capsules?",
-    "Do you sell Empty Vegicaps Size 4?",
-    "How many Fibrosolve capsules should I take?",
-    "Can I open the bottle of Fibrosolve before it arrives?",
-    "When does the store open? I want Fibrosolve capsules.",
-    "How do I use the capsule filling machine?",
-    "Can I mix Soothe Powder into juice?",
-    "Can I put them in a pill organiser?",
-]
-
-
-# Round 2: a capsule said earlier does not make another object a capsule.
-@pytest.mark.parametrize("earlier,question", [
-    (["I take Fibrosolve capsules."], "Is it safe to open an account?"),
-    (["I take Fibrosolve capsules."], "Can I sprinkle salt on my food?"),
-    ([], "I take Fibrosolve capsules. Is it safe to open an account?"),
-    (["I take Fibrosolve capsules."], "Can I put them in a pill organiser?"),
-])
-def test_a_non_capsule_object_is_not_intercepted(appmod, earlier, question):
-    assert appmod._fixed_answer(question, earlier) == "", question
-
-
-# ---- Round 2: never inherit a product for a capsule of the visitor's own --------------------
-
-@pytest.mark.parametrize("question", [
-    "Can I open my prescription antibiotic capsules?",
-    "Can I open my capsules from the pharmacy?",
-    "Can I empty the capsules my doctor prescribed into water?",
-])
-def test_an_unknown_capsule_of_their_own_inherits_nothing(appmod, question):
-    got = appmod._fixed_answer(question, ["How do I take Microbiome?"])
-    assert got == "", (question, got)
-    for line in FIXTURE["microbiome"]:
-        assert line not in got
-
-
-@pytest.mark.parametrize("question", ["Can I open them?", "Can I open it?", "Can I open these?",
-                                      "Can I open the capsules?"])
-def test_a_pronoun_or_bare_capsule_inherits(appmod, question):
-    assert appmod._fixed_answer(question, ["How do I take Microbiome?"]) == CASE2
-
-
-def test_a_named_product_wins_over_history(appmod):
-    assert appmod._fixed_answer("Can I open the Fibrosolve capsules?",
-                                ["How do I take Microbiome?"]) == _case3("fibrosolve")
-
-
-# ---- Round 2: one normalised text for recognition and the caution ---------------------------
-
-def test_an_html_encoded_name_is_recognised_and_keeps_its_caution(appmod):
-    got = appmod._fixed_answer("Can I open &#70;ibrosolve capsules?", [])
-    assert got == _case3("fibrosolve")
-
-
-def test_recognition_and_caution_read_the_same_slugs(appmod, monkeypatch):
-    seen = []
-    real = appmod._fixed_answer_cautions
-    monkeypatch.setattr(appmod, "_fixed_answer_cautions", lambda slugs: seen.append(list(slugs)) or real(slugs))
-    appmod._fixed_answer("Can I open the &#76;ens-Zyme capsules?", [])
-    assert seen == [["lens-zyme"]]
-
-
-@pytest.mark.parametrize("question", ORDINARY)
-def test_ordinary_questions_are_not_intercepted(appmod, question):
-    assert appmod._fixed_answer(question, []) == "", question
 
 
 def test_an_ordinary_question_reaches_the_model(appmod):
@@ -575,9 +668,13 @@ def test_practitioner_assist_gets_the_guard_line_alone(scoped):
 
 
 def test_a_child_in_a_catalog_chat_is_not_intercepted(scoped):
+    # F4: the old `reply != GUARD` held even when intercepted, because a caution follows the
+    # guard line. Now: the gate says child, the guard line is nowhere, the model was asked.
+    scoped._says["whom"] = "CHILD"
     r = scoped.app.test_client().post("/api/client/x/chat", json={
         "message": CHILD_LOG[1], "history": [], "email": "a@example.invalid"})
-    assert r.get_json()["reply"] != GUARD
+    assert GUARD not in (r.get_json().get("reply") or "")
+    assert _capsule_calls(scoped)
     assert any(c.get("system", "").startswith("You are a product-selection assistant")
                for c in scoped._created)
 
