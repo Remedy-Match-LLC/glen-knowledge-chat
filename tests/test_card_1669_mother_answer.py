@@ -216,16 +216,20 @@ def test_the_emailed_report_and_the_scan_chat_get_the_lines_once(chat, q, first)
 
 
 # ── streamed and non-streamed are the same ────────────────────────────────────
-@pytest.mark.parametrize("q", [LOG_4161, NURSING, NURSING_REVERSE_AGE])
-def test_streamed_and_non_streamed_match(chat, q):
+@pytest.mark.parametrize("q,shows", [(LOG_4161, False), (NURSING, True), (NURSING_REVERSE_AGE, False)])
+def test_streamed_and_non_streamed_match(chat, q, shows):
+    """Inside a request, as on every route (round 10: no request means no 2a)."""
     call = dict(model="m", max_tokens=100, system="S", messages=[{"role": "user", "content": q}])
-    streamed = "".join(chat._client_tokens(q, [], **dict(call)))
-    plain = chat._client_text(q, [], **dict(call))
+    with chat.app.test_request_context():
+        streamed = "".join(chat._client_tokens(q, [], **dict(call)))
+        # Read again, as the route's last check does, nothing is added twice.
+        barred = chat._not_for_children(q, [])
+        assert chat._without_barred(streamed, barred, q) == streamed
+    with chat.app.test_request_context():
+        plain = chat._client_text(q, [], **dict(call))
     assert streamed == plain
     assert streamed.count(al.CONTACT_LINES[0]) == 1
-    # Read again, as the route's last check does, nothing is added twice.
-    barred = chat._not_for_children(q, [])
-    assert chat._without_barred(streamed, barred, q) == streamed
+    assert _shows_2a(streamed) is shows, streamed
 
 
 def test_the_lines_go_before_the_follow_up_markers(chat):
@@ -1147,3 +1151,118 @@ def test_a_failed_gate_events_history_read_means_no_2a(chat):
 def _events_text(gen):
     return "".join(json.loads(x[6:]).get("token", "") for e in gen for x in str(e).splitlines()
                    if x.startswith("data: "))
+
+
+# ── round 11: what the chat was given besides the conversation ─────────────────────────────
+REVERSE_AGE_ON_LABEL = "Bottle label: Reverse AGE"
+
+
+def _caution_no_2a(chat, text, slug="reverse-age"):
+    caution = chat._PRODUCTS["products"][slug]["warning"].strip()
+    return text.count(caution) == 1 and not _shows_2a(text) and al.AGE_WEIGHT_LINE not in text \
+        and text.endswith("\n\n".join(al.CONTACT_LINES))
+
+
+def _upload(chat, monkeypatch, read):
+    monkeypatch.setattr(chat, "_normalize_attachments", lambda imgs, docs: ([{"type": "image"}], []))
+    monkeypatch.setattr(chat, "extract_attachment_content", lambda blocks, q: read)
+
+
+def _post_chat(chat, **extra):
+    return chat.app.test_client().post("/chat", json={
+        "query": NURSE_ENERGY, "level": "self-healing", "mode": "brief", "for_whom": "me",
+        "history": [{"role": "user", "content": "hello"}], **extra})
+
+
+def test_a_concierge_purchase_of_reverse_age_gives_its_caution_and_no_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    r = chat.app.test_client().post("/begin/concierge/chat", json={
+        "query": NURSE_ENERGY, "bought_slug": "reverse-age", "history": [{"role": "user", "content": "hello"}]})
+    text, _ = _events(r)
+    assert _caution_no_2a(chat, text), text
+
+
+def test_a_concierge_purchase_of_nothing_still_gives_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    r = chat.app.test_client().post("/begin/concierge/chat", json={
+        "query": NURSE_ENERGY, "history": [{"role": "user", "content": "hello"}]})
+    text, _ = _events(r)
+    assert _shows_2a(text), text
+
+
+def test_an_upload_reading_a_reverse_age_label_gives_its_caution_and_no_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    _upload(chat, monkeypatch, REVERSE_AGE_ON_LABEL)
+    text, _ = _events(_post_chat(chat, images=["data:image/png;base64,AAAA"], images_consented=True))
+    assert _caution_no_2a(chat, text), text
+
+
+@pytest.mark.parametrize("read", ["", "[attachment-extraction-error: timeout]"])
+def test_an_upload_with_no_text_means_no_2a(chat, monkeypatch, read):
+    _check_says(chat, monkeypatch, False)
+    _upload(chat, monkeypatch, read)
+    text, _ = _events(_post_chat(chat, images=["data:image/png;base64,AAAA"], images_consented=True))
+    assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+
+
+def test_the_upload_and_the_purchase_reach_the_small_model_check(chat, monkeypatch):
+    seen = _check_says(chat, monkeypatch, False)
+    _upload(chat, monkeypatch, "Bottle label: Thermogenisis")
+    _events(_post_chat(chat, images=["data:image/png;base64,AAAA"], images_consented=True))
+    assert ("given", "Bottle label: Thermogenisis") in seen[-1]
+
+
+def test_a_memory_note_naming_reverse_age_gives_its_caution_and_no_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    monkeypatch.setattr(chat, "_proved_email", lambda: "mum@example.invalid")
+    monkeypatch.setattr(chat.ash_ally, "ally_overlay", lambda db, who: "WHAT I REMEMBER: she takes Reverse AGE daily.")
+    text, _ = _events(_post_chat(chat))
+    assert _caution_no_2a(chat, text), text
+
+
+def test_an_unreadable_memory_means_no_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    monkeypatch.setattr(chat, "_proved_email", lambda: "mum@example.invalid")
+    monkeypatch.setattr(chat.ash_ally, "ally_overlay", lambda db, who: "")     # fails open, says nothing
+    monkeypatch.setattr(chat.ash_ally, "ENABLED", lambda: True)
+
+    def down(cx, who):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(chat.ash_ally.ash_map, "get", down)
+    text, _ = _events(_post_chat(chat))
+    assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+
+
+def test_portal_page_details_naming_reverse_age_give_its_caution_and_no_2a(chat, monkeypatch):
+    _check_says(chat, monkeypatch, False)
+    c = chat.app.test_client()
+    _post(chat, "portal", "hello")                                          # makes the portal
+    r = c.post(f"/api/portal/{chat._token}/chat", json={
+        "query": NURSE_ENERGY, "history": [],
+        "page_context": {"panel": "protocol", "title": "Your Reverse AGE directions"}})
+    text, _ = _events(r)
+    assert _caution_no_2a(chat, text), text
+
+
+# ── round 11: /chat logs the answer as the gate sent it ────────────────────────────────────
+def test_chat_logs_what_the_gate_sent(chat, monkeypatch):
+    """The route logs the answer it built; the gate then overwrites it with what it sent.
+    The route's own text is marked here, so a log that kept it shows."""
+    _check_says(chat, monkeypatch, False)
+    real = chat.log_query
+    monkeypatch.setattr(chat, "log_query", lambda q, level, answer, **k: real(q, level, "BUILT, NOT SENT", **k))
+    text, _ = _events(_post_chat(chat, session_id="log-as-sent-1669"))
+    with chat.sqlite3.connect(chat.LOG_DB) as cx:
+        logged = cx.execute("SELECT answer FROM query_log WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+                            ("log-as-sent-1669",)).fetchone()[0]
+    assert _shows_2a(text)
+    assert logged == text.split("\u27e6")[0].strip(), (logged, text)
+
+
+def test_a_failed_prior_turns_read_means_no_2a(chat, monkeypatch):
+    def down(*a, **k):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(chat.db, "connect", down)
+    with chat.app.test_request_context():
+        assert chat._chat_prior_user_turns([], "s-1669") == []
+        assert chat._2a_withheld_by_route() is True

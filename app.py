@@ -4820,6 +4820,7 @@ def _chat_prior_user_turns(history, session_id) -> list:
         return turns
     except Exception as e:
         print(f"[chat] prior turns for the snippet filter failed: {e!r}", flush=True)
+        _no_2a_here()                          # card #1669: unread, so no 2a
         return []
 
 
@@ -5514,6 +5515,55 @@ def _remember_guard_turns(turns):
         _no_2a_here()
 
 
+def _remember_gate_context(text, unreadable=False):
+    """Card #1669: what the chat was given besides the conversation, as text: a product just
+    bought, an uploaded file or label photo's text, the portal's page details, the stored
+    memory note. 2a reads it, the name matcher and the small model both. Something given
+    that cannot be read as text means no 2a."""
+    try:
+        if not has_request_context():
+            return
+        if unreadable:
+            _no_2a_here()
+        t = str(text or "")
+        if t.strip():
+            g.gate_context = [*(getattr(g, "gate_context", None) or []), t]
+    except Exception:  # noqa: BLE001 - never break chat
+        _no_2a_here()
+
+
+def _gate_context():
+    try:
+        return list(getattr(g, "gate_context", None) or []) if has_request_context() else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _attachments_for_gate(text, given, some_lost=False):
+    """An upload's extracted text for 2a; an upload that gave no text, or an extraction
+    error, means no 2a."""
+    t = str(text or "")
+    bad = not t.strip() or t.startswith("[attachment-extraction-error")
+    _remember_gate_context("" if bad else t, unreadable=bool(given) and (bad or some_lost))
+    return text
+
+
+def _ally_memory(subject):
+    """ash_ally.ally_overlay, remembered for 2a (card #1669). The overlay gives "" on any
+    error, so a memory that is on but cannot be read is checked here: then no 2a."""
+    ov = ash_ally.ally_overlay(LOG_DB, subject)
+    if ov:
+        _remember_gate_context(ov)
+    elif (subject or "").strip():
+        try:
+            if ash_ally.ENABLED():
+                with db.connect(LOG_DB) as cx:
+                    ash_ally.ash_map.get(cx, subject)
+        except Exception:  # noqa: BLE001 - unread, so no 2a
+            _no_2a_here()
+    return ov
+
+
 def _remember_answer_draft(text):
     """Card #1669: every answer the model wrote for this request, kept as written, before any
     cut. 2a is decided on what the model said, not only on what is left to show."""
@@ -5949,7 +5999,8 @@ def _nursing_decision(barred, query, answer, shown, cautions):
             said.append(a)
     products = (_PRODUCTS or {}).get("products", {}) or {}
     names = _all_product_names(products)
-    found = [w for _s, w in _nursing_cautions_named(query, [t for _r, t in convo], products, names)]
+    given = _gate_context()                            # card #1669: bought, uploads, page, memory
+    found = [w for _s, w in _nursing_cautions_named(query, [*given, *(t for _r, t in convo)], products, names)]
     cautions = list(dict.fromkeys([*cautions, *found,
                                    *(w for w in _nursing_barring_cautions() if _shown_norm(w) in shown)]))
     # A product only the model named was taken out of the answer, so its caution is not
@@ -5957,7 +6008,8 @@ def _nursing_decision(barred, query, answer, shown, cautions):
     in_answer = _nursing_cautions_named("", said, products, names)
     if cautions or in_answer or _2a_withheld_by_route():
         return cautions, False
-    return cautions, _names_a_product([*convo, *(("chat", a) for a in said)]) is False
+    return cautions, _names_a_product([*(("given", c) for c in given), *convo,
+                                       *(("chat", a) for a in said)]) is False
 
 
 def _shown_norm(text) -> str:
@@ -6138,11 +6190,12 @@ def _gate_json(payload, query, prior_user_turns):
     return out
 
 
-def _gate_events(events, query, prior_user_turns):
+def _gate_events(events, query, prior_user_turns, on_sent=None):
     """A route's server-sent events, read by the gate (card #1444). For a child or a nursing
     visitor the answer is held whole, cleaned, then sent as one piece; every other event
     loses what names a barred product. Anything else streams as it was. `prior_user_turns`
-    may be a callable, read when the stream starts."""
+    may be a callable, read when the stream starts. `on_sent(text)` is told the answer as it
+    was sent, so a route can log what the visitor saw (card #1669)."""
     try:
         prior = prior_user_turns() if callable(prior_user_turns) else prior_user_turns
     except Exception as e:  # noqa: BLE001 - never break chat
@@ -6166,6 +6219,11 @@ def _gate_events(events, query, prior_user_turns):
         text = "".join(held)
         held.clear()
         clean = _without_barred(text, barred, query) if barred else text
+        if on_sent is not None:
+            try:
+                on_sent(clean)
+            except Exception as e:  # noqa: BLE001 - never break chat
+                print(f"[chat] sent answer not logged: {e!r}", flush=True)
         return sse({"token": clean}) if clean.strip() else None
 
     for ev in events:
@@ -11325,6 +11383,20 @@ def chat():
     _remember_gate_turns(_history_user_turns(history))
     _remember_guard_turns(history)                       # card #1669: every turn, both sides
 
+    # Card #1669: the log holds the answer as the gate sent it, as the portal stores it,
+    # without the follow-up marker lines the page reads and does not show.
+    _sent_log = {"id": None}
+
+    def _log_as_sent(text):
+        if not _sent_log["id"]:
+            return
+        from dashboard.chat_cta import parse_cta as _pc, strip_leading_label_text as _sl
+        shown = _pc(_sl(text.split("\u27e6")[0].strip()))[0]
+        with _db_lock, db.connect(LOG_DB) as cx:
+            cx.execute("UPDATE query_log SET answer = ?, word_count = ? WHERE id = ?",
+                       (shown[:8000], len(shown.split()), _sent_log["id"]))
+            cx.commit()
+
     def generate():
         # Step A — attachment extraction (if any images/PDFs attached, run the
         # OCR pass FIRST so the extracted text can be embedded for retrieval and
@@ -11333,6 +11405,8 @@ def chat():
         if attachment_blocks:
             yield sse({"status": f"Reading {len(attachment_blocks)} attachment(s)…"})
             extracted_text = extract_attachment_content(attachment_blocks, query)
+        _attachments_for_gate(extracted_text, raw_images or raw_documents,      # card #1669
+                              some_lost=len(attachment_blocks) < len(raw_images) + len(raw_documents))
 
         # Combine the user question with extracted attachment text for embedding
         # so retrieval can match on label/scan/lab content too.
@@ -11465,7 +11539,7 @@ def chat():
         # surface the soft opt-in. Decided BEFORE the stream so gated content
         # never partially leaks. Members are unaffected (no classifier call).
         _system = get_system_prompt(level)
-        _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
+        _ally_ov = _ally_memory(_memory_email)
         if _ally_ov:
             _system = _ally_ov + "\n\n" + _system
         # Before the Terms, a question that touches an opted-in caution gets the caution
@@ -11583,6 +11657,7 @@ def chat():
             image_count=len(attachment_blocks),
             cta_type=(_cta or {}).get("type"), cta_rung=_rung,
         )
+        _sent_log["id"] = log_id                     # card #1669: the gate logs what it sent
         try:
             import threading as _t
             _t.Thread(target=ash_ally.record_turn,
@@ -11721,7 +11796,8 @@ def chat():
 
     resp = Response(
         stream_with_context(_gate_events(
-            generate(), query, lambda: _chat_prior_user_turns(history, session_id))),
+            generate(), query, lambda: _chat_prior_user_turns(history, session_id),
+            on_sent=_log_as_sent)),
         content_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -12144,6 +12220,8 @@ def begin_match_chat():
         if attachment_blocks:
             yield sse({"status": f"Reading {len(attachment_blocks)} attachment(s)…"})
             extracted_text = extract_attachment_content(attachment_blocks, query)
+        _attachments_for_gate(extracted_text, raw_images or raw_documents,      # card #1669
+                              some_lost=len(attachment_blocks) < len(raw_images) + len(raw_documents))
         emb_input = (f"{query}\n\nATTACHMENT CONTENT:\n{extracted_text}"
                      if extracted_text else query)
         try:
@@ -12221,7 +12299,7 @@ def begin_match_chat():
             _match_system = _REMEDY_MATCH_SYSTEM + _EDUCATE_ONLY_POLICY
             yield sse({"gate": True})
         _ally_subject = _memory_email if for_whom != "someone-else" else ""
-        _ally_ov = ash_ally.ally_overlay(LOG_DB, _ally_subject)
+        _ally_ov = _ally_memory(_ally_subject)
         if _ally_ov:
             _match_system = _ally_ov + "\n\n" + _match_system
         _match_system += _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
@@ -21798,9 +21876,12 @@ def begin_concierge_chat():
     priors = (_PAIRINGS.get("pairings", {}) or {}).get(bought_slug, []) if bought_slug else []
     priors_block = (f"SUGGESTED COMPLEMENTS for {bought['name'] if bought else 'their purchase'} "
                     f"(offer these first, one at a time): {', '.join(priors)}\n\n") if priors else ""
+    # Card #1669: what she just bought, and what the chat is told to offer, are read for 2a.
+    _remember_gate_context(f"They just bought: {bought['name'] if bought else bought_slug}.\n{priors_block}"
+                           if bought_slug else priors_block, unreadable=bool(bought_slug and not bought))
 
     _memory_email = _proved_email()   # never an email typed into the request
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
+    _ally_ov = _ally_memory(_memory_email)
     _sys_concierge = (_ally_ov + "\n\n" + _CONCIERGE_SYSTEM) if _ally_ov else _CONCIERGE_SYSTEM
     _sys_concierge += _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
 
@@ -21816,6 +21897,8 @@ def begin_concierge_chat():
         if attachment_blocks:
             yield sse({"status": f"Reading {len(attachment_blocks)} attachment(s)…"})
             extracted_text = extract_attachment_content(attachment_blocks, query)
+        _attachments_for_gate(extracted_text, raw_images or raw_documents,      # card #1669
+                              some_lost=len(attachment_blocks) < len(raw_images) + len(raw_documents))
 
         if raw_images or raw_documents:
             # This chat logs nothing else. A later Kloud question must know a file came.
@@ -32052,7 +32135,7 @@ def api_practitioner_chat():
     # Only act on a client this practitioner actually owns (authorization re-checked
     # every turn — client_email from the request is never trusted). Empty/unowned -> "".
     _subject = client_email if (client_email and _pp.client_belongs_to_practitioner(pid, client_email)) else ""
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, _subject)
+    _ally_ov = _ally_memory(_subject)
 
     catalog = _build_ff_catalog()
     result = _chat.scoped_reply(message, history, catalog, overlay=_ally_ov)
@@ -32189,7 +32272,7 @@ def api_client_chat(code):
 
     catalog = _build_ff_catalog()
     _memory_email = _proved_email()   # never the email in the request body
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
+    _ally_ov = _ally_memory(_memory_email)
     _offered, _ally_ov = _catalog_for(message, history, catalog, _ally_ov)
     result = _chat.scoped_reply(message, history, _offered, overlay=_ally_ov)
     result = _with_closing_lines(result, message, history)
@@ -37814,6 +37897,8 @@ def _portal_chat_files(email, ids):
                 text = ""
         kind = "PDF document" if d["content_type"] == "application/pdf" else "photo"
         names.append(d["filename"] or kind)
+        if not text:
+            _no_2a_here()                      # card #1669: a file with no text, so no 2a
         parts.append(f"File {n}: {d['filename'] or kind} ({kind})\n"
                      + (text[:6000] if text else "(This file could not be read.)"))
     if not parts:
@@ -41174,6 +41259,10 @@ def api_portal_chat(token):
                              product_name=_portal_chat_product_name,
                              directions_for=_portal_chat_approved_directions)
     ctx["paid_member"] = _is_paid_member(email)   # one Biofield price, not two (#1412)
+    try:
+        _remember_gate_context(json.dumps(ctx, default=str, ensure_ascii=False))   # card #1669
+    except Exception:  # noqa: BLE001 - unread, so no 2a
+        _no_2a_here()
     _sys = _pcz.system_prompt(ctx) + _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
     # Dr. Glen's numbered questions for this client (Glen, 2026-11-12). Best effort:
     # a failed read leaves the chat as it was.
@@ -41192,8 +41281,10 @@ def api_portal_chat(token):
         _qsec = _pq.prompt_section(_open_qs)
         if _qsec:
             _sys += "\n\n" + _qsec
+        _remember_gate_context(_qsec)                                          # card #1669
     except Exception as e:
         print(f"[portal-questions] read failed: {type(e).__name__}", flush=True)
+        _no_2a_here()                                                          # card #1669
     if page_context:
         page_lines = [f"Current portal panel: {page_context.get('panel', 'unknown')}."]
         if page_context.get("title"):
@@ -41203,7 +41294,8 @@ def api_portal_chat(token):
         _sys += ("\n\nPAGE AWARENESS:\n" + "\n".join(page_lines) +
                  "\nUse this only to orient the member, explain the visible page, and suggest a relevant next step. "
                  "Do not claim they clicked, read, or completed anything merely because it is visible.")
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
+        _remember_gate_context("\n".join(page_lines))                         # card #1669
+    _ally_ov = _ally_memory(email)
     if _ally_ov:
         _sys = _ally_ov + "\n\n" + _sys
     # RAG (best-effort, fail-open) — embed the query ONCE and reuse for both the
@@ -41245,8 +41337,10 @@ def api_portal_chat(token):
     _files_sec, _file_names = "", []
     try:
         _files_sec, _file_names = _portal_chat_files(email, data.get("files"))
+        _attachments_for_gate(_files_sec, data.get("files"))                   # card #1669
     except Exception as e:
         print(f"[portal-chat-files] read failed: {type(e).__name__}", flush=True)
+        _no_2a_here()                                                          # card #1669
     if _files_sec:
         _sys += PORTAL_UPLOAD_RULES
         # Before the passages: their header says no person below is the visitor, and these
@@ -50607,7 +50701,7 @@ def member_scan_analysis_chat():
     else:
         system = system + _EDUCATE_ONLY_POLICY
 
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
+    _ally_ov = _ally_memory(email)
     if _ally_ov:
         system = _ally_ov + "\n\n" + system
 
@@ -73836,7 +73930,7 @@ def api_invoice_chat(token):
     email = (order.get("email") or "").strip().lower()
     body = request.get_json(silent=True) or {}
     catalog = _build_ff_catalog()
-    _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
+    _ally_ov = _ally_memory(email)
     _msg = body.get("message") or ""
     _offered, _ally_ov = _catalog_for(_msg, _history_without_fixed_lines(body.get("history") or []), catalog, _ally_ov)
     result = _with_closing_lines(
