@@ -61,6 +61,22 @@ def test_case1_is_not_approved_and_holds_no_text():
         assert draft not in src
 
 
+SOURCE = ROOT / "tests" / "fixtures" / "capsule_opening_answers.source.md"
+
+
+def test_the_committed_source_is_the_approved_spec_and_the_code_comes_from_it():
+    """A committed copy of the spec's exact bytes (coordinator, round 2): its md5 is the
+    approved file's, and every code text is extracted from it by line."""
+    raw = SOURCE.read_bytes()
+    assert hashlib.md5(raw).hexdigest() == "2a1aa22b755d87c3cdac835d9193f2e8"
+    lines = raw.decode("utf-8").split("\n")
+    quoted = lambda n: lines[n - 1][2:] if lines[n - 1].startswith("> ") else None
+    assert [quoted(n) for n in FIXTURE["lines"]["microbiome"]] == list(fa.MICROBIOME)
+    assert quoted(FIXTURE["lines"]["guard"]) == fa.GUARD
+    assert [quoted(n) for n in FIXTURE["lines"]["contact"]] == list(fa.CONTACT)
+    assert FIXTURE["source_md5"] == hashlib.md5(raw).hexdigest()
+
+
 def test_the_fixture_matches_the_spec_file_where_the_vault_is():
     if not SPEC.exists():
         pytest.skip("the vault spec file is not on this machine; the fixture pins it")
@@ -183,6 +199,13 @@ ALSO = [
     "Can I pull the capsule apart and take what is inside?",
     "Is it safe to open a Fibrosolve capsule?",
     "Can Spike Shield capsules be opened?",
+    # Round 2: what is inside.
+    "Can I mix the contents of a Fibrosolve capsule with food?",
+    "Can I put the powder from the capsule into juice?",
+    "I take Fibrosolve capsules. Can I take the powder out?",
+    "Can I take the powder out of the Fibrosolve capsule?",
+    "Can I dissolve the capsule contents in water?",
+    "Is Fibrosolve safe to open?",
 ]
 
 # Coordinator, 2026-12-29: no opening word, so the ordinary path answers, with the
@@ -375,7 +398,59 @@ ORDINARY = [
     "When does the store open? I want Fibrosolve capsules.",
     "How do I use the capsule filling machine?",
     "Can I mix Soothe Powder into juice?",
+    "Can I put them in a pill organiser?",
 ]
+
+
+# Round 2: a capsule said earlier does not make another object a capsule.
+@pytest.mark.parametrize("earlier,question", [
+    (["I take Fibrosolve capsules."], "Is it safe to open an account?"),
+    (["I take Fibrosolve capsules."], "Can I sprinkle salt on my food?"),
+    ([], "I take Fibrosolve capsules. Is it safe to open an account?"),
+    (["I take Fibrosolve capsules."], "Can I put them in a pill organiser?"),
+])
+def test_a_non_capsule_object_is_not_intercepted(appmod, earlier, question):
+    assert appmod._fixed_answer(question, earlier) == "", question
+
+
+# ---- Round 2: never inherit a product for a capsule of the visitor's own --------------------
+
+@pytest.mark.parametrize("question", [
+    "Can I open my prescription antibiotic capsules?",
+    "Can I open my capsules from the pharmacy?",
+    "Can I empty the capsules my doctor prescribed into water?",
+])
+def test_an_unknown_capsule_of_their_own_inherits_nothing(appmod, question):
+    got = appmod._fixed_answer(question, ["How do I take Microbiome?"])
+    assert got == "", (question, got)
+    for line in FIXTURE["microbiome"]:
+        assert line not in got
+
+
+@pytest.mark.parametrize("question", ["Can I open them?", "Can I open it?", "Can I open these?",
+                                      "Can I open the capsules?"])
+def test_a_pronoun_or_bare_capsule_inherits(appmod, question):
+    assert appmod._fixed_answer(question, ["How do I take Microbiome?"]) == CASE2
+
+
+def test_a_named_product_wins_over_history(appmod):
+    assert appmod._fixed_answer("Can I open the Fibrosolve capsules?",
+                                ["How do I take Microbiome?"]) == _case3("fibrosolve")
+
+
+# ---- Round 2: one normalised text for recognition and the caution ---------------------------
+
+def test_an_html_encoded_name_is_recognised_and_keeps_its_caution(appmod):
+    got = appmod._fixed_answer("Can I open &#70;ibrosolve capsules?", [])
+    assert got == _case3("fibrosolve")
+
+
+def test_recognition_and_caution_read_the_same_slugs(appmod, monkeypatch):
+    seen = []
+    real = appmod._fixed_answer_cautions
+    monkeypatch.setattr(appmod, "_fixed_answer_cautions", lambda slugs: seen.append(list(slugs)) or real(slugs))
+    appmod._fixed_answer("Can I open the &#76;ens-Zyme capsules?", [])
+    assert seen == [["lens-zyme"]]
 
 
 @pytest.mark.parametrize("question", ORDINARY)
@@ -520,3 +595,31 @@ def test_an_entry_that_raises_is_skipped(monkeypatch):
         raise RuntimeError("broken matcher")
     monkeypatch.setattr(fa, "TABLE", [fa.Entry("broken", boom, lambda a: ("x", "x"))])
     assert fa.find("Can I open the capsule?") is None
+
+
+# ---- Round 2: the record is written before the answer is sent -------------------------------
+
+def test_chat_logs_before_the_answer_is_sent(appmod):
+    r = appmod.app.test_client().post("/chat", json={"query": LOGS[0][1], "history": []},
+                                      buffered=False)
+    first = next(iter(r.response))
+    assert b"token" in first
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        row = cx.execute("SELECT answer FROM query_log WHERE query=?", (LOGS[0][1],)).fetchone()
+    r.close()
+    assert row and row[0] == _case3("fibrosolve")
+
+
+def test_fireside_stores_the_turn_before_the_answer_is_sent(appmod):
+    from dashboard import fireside_store
+    r = appmod.app.test_client(use_cookies=False).post(
+        "/begin/fireside/agent", json={"message": LOGS[0][1]},
+        headers={"Cookie": "amg_session=fx-early"}, buffered=False)
+    first = next(iter(r.response))
+    assert b"token" in first
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        cx.row_factory = sqlite3.Row
+        sess = fireside_store.get_or_create(cx, "fx-early")
+    r.close()
+    said = [t for t in sess.get("transcript") or [] if t.get("speaker") == "glendalf"]
+    assert said and said[-1].get("text") == _case3("fibrosolve")

@@ -6704,26 +6704,19 @@ def _fixed_answer_slugs(text):
     return out
 
 
-def _fixed_answer_cautions(query, prior_user_turns=None) -> list:
+def _fixed_answer_cautions(slugs) -> list:
     """The caution paragraphs a code-written answer carries (coordinator, 2026-12-29: "Never
-    drop a caution"). The products are found by the same whole-catalogue lookup that finds
-    the product the answer is about (_fixed_answer_slugs, as fixed_answers._subject uses
-    it): those the question names, else those of the latest of the last three earlier turns
-    that names any. So "Lens-Zyme" alone, its Pinecone title, carries its caution, which the
-    facts block's own recognition misses. Which cautions are served keeps the facts block's
-    rule: a pinned or chat_caution product with a warning. A bundle adds the cautions of the
-    components it lists, by the facts block's own helper (_bundle_bot_cautions). The form is
-    the code-written caution replies': the lead line, then the warning verbatim. Raises on
-    a failed read, so no answer goes out without it."""
+    drop a caution"), for `slugs`: the products the answer is about, found by
+    dashboard/fixed_answers.py in its one normalised text through the whole-catalogue lookup
+    (_fixed_answer_slugs). So recognition and the caution lookup cannot disagree, and
+    "Lens-Zyme" alone, its Pinecone title, carries its caution. Which cautions are served
+    keeps the facts block's rule: a pinned or chat_caution product with a warning. A bundle
+    adds the cautions of the components it lists, by the facts block's own helper
+    (_bundle_bot_cautions). The form is the code-written caution replies': the lead line,
+    then the warning verbatim. Raises on a failed read, so no answer goes out without it."""
     products = (_PRODUCTS or {}).get("products", {}) or {}
-    slugs = _fixed_answer_slugs(query)
-    if not slugs:
-        for turn in reversed([str(t) for t in prior_user_turns or []][-3:]):
-            slugs = _fixed_answer_slugs(turn)
-            if slugs:
-                break
     served = []
-    for slug in slugs:
+    for slug in slugs or []:
         pr = products.get(slug) or {}
         if (pr.get("copy_pinned") or pr.get("chat_caution")) and (pr.get("warning") or "").strip():
             served.append(slug)
@@ -6747,7 +6740,7 @@ def _fixed_answer(query, prior_user_turns=None, scoped=False):
         prior = [str(t) for t in prior_user_turns or [] if str(t or "").strip()]
         hit = _fa.find(query, prior, _fixed_answer_slugs, scoped=scoped,
                        products=(_PRODUCTS or {}).get("products", {}) or {},
-                       cautions=lambda: _fixed_answer_cautions(query, prior))
+                       cautions=_fixed_answer_cautions)
         if not hit:
             return ""
         try:
@@ -8727,9 +8720,10 @@ def begin_fireside_agent():
     _fixed = _fixed_answer(message, _traveler)
     if _fixed:
         def _fixed_events():
-            yield sse({"token": _fixed})
+            # Stored before it is sent, so a closed stream never loses the turn.
             with _db_lock, db.connect(LOG_DB) as cx:
                 fireside_store.append_turn(cx, fireside_id, "glendalf", _fixed)
+            yield sse({"token": _fixed})
             yield sse({"done": True, "hook": False, "fireside_id": fireside_id,
                        "turn_count": this_turn, "user_name": user_name})
         resp = Response(stream_with_context(_fixed_events()), content_type="text/event-stream",
@@ -10922,12 +10916,13 @@ def _chat_referer(header_referer, embed_page):
 
 
 def _chat_fixed_response(answer, query, level, session_id, email, name, mode, user_agent, referer):
-    """/chat's stream for a code-written answer (dashboard/fixed_answers.py): the answer,
-    logged as any other, then the done event with nothing added to it."""
+    """/chat's stream for a code-written answer (dashboard/fixed_answers.py): logged as any
+    other, then the answer, then the done event with nothing added to it. The record is
+    written before anything is sent, so a stream the visitor closes never loses it."""
     def generate():
-        yield sse({"token": answer})
         log_id = log_query(query, level, answer, session_id=session_id, email=email, name=name,
                            mode=mode, user_agent=user_agent, referer=referer)
+        yield sse({"token": answer})
         yield sse({"done": True, "log_id": log_id, "sources": [], "chunks_retrieved": 0,
                    "next_question": "", "session_id": session_id, "mode": mode,
                    "surfaced_cards": [], "member_mode": False, "cta": None, "extra_ctas": []})
