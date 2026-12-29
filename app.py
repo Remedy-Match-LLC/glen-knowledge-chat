@@ -5416,6 +5416,45 @@ def _remember_gate_turns(user_turns):
         pass
 
 
+def _remember_guard_turns(turns):
+    """Card #1669: every turn of the conversation this route has, the visitor's and the
+    chat's, with no window, kept for the breastfeeding caution guard alone. `turns` are
+    dicts with "content" or "text", or plain strings."""
+    try:
+        if has_request_context():
+            got = [str((t.get("content") or t.get("text") or "") if isinstance(t, dict) else t or "")
+                   for t in turns or []]
+            g.guard_turns = list(dict.fromkeys(list(getattr(g, "guard_turns", None) or []) + [t for t in got if t.strip()]))
+    except Exception:  # noqa: BLE001 - never break chat
+        pass
+
+
+def _guard_turns():
+    try:
+        return list(getattr(g, "guard_turns", None) or []) if has_request_context() else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _without_fixed_lines(text) -> str:
+    """A turn with card #1669's fixed lines taken out, before it goes back to the model, so
+    the model never learns to write them itself."""
+    t = str(text or "")
+    if not any(line in t for line in _allowlist.FIXED_LINES):
+        return t
+    for line in sorted(_allowlist.FIXED_LINES, key=len, reverse=True):
+        t = t.replace(line, "")
+    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", t).strip()
+
+
+def _history_without_fixed_lines(history, key="content"):
+    """A browser or stored history with the fixed lines out of every turn (card #1669)."""
+    if not isinstance(history, list):
+        return history
+    return [{**t, key: _without_fixed_lines(t.get(key))} if isinstance(t, dict) and isinstance(t.get(key), str)
+            else t for t in history]
+
+
 def _history_user_turns(history, user_role="user", key="content", role_key="role"):
     return [str(t.get(key) or "") for t in history or [] if isinstance(t, dict)
             and t.get(role_key) == user_role] if isinstance(history, list) else []
@@ -5458,7 +5497,8 @@ def _not_for_children(query, prior_user_turns=None, offers=False) -> dict:
         kind = "child" if child else "nursing" if nursing else None
         if not kind:
             return {}
-        return _gate_list(query, earlier, kind, child, nursing, offers, (_PRODUCTS or {}).get("products", {}) or {})
+        return _gate_list(query, earlier, kind, child, nursing, offers, (_PRODUCTS or {}).get("products", {}) or {},
+                          every=every)
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] child and nursing gate failed, every product barred: {e!r}", flush=True)
         # Fails closed only when the question is plainly about a child or nursing.
@@ -5492,7 +5532,7 @@ def _all_product_names(products) -> dict:
     return _NAMES_OF["names"]
 
 
-def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
+def _gate_list(query, earlier, kind, child, nursing, offers, products, every=()) -> dict:
     audiences = [a for a, on in (("child", child), ("nursing", nursing)) if on]
     allowed = _allowlist.allowed_for(audiences, lambda: db.connect(LOG_DB))
     rules = ([_caution_match.not_for_children] if child else []) + (
@@ -5523,7 +5563,8 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products) -> dict:
                          for s in allowed if s not in out)
     if nursing:
         # Also when a child is named too: that question stays a child's, and still gets the caution.
-        out.nursing_cautions = _nursing_cautions_named(query, earlier, products, names)
+        out.nursing_cautions = _nursing_cautions_named(
+            query, [*earlier, *every, *_guard_turns()], products, names)
     return out
 
 
@@ -5534,23 +5575,32 @@ def _asked_in(text, candidates) -> set:
     return {s for s in candidates if any(_caution_match.asked_about(text, n) for n in candidates[s]) or s in links}
 
 
-def _nursing_cautions_named(query, earlier, products, names) -> tuple:
-    """Card #1669: (slug, caution) of each product the visitor asked about, in the question or
-    the recent turns the gate reads, whose served caution says not while breastfeeding. Her
-    answer is then that caution, never "take it for the baby" (section 2a)."""
-    cands = {}
+def _guard_norm(text) -> str:
+    """Card #1669: lowercase words with no markdown, and no dot inside a word, so
+    "**Reverse A.G.E.**" reads "reverse age"."""
+    t = html.unescape(str(text or "")).replace("\u2122", "").replace("\u00ae", "")
+    t = re.sub(r"(?<=\w)\.(?=\w)", "", t)
+    t = re.sub(r"[*_`\[\]#>()\-\u2010-\u2015]", " ", t.lower())
+    return " " + " ".join(re.findall(r"[\w'\u2019]+|[^\w\s]", t)) + " "
+
+
+def _nursing_cautions_named(query, turns, products, names) -> tuple:
+    """Card #1669: (slug, caution) of each product named anywhere in the conversation, the
+    visitor's turns and the chat's, whose served caution says not while breastfeeding. Her
+    answer is then that caution, never "take it for the baby" (section 2a).
+
+    Any name, any case, on whole words. A false match is accepted: it shows a caution where
+    2a would have gone. A miss would show 2a beside a product her caution bars."""
+    said = _guard_norm("\n".join([str(query or ""), *[str(t) for t in turns or ()]]))
+    links = {m.lower() for t in [query, *(turns or ())] for m in _PRODUCT_LINK_IN_ANSWER.findall(str(t or ""))}
+    got = []
     for slug in products:
         parts = [x for x in _with_bundle_parts([slug], products)
                  if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
-        if parts:
-            cands[slug] = (names.get(slug) or [slug], parts)
-    named = set()
-    for t in [str(query or ""), *[str(x) for x in earlier or ()]]:
-        # The gate's own check, not a stricter one. A miss would show "take it for the baby"
-        # beside a product her caution bars; a false match ("heart health worries" reads as
-        # Heart Health) only shows that product's caution instead of 2a. The miss is the worse.
-        named |= _asked_in(t, {s: v[0] for s, v in cands.items()})
-    got = [(x, str(products[x]["warning"]).strip()) for s in sorted(named) for x in cands[s][1]]
+        if not parts:
+            continue
+        if slug in links or any((n := _guard_norm(nm).strip()) and f" {n} " in said for nm in names.get(slug) or [slug]):
+            got += [(x, str(products[x]["warning"]).strip()) for x in parts]
     return tuple(dict.fromkeys(got))
 
 
@@ -5680,12 +5730,12 @@ def _with_gate_tail(text, barred) -> str:
         text = text.replace(p, "")
     text = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", text)
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
-    shown = " ".join(text[:at].split())
+    shown = _shown_norm(text[:at])
     if kind == "nursing" and not cautions:
         # A caution that bars her is already shown (an earlier pass, or the model quoting it):
         # never "take it for the baby" beside it.
-        cautions = [w for w in _nursing_barring_cautions() if " ".join(w.split()) in shown]
-    there = {c for c in cautions if " ".join(c.split()) in shown}
+        cautions = [w for w in _nursing_barring_cautions() if _shown_norm(w) in shown]
+    there = {c for c in cautions if _shown_norm(c) in shown}
     paras = [p for p in _allowlist.gate_tail(kind, allowed, cautions) if p not in there]
     # Before the follow-up marker lines, which the page reads and does not show.
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
@@ -5693,6 +5743,15 @@ def _with_gate_tail(text, barred) -> str:
     if not head:
         head = _caution_match.ASK_MORE
     return "\n\n".join(x for x in (head, "\n\n".join(paras), rest) if x)
+
+
+def _shown_norm(text) -> str:
+    """Text as the page shows it, for "is this caution already there": no markdown or
+    blockquote marks, straight quotes, one space between words."""
+    t = re.sub(r"(?m)^\s*>+\s?", "", str(text or ""))
+    t = t.translate(str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'}))
+    t = re.sub(r"[*_`]", "", t)
+    return " ".join(t.split())
 
 
 _NURSING_BARRING = {"key": None, "cautions": ()}
@@ -6140,7 +6199,9 @@ def _careful(text, ask_again=None, judge_again=True, deadline=None, fallback=Tru
 def _report_said(log_id) -> list:
     """What the visitor said in the chat a full report came from."""
     try:
-        return [t for r, t in _report_turns(log_id)()[0] if r == "user"]
+        turns = _report_turns(log_id)()[0]
+        _remember_guard_turns([t for _r, t in turns])  # card #1669: the chat's answers too
+        return [t for r, t in turns if r == "user"]
     except Exception:  # noqa: BLE001 - a report still answers its own question
         return []
 
@@ -6151,6 +6212,7 @@ def _catalog_for(message, history, catalog, overlay=""):
     said = [str(t.get("content") or "") for t in history if isinstance(t, dict)
             and t.get("role") == "user"] if isinstance(history, list) else []
     _remember_gate_turns(said)
+    _remember_guard_turns(history if isinstance(history, list) else [])      # card #1669
     if _no_vouching.applies(message, said):
         overlay = (overlay or "") + _no_vouching.RULE
     barred = _not_for_children(message, said)       # one they asked about can be explained
@@ -6815,7 +6877,7 @@ def _session_turns(session_id, history):
                 "SELECT query, answer, extracted_image_data, image_count FROM query_log "
                 "WHERE session_id=? AND ts>=? ORDER BY id DESC LIMIT 20",
                 (session_id, since)).fetchall() if session_id else []
-        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", a))]
+        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", _without_fixed_lines(a)))]
         turns += [(t.get("role"), t.get("content")) for t in history or [] if isinstance(t, dict)]
         return turns, any(up or n for _, _, up, n in rows)
     _read.history = history      # for a pause, when the log cannot be read
@@ -6839,7 +6901,7 @@ def _report_turns(log_id):
                 "SELECT query, answer, extracted_image_data, image_count FROM query_log "
                 "WHERE session_id=? AND id<? AND ts>=? ORDER BY id DESC LIMIT 20",
                 (row[0], log_id, since)).fetchall() if row[0] else []
-        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", a))]
+        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", _without_fixed_lines(a)))]
         return turns, any(up or n for up, n in [row[2:4]] + [r[2:4] for r in rows])
     return _read
 
@@ -8730,11 +8792,13 @@ def begin_fireside_agent():
 
     this_turn = prior_turns + 1
     system = fireside_agent.build_system(coverage, this_turn, message)
+    transcript = _history_without_fixed_lines(transcript, key="text")      # card #1669
     messages = fireside_agent.build_messages(transcript, message)
     full = []
     _traveler = [str(t.get("text") or "") for t in transcript
                  if isinstance(t, dict) and t.get("speaker") == "traveler"]
     _remember_gate_turns(_traveler)
+    _remember_guard_turns(transcript)                    # card #1669: the traveler's and Glendalf's
     _gate_fb = _not_for_children(message, _traveler)       # card #1444
     if _gate_fb:
         system = system + _bar_wording(_gate_fb)[0]([])
@@ -10925,7 +10989,7 @@ def chat():
 
     data      = request.get_json() or {}
     query     = (data.get("query") or "").strip()
-    history   = data.get("history") or []
+    history   = _history_without_fixed_lines(data.get("history") or [])   # card #1669
     level     = (data.get("level") or "self-healing").strip().lower()
     name      = (data.get("name") or "").strip()
     email     = (data.get("email") or "").strip()
@@ -11037,6 +11101,7 @@ def chat():
     if not query:
         return jsonify({"error": "Empty query"}), 400
     _remember_gate_turns(_history_user_turns(history))
+    _remember_guard_turns(history)                       # card #1669: every turn, both sides
 
     def generate():
         # Step A — attachment extraction (if any images/PDFs attached, run the
@@ -11789,7 +11854,7 @@ def begin_match_chat():
         return "", 200
     data    = request.get_json() or {}
     query   = (data.get("query") or "").strip()
-    history = data.get("history") or []
+    history = _history_without_fixed_lines(data.get("history") or [])   # card #1669
     for_whom = (data.get("for_whom") or "").strip().lower()   # "me" | "someone-else" | ""
     name    = (data.get("name") or "").strip()
     email   = (data.get("email") or "").strip().lower()
@@ -11845,6 +11910,7 @@ def begin_match_chat():
             }), 400
         attachment_blocks, _ = _normalize_attachments(raw_images, raw_documents)
     _remember_gate_turns(_history_user_turns(history))
+    _remember_guard_turns(history)                       # card #1669: every turn, both sides
 
     def generate():
         extracted_text = ""
@@ -21476,7 +21542,7 @@ def begin_concierge_chat():
         return "", 200
     data = request.get_json() or {}
     query = (data.get("query") or "").strip()
-    history = data.get("history") or []
+    history = _history_without_fixed_lines(data.get("history") or [])   # card #1669
     bought_slug = (data.get("bought_slug") or "").strip()
     bought = _get_product(bought_slug) if bought_slug else None
     session_id = (request.cookies.get("amg_session")
@@ -21512,6 +21578,7 @@ def begin_concierge_chat():
     _sys_concierge += _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
 
     _remember_gate_turns(_history_user_turns(history))
+    _remember_guard_turns(history)                       # card #1669: every turn, both sides
 
     def generate():
         if not is_member(session_id, email):
@@ -31891,7 +31958,7 @@ def api_client_chat(code):
                                  "to use the assistant."}), 403
 
     message = body.get("message") or ""
-    history = body.get("history") or []
+    history = _history_without_fixed_lines(body.get("history") or [])   # card #1669
 
     catalog = _build_ff_catalog()
     _memory_email = _proved_email()   # never the email in the request body
@@ -40809,7 +40876,7 @@ def api_portal_chat(token):
         return "", 200
     data = request.get_json() or {}
     query = (data.get("query") or "").strip()
-    history = data.get("history") or []
+    history = _history_without_fixed_lines(data.get("history") or [])   # card #1669
     raw_page = data.get("page_context") or {}
     page_context = {}
     if isinstance(raw_page, dict):
@@ -40980,6 +41047,7 @@ def api_portal_chat(token):
     _warning_item_id, _flagged = _portal_message_backstops(
         email, portal.get("name") or "", query)
     _remember_gate_turns(_history_user_turns(history))
+    _remember_guard_turns(history)                       # card #1669: every turn, both sides
 
     def generate():
         if cart_added:
@@ -73533,10 +73601,10 @@ def api_invoice_chat(token):
     catalog = _build_ff_catalog()
     _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
     _msg = body.get("message") or ""
-    _offered, _ally_ov = _catalog_for(_msg, body.get("history") or [], catalog, _ally_ov)
+    _offered, _ally_ov = _catalog_for(_msg, _history_without_fixed_lines(body.get("history") or []), catalog, _ally_ov)
     result = _with_closing_lines(
-        _chat.scoped_reply(_msg, body.get("history") or [], _offered, overlay=_ally_ov),
-        _msg, body.get("history"))
+        _chat.scoped_reply(_msg, _history_without_fixed_lines(body.get("history") or []), _offered, overlay=_ally_ov),
+        _msg, _history_without_fixed_lines(body.get("history")))
     try:
         import threading as _t
         _t.Thread(target=ash_ally.record_turn,

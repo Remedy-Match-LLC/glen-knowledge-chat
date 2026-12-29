@@ -588,3 +588,125 @@ def test_the_cut_of_other_cautions_spares_a_kept_one_that_holds_them(chat):
     out = chat._without_barred(lead + "\n\n" + caution + "\n\nRest when you can.", barred, q)
     assert out.count(caution) == 1, out
     assert out.startswith(lead + "\n\n" + caution + "\n\nRest when you can.\n\n" + al.CONTACT_LINES[0]), out
+
+
+# ── round 6: the guard reads the whole conversation, any case ─────────────────
+def _caution_only(chat, text, slug):
+    caution = _shown(chat._PRODUCTS["products"][slug]["warning"])
+    return _shown(text).count(caution) == 1 and al.NURSING_LINES[0] not in text and al.AGE_WEIGHT_LINE not in text
+
+
+def _shown(t):
+    return " ".join(str(t).split())
+
+
+@pytest.mark.parametrize("route", ["chat", "concierge"])
+def test_a_product_named_four_exchanges_back(chat, route):
+    history = [{"role": "user", "content": "Is Reverse AGE any good?"}, {"role": "assistant", "content": "Tell me more."}]
+    for i in range(4):
+        history += [{"role": "user", "content": f"ok, point {i}"}, {"role": "assistant", "content": "Noted."}]
+    text, _ = _events(_post(chat, route, NURSE_ENERGY, history))
+    assert _caution_only(chat, text, "reverse-age"), text
+
+
+@pytest.mark.parametrize("route", ["chat", "match", "concierge", "portal"])
+def test_a_product_named_only_by_the_chat(chat, route):
+    history = [{"role": "user", "content": "I feel cold all the time."},
+               {"role": "assistant", "content": "Many people like Thermogenesis for that."}]
+    text, _ = _events(_post(chat, route, NURSE_ENERGY, history))
+    assert _caution_only(chat, text, "thermogenesis"), text
+
+
+@pytest.mark.parametrize("q,slug", [("I'm breastfeeding, is thermogenesis ok?", "thermogenesis"),
+                                    ("I'm breastfeeding. Can I take Reverse A.G.E.?", "reverse-age"),
+                                    ("I'm breastfeeding. Can I take **reverse age**?", "reverse-age")])
+def test_any_case_and_dotted_names(chat, q, slug):
+    assert slug in {s for s, _w in chat._not_for_children(q, []).nursing_cautions}
+    text, _ = _events(_post(chat, "chat", q))
+    assert _caution_only(chat, text, slug), text
+
+
+@pytest.mark.parametrize("quote", ["bold", "curly", "blockquote"])
+def test_heart_health_s_caution_quoted_any_way_shows_once(chat, quote):
+    q = "I'm breastfeeding. Is Heart Health ok?"
+    caution = chat._PRODUCTS["products"]["heart-health"]["warning"].strip()
+    first, rest = caution.split(". ", 1)
+    shown = {"bold": f"**{first}.** {rest}",
+             "curly": caution.replace("'", "’"),
+             "blockquote": "> " + caution}[quote]
+    barred = chat._not_for_children(q, [])
+    out = chat._with_gate_tail("The caution on the product page for Heart Health is:\n\n" + shown + "\n\nRest.", barred)
+    assert chat._shown_norm(out).count(chat._shown_norm(caution)) == 1, out
+    assert out.count(rest.split(". ")[1]) == 1 and al.NURSING_LINES[0] not in out
+    assert out.endswith("\n\n".join(al.CONTACT_LINES))
+
+
+# ── round 6: the fixed lines never go back to the model ──────────────────────
+TAILED = ("Rest early.\n\n" + "\n\n".join(al.FIXED_LINES))
+
+
+@pytest.fixture()
+def calls(chat, monkeypatch):
+    got = []
+
+    class _S:
+        def __init__(self, kw):
+            got.append(kw)
+
+        def __enter__(self):
+            self.text_stream = iter([MODEL])
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def create(**kw):
+        got.append(kw)
+        return types.SimpleNamespace(content=[types.SimpleNamespace(text=MODEL, type="text")])
+    monkeypatch.setattr(chat._cl.messages, "stream", lambda **kw: _S(kw))
+    monkeypatch.setattr(chat._cl.messages, "create", create)
+    return got
+
+
+@pytest.mark.parametrize("route", ["chat", "match", "concierge", "portal"])
+def test_the_history_sent_back_to_the_model_has_no_fixed_line(chat, calls, route):
+    history = [{"role": "user", "content": NURSING}, {"role": "assistant", "content": TAILED}]
+    _events(_post(chat, route, "and what else?", history))
+    # The calls that write the answer, which carry the history as turns. Calls made after it
+    # (match extraction, follow-up checks) read this turn's own answer, tail and all.
+    answering = [c for c in calls if {"role": "assistant", "content": "Rest early."} in (c.get("messages") or [])]
+    assert answering                                               # the turn itself went back
+    sent = json.dumps([c.get("messages") for c in answering])
+    assert not [x for x in al.FIXED_LINES if x in sent], sent
+
+
+@pytest.mark.parametrize("route", ["client", "invoice"])
+def test_the_catalog_chats_send_no_fixed_line_back(chat, monkeypatch, route):
+    seen = []
+    monkeypatch.setattr(chat._chat, "scoped_reply", lambda message, history, catalog, overlay="": (
+        seen.append(history) or {"reply": "Rest.", "suggested_slugs": []}))
+    monkeypatch.setattr(chat._pp, "practitioner_id_by_dispensary_code", lambda code: "p1")
+    monkeypatch.setattr(chat._pp, "client_unit_price_cents", lambda *a, **k: 100, raising=False)
+    monkeypatch.setattr(chat, "_invoice_order_for_token", lambda t: {"id": 1, "email": "a@example.invalid"})
+    monkeypatch.setattr(chat, "_build_ff_catalog", lambda: [])
+    path = {"client": "/api/client/x/chat", "invoice": "/api/invoice/x/chat"}[route]
+    chat.app.test_client().post(path, json={"message": "and what else?", "email": "a@example.invalid",
+                                            "history": [{"role": "assistant", "content": TAILED}]})
+    assert seen and "Rest early." in json.dumps(seen)
+    assert not [x for x in al.FIXED_LINES if x in json.dumps(seen)]
+
+
+def test_the_fireside_transcript_sent_back_has_no_fixed_line(chat, calls, monkeypatch):
+    monkeypatch.setattr(chat, "FIRESIDE_ENABLED", True)
+    c = chat.app.test_client()
+    _events(c.post("/begin/fireside/agent", json={"message": NURSING}))
+    _events(c.post("/begin/fireside/agent", json={"message": "and what else?"}))
+    sent = json.dumps(calls[-1].get("messages"))
+    assert "Keep the room dark" in sent                           # the earlier reply went back
+    assert not [x for x in al.FIXED_LINES if x in sent], sent
+
+
+def test_stored_turns_lose_the_fixed_lines(chat):
+    assert chat._without_fixed_lines(TAILED) == "Rest early."
+    assert chat._history_without_fixed_lines([{"role": "assistant", "content": TAILED}]) == [
+        {"role": "assistant", "content": "Rest early."}]
