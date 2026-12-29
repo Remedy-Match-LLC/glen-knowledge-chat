@@ -5856,9 +5856,20 @@ def _nursing_cautions_named(query, turns, products, names) -> tuple:
     texts = [str(query or ""), *[str(t) for t in turns or ()]]
     said = "\n".join(_guard_compact(t) for t in texts)
     links = {m.lower() for t in texts for m in _PRODUCT_LINK_IN_ANSWER.findall(t)}
+    aliases = _guard_aliases(products, names)
+    # Every place each product's aliases are found. Log 4194: "B17 Max" also brought B17
+    # Syntropy's caution, because "b17" is one of its aliases. A find inside a longer find of
+    # another product ("b17" inside "b17max") is that product's, so it does not count. Both
+    # names said, or "b17" on its own, still bring both.
+    spans = {slug: [(m.start(), m.start() + len(a)) for a in al for m in re.finditer(re.escape(a), said)]
+             for slug, al in aliases.items()}
+    longer = [(a, b, slug) for slug, sp in spans.items() for a, b in sp]
+
+    def inside_another(slug, a, b):
+        return any(o != slug and oa <= a and b <= ob and ob - oa > b - a for oa, ob, o in longer)
     got = []
-    for slug, aliases in _guard_aliases(products, names).items():
-        if slug in links or any(a in said for a in aliases):
+    for slug in aliases:
+        if slug in links or any(not inside_another(slug, a, b) for a, b in spans[slug]):
             got += [(x, str(products[x]["warning"]).strip()) for x in _with_bundle_parts([slug], products)
                     if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
     return tuple(dict.fromkeys(got))
@@ -6013,8 +6024,12 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     already quotes stays where it is, under its own lead line, and is not added again."""
     if not getattr(barred, "gate", False):
         return text
-    text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution)
     kind, allowed = getattr(barred, "kind", "child"), getattr(barred, "allowed", ())
+    # A nursing visitor's own refusals and "ask your doctor" go too (logs 4191-4195): the
+    # breastfeeding they give as the reason is what 2a or the caution below answers.
+    text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution,
+                                           nursing=kind == "nursing" or bool(getattr(barred, "nursing", False)))
+    text = _sources_retrieved_only(text)
     cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
     if not _allowlist.gate_tail(kind, allowed, cautions, may_2a=True):
         return text
@@ -6026,10 +6041,13 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
     shown = _shown_norm(text[:at])
     may_2a = False
-    if kind == "nursing":
+    tail = kind
+    if kind == "nursing" or (kind == "child" and _child_is_breastfeeding(barred, query)):
         cautions, may_2a = _nursing_decision(barred, query, raw if raw is not None else text, shown, cautions)
+        if may_2a:
+            tail = "nursing"            # section 2a, then section 3: the same lines as hers
     there = {c for c in cautions if _shown_norm(c) in shown}
-    paras = [p for p in _allowlist.gate_tail(kind, allowed, cautions, may_2a=may_2a) if p not in there]
+    paras = [p for p in _allowlist.gate_tail(tail, allowed, cautions, may_2a=may_2a) if p not in there]
     # Before the follow-up marker lines, which the page reads and does not show.
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
     head, rest = text[:at].strip(), text[at:].strip()
@@ -6043,6 +6061,66 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     if not head:
         head = _caution_match.ASK_MORE
     return "\n\n".join(x for x in (head, "\n\n".join(paras), last, rest) if x)
+
+
+def _sources_retrieved_only(text) -> str:
+    """Card #1669 follow-up, logs 4191 and 4192: under the gate the model cited its own rule
+    as a source ("Sources: Breastfeeding safety protocol.", "Sources: Clinical guidance for
+    nursing visitors."). No retrieved source has those names. Under the gate the Sources line
+    keeps only an entry that names a source this request retrieved, and a line left with
+    none goes. Nothing retrieved, or not readable, and the line goes."""
+    from dashboard import rule_sources as _rs
+    t = str(text or "")
+    if not re.search(r"(?im)^[\s>*_-]*sources\s*[*_]*\s*:", t):
+        return t
+    try:
+        got = list(getattr(g, "retrieved_sources", None) or []) if has_request_context() else []
+    except Exception:  # noqa: BLE001
+        got = []
+    names = {n for n in (re.sub(r"[^0-9a-z]+", " ", str(x).lower()).strip() for x in got) if len(n) >= 4}
+
+    def real(entry):
+        e = re.sub(r"[^0-9a-z]+", " ", _rs._LINK_TARGET.sub("]", entry).lower()).strip()
+        return bool(e) and any(f" {n} " in f" {e} " or (len(e) >= 4 and f" {e} " in f" {n} ") for n in names)
+    out = []
+    for line in t.split("\n"):
+        m = _rs._LABEL.match(line)
+        if not m:
+            out.append(line)
+            continue
+        label, body, tail = m.groups()
+        kept = [e.strip() for e in _rs._entries(body) if e.strip(" .*_") and real(e)]
+        if kept:
+            out.append(label + ", ".join(kept) + tail)
+    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip()
+
+
+def _child_is_breastfeeding(barred, query) -> bool:
+    """Card #1669 follow-up, log 4189 ("My 8 month old is breastfeeding. Can I give her
+    Microbiome?"): the approved exchange (child-dosing-exchange-draft, md5 ee2a277e) gives
+    section 2a first when the child is breastfeeding, at any age. A child named keeps the
+    question a child's, so the gate's kind is "child"; this lets 2a through for it. Only when
+    the gate also found breastfeeding, the visitor says the child is the one breastfeeding,
+    and no product named anywhere says it is not for children (that fails closed to the
+    child's lines, as before). 2a's own checks (_nursing_decision) still apply."""
+    try:
+        if not getattr(barred, "nursing", False):
+            return False
+        turns = [str(query if query is not None else getattr(barred, "query", "") or ""),
+                 *(str(t) for t in getattr(barred, "every", ()) or ())]
+        if not any(_caution_match.child_breastfeeding(t) for t in turns):
+            return False
+        _run_2a_reads()                                # a memory read late is read here too
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        names = _all_product_names(products)
+        not_for_kids = {s: names.get(s) or [s] for s in products
+                        if any(_caution_match.not_for_children((products.get(x) or {}).get("warning"))
+                               for x in _with_bundle_parts([s], products))}
+        texts = [*turns, *(t for _r, t in _guard_turns()), *_gate_context(), *_answer_drafts()]
+        return not any(_names_one_of(t, not_for_kids) for t in texts if str(t or "").strip())
+    except Exception as e:  # noqa: BLE001 - unread, so the child's lines as before
+        print(f"[chat] breastfeeding child not read: {type(e).__name__}", flush=True)
+        return False
 
 
 def _nursing_decision(barred, query, answer, shown, cautions):
@@ -8704,8 +8782,19 @@ def build_context(matches):
         total += len(approved)
         parts.append(f"{tag}[SOURCE: {name} | {field} | score {score}]{authorship}{deprecated_flag}\n{text}{approved}")
         total += len(text) + len(_WHOSE_STORY_NOTE)
+    _remember_retrieved_sources(sources.values())
     return ((_WHOSE_STORY_HEADER + "\n\n" if parts else "") + "\n\n---\n\n".join(parts),
             sorted(sources.values(), key=lambda x: -x["score"]))
+
+
+def _remember_retrieved_sources(sources):
+    """The names of the sources this request gave the model, for the gate's Sources check."""
+    try:
+        if has_request_context():
+            g.retrieved_sources = [*(getattr(g, "retrieved_sources", None) or []),
+                                   *(str(x.get("name") or "") for x in sources if str(x.get("name") or "").strip())]
+    except Exception:  # noqa: BLE001 - never break chat
+        pass
 
 
 # Clinical-qa notes holding wording Glen approved word for word. Found 2026-10-16: the
