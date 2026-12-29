@@ -160,8 +160,8 @@ def test_log_4189_a_breastfeeding_child_gets_2a_first(chat, monkeypatch, route):
 
 
 def test_a_breastfeeding_child_and_a_product_not_for_children_gets_no_2a(chat):
-    q = "My 8 month old is breastfeeding. Can I give her Vitamin D Syntropy?"
-    w = chat._PRODUCTS["products"]["vitamin-d-syntropy"]["warning"]
+    q = "My 8 month old is breastfeeding. Can I give her OcuFlow Bedtime?"
+    w = chat._PRODUCTS["products"]["ocuflow-bedtime"]["warning"]
     assert cm.not_for_children(w) and not cm.not_while_breastfeeding(w)
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
@@ -347,3 +347,37 @@ def test_a_real_retrieved_source_survives_on_the_route(chat, monkeypatch):
     text, _ = _events(_post(chat, "chat", LOG_4191_Q))
     assert f"Sources:\n- {label}" in text, text
     assert "Breastfeeding safety protocol" not in text, text
+
+
+# ── Vitamin D Syntropy: "or for use while breastfeeding" ──────────────────────────────────
+VDS = "It is not for children, or for use while breastfeeding."
+
+
+@pytest.mark.parametrize("warning,barred", [
+    (VDS, True),
+    ("Not for children, or for use while nursing.", True),
+    ("Not suitable for children, nor for use during lactation.", True),
+    ("Not for children, or for adults with kidney disease. Safe while breastfeeding.", False),
+    ("It is not for children. Use while breastfeeding is fine.", False),
+    ("Consult your doctor if you are pregnant or breastfeeding.", False),
+])
+def test_not_for_use_while_breastfeeding_bars_it(warning, barred):
+    assert cm.not_while_breastfeeding(warning) is barred
+
+
+def test_vitamin_d_syntropy_s_served_caution_bars_breastfeeding(chat):
+    w = chat._PRODUCTS["products"]["vitamin-d-syntropy"]["warning"]
+    assert VDS in w and cm.not_while_breastfeeding(w)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_nursing_mother_asking_for_vitamin_d_syntropy_gets_its_caution_and_no_2a(chat, monkeypatch, route):
+    q = "I'm breastfeeding. Can I take Vitamin D Syntropy?"
+    _model_says(chat, monkeypatch, "Rest early and get some sun.")
+    text, _ = _events(_post(chat, route, q))
+    caution = chat._PRODUCTS["products"]["vitamin-d-syntropy"]["warning"].strip()
+    assert text.count(caution) == 1, text
+    assert not _shows_2a(text) and al.AGE_WEIGHT_LINE not in text, text
+    assert text.index(caution) < text.index(al.CONTACT_LINES[0]), text
+    for line in al.CONTACT_LINES:
+        assert _once(text, line), text

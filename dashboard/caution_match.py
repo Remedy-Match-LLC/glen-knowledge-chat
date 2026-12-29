@@ -274,7 +274,11 @@ def child_caution(warning):
 _NOT_WHILE_NURSING = re.compile(
     r"\b(?:avoid|do not (?:use|take)|don't (?:use|take)|not (?:recommended|for use|suitable|to be (?:used|taken))"
     r"|contraindicated|should not be (?:used|taken))\b[^.;]{0,80}?\b(?:breast ?feeding|breast-feeding|nursing|lactat\w*)"
-    r"|\b(?:breast ?feeding|breast-feeding|nursing|lactating)\b[^.;]{0,60}?\b(?:should (?:avoid|not)|must not|avoid)\b", re.I)
+    r"|\b(?:breast ?feeding|breast-feeding|nursing|lactating)\b[^.;]{0,60}?\b(?:should (?:avoid|not)|must not|avoid)\b"
+    # Vitamin D Syntropy, live since #2496 with 2a and no caution: "It is not for children, or
+    # for use while breastfeeding." The "not" governs both "for" phrases.
+    r"|\bnot (?:for|suitable for|intended for|recommended for)\b[^.;]{0,60}?\b(?:or|nor) (?:for )?(?:use )?"
+    r"(?:while|during|in) (?:breast ?feeding|breast-feeding|nursing|lactation)\b", re.I)
 
 
 def not_while_breastfeeding(warning):
