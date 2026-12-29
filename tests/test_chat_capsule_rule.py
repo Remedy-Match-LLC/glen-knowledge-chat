@@ -3,7 +3,12 @@
 28 Dec 2026: asked "Can I open a Fibrosolve capsule and mix it into food?", the chat said yes,
 with applesauce and refill tips. A prompt rule only (dashboard/capsule_rule.py). Routes are
 stubbed as in test_cds_standing_rule_routes.py: the stream stub records the request and
-raises, so nothing reaches the model or mail."""
+raises, so nothing reaches the model or mail.
+
+29 Dec 2026: a question about opening a capsule no longer reaches the model at all: code writes
+the whole answer (dashboard/fixed_answers.py, tests/test_fixed_answers_capsule.py). The routes
+here are asked a capsule question that does reach the model, so the rule is still checked
+where the model is asked."""
 import hashlib
 import importlib
 import json
@@ -123,7 +128,7 @@ def test_every_level_carries_it_once(appmod, level):
 
 def test_chat_sends_it(appmod):
     s = _system(appmod, appmod.app.test_client().post("/chat", json={
-        "query": "Can I open a Fibrosolve capsule and mix it into food?", "level": "self-healing",
+        "query": "How should I take Fibrosolve capsules?", "level": "self-healing",
         "mode": "brief", "history": [{"role": "user", "content": "hello"}]}))
     assert s.count(cr.RULE) == 1
 
@@ -137,7 +142,7 @@ def test_begin_match_sends_it(appmod):
 def test_concierge_sends_it(appmod, monkeypatch):
     monkeypatch.setattr(appmod, "is_member", lambda sid, email: True)
     s = _system(appmod, appmod.app.test_client().post("/begin/concierge/chat", json={
-        "query": "Can I open the capsule?"}))
+        "query": "How should I take the capsule?"}))
     assert s.count(cr.RULE) == 1
 
 
@@ -150,7 +155,7 @@ def test_portal_chat_sends_it(appmod):
             content={"layers": [{"n": 1, "title": "Gut", "remedy": "Para-Cleanse"}],
                      "findings": [], "reorder_items": []})
     s = _system(appmod, appmod.app.test_client().post(
-        f"/api/portal/{token}/chat", data=json.dumps({"query": "Can I open the capsules?"}),
+        f"/api/portal/{token}/chat", data=json.dumps({"query": "How should I take the capsules?"}),
         content_type="application/json"))
     assert s.count(cr.RULE) == 1
 
@@ -158,13 +163,13 @@ def test_portal_chat_sends_it(appmod):
 def test_practitioner_assist_sends_it(appmod, monkeypatch):
     monkeypatch.setattr(appmod, "_practitioner_session_pid", lambda: 1)
     s = _system(appmod, appmod.app.test_client().post("/api/practitioner/assist", json={
-        "query": "Can my patient open the capsules?"}))
+        "query": "How should my patient take the capsules?"}))
     assert s.count(cr.RULE) == 1
 
 
 def test_fireside_sends_it(appmod):
     r = appmod.app.test_client(use_cookies=False).post(
-        "/begin/fireside/agent", json={"message": "Can I open the capsule?"},
+        "/begin/fireside/agent", json={"message": "How should I take the capsule?"},
         headers={"Cookie": "amg_session=caprule"})
     s = _system(appmod, r)
     assert s.count(cr.RULE) == 1
@@ -189,7 +194,7 @@ def test_the_scan_chat_route_sends_it(appmod):
     the education line is still the last line of the scan-chat instructions. The route adds
     the member's facts or the educate-only policy after those instructions, as it did before."""
     r = appmod.app.test_client().post("/member/scan-analysis/chat",
-                                      json={"query": "Can I open the capsules?"})
+                                      json={"query": "How should I take the capsules?"})
     assert r.status_code == 200, r.get_data(as_text=True)[:300]
     sent = [c["system"] for c in appmod._created if appmod._SCAN_CHAT_SYSTEM in c.get("system", "")]
     assert len(sent) == 1
@@ -223,7 +228,7 @@ def test_chat_sends_the_rule_with_the_microbiome_exception(appmod):
 
 def test_chat_with_a_capsule_question_sends_both(appmod):
     _together(_system(appmod, appmod.app.test_client().post("/chat", json={
-        "query": "Can I open a Fibrosolve capsule and mix it into food?", "level": "health-care",
+        "query": "How should I take Fibrosolve capsules?", "level": "health-care",
         "mode": "brief", "history": [{"role": "user", "content": "hello"}]})))
 
 
@@ -252,7 +257,7 @@ def test_the_catalog_chats_send_it(appmod, monkeypatch, route):
                         lambda: [{"slug": "fibrosolve", "name": "Fibrosolve"}])
     path = {"client": "/api/client/x/chat", "invoice": "/api/invoice/x/chat"}[route]
     r = appmod.app.test_client().post(path, json={
-        "message": "Can I open a Fibrosolve capsule and mix it into food?",
+        "message": "How should I take Fibrosolve capsules?",
         "history": [], "email": "a@example.invalid"})
     assert r.status_code == 200
     systems = _scoped_system(appmod)
@@ -340,7 +345,7 @@ def test_an_unknown_slug_raises():
 
 def test_chat_sends_microbiome_but_not_size4(appmod):
     system = _system(appmod, appmod.app.test_client().post("/chat", json={
-        "query": "Can I open a Fibrosolve capsule and mix it into food?", "level": "health-care",
+        "query": "How should I take Fibrosolve capsules?", "level": "health-care",
         "mode": "brief", "history": [{"role": "user", "content": "hello"}]}))
     assert system.count(cr.EXCEPTIONS[0]["text"]) == 1
     for part in APPROVED_SIZE4:                        # 2026-12-29 live fault: never in the prompt

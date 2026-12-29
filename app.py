@@ -5431,6 +5431,20 @@ def _gate_turns(prior_user_turns):
     return list(dict.fromkeys(kept + [str(t) for t in prior_user_turns or [] if str(t or "").strip()]))
 
 
+def _gate_audience(query, prior_user_turns=None):
+    """(child, nursing): whether the child and nursing gate counts this visitor as asking
+    about a child, or as nursing. Raises on a failed read; each caller fails closed."""
+    earlier = [str(t) for t in (prior_user_turns or [])[-8:]]
+    every = _gate_turns(prior_user_turns)
+    # An earlier turn the word lists flag is read again by the small model on its own,
+    # so "baby carrots" or "as a kid I had eczema" does not bar every product for the
+    # rest of an adult's chat (blind review, 2026-12-23). Cached, so each turn is read once.
+    child = _about_a_child(query, earlier) or any(
+        _about_a_child(t, []) for t in every if _caution_match._whom(t) == "child")
+    nursing = _nursing_now(query, every)
+    return bool(child), bool(nursing)
+
+
 def _not_for_children(query, prior_user_turns=None, offers=False) -> dict:
     """{slug: [names]} of what the chat may not name, link or suggest, when the visitor
     asks about a child or is nursing. Empty for any other question.
@@ -5448,13 +5462,7 @@ def _not_for_children(query, prior_user_turns=None, offers=False) -> dict:
     to name it and brings its caution. `offers` keeps it in: no button or catalog offers it."""
     try:
         earlier = [str(t) for t in (prior_user_turns or [])[-8:]]
-        every = _gate_turns(prior_user_turns)
-        # An earlier turn the word lists flag is read again by the small model on its own,
-        # so "baby carrots" or "as a kid I had eczema" does not bar every product for the
-        # rest of an adult's chat (blind review, 2026-12-23). Cached, so each turn is read once.
-        child = _about_a_child(query, earlier) or any(
-            _about_a_child(t, []) for t in every if _caution_match._whom(t) == "child")
-        nursing = _nursing_now(query, every)
+        child, nursing = _gate_audience(query, prior_user_turns)
         kind = "child" if child else "nursing" if nursing else None
         if not kind:
             return {}
@@ -6675,6 +6683,54 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     if links and outcome != "fallback" and _PRE_TERMS_CAUTION_LEAD.split("{")[0] not in tail:
         answer += "\n\nPlease read the caution before you use it: " + " or ".join(links) + "."
     return answer + tail
+
+
+def _fixed_answer_slugs(text):
+    """The live catalogue products a text names, by the gate's whole-catalogue names
+    (_all_product_names: name, Pinecone title, aliases and former names)."""
+    products = (_PRODUCTS or {}).get("products", {}) or {}
+    low = str(text or "").lower()
+    out = []
+    for slug, names in _all_product_names(products).items():
+        if (products.get(slug) or {}).get("inactive"):
+            continue
+        for n in names:
+            head = _NAME_HEAD.get(n)
+            if head is None:
+                head = _NAME_HEAD[n] = (re.split(r"[\s-]+", n.strip()) or [""])[0].lower()
+            if head and head in low and _caution_match.names_product(text, n):
+                out.append(slug)
+                break
+    return out
+
+
+def _fixed_answer(query, prior_user_turns=None, scoped=False):
+    """The whole answer when an entry of dashboard/fixed_answers.py answers this question,
+    else "". The model is not called for it. A child or a nursing mother gets "": the child
+    and nursing gate's own path answers them (case 4 of the capsule spec). Every failure is
+    "", so the chat answers as it did before. `scoped`: a practitioner, client or invoice
+    chat, which may name no Remedy Match address."""
+    try:
+        from dashboard import fixed_answers as _fa
+        prior = [str(t) for t in prior_user_turns or [] if str(t or "").strip()]
+        hit = _fa.find(query, prior, _fixed_answer_slugs, scoped=scoped,
+                       products=(_PRODUCTS or {}).get("products", {}) or {})
+        if not hit:
+            return ""
+        try:
+            child, nursing = _gate_audience(query, prior)
+        except Exception as e:  # noqa: BLE001 - unread, the gate's own path answers
+            print(f"[fixed-answer] {hit.name}: gate not read, not answered: {e!r}", flush=True)
+            return ""
+        if child or nursing:
+            print(f"[fixed-answer] {hit.name}: {'child' if child else 'nursing'}, left to the gate",
+                  flush=True)
+            return ""
+        print(f"[fixed-answer] {hit.name}: case {hit.case}", flush=True)
+        return hit.text
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[fixed-answer] skipped: {e!r}", flush=True)
+        return ""
 
 
 def _remember_scoped_turn(email, query, answer):
@@ -8634,6 +8690,21 @@ def begin_fireside_agent():
     _traveler = [str(t.get("text") or "") for t in transcript
                  if isinstance(t, dict) and t.get("speaker") == "traveler"]
     _remember_gate_turns(_traveler)
+    # Code writes the whole answer (dashboard/fixed_answers.py), with no model call.
+    _fixed = _fixed_answer(message, _traveler)
+    if _fixed:
+        def _fixed_events():
+            yield sse({"token": _fixed})
+            with _db_lock, db.connect(LOG_DB) as cx:
+                fireside_store.append_turn(cx, fireside_id, "glendalf", _fixed)
+            yield sse({"done": True, "hook": False, "fireside_id": fireside_id,
+                       "turn_count": this_turn, "user_name": user_name})
+        resp = Response(stream_with_context(_fixed_events()), content_type="text/event-stream",
+                        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+        if not request.cookies.get("amg_session"):
+            resp.set_cookie("amg_session", session_id, max_age=60 * 60 * 24 * 365,
+                            httponly=True, samesite="Lax", secure=request.is_secure)
+        return resp
     _gate_fb = _not_for_children(message, _traveler)       # card #1444
     if _gate_fb:
         system = system + _bar_wording(_gate_fb)[0]([])
@@ -10817,6 +10888,25 @@ def _chat_referer(header_referer, embed_page):
     return header_referer.split("?", 1)[0].split("#", 1)[0]
 
 
+def _chat_fixed_response(answer, query, level, session_id, email, name, mode, user_agent, referer):
+    """/chat's stream for a code-written answer (dashboard/fixed_answers.py): the answer,
+    logged as any other, then the done event with nothing added to it."""
+    def generate():
+        yield sse({"token": answer})
+        log_id = log_query(query, level, answer, session_id=session_id, email=email, name=name,
+                           mode=mode, user_agent=user_agent, referer=referer)
+        yield sse({"done": True, "log_id": log_id, "sources": [], "chunks_retrieved": 0,
+                   "next_question": "", "session_id": session_id, "mode": mode,
+                   "surfaced_cards": [], "member_mode": False, "cta": None, "extra_ctas": []})
+
+    resp = Response(stream_with_context(generate()), content_type="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    if not request.cookies.get("amg_session"):
+        resp.set_cookie("amg_session", session_id, max_age=60 * 60 * 24 * 365,
+                        httponly=True, samesite="Lax", secure=request.is_secure)
+    return resp
+
+
 @app.route("/chat", methods=["POST", "OPTIONS"])
 def chat():
     if request.method == "OPTIONS":
@@ -10862,6 +10952,16 @@ def chat():
     _blocked = _velocity_guard(request, _tier, session_id)
     if _blocked is not None:
         return _blocked
+
+    # Code writes the whole answer for a question in dashboard/fixed_answers.py, before the
+    # depth gate, retrieval or the model (29 Dec 2026, logs 4168-4177). An upload goes the
+    # ordinary way: the question may be about the file. The gate reads every turn (#1444).
+    _remember_gate_turns(_history_user_turns(history))
+    _fixed = "" if (not query or data.get("images") or data.get("documents")) else _fixed_answer(
+        query, _chat_prior_user_turns(history, session_id))
+    if _fixed:
+        return _chat_fixed_response(_fixed, query, level, session_id, email, name, mode,
+                                    user_agent, referer)
 
     # ── Depth gate: anonymous full-report requests route to email flow ────────
     # Do NOT generate or stream the full answer for anonymous visitors.
@@ -11744,8 +11844,23 @@ def begin_match_chat():
             }), 400
         attachment_blocks, _ = _normalize_attachments(raw_images, raw_documents)
     _remember_gate_turns(_history_user_turns(history))
+    # Code writes the whole answer (dashboard/fixed_answers.py); an upload goes the ordinary way.
+    _fixed = "" if (raw_images or raw_documents) else _fixed_answer(
+        query, _chat_prior_user_turns(history, session_id))
 
     def generate():
+        if _fixed:
+            # As a scoped answer: the whole turn, no match extracted and no remedy email.
+            yield sse({"token": _fixed})
+            try:
+                log_query(query, "self-healing", _fixed, session_id=session_id,
+                          email=email, name=name, mode="brief")
+            except Exception:
+                pass
+            _remember_scoped_turn(_memory_email if for_whom != "someone-else" else "", query, _fixed)
+            yield sse({"done": True, "session_id": session_id, "sources": [],
+                       "chunks_retrieved": 0, "chips": [], "next_chips": []})
+            return
         extracted_text = ""
         if attachment_blocks:
             yield sse({"status": f"Reading {len(attachment_blocks)} attachment(s)…"})
@@ -21417,6 +21532,17 @@ def begin_concierge_chat():
             yield sse({"gate": True})
             return
 
+        # Code writes the whole answer (dashboard/fixed_answers.py); an upload goes the
+        # ordinary way.
+        _fixed = "" if (raw_images or raw_documents) else _fixed_answer(
+            query, _chat_prior_user_turns(history, session_id))
+        if _fixed:
+            # As a scoped answer: remembered, nothing suggested beside it.
+            yield sse({"token": _fixed})
+            _remember_scoped_turn(_memory_email, query, _fixed)
+            yield sse({"done": True, "session_id": session_id})
+            return
+
         extracted_text = ""
         if attachment_blocks:
             yield sse({"status": f"Reading {len(attachment_blocks)} attachment(s)…"})
@@ -21708,6 +21834,10 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
 
     Returns (answer_str, sources_list, chunks_retrieved_int).
     """
+    # Code writes the whole answer (dashboard/fixed_answers.py), as /chat does.
+    _fixed = _fixed_answer(query, _report_said(log_id) if log_id else [])
+    if _fixed:
+        return (_fixed, [], 0)
     q_vec = embed(query)
     matches = query_all_namespaces(q_vec)
     if not matches:
@@ -21929,6 +22059,13 @@ def _full_report_stream(log_id, query, level, session_id,
     teaching arc; otherwise it uses the existing extended clinical format.
     """
     def generate():
+        # Code writes the whole answer (dashboard/fixed_answers.py), as /chat does.
+        _fixed = _fixed_answer(query, _report_said(log_id))
+        if _fixed:
+            yield sse({"token": _fixed})
+            yield sse({"done": True, "sources": [], "chunks_retrieved": 0,
+                       "log_id": log_id, "mode": "full"})
+            return
         try:
             q_vec = embed(query)
         except Exception as e:
@@ -27512,8 +27649,15 @@ def api_practitioner_assist():
     history = data.get("history") or []
     if not query:
         return jsonify({"error": "Empty query"}), 400
+    # Code writes the whole answer (dashboard/fixed_answers.py). A practitioner chat: the
+    # guard line only, as in the practitioner's catalogue chat.
+    _fixed = _fixed_answer(query, _history_user_turns(history), scoped=True)
 
     def generate():
+        if _fixed:
+            yield sse({"token": _fixed})
+            yield sse({"done": True, "sources": [], "chunks_retrieved": 0})
+            return
         try:
             q_vec = embed(query)
         except Exception as e:
@@ -31660,7 +31804,11 @@ def api_practitioner_chat():
     _ally_ov = ash_ally.ally_overlay(LOG_DB, _subject)
 
     catalog = _build_ff_catalog()
-    result = _chat.scoped_reply(message, history, catalog, overlay=_ally_ov)
+    # Code writes the whole answer (dashboard/fixed_answers.py): the guard line only, since
+    # this chat names no Remedy Match address.
+    _fixed = _fixed_answer(message, _history_user_turns(history), scoped=True)
+    result = ({"reply": _fixed, "suggested_slugs": []} if _fixed
+              else _chat.scoped_reply(message, history, catalog, overlay=_ally_ov))
 
     # Explicit order commands mutate the authenticated practitioner's persistent
     # basket. Recommendations and questions remain read-only.
@@ -31796,8 +31944,14 @@ def api_client_chat(code):
     _memory_email = _proved_email()   # never the email in the request body
     _ally_ov = ash_ally.ally_overlay(LOG_DB, _memory_email)
     _offered, _ally_ov = _catalog_for(message, history, catalog, _ally_ov)
-    result = _chat.scoped_reply(message, history, _offered, overlay=_ally_ov)
-    result = _with_closing_lines(result, message, history)
+    # Code writes the whole answer (dashboard/fixed_answers.py): the guard line only, since
+    # this chat names no Remedy Match address.
+    _fixed = _fixed_answer(message, _history_user_turns(history), scoped=True)
+    if _fixed:
+        result = {"reply": _fixed, "suggested_slugs": []}
+    else:
+        result = _chat.scoped_reply(message, history, _offered, overlay=_ally_ov)
+        result = _with_closing_lines(result, message, history)
     from dashboard.chat_cart import explicit_cart_items as _chat_cart_items
     cart_added = _chat_cart_items(message, catalog)
     try:
@@ -40811,14 +40965,20 @@ def api_portal_chat(token):
     _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
     if _ally_ov:
         _sys = _ally_ov + "\n\n" + _sys
+    # Code writes the whole answer (dashboard/fixed_answers.py), with no retrieval and no
+    # model call. A message carrying a file goes the ordinary way.
+    _remember_gate_turns(_history_user_turns(history))
+    _fixed = "" if (data.get("files") or data.get("new_files")) else _fixed_answer(
+        query, _history_user_turns(history))
     # RAG (best-effort, fail-open) — embed the query ONCE and reuse for both the
     # knowledge base and Community content retrieval.
     context_str = ""
     qvec = None
     try:
-        qvec = embed(query)
-        matches = _match_query_namespaces(qvec)
-        context_str, _ = build_context(matches) if matches else ("", [])
+        if not _fixed:
+            qvec = embed(query)
+            matches = _match_query_namespaces(qvec)
+            context_str, _ = build_context(matches) if matches else ("", [])
     except Exception as e:
         print(f"[portal-concierge] retrieval: {e}", flush=True)
     community_related = []
@@ -40887,7 +41047,7 @@ def api_portal_chat(token):
         _said_before = [str(m.get("content") or "") for m in history
                         if isinstance(m, dict) and m.get("role") == "user"]
         try:
-            _scoped = _portal_scoped_reply(email, query, qvec, bool(data.get("files") or data.get("new_files")))
+            _scoped = _fixed or _portal_scoped_reply(email, query, qvec, bool(data.get("files") or data.get("new_files")))
             if community_related and not _scoped:   # nothing is set beside a scoped answer
                 yield sse({"related": community_related})
             if _scoped:
@@ -40906,8 +41066,9 @@ def api_portal_chat(token):
             # be retried after a transient deployment or provider interruption.
             print(f"[portal-concierge] response failed: {e!r}", flush=True)
             yield sse({"error": "assistant temporarily unavailable"}); return
-        answer = _store_links_text("".join(full))  # the stored thread matches what was shown
-        _mtail = _closing_lines(query, answer, [
+        # The stored thread matches what was shown. A code-written answer is shown as written.
+        answer = "".join(full) if _fixed else _store_links_text("".join(full))
+        _mtail = "" if _fixed else _closing_lines(query, answer, [
             str(m.get("content") or "") for m in history if isinstance(m, dict) and m.get("role") == "user"],
             _last_reply(history))
         # Card #1430: before the closing lines, so the prescriber line stays last.
@@ -50211,18 +50372,22 @@ def member_scan_analysis_chat():
         system = _ally_ov + "\n\n" + system
 
     try:
-        answer = _paused_reply(q, []) or _mat_doctor_reply(q, [])
-        if not answer:
-            answer = _client_text(q, [], model="claude-haiku-4-5-20251001", max_tokens=500,
-                                  system=system, messages=[{"role": "user", "content": q[:1500]}]).strip()
-            if not answer:
-                raise ValueError("empty answer")
-        answer += _closing_lines(q, answer)
         # A visitor with no member cookie is remembered by address and browser (round 3).
         _who = email or "anon:" + hashlib.sha256(
             f"{request.headers.get('X-Forwarded-For', request.remote_addr)}|{request.headers.get('User-Agent', '')}".encode()
         ).hexdigest()[:24]
-        answer = _gate_text(answer, q, _scan_chat_turns(_who, q))   # card #1444
+        _turns = _scan_chat_turns(_who, q)
+        # Code writes the whole answer (dashboard/fixed_answers.py), with no model call.
+        answer = _fixed_answer(q, _turns)
+        if not answer:
+            answer = _paused_reply(q, []) or _mat_doctor_reply(q, [])
+            if not answer:
+                answer = _client_text(q, [], model="claude-haiku-4-5-20251001", max_tokens=500,
+                                      system=system, messages=[{"role": "user", "content": q[:1500]}]).strip()
+                if not answer:
+                    raise ValueError("empty answer")
+            answer += _closing_lines(q, answer)
+            answer = _gate_text(answer, q, _turns)   # card #1444
     except Exception as e:
         print(f"[scan-chat] llm failed: {e!r}", flush=True)
         return jsonify({"error": "unavailable"}), 503
@@ -73433,7 +73598,10 @@ def api_invoice_chat(token):
     _ally_ov = ash_ally.ally_overlay(LOG_DB, email)
     _msg = body.get("message") or ""
     _offered, _ally_ov = _catalog_for(_msg, body.get("history") or [], catalog, _ally_ov)
-    result = _with_closing_lines(
+    # Code writes the whole answer (dashboard/fixed_answers.py): the guard line only, since
+    # this chat names no Remedy Match address.
+    _fixed = _fixed_answer(_msg, _history_user_turns(body.get("history") or []), scoped=True)
+    result = {"reply": _fixed, "suggested_slugs": []} if _fixed else _with_closing_lines(
         _chat.scoped_reply(_msg, body.get("history") or [], _offered, overlay=_ally_ov),
         _msg, body.get("history"))
     try:
