@@ -1390,3 +1390,62 @@ def test_the_check_asks_at_temperature_zero(chat, monkeypatch):
     haiku = _Haiku(chat, monkeypatch, reply="no")
     chat._names_a_product([("visitor", NURSE_ENERGY)])
     assert haiku.sent[0]["temperature"] == 0
+
+
+# ── round 14: the catalog chats and fireside record the model's own draft ──────────────────
+def _check_yes_on_any_catalogue_name(chat, monkeypatch):
+    """The second check, stubbed: yes whenever any input it sees holds a catalogue name."""
+    names = {str(p.get("name") or "").strip() for p in chat._PRODUCTS["products"].values()}
+    names = {n for n in names if len(n) > 3}
+    seen = []
+
+    def check(turns):
+        seen.append(list(turns))
+        return any(n in str(t) for _r, t in turns for n in names)
+    monkeypatch.setattr(chat, "_names_a_product", check)
+    return seen
+
+
+def _catalog_route(chat, monkeypatch, reply):
+    monkeypatch.setattr(chat._chat, "scoped_reply", lambda message, history, catalog, overlay="": {
+        "reply": reply, "suggested_slugs": []})
+    monkeypatch.setattr(chat._pp, "practitioner_id_by_dispensary_code", lambda code: "p1")
+    monkeypatch.setattr(chat._pp, "client_unit_price_cents", lambda *a, **k: 100, raising=False)
+    monkeypatch.setattr(chat, "_invoice_order_for_token", lambda t: {"id": 1, "email": "a@example.invalid"})
+    monkeypatch.setattr(chat, "_build_ff_catalog", lambda: [{"slug": "microbiome", "name": "Microbiome"}])
+
+
+@pytest.mark.parametrize("route", ["client", "invoice"])
+@pytest.mark.parametrize("reply,shows", [("Try Microbiome for your energy. Rest early.", False),
+                                         ("Rest early.", True)])
+def test_a_catalog_chat_s_own_product_draft_means_no_2a(chat, monkeypatch, route, reply, shows):
+    _check_yes_on_any_catalogue_name(chat, monkeypatch)
+    _catalog_route(chat, monkeypatch, reply)
+    path = {"client": "/api/client/x/chat", "invoice": "/api/invoice/x/chat"}[route]
+    out = chat.app.test_client().post(path, json={"message": NURSE_ENERGY, "history": [],
+                                                  "email": "a@example.invalid"}).get_json()["reply"]
+    assert "Microbiome" not in out
+    assert _shows_2a(out) is shows, out
+    for line in al.CONTACT_LINES:
+        assert out.count(line) == 1, out
+
+
+def _careful_cuts(word):
+    def careful(text, *a, **k):
+        return "\n\n".join(p for p in str(text).split("\n\n") if word not in p)
+    return careful
+
+
+@pytest.mark.parametrize("said,shows", [("Rest early.\n\nMicrobiome helps many mothers.", False),
+                                        ("Rest early.\n\nWarm broth helps many mothers.", True)])
+def test_fireside_s_draft_is_read_before_careful_cuts_it(chat, monkeypatch, said, shows):
+    _check_yes_on_any_catalogue_name(chat, monkeypatch)
+    monkeypatch.setattr(chat, "FIRESIDE_ENABLED", True)
+    _model_says(chat, monkeypatch, said)
+    monkeypatch.setattr(chat, "_careful", _careful_cuts("Microbiome"))
+    assert chat._careful(said) == "Rest early." or "Microbiome" not in said      # the cut is real
+    text, _ = _events(chat.app.test_client().post("/begin/fireside/agent", json={"message": NURSE_ENERGY}))
+    assert "Microbiome" not in text
+    assert _shows_2a(text) is shows, text
+    for line in al.CONTACT_LINES:
+        assert _once(text, line), text

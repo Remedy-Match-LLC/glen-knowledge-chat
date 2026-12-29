@@ -6581,6 +6581,7 @@ def _with_closing_lines(result, message, history):
         return {**result, "reply": caution}
     barred = _not_for_children(message, said)
     if barred:
+        _remember_answer_draft(reply)              # card #1669: 2a reads what the model wrote
         reply = _without_barred(reply, barred, message)
         result = {**result, "suggested_slugs": [s for s in result.get("suggested_slugs") or []
                                                 if s not in _not_for_children(message, said, offers=True)]}
@@ -9174,6 +9175,7 @@ def begin_fireside_agent():
         clean, hooked = fireside_agent.parse_hook("".join(full))
         clean = _store_links_text(clean)
         if careful:
+            _remember_answer_draft("".join(full))   # card #1669: before _careful cuts any of it
             clean = _careful("".join(shown))
             _fb = _gate_fb or _not_for_children(message, _traveler)
             if _fb:
