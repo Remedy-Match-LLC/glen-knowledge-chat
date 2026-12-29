@@ -9672,7 +9672,10 @@ def begin_biofield_order_preview(token):
         return jsonify({"ok": True, "lines": lines, "subtotal_cents": subtotal,
                         "shipping_cents": shipping,
                         "savings_cents": int(priced.get("discount_cents") or 0),
-                        "total_cents": subtotal + shipping, "not_ready": not_ready})
+                        "total_cents": subtotal + shipping, "not_ready": not_ready,
+                        # Card 1728: shown under the review's lines. Display only.
+                        "amygdalin_notice": _amygdalin_notice_for(
+                            [ln["slug"] for ln in lines if ln.get("slug")])})
     except Exception as e:
         print(f"[biofield-cart] preview failed: {e!r}", flush=True)
         return jsonify({"ok": False}), 200
@@ -21588,8 +21591,16 @@ def begin_concierge_add():
             points_redeemed_cents=order.get("points_redeemed_cents") or 0,
             shipping_cents=order.get("shipping_cents") or 0,
             adjustment_cents=order.get("adjustment_cents") or 0)
-        return jsonify({"ok": True, "added": p["name"], "qty": qty,
-                        "total": round(new_total / 100.0, 2)})
+        # Card 1728. A concierge add is kept only in qbo_lines_json, by name, so the
+        # page sends the slugs it has added so far. Display only: a wrong list can
+        # only show or hide the notice, never change the order or its price.
+        _earlier = data.get("order_slugs") if isinstance(data.get("order_slugs"), list) else []
+        _notice = _amygdalin_notice_for(
+            [it.get("slug") for it in (order.get("items") or []) if isinstance(it, dict)]
+            + [s for s in _earlier[:50] if isinstance(s, str)] + [p["slug"]])
+        return jsonify({"ok": True, "added": p["name"], "slug": p["slug"], "qty": qty,
+                        "total": round(new_total / 100.0, 2),
+                        "amygdalin_notice": _notice})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     finally:
@@ -32116,6 +32127,24 @@ def _format_still_applies(slug, fmt):
     return bool(p) and _clean_format(p, fmt) == (fmt or "").strip().lower()
 
 
+def _amygdalin_notice_for(slugs):
+    """The amygdalin cart notice (card 1728) for these slugs in cart order, or "".
+    Each slug resolves to its live twin through _get_product, the cart's own resolver,
+    so a retired duplicate counts as its survivor. Display only: never raises, never
+    blocks checkout, never changes a price."""
+    try:
+        from dashboard import amygdalin_notice as _amyg
+        lines = []
+        for s in slugs or []:
+            p = _get_product((s or "").strip().lower()) if s else None
+            if p:
+                lines.append((p["slug"], p.get("name") or p["slug"]))
+        return _amyg.notice(lines)
+    except Exception as e:  # noqa: BLE001 - display only
+        print(f"[amygdalin-notice] skipped: {e!r}", flush=True)
+        return ""
+
+
 def _cart_payload(cx, token):
     if not token:
         return {"ok": True, "items": [], "count": 0}
@@ -32143,7 +32172,10 @@ def _cart_payload(cx, token):
         # matches the tile badge from dashboard/cart_block.py. An unavailable row
         # is surfaced by its `available` flag, not by silently changing the count.
         count += it["qty"]
-    return {"ok": True, "items": out, "count": count}
+    # The store cart page and the portal basket both read this payload (card 1728).
+    return {"ok": True, "items": out, "count": count,
+            "amygdalin_notice": _amygdalin_notice_for(
+                [i["slug"] for i in out if int(i.get("qty") or 0) > 0])}
 
 
 @app.route("/api/cart", methods=["GET"])
@@ -72612,6 +72644,11 @@ def _invoice_summary(order):
         "ship_to": _invoice_ship_to(order),   # Glen 2026-11-23: confirm where it goes
         "invoice_note": order.get("invoice_note") or "",
         "lines": [_invoice_line_view(l, store=_store) for l in lines],
+        # Card 1728: shown under the lines on the invoice page. Display only.
+        "amygdalin_notice": _amygdalin_notice_for(
+            [l.get("slug") for l in lines
+             if l.get("slug") and l.get("kind") != "membership"
+             and _bos_orders.line_qty(l, 0) > 0]),
         "physical_units": _order_physical_units(order),
         # The customer invoice keeps the original two counts; per-size counts are for
         # the Orders board only (a new field ships through every serializer it touches).

@@ -318,6 +318,7 @@
     #bf-review .sub{ color:var(--muted,#667); font-size:13px; margin:0 0 14px; }
     #bf-review .r-items{ border:1px solid var(--border,#e2e2e2); border-radius:10px; padding:10px 12px; margin-bottom:14px; }
     #bf-review .r-line{ display:flex; justify-content:space-between; padding:3px 0; font-size:14px; }
+    #bf-review .amygdalin-notice{ font-size:14px; line-height:1.5; margin:8px 0 0; }
     #bf-review .r-total{ font-weight:700; border-top:1px solid var(--border,#e2e2e2); margin-top:6px; padding-top:6px; }
     #bf-review label{ display:block; font-size:12px; color:var(--muted,#667); margin:8px 0 3px; }
     #bf-review input{ width:100%; padding:9px 11px; border-radius:8px; border:1px solid var(--border,#ccc); font-size:14px; }
@@ -954,7 +955,9 @@
               if (n.line) return '<div class="r-line"><span><a href="'+esc(n.url)+'">'+esc(n.line)+'</a></span><span></span></div>';
               return '<div class="r-line"><span><a href="'+esc(n.url)+'">'+esc(n.name)+'</a> is not ready to order yet</span><span></span></div>';
             }).join("");
-            rItems.innerHTML = lines + notReady + '<div class="r-line r-total"><span>Total</span><span>$'+(((p.total_cents||0))/100).toFixed(2)+' + shipping</span></div>';
+            // Amygdalin notice (card 1728): plain text under the lines, escaped once.
+            var amyg = p.amygdalin_notice ? '<p class="amygdalin-notice" role="note">'+esc(p.amygdalin_notice)+'</p>' : '';
+            rItems.innerHTML = lines + notReady + '<div class="r-line r-total"><span>Total</span><span>$'+(((p.total_cents||0))/100).toFixed(2)+' + shipping</span></div>' + amyg;
           }
         }).catch(function(){});
         validateReview();

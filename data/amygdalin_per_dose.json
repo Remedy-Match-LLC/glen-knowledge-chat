@@ -1,0 +1,17 @@
+{
+  "_about": "Amygdalin in ONE dose of each product, for the cart notice (card 1728, Glen approved 2026-12-29T03:15:04Z). Read by dashboard/amygdalin_notice.py. The notice shows when a cart holds two or more distinct products below and the sum of one dose of each is over threshold_mg. Quantity never changes the sum. Lifting an exclusion is a data-only change: delete it from exclude_products or exclude_sets.",
+  "threshold_mg": 25,
+  "threshold_source": "The published one-day limit for cyanide in an adult, as presented to Glen and approved as the threshold (card 1728 intent). The notice names no multiple of it.",
+  "per_dose_mg": {
+    "rise--shine": {"mg": 15, "source": "Live caution in data/products.json: \"One dose gives about 15 mg of amygdalin\"."},
+    "vital-energy-be": {"mg": 30, "source": "Live caution in data/products.json: \"One dose gives about 30 mg of amygdalin\"."},
+    "sustain": {"mg": 100, "source": "Live caution in data/products.json: \"One dose gives about 100 mg of amygdalin\"."},
+    "b17-syntropy": {"mg": 200, "source": "Supplement panel dose field in data/products.json: \"Vitamin B17 (amygdalin, from Prunus spp.)\" 200 mg; directions 1 capsule a day."},
+    "b17-max": {"mg": 450, "source": "Product description: \"Each level 500 mg scoop supplies 450 mg amygdalin\"; directions allow at most 1 level scoop a day."},
+    "breast-support": {"mg": 100, "source": "Supplement panel dose field: \"Vitamin B17: Amygdalin\" 100 mg; directions 1 capsule once a day."}
+  },
+  "exclude_products": ["breast-support"],
+  "exclude_products_why": "breast-support waits on card 1726. A cart holding it shows no notice at all.",
+  "exclude_sets": [["b17-max", "b17-syntropy"]],
+  "exclude_sets_why": "Waiting on Glen. B17 Max's directions count a B17 Syntropy capsule as half a scoop, so one dose of each is not simply additive. A cart holding every slug of a set shows no notice, whatever else is in it."
+}
