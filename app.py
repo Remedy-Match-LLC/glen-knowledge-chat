@@ -6705,29 +6705,34 @@ def _fixed_answer_slugs(text):
 
 
 def _fixed_answer_cautions(query, prior_user_turns=None) -> list:
-    """The caution paragraphs a code-written answer carries: one for each product whose
-    caution the facts block would serve for this question (pinned or chat_caution, the
-    same rule, read through its caution_out), in the form the code-written caution replies
-    use: the lead line, then the record's warning verbatim (coordinator, 2026-12-29:
-    "Never drop a caution"). Raises on a failed read, so no answer goes out without it."""
+    """The caution paragraphs a code-written answer carries (coordinator, 2026-12-29: "Never
+    drop a caution"). The products are found by the same whole-catalogue lookup that finds
+    the product the answer is about (_fixed_answer_slugs, as fixed_answers._subject uses
+    it): those the question names, else those of the latest of the last three earlier turns
+    that names any. So "Lens-Zyme" alone, its Pinecone title, carries its caution, which the
+    facts block's own recognition misses. Which cautions are served keeps the facts block's
+    rule: a pinned or chat_caution product with a warning. A bundle adds the cautions of the
+    components it lists, by the facts block's own helper (_bundle_bot_cautions). The form is
+    the code-written caution replies': the lead line, then the warning verbatim. Raises on
+    a failed read, so no answer goes out without it."""
     products = (_PRODUCTS or {}).get("products", {}) or {}
-    served = set()
-    _named_product_facts(_carried_query(query, prior_user_turns), caution_out=served)
-    if not served and not _fixed_answer_slugs(query):
-        # "Can I open them?" after "I take Fibrosolve capsules.": the fixed answer is about
-        # the product of the latest earlier turn naming one (fixed_answers._subject), and so
-        # is its caution, though _carried_query carries only a follow-up it recognises.
+    slugs = _fixed_answer_slugs(query)
+    if not slugs:
         for turn in reversed([str(t) for t in prior_user_turns or []][-3:]):
-            if _fixed_answer_slugs(turn):
-                _named_product_facts(turn, caution_out=served)
+            slugs = _fixed_answer_slugs(turn)
+            if slugs:
                 break
-    out = []
-    for slug in sorted(served):
+    served = []
+    for slug in slugs:
         pr = products.get(slug) or {}
-        warn = (pr.get("warning") or "").strip()
-        if warn:
-            name = html.unescape(pr.get("name") or slug).strip()
-            out.append(_PRE_TERMS_CAUTION_LEAD.format(name=name) + "\n\n" + warn)
+        if (pr.get("copy_pinned") or pr.get("chat_caution")) and (pr.get("warning") or "").strip():
+            served.append(slug)
+        served += _bundle_bot_cautions(pr, products) if pr.get("caution_components") else []
+    out = []
+    for slug in dict.fromkeys(served):
+        pr = products[slug]
+        name = html.unescape(pr.get("name") or slug).strip()
+        out.append(_PRE_TERMS_CAUTION_LEAD.format(name=name) + "\n\n" + pr["warning"].strip())
     return out
 
 

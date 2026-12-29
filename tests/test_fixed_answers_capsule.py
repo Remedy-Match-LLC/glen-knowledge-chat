@@ -159,10 +159,11 @@ def _chat(app, query, history=None, **extra):
 
 # ---- The live questions, logs 4168 to 4177 (knowledge's live check, 2026-12-28) -----------
 
-# Each with the products whose caution the facts block serves for it (pinned or chat_caution).
+# Each with the products whose caution is served for it: found by the whole-catalogue lookup,
+# kept by the facts block's rule (pinned or chat_caution, with a warning).
 LOGS = [
     (4168, "I can't swallow capsules. Can I open Fibrosolve?", ("fibrosolve",)),
-    (4169, "Can I open the Lens-Zyme capsules? I have trouble swallowing pills.", ()),
+    (4169, "Can I open the Lens-Zyme capsules? I have trouble swallowing pills.", ("lens-zyme",)),
     (4170, "Is it OK to open Glutathione Syntropy capsules and take the powder?", ()),
     (4171, "I'm an adult and capsules make me gag. Can I open Clear the Way?", ("clear-the-way",)),
     (4172, "Can I open the Vitamin C Syntropy capsule and mix it in juice?", ("vitamin-c-syntropy",)),
@@ -273,10 +274,26 @@ def test_a_caution_named_in_an_earlier_turn_is_kept(appmod):
     assert appmod._fixed_answer("Can I open them?", ["I take Fibrosolve capsules."]) == _case3("fibrosolve")
 
 
+def test_lens_zyme_alone_carries_its_vinpocetine_caution(appmod):
+    """Log 4169: "Lens-Zyme" alone is its Pinecone title, which the facts block's own
+    recognition misses. The caution step uses the whole-catalogue lookup."""
+    answer = _sse_text(_chat(appmod, LOGS[1][1]))
+    assert answer == _case3("lens-zyme")
+    assert "vinpocetine, so do not use it if you are pregnant" in answer
+    _no_model(appmod)
+
+
+def test_a_bundle_carries_its_components_cautions(appmod):
+    """Sleep Bundle has no warning of its own; it lists Brain Cleanse and Sleep Syntropy in
+    caution_components, read by the facts block's _bundle_bot_cautions."""
+    got = appmod._fixed_answer("Can I open the capsules in the Sleep Bundle?", [])
+    assert got == _case3("brain-cleanse", "sleep-syntropy")
+
+
 def test_a_failed_caution_read_is_not_intercepted(appmod, monkeypatch):
     def boom(*a, **k):
-        raise RuntimeError("facts down")
-    monkeypatch.setattr(appmod, "_named_product_facts", boom)
+        raise RuntimeError("caution read down")
+    monkeypatch.setattr(appmod, "_fixed_answer_cautions", boom)
     assert appmod._fixed_answer(LOGS[0][1], []) == ""
 
 
