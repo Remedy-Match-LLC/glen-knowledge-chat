@@ -1727,16 +1727,25 @@ def _gcc_registrants():
 
 GCC_FILTER_ORDER = ("removed_no_valid_email", "removed_duplicate", "removed_host",
                    "removed_test", "removed_ses_suppression", "removed_email_optout",
-                   "removed_ghl_dnd", "removed_hub_unsubscribed")
+                   "removed_ghl_dnd", "removed_hub_unsubscribe")
+# Review round 2, card 1614: in this mode a hub unsubscribe excludes everyone, paid
+# members and certification students included. The weekly modes keep their waiver.
+GCC_NO_WAIVER = frozenset()
+GCC_UNRESOLVED = ("unknown", "sending")
 
 
-def _gcc_filter(cx, registrants, hosts, waived, hub):
+GCC_PAID_HUB_UNSUB_MESSAGE = "paid member removed by hub unsubscribe only: needs Glen"
+
+
+def _gcc_filter(cx, registrants, hosts, hub, paid=frozenset()):
     """[(email, hub first name)] in address order, and the counts. Filters run in the
     order of GCC_FILTER_ORDER; each person is counted by the first filter that removes
-    them. The suppression filters are _suppressed_for_invitation, split by reason."""
+    them. The suppression filters are suppression_reason split by reason, with no
+    paid-member waiver: any hub unsubscribe removes the person. Those removals are also
+    split into paid (paid or certification, `paid`) and unpaid, for the report."""
     counts = {"registrants_before_filtering": len(registrants)}
     counts.update({key: 0 for key in GCC_FILTER_ORDER})
-    counts["kept_paid_despite_hub_unsubscribe"] = 0
+    hub_unsub = {"paid": [], "unpaid": []}
     kept, seen = [], set()
     for reg in registrants:
         email = _email(reg.get("email"))
@@ -1756,19 +1765,34 @@ def _gcc_filter(cx, registrants, hosts, waived, hub):
             continue
         reason = email_suppression.suppression_reason(cx, email)
         if reason is not None:
-            if (reason == email_suppression.UNSUBSCRIBED_TAG and email in waived):
-                counts["kept_paid_despite_hub_unsubscribe"] += 1
-            else:
-                key = {"optout": "removed_email_optout", "ghl-dnd": "removed_ghl_dnd",
-                       email_suppression.UNSUBSCRIBED_TAG: "removed_hub_unsubscribed"
-                       }.get(reason, "removed_ses_suppression")
-                counts[key] += 1
-                continue
+            key = {"optout": "removed_email_optout", "ghl-dnd": "removed_ghl_dnd",
+                   email_suppression.UNSUBSCRIBED_TAG: "removed_hub_unsubscribe"
+                   }.get(reason, "removed_ses_suppression")
+            counts[key] += 1
+            if key == "removed_hub_unsubscribe":
+                hub_unsub["paid" if email in paid else "unpaid"].append(email)
+            continue
         kept.append((email, first))
     kept.sort()
+    for side in ("paid", "unpaid"):
+        counts[f"removed_hub_unsubscribe_{side}"] = len(hub_unsub[side])
+        counts[f"removed_hub_unsubscribe_{side}_sha256_8"] = sorted(
+            _sha8(e) for e in hub_unsub[side])
     counts["final_count"] = len(kept)
     counts["no_first_name"] = sum(1 for _e, first in kept if not (first or "").strip())
     return kept, counts
+
+
+def _gcc_unresolved(cx):
+    """Rows of this campaign that may or may not have been sent: 'unknown' or 'sending'."""
+    marks = ",".join("?" * len(GCC_UNRESOLVED))
+    return int(cx.execute("SELECT COUNT(*) FROM weekly_live_invitation_recipients "
+                          f"WHERE campaign_id=? AND status IN ({marks})",
+                          (GCC_CAMPAIGN_ID, *GCC_UNRESOLVED)).fetchone()[0] or 0)
+
+
+def _gcc_past_cutoff(clock):
+    return clock() >= GCC_SEND_DEADLINE
 
 
 def _gcc_send_one_person(connect, email, first, waived, subject, send_one):
@@ -1797,17 +1821,18 @@ def _gcc_send_one_person(connect, email, first, waived, subject, send_one):
     return status
 
 
-def run_group_coaching_change(args, *, send_one=None, sleep=None, now=None):
+def run_group_coaching_change(args, *, send_one=None, sleep=None, clock=None):
     target_date = datetime.fromisoformat(args.date).date()
     if target_date != GCC_DATE:
         raise RuntimeError(f"--group-coaching-change-1614 is for --date {GCC_DATE}")
     subject, _template = _gcc_copy_source()
     _refuse_em_dash(subject, GCC_DATE, _gcc_copy)
     expect = getattr(args, "expect_count", None)
+    clock = clock or (lambda: datetime.now(timezone.utc))
     if args.send:
         if expect is None:
             raise RuntimeError("--send needs --expect-count N, the dry run's final_count")
-        if (now or datetime.now(timezone.utc)) >= GCC_SEND_DEADLINE:
+        if _gcc_past_cutoff(clock):
             raise RuntimeError("the MasterClass this email announces has started; "
                                "refusing to send it now")
         _require_ses_on()
@@ -1817,19 +1842,21 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, now=None):
     registrants, meeting = _gcc_registrants()
     hosts = _gcc_host_addresses(meeting)
     hub = _hub_people()
+    waived = GCC_NO_WAIVER
+    # Read only to report which hub-unsubscribed registrants are paid; it waives nothing.
     paid, certification = _authoritative_access_sets()
-    waived = paid | certification
     connect = lambda: appmod.db.connect(appmod.LOG_DB)
     with connect() as cx:
-        final_list, counts = _gcc_filter(cx, registrants, hosts, waived, hub)
+        final_list, counts = _gcc_filter(cx, registrants, hosts, hub, paid | certification)
         _init_run_tables(cx)
         sendable = []
-        counts.update({"already_sent": 0, "skipped_unknown": 0})
+        counts["already_sent"] = 0
+        # Review round 2: a row that may have been sent must be resolved by a person
+        # before ANY send, so the whole run refuses while one exists.
+        counts["unresolved_rows"] = _gcc_unresolved(cx)
         for email, first in final_list:
             prior = _existing_status(cx, GCC_CAMPAIGN_ID, email)
-            if prior in ("unknown", "sending"):
-                counts["skipped_unknown"] += 1
-            elif prior in HOLD_STATES:
+            if prior in HOLD_STATES:
                 counts["already_sent"] += 1
             else:
                 sendable.append((email, first))
@@ -1840,8 +1867,26 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, now=None):
               "step_sizes": plan, "step_wait_minutes": wait_minutes,
               "complaint_max": complaint_max, "sender": FROM_ADDRESS}
     if args.dry_run:
-        print(json.dumps({"status": "DRY_RUN", **report}, sort_keys=True))
+        print(json.dumps({"status": ("DRY_RUN_UNRESOLVED_ROWS" if counts["unresolved_rows"]
+                                     else "DRY_RUN"), **report}, sort_keys=True))
         return 0
+    if counts["unresolved_rows"]:
+        print(json.dumps({"status": "refused_unresolved_rows",
+                          "unresolved_rows": counts["unresolved_rows"],
+                          "campaign_id": GCC_CAMPAIGN_ID,
+                          "detail": f"{counts['unresolved_rows']} ledger row(s) are unknown "
+                                    "or sending; resolve them before any send. "
+                                    "Nobody was mailed."}, sort_keys=True), flush=True)
+        return 6
+    if (counts["removed_hub_unsubscribe_paid"]
+            and getattr(args, "paid_hub_unsub_decided", None) != "exclude"):
+        print(json.dumps({"status": "refused_paid_hub_unsubscribe",
+                          "detail": GCC_PAID_HUB_UNSUB_MESSAGE,
+                          "removed_hub_unsubscribe_paid":
+                              counts["removed_hub_unsubscribe_paid"],
+                          "campaign_id": GCC_CAMPAIGN_ID}, sort_keys=True), flush=True)
+        print(GCC_PAID_HUB_UNSUB_MESSAGE, flush=True)
+        return 8
     if int(expect) != counts["final_count"]:
         raise RuntimeError(f"--expect-count {expect} does not match the final count "
                            f"{counts['final_count']}; nobody was mailed")
@@ -1860,7 +1905,7 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, now=None):
         resumed = _campaign_reputation(cx, GCC_CAMPAIGN_ID)["sent"] > 0
     counts.update({"sent": 0, "failed": 0, "unknown": 0, "suppressed": 0,
                    "held_by_other_run": 0, "complaints": 0, "hard_bounces": 0,
-                   "steps_done": 0})
+                   "steps_done": 0, "left_unsent_at_cutoff": 0})
     final, failures_in_a_row = None, 0
     try:
         for step_no, (start, end) in enumerate(_step_slices(len(sendable), steps), start=1):
@@ -1868,13 +1913,23 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, now=None):
                 _touch_run(connect, GCC_CAMPAIGN_ID)
                 sleep(wait_minutes * 60)
                 _touch_run(connect, GCC_CAMPAIGN_ID)
+            if _gcc_past_cutoff(clock):
+                final = "stopped_cutoff"
+                counts["left_unsent_at_cutoff"] = len(sendable) - start
+                break
             with connect() as cx:
                 rep = _campaign_reputation(cx, GCC_CAMPAIGN_ID)
             counts["complaints"], counts["hard_bounces"] = rep["complaints"], rep["hard_bounces"]
             if _over_threshold(rep, complaint_max):
                 final = "halted_complaints"
                 break
-            for email, first in sendable[start:end]:
+            for index in range(start, end):
+                email, first = sendable[index]
+                if _gcc_past_cutoff(clock):
+                    # Nobody after this point is claimed or marked: they stay unsent.
+                    final = "stopped_cutoff"
+                    counts["left_unsent_at_cutoff"] = len(sendable) - index
+                    break
                 status = _gcc_send_one_person(connect, email, first, waived, subject, send_one)
                 if status == "held":
                     counts["held_by_other_run"] += 1
@@ -1908,9 +1963,11 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, now=None):
     with connect() as cx:
         rep = _campaign_reputation(cx, GCC_CAMPAIGN_ID)
         counts["complaints"], counts["hard_bounces"] = rep["complaints"], rep["hard_bounces"]
+        counts["unresolved_rows"] = _gcc_unresolved(cx)
         if final is None:
             final = ("verified_sent" if counts["failed"] == 0
-                     and counts["held_by_other_run"] == 0 else "needs_attention")
+                     and counts["held_by_other_run"] == 0
+                     and counts["unresolved_rows"] == 0 else "needs_attention")
         cx.execute("UPDATE weekly_live_invitation_runs SET status=?,counts_json=?,updated_at=? "
                    "WHERE campaign_id=?",
                    (final, json.dumps({**counts, "transport": "ses"}, sort_keys=True), _now(),
@@ -1918,7 +1975,7 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, now=None):
         cx.commit()
     print(json.dumps({"status": final, **report, "counts": counts}, sort_keys=True))
     return {"verified_sent": 0, "needs_attention": 2, "stopped_unknown": 3,
-            "halted_complaints": 4, "stopped_failures": 5}[final]
+            "halted_complaints": 4, "stopped_failures": 5, "stopped_cutoff": 7}[final]
 
 
 def main():
@@ -1960,6 +2017,10 @@ def main():
     parser.add_argument("--expect-count", dest="expect_count", type=int, default=None,
                         help="with --group-coaching-change-1614 --send: the dry run's "
                              "final_count; any other number refuses")
+    parser.add_argument("--paid-hub-unsub-decided", dest="paid_hub_unsub_decided",
+                        choices=("exclude",), default=None,
+                        help="with --group-coaching-change-1614 --send: Glen decided that "
+                             "paid members unsubscribed in the hub only are left out")
     args = parser.parse_args()
     try:
         # The launcher passes this with --transport. A sender from before the SES path
@@ -1973,8 +2034,9 @@ def main():
                 raise RuntimeError("--group-coaching-change-1614 runs alone: no "
                                    "--masterclass-only, --correction, --test-to or --only-list")
             raise SystemExit(run_group_coaching_change(args))
-        if args.expect_count is not None:
-            raise RuntimeError("--expect-count is only for --group-coaching-change-1614")
+        if args.expect_count is not None or args.paid_hub_unsub_decided is not None:
+            raise RuntimeError("--expect-count and --paid-hub-unsub-decided are only for "
+                               "--group-coaching-change-1614")
         if args.test_to:
             if args.correction:
                 raise RuntimeError("--test-to cannot be combined with --correction")

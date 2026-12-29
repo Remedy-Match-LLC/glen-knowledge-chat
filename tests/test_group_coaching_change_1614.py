@@ -9,7 +9,7 @@ import json
 import os
 import sqlite3
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,12 +29,12 @@ BEFORE = datetime(2026, 12, 29, 1, 0, tzinfo=timezone.utc)   # 28 Dec 15:00 HST
 
 ANA = "ana.client@mailhost.org"           # hub first name Ana
 BEN = "ben.client@mailhost.org"           # not in the hub: no first name
-HUBPAID = "hubpaid@mailhost.org"          # paid, unsubscribed by hub tag only: kept
+HUBPAID = "hubpaid@mailhost.org"          # paid, unsubscribed by hub tag only: removed
 HUBFREE = "hubfree@mailhost.org"          # not paid, hub tag: removed
 BOUNCED = "bounced@mailhost.org"          # SES hard bounce row
 OPTED = "opted@mailhost.org"              # email opt-out row
 DND = "dnd@mailhost.org"                  # GHL do-not-disturb row
-FINAL = sorted([ANA, BEN, HUBPAID])
+FINAL = sorted([ANA, BEN])
 
 REGISTRANTS = [
     {"email": ANA, "first_name": "Ana", "last_name": "Client"},
@@ -118,16 +118,20 @@ def rig(monkeypatch, tmp_path):
         sent.append({"email": email, "subject": subject, "text": text, "html": body_html})
         return "sent", f"ses-{len(sent)}", ""
     slept = []
+    clock = SimpleNamespace(now=BEFORE)
 
-    def go(**kw):
-        return weekly.run_group_coaching_change(_args(**kw), send_one=fake_send,
-                                                sleep=slept.append, now=BEFORE)
+    def go(send_one=None, sleep=None, **kw):
+        return weekly.run_group_coaching_change(_args(**kw), send_one=send_one or fake_send,
+                                                sleep=sleep or slept.append,
+                                                clock=lambda: clock.now)
     return SimpleNamespace(weekly=weekly, path=path, sent=sent, slept=slept, go=go,
-                           zoom_calls=zoom_calls, meeting=meeting)
+                           zoom_calls=zoom_calls, meeting=meeting, clock=clock,
+                           fake_send=fake_send)
 
 
 def _args(**kw):
-    base = dict(date="2026-12-29", dry_run=False, send=True, expect_count=3, steps=None,
+    base = dict(date="2026-12-29", dry_run=False, send=True, expect_count=2,
+                paid_hub_unsub_decided="exclude", steps=None,
                 step_wait_minutes=None, complaint_max=None)
     base.update(kw)
     return SimpleNamespace(**base)
@@ -229,9 +233,12 @@ def test_dry_run_counts_each_filter_and_sends_nothing(rig, capsys):
     assert c["registrants_before_filtering"] == len(REGISTRANTS)
     assert (c["removed_no_valid_email"], c["removed_duplicate"], c["removed_host"],
             c["removed_test"], c["removed_ses_suppression"], c["removed_email_optout"],
-            c["removed_ghl_dnd"], c["removed_hub_unsubscribed"]) == (1, 1, 3, 2, 1, 1, 1, 1)
-    assert c["kept_paid_despite_hub_unsubscribe"] == 1
-    assert c["final_count"] == 3 and c["would_send"] == 3 and c["no_first_name"] == 1
+            c["removed_ghl_dnd"], c["removed_hub_unsubscribe"]) == (1, 1, 3, 2, 1, 1, 1, 2)
+    assert c["removed_hub_unsubscribe_paid"] == 1
+    assert c["removed_hub_unsubscribe_paid_sha256_8"] == [_sha8(HUBPAID)]
+    assert c["removed_hub_unsubscribe_unpaid"] == 1
+    assert c["removed_hub_unsubscribe_unpaid_sha256_8"] == [_sha8(HUBFREE)]
+    assert c["final_count"] == 2 and c["would_send"] == 2 and c["no_first_name"] == 1
     assert report["recipients_sha256_8"] == [_sha8(e) for e in FINAL]
     assert report["campaign_id"] == "group-coaching-change-2026-12-29"
     assert rig.sent == [] and _rows(rig.path) == {}
@@ -246,6 +253,7 @@ def test_the_opt_out_filter_removes_an_opted_out_registrant(rig, capsys):
     assert _sha8(OPTED) not in report["recipients_sha256_8"]
     assert _sha8(DND) not in report["recipients_sha256_8"]
     assert _sha8(HUBFREE) not in report["recipients_sha256_8"]
+    assert _sha8(HUBPAID) not in report["recipients_sha256_8"]
 
 
 def test_a_meeting_not_titled_group_coaching_refuses(rig):
@@ -263,8 +271,8 @@ def test_send_without_expect_count_refuses_before_reading_zoom(rig):
 
 
 def test_send_with_a_different_count_refuses(rig):
-    for wrong in (2, 4, 0):
-        with pytest.raises(RuntimeError, match="does not match the final count 3"):
+    for wrong in (1, 3, 0):
+        with pytest.raises(RuntimeError, match="does not match the final count 2"):
             rig.go(expect_count=wrong)
     assert rig.sent == [] and _rows(rig.path) == {}
 
@@ -273,7 +281,7 @@ def test_send_after_the_masterclass_starts_refuses(rig):
     with pytest.raises(RuntimeError, match="has started"):
         rig.weekly.run_group_coaching_change(
             _args(), send_one=lambda *a: ("sent", "x", ""), sleep=lambda s: None,
-            now=datetime(2026, 12, 30, 0, 0, tzinfo=timezone.utc))
+            clock=lambda: datetime(2026, 12, 30, 0, 0, tzinfo=timezone.utc))
     assert _rows(rig.path) == {}
 
 
@@ -296,13 +304,13 @@ def test_a_resume_skips_anyone_already_sent(rig, capsys):
     rig.weekly._record_recipient(cx, "group-coaching-change-2026-12-29", ANA, "", "ses-0",
                                  "sent")
     cx.close()
-    assert rig.go(expect_count=3) == 0
-    assert sorted(m["email"] for m in rig.sent) == sorted([BEN, HUBPAID])
+    assert rig.go() == 0
+    assert [m["email"] for m in rig.sent] == [BEN]
     report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert report["counts"]["already_sent"] == 1 and report["counts"]["sent"] == 2
+    assert report["counts"]["already_sent"] == 1 and report["counts"]["sent"] == 1
     # A second run mails nobody.
     rig.sent.clear()
-    assert rig.go(expect_count=3) == 0
+    assert rig.go() == 0
     assert rig.sent == []
 
 
@@ -362,3 +370,99 @@ def test_main_routes_the_flag_and_leaves_other_runs_alone(monkeypatch):
     assert _main(weekly, monkeypatch, ["--dry-run", "--date", "2026-12-29",
                                        "--group-coaching-change-1614",
                                        "--masterclass-only"]) == []
+
+
+# ── review round 2: no hub-unsubscribe waiver, the cutoff, unresolved rows ─────
+
+def test_a_paid_member_unsubscribed_in_the_hub_is_not_mailed(rig):
+    rig.go()
+    assert HUBPAID not in [m["email"] for m in rig.sent]
+    assert HUBPAID not in _rows(rig.path)
+
+
+def test_send_refuses_a_paid_hub_unsubscribe_without_the_decision(rig, capsys):
+    assert rig.go(paid_hub_unsub_decided=None) == 8
+    out = capsys.readouterr().out
+    assert "paid member removed by hub unsubscribe only: needs Glen" in out
+    assert rig.sent == [] and _rows(rig.path) == {}
+
+
+def test_with_no_paid_hub_unsubscribe_no_decision_is_needed(rig, monkeypatch):
+    monkeypatch.setattr(rig.weekly, "_authoritative_access_sets", lambda: (set(), set()))
+    assert rig.go(paid_hub_unsub_decided=None) == 0
+    assert sorted(m["email"] for m in rig.sent) == FINAL
+
+
+def test_only_exclude_is_accepted_for_the_decision_flag(monkeypatch, capsys):
+    weekly = _weekly()
+    monkeypatch.setattr(sys, "argv", ["weekly_live_invitation.py", "--send", "--date",
+                                      "2026-12-29", "--group-coaching-change-1614",
+                                      "--expect-count", "2",
+                                      "--paid-hub-unsub-decided=include"])
+    monkeypatch.setattr(weekly, "run_group_coaching_change",
+                        lambda a: pytest.fail("must not run"))
+    with pytest.raises(SystemExit) as stop:
+        weekly.main()
+    assert stop.value.code == 2
+
+
+def test_a_ramp_wait_that_crosses_the_cutoff_stops_and_leaves_the_rest_unsent(rig, capsys):
+    from zoneinfo import ZoneInfo
+    hst = ZoneInfo("Pacific/Honolulu")
+    rig.clock.now = datetime(2026, 12, 29, 13, 45, tzinfo=hst)
+
+    def wait(seconds):
+        rig.clock.now = rig.clock.now + timedelta(seconds=seconds)
+    assert rig.go(steps="1", step_wait_minutes=30, sleep=wait) == 7
+    assert [m["email"] for m in rig.sent] == [ANA]
+    assert _rows(rig.path) == {ANA: "sent"}          # BEN: no row, no claim, unsent
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert report["status"] == "stopped_cutoff"
+    assert report["counts"]["left_unsent_at_cutoff"] == 1
+    # The check right after the wait stops the run before step 2 begins. Without it, the
+    # per-send check still stops the send, but step 2 is counted as started.
+    assert report["counts"]["steps_done"] == 1
+
+
+def test_the_cutoff_is_checked_before_every_single_send(rig, capsys):
+    from zoneinfo import ZoneInfo
+    rig.clock.now = datetime(2026, 12, 29, 13, 59, tzinfo=ZoneInfo("Pacific/Honolulu"))
+
+    def send_then_tick(email, subject, text, body_html):
+        rig.clock.now = datetime(2026, 12, 29, 14, 0, tzinfo=ZoneInfo("Pacific/Honolulu"))
+        return rig.fake_send(email, subject, text, body_html)
+    assert rig.go(send_one=send_then_tick) == 7
+    assert [m["email"] for m in rig.sent] == [ANA]
+    assert _rows(rig.path) == {ANA: "sent"}
+
+
+def test_an_unknown_or_sending_row_refuses_the_whole_run(rig, capsys):
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    rig.weekly._record_recipient(cx, "group-coaching-change-2026-12-29", ANA, "", "",
+                                 "unknown")
+    rig.weekly._record_recipient(cx, "group-coaching-change-2026-12-29",
+                                 "someone.else@mailhost.org", "", "", "sending")
+    cx.close()
+    assert rig.go() == 6
+    out = capsys.readouterr().out
+    status = json.loads(out.strip().splitlines()[-1])
+    assert status["status"] == "refused_unresolved_rows" and status["unresolved_rows"] == 2
+    assert rig.sent == []
+    rig.go(send=False, dry_run=True, expect_count=None)
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert report["status"] == "DRY_RUN_UNRESOLVED_ROWS"
+    assert report["counts"]["unresolved_rows"] == 2
+
+
+def test_never_verified_sent_while_an_unresolved_row_exists(rig, capsys):
+    def send_and_leave_a_row(email, subject, text, body_html):
+        cx = sqlite3.connect(rig.path)
+        rig.weekly._record_recipient(cx, "group-coaching-change-2026-12-29",
+                                     "other.run@mailhost.org", "", "", "sending")
+        cx.close()
+        return rig.fake_send(email, subject, text, body_html)
+    assert rig.go(send_one=send_and_leave_a_row) == 2
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert report["status"] == "needs_attention"
+    assert report["counts"]["unresolved_rows"] == 1
