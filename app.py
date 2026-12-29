@@ -21591,14 +21591,11 @@ def begin_concierge_add():
             points_redeemed_cents=order.get("points_redeemed_cents") or 0,
             shipping_cents=order.get("shipping_cents") or 0,
             adjustment_cents=order.get("adjustment_cents") or 0)
-        # Card 1728. A concierge add is kept only in qbo_lines_json, by name, so the
-        # page sends the slugs it has added so far. Display only: a wrong list can
-        # only show or hide the notice, never change the order or its price.
-        _earlier = data.get("order_slugs") if isinstance(data.get("order_slugs"), list) else []
-        _notice = _amygdalin_notice_for(
-            [it.get("slug") for it in (order.get("items") or []) if isinstance(it, dict)]
-            + [s for s in _earlier[:50] if isinstance(s, str)] + [p["slug"]])
-        return jsonify({"ok": True, "added": p["name"], "slug": p["slug"], "qty": qty,
+        # Card 1728: from the order as now stored, re-read after this add, so an
+        # earlier add whose response was lost still counts. Display only.
+        _notice = _order_amygdalin_notice(
+            _bos_orders.find_order_by_external_ref(cx, invoice_id))
+        return jsonify({"ok": True, "added": p["name"], "qty": qty,
                         "total": round(new_total / 100.0, 2),
                         "amygdalin_notice": _notice})
     except Exception as e:
@@ -32142,6 +32139,64 @@ def _amygdalin_notice_for(slugs):
         return _amyg.notice(lines)
     except Exception as e:  # noqa: BLE001 - display only
         print(f"[amygdalin-notice] skipped: {e!r}", flush=True)
+        return ""
+
+
+def _order_line_live_slug(line):
+    """The live catalogue slug for one stored order line, or None. A slug goes through
+    _get_product (the cart's resolver). A name-only line goes through
+    _resolve_remedy_slug: exact catalogue name, title or alias, never a substring."""
+    s = (line.get("slug") or "").strip().lower()
+    if s:
+        p = _get_product(s)
+        if p:
+            return p["slug"]
+    if (line.get("name") or "").strip():
+        return _resolve_remedy_slug({"name": line.get("name")})
+    return None
+
+
+def _order_amygdalin_notice(order):
+    """The amygdalin notice (card 1728) from what the server has STORED for an order:
+    its items plus every line saved in qbo_lines_json, where concierge additions live
+    by name only. Fails safe to "": any product line that cannot be resolved to a
+    live slug, or an editable order whose two stored lists disagree (an invoice edit
+    rewrites items but not qbo_lines_json), shows no notice. A wrong number is worse
+    than none. Shipping lines and membership lines are not products. Never raises."""
+    try:
+        order = order or {}
+        try:
+            stored = json.loads(order.get("qbo_lines_json") or "null") or {}
+        except (TypeError, ValueError):
+            return ""
+        qbo_lines = stored.get("lines") if isinstance(stored, dict) else None
+        if qbo_lines is not None and not isinstance(qbo_lines, list):
+            return ""
+        _ship_names = {ln["name"] for ln in _shipping_line(1)}
+
+        def _slugs(lines, skip):
+            out = []
+            for ln in lines or []:
+                if not isinstance(ln, dict):
+                    return None
+                if skip(ln) or _bos_orders.line_qty(ln, 1) <= 0:
+                    continue
+                slug = _order_line_live_slug(ln)
+                if not slug:
+                    return None          # unresolvable: fail safe
+                out.append(slug)
+            return out
+
+        item_slugs = _slugs(order.get("items"), lambda ln: ln.get("kind") == "membership")
+        qbo_slugs = _slugs(qbo_lines, lambda ln: ln.get("name") in _ship_names)
+        if item_slugs is None or qbo_slugs is None:
+            return ""
+        if (qbo_lines and order.get("status") in ("proposed", "confirmed")
+                and set(qbo_slugs) != set(item_slugs)):
+            return ""
+        return _amygdalin_notice_for(item_slugs + qbo_slugs)
+    except Exception as e:  # noqa: BLE001 - display only
+        print(f"[amygdalin-notice] order skipped: {e!r}", flush=True)
         return ""
 
 
@@ -72644,11 +72699,8 @@ def _invoice_summary(order):
         "ship_to": _invoice_ship_to(order),   # Glen 2026-11-23: confirm where it goes
         "invoice_note": order.get("invoice_note") or "",
         "lines": [_invoice_line_view(l, store=_store) for l in lines],
-        # Card 1728: shown under the lines on the invoice page. Display only.
-        "amygdalin_notice": _amygdalin_notice_for(
-            [l.get("slug") for l in lines
-             if l.get("slug") and l.get("kind") != "membership"
-             and _bos_orders.line_qty(l, 0) > 0]),
+        # Card 1728: shown under the lines on the invoice page, from the stored order.
+        "amygdalin_notice": _order_amygdalin_notice(order),
         "physical_units": _order_physical_units(order),
         # The customer invoice keeps the original two counts; per-size counts are for
         # the Orders board only (a new field ships through every serializer it touches).

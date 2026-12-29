@@ -1081,7 +1081,7 @@
       cg.total = parseFloat(data.total) || 0;
       cg.method = data.method || '';
       cg.payInstr = data.pay_instructions || null;
-      cg.items = [ { name: (product && product.name) || 'Your remedy', amount: cg.total, slug: (product && product.slug) || slug } ];
+      cg.items = [ { name: (product && product.name) || 'Your remedy', amount: cg.total } ];
       if (!cg.invoiceId) return;            // nothing to add to
       show('concierge');
       document.getElementById('cg-start').addEventListener('click', startConcierge);
@@ -1180,13 +1180,12 @@
       if (btn){ btn.disabled = true; btn.textContent = 'Adding…'; }
       fetch(BASE + '/begin/concierge/add', {
         method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin',
-        body: JSON.stringify({ slug: s.slug, invoice_id: cg.invoiceId,
-                               order_slugs: cg.items.map(function(it){ return it.slug || ''; }) })
+        body: JSON.stringify({ slug: s.slug, invoice_id: cg.invoiceId })
       }).then(function(r){ return r.json(); }).then(function(d){
         if (d && d.need_optin && window.OptinGate){ if(btn){ btn.disabled=false; btn.textContent='Add to my order'; } OptinGate.show({ base: BASE, onAgree: function(){ addToOrder(s); } }); return; }
         if (!d || !d.ok){ if(btn){ btn.disabled=false; btn.textContent='Add to my order'; } cgAppend('bot', (d&&d.error)||'I could not add that just now.'); return; }
         cg.total = parseFloat(d.total) || cg.total;
-        cg.items.push({ name: d.added, amount: null, slug: d.slug || s.slug });
+        cg.items.push({ name: d.added, amount: null });
         cg.notice = d.amygdalin_notice || '';
         hide('cg-suggestion');
         renderOrder();

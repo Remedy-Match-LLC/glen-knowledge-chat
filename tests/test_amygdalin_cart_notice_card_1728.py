@@ -304,18 +304,6 @@ def test_store_cart_api_carries_the_notice(cart_client):
     assert body["amygdalin_notice"] == ""
 
 
-def test_invoice_summary_carries_the_notice(appmod):
-    order = {"id": 1, "email": "x@example.com", "status": "proposed", "items": [
-        {"slug": "rise--shine", "name": "Rise & Shine", "qty": 2, "unit_cents": 1, "line_cents": 2},
-        {"slug": "sustain", "name": "Sustain", "qty": 1, "unit_cents": 1, "line_cents": 1},
-        {"slug": "vital-energy-be", "name": "Vital Energy Be", "qty": 0, "unit_cents": 1,
-         "line_cents": 0}]}
-    with appmod.app.test_request_context("/"):
-        s = appmod._invoice_summary(order)
-    # The zero-quantity line is not counted: 15 + 100.
-    assert s["amygdalin_notice"] == "Together, Rise & Shine and Sustain give about 115" + TAIL
-
-
 def test_portal_basket_carries_the_notice(appmod, cart_client, monkeypatch):
     import sqlite3
     from dashboard import cart_store as CS
@@ -328,36 +316,6 @@ def test_portal_basket_carries_the_notice(appmod, cart_client, monkeypatch):
         body = appmod._portal_cart_payload(cx, tok, {"email": "p@example.com", "content": {}})
     cx.close()
     assert body["amygdalin_notice"] == "Together, Sustain and Vital Energy Be give about 130" + TAIL
-
-
-def test_concierge_add_carries_the_notice(appmod, cart_client, monkeypatch):
-    import sqlite3
-    from dashboard import orders as O
-    cx = sqlite3.connect(appmod.LOG_DB)
-    O.init_orders_table(cx)
-    O.upsert_order(cx, source="funnel", external_ref="ref-1", email="b@example.com",
-                   total_cents=1000, items=[{"slug": "rise--shine", "qty": 1}])
-    cx.commit()
-    cx.close()
-    monkeypatch.setattr(appmod, "is_member", lambda *a, **k: True)
-    monkeypatch.setattr(appmod, "_complement_store_price", lambda slug: 1000)
-    monkeypatch.setattr(appmod, "_sale_stock_refusal", lambda cart: None)
-    monkeypatch.setattr(appmod, "_waitlist_refusal", lambda slug: None)
-    r = cart_client.post("/begin/concierge/add", json={
-        "slug": "brain-boost", "invoice_id": "ref-1", "order_slugs": ["rise--shine"]})
-    assert r.status_code == 200, r.get_data(as_text=True)[:300]
-    assert r.get_json()["amygdalin_notice"] == ""
-    body = cart_client.post("/begin/concierge/add", json={
-        "slug": "vital-energy-be", "invoice_id": "ref-1",
-        "order_slugs": ["rise--shine", "brain-boost"]}).get_json()
-    assert body["amygdalin_notice"] == (
-        "Together, Rise & Shine and Vital Energy Be give about 45" + TAIL)
-    assert body["slug"] == "vital-energy-be"
-    # An earlier add the server holds only by name reaches it through order_slugs.
-    body = cart_client.post("/begin/concierge/add", json={
-        "slug": "brain-boost", "invoice_id": "ref-1",
-        "order_slugs": ["rise--shine", "vital-energy-be", "sustain"]}).get_json()
-    assert "Vital Energy Be and Sustain give about 145 mg" in body["amygdalin_notice"]
 
 
 def test_biofield_review_carries_the_notice(appmod, cart_client, monkeypatch):
@@ -374,3 +332,106 @@ def test_biofield_review_carries_the_notice(appmod, cart_client, monkeypatch):
         {"slug": "sustain", "qty": 2}, {"slug": "rise--shine", "qty": 1}]}).get_json()
     assert body["ok"] is True
     assert body["amygdalin_notice"] == "Together, Sustain and Rise & Shine give about 115" + TAIL
+
+
+# --- orders: the notice comes from what the server STORED --------------------------
+
+def _stored_order(items, qbo_lines=None, status="new"):
+    o = {"id": 1, "email": "x@example.com", "status": status, "items": items}
+    if qbo_lines is not None:
+        o["qbo_lines_json"] = json.dumps({"lines": qbo_lines, "discount_cents": 0,
+                                          "tax_cents": 0})
+    return o
+
+
+RS_ITEM = {"slug": "rise--shine", "name": "Rise & Shine", "qty": 2, "unit_cents": 1,
+           "line_cents": 2}
+RS_QBO = {"name": "Rise & Shine", "amount": 0.01, "qty": 2, "description": "Rise & Shine"}
+SHIP = {"name": "Shipping (USPS)", "amount": 9.0, "qty": 1, "description": "USPS shipping"}
+
+
+def _invoice_notice(appmod, order):
+    with appmod.app.test_request_context("/"):
+        return appmod._invoice_summary(order)["amygdalin_notice"]
+
+
+def test_invoice_counts_a_name_only_addition(appmod):
+    order = _stored_order([RS_ITEM], [RS_QBO, SHIP,
+                                      {"name": "Vital Energy Be", "amount": 1.0, "qty": 1}])
+    assert _invoice_notice(appmod, order) == (
+        "Together, Rise & Shine and Vital Energy Be give about 45" + TAIL)
+
+
+def test_invoice_without_qbo_lines_reads_items(appmod):
+    order = _stored_order([RS_ITEM, {"slug": "sustain", "name": "Sustain", "qty": 1},
+                           {"slug": "vital-energy-be", "name": "Vital Energy Be", "qty": 0}])
+    # The zero-quantity line is not counted: 15 + 100.
+    assert _invoice_notice(appmod, order) == (
+        "Together, Rise & Shine and Sustain give about 115" + TAIL)
+
+
+def test_a_name_only_breast_support_addition_suppresses(appmod):
+    order = _stored_order([RS_ITEM], [RS_QBO, SHIP,
+                                      {"name": "Vital Energy Be", "amount": 1.0, "qty": 1},
+                                      {"name": "Breast Support", "amount": 1.0, "qty": 1}])
+    assert _invoice_notice(appmod, order) == ""
+
+
+@pytest.mark.parametrize("bad", [
+    {"name": "Sustain Plus Mystery Blend", "amount": 1.0, "qty": 1},   # no exact match
+    {"name": "Hand-typed consultation", "amount": 1.0, "qty": 1},      # any unresolvable line
+    {"amount": 1.0, "qty": 1},                                          # no name at all
+])
+def test_an_unresolvable_line_suppresses(appmod, bad):
+    order = _stored_order([RS_ITEM], [RS_QBO, SHIP,
+                                      {"name": "Vital Energy Be", "amount": 1.0, "qty": 1}, bad])
+    assert _invoice_notice(appmod, order) == ""
+    order = _stored_order([RS_ITEM, dict(bad),
+                           {"slug": "vital-energy-be", "name": "Vital Energy Be", "qty": 1}])
+    assert _invoice_notice(appmod, order) == ""
+
+
+def test_an_edited_invoice_whose_stored_lists_disagree_suppresses(appmod):
+    # An invoice edit rewrites items, not qbo_lines_json: neither list can be trusted.
+    order = _stored_order([RS_ITEM, {"slug": "sustain", "name": "Sustain", "qty": 1}],
+                          [RS_QBO, {"name": "Vital Energy Be", "amount": 1.0, "qty": 1}],
+                          status="proposed")
+    assert _invoice_notice(appmod, order) == ""
+
+
+def test_garbled_qbo_lines_suppress(appmod):
+    order = _stored_order([RS_ITEM, {"slug": "vital-energy-be", "name": "Vital Energy Be",
+                                     "qty": 1}])
+    order["qbo_lines_json"] = "{not json"
+    assert _invoice_notice(appmod, order) == ""
+
+
+def test_concierge_add_reads_the_stored_order(appmod, cart_client, monkeypatch):
+    import sqlite3
+    from dashboard import orders as O
+    cx = sqlite3.connect(appmod.LOG_DB)
+    O.init_orders_table(cx)
+    O.upsert_order(cx, source="funnel", external_ref="ref-1", email="b@example.com",
+                   total_cents=1000, items=[{"slug": "rise--shine", "qty": 1}])
+    O.set_order_qbo_lines(cx, "ref-1", {"lines": [RS_QBO, SHIP], "discount_cents": 0,
+                                         "tax_cents": 0})
+    cx.close()
+    monkeypatch.setattr(appmod, "is_member", lambda *a, **k: True)
+    monkeypatch.setattr(appmod, "_complement_store_price", lambda slug: 1000)
+    monkeypatch.setattr(appmod, "_sale_stock_refusal", lambda cart: None)
+    monkeypatch.setattr(appmod, "_waitlist_refusal", lambda slug: None)
+    add = lambda slug, **extra: cart_client.post(
+        "/begin/concierge/add", json={"slug": slug, "invoice_id": "ref-1", **extra})
+    r = add("vital-energy-be")
+    assert r.status_code == 200, r.get_data(as_text=True)[:300]
+    # Simulate a lost response: the page never learns of that add, and sends nothing
+    # about it. The next add still counts it, because the server reads its own order.
+    body = add("brain-boost").get_json()
+    assert body["amygdalin_notice"] == (
+        "Together, Rise & Shine and Vital Energy Be give about 45" + TAIL)
+    # Client-supplied slugs are ignored entirely.
+    body = add("brain-boost", order_slugs=["sustain", "b17-max"]).get_json()
+    assert body["amygdalin_notice"] == (
+        "Together, Rise & Shine and Vital Energy Be give about 45" + TAIL)
+    body = add("breast-support").get_json()
+    assert body["amygdalin_notice"] == ""
