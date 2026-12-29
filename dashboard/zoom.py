@@ -65,6 +65,7 @@ def get_meeting(token, meeting_id, *, opener=None):
     with opener(req, timeout=30) as r:
         d = json.load(r)
     return {"meeting_id": str(d.get("id") or meeting_id or ""),
+            "topic": d.get("topic") or "", "host_email": d.get("host_email") or "",
             "registration_url": d.get("registration_url") or "",
             "type": d.get("type"), "occurrences": d.get("occurrences") or [],
             "settings": d.get("settings") or {}}
