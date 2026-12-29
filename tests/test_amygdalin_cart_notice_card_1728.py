@@ -509,3 +509,23 @@ def test_concierge_add_survives_a_failed_re_read(appmod, cart_client, monkeypatc
     saved = json.loads(real(cx, "ref-2")["qbo_lines_json"])["lines"]
     cx.close()
     assert [ln["name"] for ln in saved] == ["Rise & Shine", "Vital Energy Be"]
+
+
+@pytest.mark.parametrize("raw", [
+    "[]", "{}", '""', "0", "true", '"lines"', "[{\"name\": \"Rise & Shine\"}]",
+    '{"lines": null}', '{"lines": {}}', '{"lines": "Rise & Shine"}',
+    '{"lines": [["Rise & Shine"]]}', '{"lines": [null]}', '{"lines": ["Vital Energy Be"]}',
+    '{"discount_cents": 0}',
+])
+def test_an_unexpected_qbo_lines_shape_is_unreadable(appmod, raw):
+    order = _stored_order([RS_ITEM, VE_ITEM])
+    assert "give about 45 mg" in _invoice_notice(appmod, order)   # items alone qualify
+    order["qbo_lines_json"] = raw
+    assert _invoice_notice(appmod, order) == ""
+
+
+@pytest.mark.parametrize("raw", [None, "", "null"])
+def test_absent_qbo_lines_read_the_items(appmod, raw):
+    order = _stored_order([RS_ITEM, VE_ITEM])
+    order["qbo_lines_json"] = raw
+    assert "give about 45 mg" in _invoice_notice(appmod, order)

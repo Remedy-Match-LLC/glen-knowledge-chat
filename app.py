@@ -32170,11 +32170,17 @@ def _order_amygdalin_notice(order):
     try:
         order = order or {}
         try:
-            stored = json.loads(order.get("qbo_lines_json") or "null") or {}
+            stored = json.loads(order.get("qbo_lines_json") or "null")
         except (TypeError, ValueError):
             return ""
-        qbo_lines = stored.get("lines") if isinstance(stored, dict) else None
-        if qbo_lines is not None and not isinstance(qbo_lines, list):
+        # Absent or null: no stored lines. Anything else must be the object checkout
+        # writes, {"lines": [line dict, ...]}, or it is unreadable: no notice.
+        if stored is None:
+            qbo_lines = None
+        elif (isinstance(stored, dict) and isinstance(stored.get("lines"), list)
+              and all(isinstance(ln, dict) for ln in stored["lines"])):
+            qbo_lines = stored["lines"]
+        else:
             return ""
         _ship_names = {ln["name"] for ln in _shipping_line(1)}
 
