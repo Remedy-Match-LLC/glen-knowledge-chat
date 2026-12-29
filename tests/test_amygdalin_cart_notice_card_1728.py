@@ -435,3 +435,77 @@ def test_concierge_add_reads_the_stored_order(appmod, cart_client, monkeypatch):
         "Together, Rise & Shine and Vital Energy Be give about 45" + TAIL)
     body = add("breast-support").get_json()
     assert body["amygdalin_notice"] == ""
+
+
+VE_ITEM = {"slug": "vital-energy-be", "name": "Vital Energy Be", "qty": 1, "unit_cents": 1,
+           "line_cents": 1}
+VE_QBO = {"name": "Vital Energy Be", "amount": 0.01, "qty": 1,
+          "description": "Vital Energy Be"}
+STATUSES = ["new", "paid", "processing", "shipped", "proposed", "confirmed"]
+
+
+@pytest.mark.parametrize("status", STATUSES)
+def test_unedited_order_shows_the_notice_at_any_status(appmod, status):
+    order = _stored_order([RS_ITEM, VE_ITEM], [RS_QBO, VE_QBO, SHIP], status=status)
+    assert _invoice_notice(appmod, order) == (
+        "Together, Rise & Shine and Vital Energy Be give about 45" + TAIL)
+
+
+@pytest.mark.parametrize("status", STATUSES)
+def test_a_console_edit_that_removes_a_line_suppresses_at_any_status(appmod, status):
+    # Reviewer's case: checkout stored Rise & Shine and Vital Energy Be in both lists,
+    # then a console edit removed Vital Energy Be from items only.
+    order = _stored_order([RS_ITEM, {"slug": "sustain", "name": "Sustain", "qty": 1}],
+                          [RS_QBO, VE_QBO, SHIP], status=status)
+    assert _invoice_notice(appmod, order) == ""
+    order = _stored_order([RS_ITEM], [RS_QBO, VE_QBO, SHIP], status=status)
+    assert _invoice_notice(appmod, order) == ""
+
+
+def test_quantity_zero_lines_are_skipped_in_both_lists(appmod):
+    su_item = {"slug": "sustain", "name": "Sustain", "qty": 0}
+    su_qbo = {"name": "Sustain", "amount": 1.0, "qty": 0, "description": "Sustain"}
+    order = _stored_order([RS_ITEM, VE_ITEM, su_item], [RS_QBO, VE_QBO, su_qbo, SHIP])
+    assert "give about 45 mg" in _invoice_notice(appmod, order)
+    # Zero in one list and live in the other is a disagreement.
+    order = _stored_order([RS_ITEM, VE_ITEM, su_item],
+                          [RS_QBO, VE_QBO, dict(su_qbo, qty=1), SHIP])
+    assert _invoice_notice(appmod, order) == ""
+    order = _stored_order([RS_ITEM, dict(VE_ITEM, qty=-1)], [RS_QBO, dict(VE_QBO, qty=-1)])
+    assert _invoice_notice(appmod, order) == ""            # one product left
+
+
+def test_concierge_add_survives_a_failed_re_read(appmod, cart_client, monkeypatch):
+    import sqlite3
+    from dashboard import orders as O
+    cx = sqlite3.connect(appmod.LOG_DB)
+    O.init_orders_table(cx)
+    O.upsert_order(cx, source="funnel", external_ref="ref-2", email="b@example.com",
+                   total_cents=1000, items=[{"slug": "rise--shine", "qty": 1}])
+    O.set_order_qbo_lines(cx, "ref-2", {"lines": [RS_QBO], "discount_cents": 0,
+                                         "tax_cents": 0})
+    cx.close()
+    monkeypatch.setattr(appmod, "is_member", lambda *a, **k: True)
+    monkeypatch.setattr(appmod, "_complement_store_price", lambda slug: 1000)
+    monkeypatch.setattr(appmod, "_sale_stock_refusal", lambda cart: None)
+    monkeypatch.setattr(appmod, "_waitlist_refusal", lambda slug: None)
+    real, calls = O.find_order_by_external_ref, []
+
+    def flaky(cx, ref):
+        calls.append(ref)
+        if len(calls) > 1:
+            raise RuntimeError("read failed")
+        return real(cx, ref)
+    monkeypatch.setattr(appmod._bos_orders, "find_order_by_external_ref", flaky)
+    r = cart_client.post("/begin/concierge/add",
+                         json={"slug": "vital-energy-be", "invoice_id": "ref-2"})
+    assert r.status_code == 200, r.get_data(as_text=True)[:300]
+    body = r.get_json()
+    assert body["ok"] is True and body["added"] == "Vital Energy Be"
+    assert body["amygdalin_notice"] == "" and len(calls) == 2
+    # The add itself was saved.
+    cx = sqlite3.connect(appmod.LOG_DB)
+    cx.row_factory = sqlite3.Row
+    saved = json.loads(real(cx, "ref-2")["qbo_lines_json"])["lines"]
+    cx.close()
+    assert [ln["name"] for ln in saved] == ["Rise & Shine", "Vital Energy Be"]

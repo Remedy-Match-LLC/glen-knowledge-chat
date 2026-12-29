@@ -21593,8 +21593,12 @@ def begin_concierge_add():
             adjustment_cents=order.get("adjustment_cents") or 0)
         # Card 1728: from the order as now stored, re-read after this add, so an
         # earlier add whose response was lost still counts. Display only.
-        _notice = _order_amygdalin_notice(
-            _bos_orders.find_order_by_external_ref(cx, invoice_id))
+        try:
+            _notice = _order_amygdalin_notice(
+                _bos_orders.find_order_by_external_ref(cx, invoice_id))
+        except Exception as _e:  # noqa: BLE001 - the add already succeeded
+            print(f"[amygdalin-notice] concierge re-read failed: {_e!r}", flush=True)
+            _notice = ""
         return jsonify({"ok": True, "added": p["name"], "qty": qty,
                         "total": round(new_total / 100.0, 2),
                         "amygdalin_notice": _notice})
@@ -32160,8 +32164,8 @@ def _order_amygdalin_notice(order):
     """The amygdalin notice (card 1728) from what the server has STORED for an order:
     its items plus every line saved in qbo_lines_json, where concierge additions live
     by name only. Fails safe to "": any product line that cannot be resolved to a
-    live slug, or an editable order whose two stored lists disagree (an invoice edit
-    rewrites items but not qbo_lines_json), shows no notice. A wrong number is worse
+    live slug, or an order (any status) whose items and checkout-written qbo lines
+    disagree (an edit rewrites items but not qbo_lines_json), shows no notice. A wrong number is worse
     than none. Shipping lines and membership lines are not products. Never raises."""
     try:
         order = order or {}
@@ -32188,13 +32192,19 @@ def _order_amygdalin_notice(order):
             return out
 
         item_slugs = _slugs(order.get("items"), lambda ln: ln.get("kind") == "membership")
-        qbo_slugs = _slugs(qbo_lines, lambda ln: ln.get("name") in _ship_names)
-        if item_slugs is None or qbo_slugs is None:
+        # A concierge add is the only writer of a bare {name, amount, qty} line
+        # (begin_concierge_add) and never touches items. Every other stored line
+        # mirrors the items as written at checkout.
+        _added = lambda ln: set(ln) <= {"name", "amount", "qty"}
+        mirror = _slugs(qbo_lines, lambda ln: ln.get("name") in _ship_names or _added(ln))
+        added = _slugs(qbo_lines, lambda ln: not _added(ln))
+        if item_slugs is None or mirror is None or added is None:
             return ""
-        if (qbo_lines and order.get("status") in ("proposed", "confirmed")
-                and set(qbo_slugs) != set(item_slugs)):
+        # Any status: an edit rewrites items, never qbo_lines_json. Lists that
+        # disagree mean neither can be trusted.
+        if qbo_lines and set(mirror) != set(item_slugs):
             return ""
-        return _amygdalin_notice_for(item_slugs + qbo_slugs)
+        return _amygdalin_notice_for(item_slugs + added)
     except Exception as e:  # noqa: BLE001 - display only
         print(f"[amygdalin-notice] order skipped: {e!r}", flush=True)
         return ""
