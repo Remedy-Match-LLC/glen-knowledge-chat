@@ -5743,6 +5743,7 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products, every=())
     if nursing:
         # Also when a child is named too: that question stays a child's, and still gets the caution,
         # of a product in the conversation or in what the chat was given (card #1669).
+        out.nursing = True
         convo = [*earlier, *every, *(t for _r, t in _guard_turns()), *_gate_context()]
         out.nursing_cautions = _nursing_cautions_named(query, convo, products, names)
     out.query, out.every = str(query or ""), tuple(every or ())
@@ -5861,6 +5862,7 @@ class _Barred(dict):
     allowed = ()
     rules = ()
     nursing_cautions = ()
+    nursing = False
     query = ""
     every = ()
 
@@ -5958,7 +5960,38 @@ def _caution_sentences(slugs):
 def _without_barred(text, barred, query) -> str:
     """The answer with the barred products taken out, the one sentence that says why, and
     under the allow-list the lines of card #1669 after it."""
+    barred = _with_cautions_carried(text, barred, query)
     return _with_gate_tail(_without_barred_only(text, barred, query), barred, query, raw=text)
+
+
+def _with_cautions_carried(text, barred, query):
+    """Card #1669, final round: a nursing visitor's barred set as it stands now. A route's
+    stream sets its gate before an upload or the memory is read, so its last pass would not
+    know their cautions and would cut one already shown wherever it names another barred
+    product (Sleep Syntropy, Brain Cleanse, Nerve Pulse, Lipid Zyme, Scar Silk). The
+    cautions of products in what the chat was given by now, and every breastfeeding caution
+    already in the answer, are carried forward, so none is ever cut."""
+    if not (getattr(barred, "gate", False) and (getattr(barred, "nursing", False)
+                                                or getattr(barred, "kind", "") == "nursing")):
+        return barred
+    try:
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        flat = _shown_norm(text)
+        shown = [(s, str(p.get("warning")).strip()) for s, p in products.items()
+                 if p.get("warning") and _caution_match.not_while_breastfeeding(p.get("warning"))
+                 and _shown_norm(p["warning"]) in flat]
+        given = _nursing_cautions_named("", _gate_context(), products, _all_product_names(products))
+        have = tuple(getattr(barred, "nursing_cautions", ()) or ())
+        more = tuple(x for x in dict.fromkeys([*given, *shown]) if x not in have)
+        if not more:
+            return barred
+        out = _Barred(barred)
+        out.__dict__.update(barred.__dict__)
+        out.nursing_cautions = tuple(dict.fromkeys([*have, *more]))
+        return out
+    except Exception as e:  # noqa: BLE001 - never break chat; the pass goes on as it was
+        print(f"[chat] cautions not carried: {type(e).__name__}", flush=True)
+        return barred
 
 
 def _with_gate_tail(text, barred, query=None, raw=None) -> str:

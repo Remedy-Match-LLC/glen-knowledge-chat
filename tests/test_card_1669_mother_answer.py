@@ -1272,3 +1272,33 @@ def test_a_child_and_nursing_question_gets_the_caution_of_an_upload(chat, monkey
     caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
     assert text.count(caution) == 1 and not _shows_2a(text), text
     assert text.endswith("\n\n".join(al.CONTACT_LINES)), text
+
+
+# ── final round: a caution already shown is never cut at the stream's last pass ────────────
+# These five cautions name other barred products. The stream's own gate was set before the
+# upload or memory was read, so its pass took them for barred names and cut the caution.
+CAUTION_NAMES_OTHERS = ["sleep-syntropy", "brain-cleanse", "nerve-pulse", "lipid-zyme", "scar-silk"]
+
+
+@pytest.mark.parametrize("route", ["chat", "match", "concierge"])
+@pytest.mark.parametrize("source", ["upload", "memory"])
+@pytest.mark.parametrize("slug", CAUTION_NAMES_OTHERS)
+def test_a_caution_naming_other_products_is_shown_once_on_a_child_and_nursing_turn(chat, monkeypatch, route,
+                                                                                   source, slug):
+    name = chat._PRODUCTS["products"][slug]["name"]
+    caution = chat._PRODUCTS["products"][slug]["warning"].strip()
+    extra = {}
+    if source == "upload":
+        _upload(chat, monkeypatch, f"Bottle label: {name}")
+        extra = {"images": ["data:image/png;base64,AAAA"], "images_consented": True}
+    else:
+        monkeypatch.setattr(chat, "_proved_email", lambda: "final-1669@example.invalid")
+        monkeypatch.setattr(chat.ash_ally, "ally_overlay", lambda db, who: f"WHAT I REMEMBER: she takes {name} daily.")
+        monkeypatch.setattr(chat.ash_ally, "record_turn", lambda *a, **k: None)
+    path = {"chat": "/chat", "match": "/begin/match/chat", "concierge": "/begin/concierge/chat"}[route]
+    r = chat.app.test_client().post(path, json={
+        "query": NURSING_A_BABY, "level": "self-healing", "mode": "brief", "for_whom": "me",
+        "session_id": f"final-{route}-{source}-{slug}", "history": [{"role": "user", "content": "hello"}], **extra})
+    text, _ = _events(r)
+    assert " ".join(text.split()).count(" ".join(caution.split())) == 1, text
+    assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
