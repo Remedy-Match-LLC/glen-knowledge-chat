@@ -6759,7 +6759,8 @@ def _capsule_open_verdict(turns):
             system=_CAPSULE_OPEN_SYSTEM.format(question=_fa.QUESTION),
             messages=[{"role": "user", "content": f"<conversation>\n{text}\n</conversation>\n\n"
                                                   f"{_fa.QUESTION} Answer yes or no."}])
-        verdict = {"yes": True, "no": False}.get((r.content[0].text or "").strip().rstrip(".").lower())
+        verdict = {"yes": True, "yes.": True, "no": False, "no.": False}.get(
+            (r.content[0].text or "").strip().lower())
     except Exception as e:  # noqa: BLE001 - unread falls through to the ordinary path
         print(f"[fixed-answer] capsule question not answered: {type(e).__name__}", flush=True)
     if verdict is not None:    # a timeout or an error is asked again next time
@@ -6770,16 +6771,18 @@ def _capsule_open_verdict(turns):
 
 
 def _fixed_answer_known(keys):
-    """Catalogue slugs for what a route already knows: slugs, codes or product names."""
+    """Catalogue slugs for what a route already knows: slugs, codes or product names. A key
+    that cannot be read, or names no catalogue product, raises: a caution could be missing,
+    so the question is left to today's path."""
     out = []
     for key in keys or ():
         key = str(key or "").strip()
         if not key:
             continue
-        try:
-            out += [key] if _get_product(key) else _fixed_answer_slugs(key)
-        except Exception as e:  # noqa: BLE001 - a name that cannot be read adds nothing
-            print(f"[fixed-answer] known product not read: {e!r}", flush=True)
+        found = [key] if _get_product(key) else list(_fixed_answer_slugs(key) or [])
+        if not found:
+            raise LookupError(f"known product not in the catalogue: {key[:60]!r}")
+        out += found
     return list(dict.fromkeys(out))
 
 
@@ -21634,9 +21637,9 @@ def begin_concierge_chat():
         _fixed = "" if (raw_images or raw_documents) else _fixed_answer(
             query, _chat_prior_user_turns(history, session_id), known=[bought_slug])
         if _fixed:
-            # As a scoped answer: remembered, nothing suggested beside it.
-            yield sse({"token": _fixed})
+            # As a scoped answer: remembered before it is sent, nothing suggested beside it.
             _remember_scoped_turn(_memory_email, query, _fixed)
+            yield sse({"token": _fixed})
             yield sse({"done": True, "session_id": session_id})
             return
 
@@ -22159,6 +22162,12 @@ def _full_report_stream(log_id, query, level, session_id,
         # Code writes the whole answer (dashboard/fixed_answers.py), as /chat does.
         _fixed = _fixed_answer(query, _report_said(log_id))
         if _fixed:
+            # Logged before it is sent, as /chat logs a code-written answer. A new row: the
+            # brief answer this report came from stays as it was shown.
+            try:
+                log_query(query, level, _fixed, session_id=session_id, mode="full")
+            except Exception as e:  # noqa: BLE001
+                print(f"[fixed-answer] full report not logged: {e!r}", flush=True)
             yield sse({"token": _fixed})
             yield sse({"done": True, "sources": [], "chunks_retrieved": 0,
                        "log_id": log_id, "mode": "full"})
@@ -41068,10 +41077,11 @@ def api_portal_chat(token):
     # here so a code-written answer carries the warning-sign line where the model's does.
     _warning_item_id, _flagged = _portal_message_backstops(
         email, portal.get("name") or "", query)
-    # Its products: the client's protocol (scan match, layers, orders) and the page shown.
+    # Its products: the client's protocol (scan match, layers, orders). One that names no
+    # catalogue product leaves the question to today's path.
     _portal_known = [r.get("slug") or r.get("label") for r in ctx.get("scan_match") or []]
     _portal_known += [l.get("remedy") for l in ctx.get("layers") or [] if isinstance(l, dict)]
-    _portal_known += list(ctx.get("owned") or []) + [page_context.get("title") or ""]
+    _portal_known += list(ctx.get("owned") or [])
     _fixed = "" if (data.get("files") or data.get("new_files")) else _fixed_answer(
         query, _history_user_turns(history), known=_portal_known,
         before_closing=PORTAL_WARNING_SIGN_LINE if _warning_item_id else "")

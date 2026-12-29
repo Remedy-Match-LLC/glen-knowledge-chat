@@ -144,33 +144,41 @@ _OPENING_WORDS = re.compile(
 QUESTION = ("Is the visitor asking whether they may open a capsule, or take, mix, sprinkle, "
             "chew, crush or dissolve its contents rather than swallowing it whole?")
 
-# ---- Case 2, Microbiome: only when nothing else could be meant (blind round 2) ------------
+# ---- Case 2, Microbiome: an allow list (second-model review, 2026-12-29) ---------------
+# The current question must be one of these shapes and nothing else. Any extra word ("and
+# amoxicillin", "for my hamster", "the product from my pharmacy") fails, and the guard
+# answer is given.
+_FOODS = (r"(?:water|juice|food|smoothie|yogurt|yoghurt|applesauce|apple sauce|oatmeal|milk|"
+          r"porridge|cereal|kefir|pudding|honey)")
+MICROBIOME_TEMPLATE = re.compile(
+    r"(?:(?:hi|hello|hey|aloha|(?:dear )?dr\.? glen)[,!.]?\s+)?"
+    r"(?:(?:can|may|should|could) (?:i|we)|is it (?:ok|okay|safe|alright|fine) to|how do (?:i|we))\s+"
+    r"(?:open|empty|pull apart|sprinkle|mix|dissolve)\s+"
+    r"(?:(?:the|my|your|a|one)\s+)?microbiome(?:\s+capsules?)?"
+    r"(?:,?\s+(?:and\s+)?(?:sprinkle|mix|put|stir)(?:\s+(?:it|them|the powder|the contents))?)?"
+    r"(?:\s+(?:in|into|on|onto|with)\s+(?:(?:a|an|some|my)\s+)?" + _FOODS + r")?"
+    r"\s*[?.]?")
 
-# The product, not the word.
-_MICROBIOME_PRODUCT = re.compile(
-    r"\bmicrobiome\s+(?:capsules?|caps)\b"
-    r"|\b(?:the|your)\s+microbiome\b"
-    r"|\b(?:open|opening|empty|emptying|sprinkle|sprinkling)\s+(?:the\s+|a\s+|one\s+)?microbiome\b"
-    r"|\bmicrobiome\b[\s,:;.?!-]+(?:can|could|may|should|do|is it (?:ok|okay|safe|fine) to)\s+"
-    r"(?:i|we|you)?\s*(?:open|empty|sprinkle)\s+(?:it|them|one|the capsules?)\b", re.I)
-# The word, not the product.
-_MICROBIOME_WORD = re.compile(
-    r"\bmy\s+microbiome\b|\bmicrobiome\s+(?:health|is|was|isnt|needs|balance)\b", re.I)
+
+def microbiome_template(question):
+    """The whole question, case-insensitive and trimmed, fits the template."""
+    q = re.sub(r"\s+", " ", str(question or "")).strip().lower()
+    return bool(MICROBIOME_TEMPLATE.fullmatch(q))
+
+
 _MICROBIOME_PHRASE = re.compile(
-    r"\b(?:the\s+|your\s+|these\s+|those\s+)?microbiome\s+(?:capsules?|caps)\b", re.I)
-# Anything else that could be the capsule meant.
+    r"\b(?:the\s+|your\s+|these\s+|those\s+|my\s+)?microbiome\s+(?:capsules?|caps)\b", re.I)
+# What, in the last three turns, could be the capsule meant instead.
 _SOMETHING_ELSE = re.compile(
-    r"\b(?:" + _CAP[3:-1] + r"|caps|medicines?|medications?|meds|drugs?|antibiotics?|"
+    r"\b(?:" + _CAP[3:-1] + r"|medicines?|medications?|meds|drugs?|antibiotics?|"
     r"probiotics?|prescriptions?|prescribed|rx|supplements?|vitamins?|other|another|both|either)\b",
     re.I)
-# An unknown name beside "and", "or" or "with": "Microbiome and IOP".
-_NAME_AFTER = re.compile(r"\b(?:and|or|with|plus)\s+(?:(?:my|the|some|your|a)\s+)?([A-Z][\w'-]*)")
-_NAME_BEFORE = re.compile(r"\b([A-Z][\w'-]*)\s+(?=(?:and|or|with|plus)\b)")
-_NOT_A_NAME = {"microbiome", "i", "im", "i'm"}
 _ANIMAL = re.compile(
     r"\b(?:dogs?|doggy|pupp(?:y|ies)|pups?|cats?|kitt(?:en|ens|y)|pets?|horses?|ponies|pony|"
     r"foals?|birds?|parrots?|rabbits?|bunn(?:y|ies)|goats?|cows?|calf|calves|sheep|pigs?|"
-    r"chickens?|hens?|animals?|vets?|veterinar\w*|canine|feline|equine)\b", re.I)
+    r"chickens?|hens?|ducks?|hamsters?|gerbils?|guinea pigs?|ferrets?|mice|mouse|rats?|"
+    r"chinchillas?|hedgehogs?|lizards?|reptiles?|snakes?|turtles?|tortoises?|fish|livestock|"
+    r"animals?|vets?|veterinar\w*|canine|feline|equine)\b", re.I)
 
 
 _CONCEIVING = re.compile(r"\btrying to (?:conceive|get pregnant|have a baby)\b", re.I)
@@ -184,20 +192,17 @@ def _pregnant(text):
 
 
 def microbiome_alone(asked, now, before):
-    """Microbiome's own directions apply: the question names the product, nothing else
-    could be the capsule meant, she is not pregnant, and no animal is involved. When
-    unsure, False, and the guard answer is given."""
+    """Microbiome's own directions apply: the question fits MICROBIOME_TEMPLATE, nothing in
+    the last three turns or the route could be the capsule meant, she is not pregnant, and
+    no animal is involved. When unsure, False, and the guard answer is given."""
     q = asked.query
-    if not _MICROBIOME_PRODUCT.search(q) or _MICROBIOME_WORD.search(q):
+    if not microbiome_template(q):
         return False
     recent = [q, *asked.earlier[-3:]]
     if any(s != "microbiome" for s in [*now, *before, *asked.known]):
         return False
-    if any(_SOMETHING_ELSE.search(_MICROBIOME_PHRASE.sub(" ", t)) for t in recent):
+    if any(_SOMETHING_ELSE.search(_MICROBIOME_PHRASE.sub(" ", t)) for t in asked.earlier[-3:]):
         return False
-    for m in [*_NAME_AFTER.finditer(q), *_NAME_BEFORE.finditer(q)]:
-        if m.group(1).lower() not in _NOT_A_NAME:
-            return False
     if any(_pregnant(t) for t in [q, *asked.earlier]):
         return False
     return not any(_ANIMAL.search(t) for t in recent)
@@ -275,7 +280,13 @@ def capsule_answer(asked, seen):
     case = capsule_case(seen, asked)
     if case == "microbiome":
         body = "\n\n".join((*MICROBIOME, *_cautions(asked, seen.slugs)))
-        return "2-microbiome", body + _before_closing(asked) + _closing(asked, body, seen.slugs)
+        tail = _closing(asked, body, seen.slugs)
+        # Today's closing-line code saw a medicine, a condition or a caution subject in what
+        # the visitor said ("I take amoxicillin"). A word list cannot be complete, and that
+        # code is the one that already reads for them, so its finding sends the guard answer.
+        if not tail:
+            return "2-microbiome", body + _before_closing(asked)
+        case = "other"
     if case == "drcaps" and CASE1_APPROVED:      # pragma: no cover - not approved yet
         raise NotImplementedError("case 1 waits for Glen's approval of its lead-in")
     label = "1-drcaps-as-3" if case == "drcaps" else "3-other"

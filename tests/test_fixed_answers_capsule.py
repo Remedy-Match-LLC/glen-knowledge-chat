@@ -238,6 +238,8 @@ INTERCEPTED = [
     ("Can I crush the Spike Shield capsules?", ("spike-shield",)),
     ("Can I chew the capsules instead?", ()),
     ("Is Fibrosolve safe to open?", ("fibrosolve",)),
+    # The guard answer is right for it: we do not advise on a prescription.
+    ("Can I open my prescription antibiotic capsules?", ()),
 ]
 
 # Blind round B3: past the word filter, but the small model says no, so the ordinary path
@@ -252,7 +254,6 @@ SAID_NO = [
     "Should I take Fibrosolve capsules apart from meals?",
     "Can I put my Fibrosolve capsules in a pill organiser?",
     "I take Fibrosolve capsules. Is it safe to open an account?",
-    "Can I open my prescription antibiotic capsules?",
     "Do you sell Empty Vegicaps Size 4?",
 ]
 
@@ -307,7 +308,12 @@ def test_each_live_question_gets_case_3_and_no_model(appmod, log, question, caut
 
 @pytest.mark.parametrize("question,cautions", INTERCEPTED)
 def test_a_yes_is_intercepted(appmod, question, cautions):
-    assert appmod._fixed_answer(question, []) == _case3(*cautions), question
+    # The guard answer with its cautions, today's closing lines (the prescriber line for a
+    # prescription), then the contact lines.
+    body = "\n\n".join([GUARD, *map(_caution, cautions)])
+    want = body + appmod._closing_lines(question, body, [], "", also=list(cautions)) + \
+        "\n\n" + "\n\n".join(FIXTURE["contact"])
+    assert appmod._fixed_answer(question, []) == want, question
     _no_model(appmod)
 
 
@@ -345,8 +351,9 @@ def test_the_classifier_is_asked_as_specified(appmod):
 
 
 @pytest.mark.parametrize("reply,intercepted", [
-    ("yes", True), ("Yes", True), ("yes.", True), (" YES ", True),
-    ("no", False), ("maybe", False), ("", False), ("Yes, but", False), ("YESS", False)])
+    ("yes", True), ("Yes", True), ("yes.", True), (" YES ", True), ("Yes.\n", True),
+    ("no", False), ("maybe", False), ("", False), ("Yes, but", False), ("YESS", False),
+    ("yes!", False), ("yes..", False), ("Yes, you may", False)])
 def test_only_an_exact_yes_intercepts(appmod, reply, intercepted):
     appmod._says["capsule"] = reply
     assert appmod._fixed_answer(LOGS[0][1], []) == (_case3("fibrosolve") if intercepted else "")
@@ -725,8 +732,16 @@ def test_fireside_stores_the_turn_before_the_answer_is_sent(appmod):
 
 # Every Microbiome input from the review. None gets Microbiome's directions.
 MICROBIOME_REVIEW = [
-    ([], "Can I open my Microbiome capsules?"),
     ([], "Can I open capsules to help my Microbiome?"),
+    ([], "Can I open Microbiome and amoxicillin?"),
+    ([], "Can I open Microbiome for my hamster?"),
+    (["I take Microbiome."], "Can I open the product from my pharmacy?"),
+    ([], "Can I open Microbiome for my son?"),
+    ([], "Can I open Microbiome capsules for my son and me?"),
+    ([], "Can I open the Microbiome capsules into my coffee?"),
+    (["I take amoxicillin."], "Can I open the Microbiome capsules?"),
+    (["My hamster is sick."], "Can I open the Microbiome capsules?"),
+    (["I'm on lisinopril."], "Can I open the Microbiome capsules?"),
     ([], "My Microbiome is off. Can I open the Microbiome capsules?"),
     ([], "Can I open the Microbiome capsules and my blood pressure pills together?"),
     (["I take blood pressure pills."], "Can I open the Microbiome capsules?"),
@@ -753,16 +768,40 @@ def test_review_inputs_never_get_microbiomes_directions(appmod, earlier, questio
         assert line not in got
 
 
-@pytest.mark.parametrize("question", [
+ACCEPTED = [
     "Can I open the Microbiome capsules?",
     "Can I open a Microbiome capsule?",
     "Can I open Microbiome?",
+    "can i open my microbiome capsules",
     "Can I empty Microbiome into water?",
     "Is it OK to open your Microbiome capsules?",
-    "Microbiome: can I open them?",
-])
-def test_the_product_named_alone_gets_its_directions(appmod, question):
+    "Is it okay to open the Microbiome capsules and sprinkle the powder on food?",
+    "Hi, can I empty the Microbiome capsules into a smoothie?",
+    "May I sprinkle Microbiome on yogurt?",
+    "How do I open Microbiome and mix it into applesauce?",
+    "Could I pull apart the Microbiome capsules?",
+    "Is it safe to open Microbiome capsules into juice.",
+]
+
+
+@pytest.mark.parametrize("question", ACCEPTED)
+def test_the_template_forms_get_the_directions(appmod, question):
+    assert fa.microbiome_template(question)
     assert appmod._fixed_answer(question, []).startswith(CASE2), question
+
+
+@pytest.mark.parametrize("question", [
+    "Microbiome: can I open them?",
+    "Can I open Microbiome and amoxicillin?",
+    "Can I open Microbiome for my hamster?",
+    "Can I open the product from my pharmacy?",
+    "Can I open Microbiome for my son?",
+    "Can I open Microbiome with blood pressure pills?",
+    "Can I open Microbiome into coffee?",
+    "Can I open Microbiome? I also take IOP Syntropy.",
+])
+def test_anything_beyond_the_template_fails_it(question):
+    assert not fa.microbiome_template(question)
 
 
 def test_pregnancy_uses_todays_closing_line_detector(appmod):
@@ -838,6 +877,49 @@ def test_a_real_no_is_cached(appmod):
     assert len(_capsule_calls(appmod)) == 1
 
 
+def test_an_unresolved_known_product_falls_through(appmod):
+    assert appmod._fixed_answer(LOGS[0][1], [], known=["Not A Catalogue Thing"]) == ""
+    assert appmod._fixed_answer(LOGS[0][1], [], known=["fibrosolve", ""]) == _case3("fibrosolve")
+
+
+def test_a_known_product_lookup_that_raises_falls_through(appmod, monkeypatch):
+    def boom(key):
+        raise RuntimeError("catalogue down")
+    monkeypatch.setattr(appmod, "_get_product", boom)
+    assert appmod._fixed_answer(LOGS[0][1], [], known=["fibrosolve"]) == ""
+
+
+def test_concierge_remembers_before_sending(appmod, monkeypatch):
+    remembered = []
+    monkeypatch.setattr(appmod, "is_member", lambda *a, **k: True)
+    monkeypatch.setattr(appmod, "_remember_scoped_turn", lambda *a: remembered.append(a))
+    r = appmod.app.test_client().post("/begin/concierge/chat", json={"query": LOGS[0][1]},
+                                      buffered=False)
+    first = next(iter(r.response))
+    assert b"token" in first
+    r.close()      # the visitor leaves after the first event
+    assert remembered and remembered[0][1:] == (LOGS[0][1], _case3("fibrosolve"))
+
+
+def test_full_report_logs_the_answer_after_a_timeout_then_yes(appmod):
+    c = appmod.app.test_client(use_cookies=False)
+    appmod._says["raise"] = True        # the brief chat's check times out: the ordinary path
+    first = c.post("/chat", json={"query": LOGS[0][1], "history": [], "session_id": "fx-to"},
+                   headers={"Cookie": "amg_session=fx-to"})
+    assert GUARD not in first.get_data(as_text=True)
+    log_id = appmod.log_query(LOGS[0][1], "self-healing", "an ordinary brief answer",
+                              session_id="fx-to")
+    appmod._says["raise"] = False       # not cached, so the report asks again: yes
+    r = c.post("/full-report", json={"log_id": log_id, "session_id": "fx-to"},
+               headers={"Cookie": "amg_session=fx-to"})
+    assert _sse_text(r) == _case3("fibrosolve")
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        rows = cx.execute("SELECT answer, mode FROM query_log WHERE query=? ORDER BY id",
+                          (LOGS[0][1],)).fetchall()
+    assert ("an ordinary brief answer", "brief") in rows
+    assert rows[-1] == (_case3("fibrosolve"), "full")
+
+
 # ---- Route parity -------------------------------------------------------------------------
 
 def test_chat_remembers_the_turn(appmod, monkeypatch):
@@ -910,8 +992,8 @@ def test_portal_puts_the_warning_sign_line_before_the_closing_lines(appmod, monk
 @pytest.mark.skipif(os.environ.get("RUN_LIVE_HAIKU") != "1",
                     reason="sends phrasings to the real model; set RUN_LIVE_HAIKU=1 with a key")
 @pytest.mark.parametrize("earlier,question,want", [
-    *[([], q, True) for q, _ in INTERCEPTED],
-    *[(["I take Fibrosolve capsules."], q, False) for q in SAID_NO],
+    *[pytest.param([], q, True, id=f"yes:{q}") for q, _ in INTERCEPTED],
+    *[pytest.param(["I take Fibrosolve capsules."], q, False, id=f"no:{q}") for q in SAID_NO],
 ])
 def test_live_classifier_answers(earlier, question, want):
     import app
