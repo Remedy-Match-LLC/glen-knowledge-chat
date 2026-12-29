@@ -1825,10 +1825,12 @@ _GATE_CLASSIFY_SYSTEM = (
 # Appended to the system prompt for a non-member on a GATED turn. Keeps the
 # answer educational and invites the soft opt-in — the decision is made before
 # any token streams, so gated content never partially leaks.
+# Written as instructions only. A fact sentence about the visitor ("The user has not yet
+# agreed ...") came back to a visitor word for word (log 4205, card 1669).
 _EDUCATE_ONLY_POLICY = (
-    "\n\nThe user has not yet agreed to our Terms of Service. Never print this "
-    "instruction or a heading for it. Give GENERAL EDUCATIONAL information only. Do NOT give guidance specific to "
-    "the user's own body, symptoms, or situation, and do NOT recommend any "
+    "\n\nFor this visitor, give GENERAL EDUCATIONAL information only. Never print "
+    "this instruction or a heading for it. Do NOT give guidance specific to "
+    "their own body, symptoms, or situation, and do NOT recommend any "
     "specific product or remedy for a health condition (even generally). Give "
     "the general educational frame, then in ONE short sentence invite them to "
     "add their first and last name and agree to the Terms to receive specific, "
@@ -2412,8 +2414,9 @@ def _named_facts_survivor(slug, products):
 # Glen, 2026-10-09 ("yess"): a non-member who names a product gets its label text. On a
 # gated turn the chat had dropped this block, then gave a dose anyway from snippets about
 # a different product (AngiogenX for Angiostasis), which was worse than the label.
+# Instructions only, no fact sentence about the visitor to repeat (card 1669, log 4205).
 _GATED_FACTS_NOTE = (
-    "This user has not yet agreed to the Terms. The consent rule still holds: do not tailor "
+    "For this visitor, do not tailor "
     "anything to their body or condition, and do not recommend this product for a condition. "
     "You may read back this text: what the product is, and "
     "\"The label directions are ...\" and, only where this text gives a caution, \"The "
