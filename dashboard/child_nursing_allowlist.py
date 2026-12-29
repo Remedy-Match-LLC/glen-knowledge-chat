@@ -56,14 +56,18 @@ CONTACT_LINES = (
 FIXED_LINES = (*NURSING_LINES, AGE_WEIGHT_LINE, *CONTACT_LINES)
 
 
-def gate_tail(kind, allowed=(), cautions=()) -> list:
+def gate_tail(kind, allowed=(), cautions=(), may_2a=True) -> list:
     """The paragraphs code adds after an answer the allow-list gate leaves without a product
     (card #1669), in order. Only when no product is allowed, for either audience. `cautions` are the served cautions of products the visitor named
     whose own caution says not while breastfeeding: then the nursing answer is that caution
-    instead of section 2a. Never a question about whether she is breastfeeding."""
+    instead of section 2a. `may_2a` false (the caller's all-clear is missing) leaves 2a and
+    the age line out. Never a question about whether she is breastfeeding."""
     if kind == "nursing" and not allowed:
         if cautions:
             return [*dict.fromkeys(cautions), *CONTACT_LINES]
+        if not may_2a:
+            # Card #1669: 2a fails closed. Without the all-clear, only the contact lines.
+            return list(CONTACT_LINES)
         return [*NURSING_LINES, AGE_WEIGHT_LINE, *CONTACT_LINES]
     if kind == "child" and not allowed:
         # A mother nursing and asking about her child: the child's lines, and the caution of

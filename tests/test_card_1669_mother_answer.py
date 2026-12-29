@@ -78,6 +78,8 @@ def chat(appmod, monkeypatch):  # noqa: F811
     monkeypatch.setattr(appmod._cl.messages, "create", create)
     monkeypatch.setattr(appmod, "_about_a_child", cm.about_a_child)
     monkeypatch.setattr(appmod, "_careful", lambda text, *a, **k: text)
+    # The second check of 2a (round 9) says no product is named, unless a test says otherwise.
+    monkeypatch.setattr(appmod, "_names_a_product", lambda texts: False)
     return appmod
 
 
@@ -205,6 +207,8 @@ def test_the_emailed_report_and_the_scan_chat_get_the_lines_once(chat, q, first)
     assert answer.count(first) == 1 and answer.count(al.CONTACT_LINES[1]) == 1, answer
     r = chat.app.test_client().post("/member/scan-analysis/chat", json={"query": q})
     got = r.get_json()["answer"]
+    # The scan chat never shows 2a (round 9): its first line there is the contact line.
+    first = al.CONTACT_LINES[0]
     assert got.count(first) == 1 and got.count(al.CONTACT_LINES[1]) == 1, got
 
 
@@ -252,6 +256,7 @@ def test_a_slow_answer_cut_to_whole_sentences_still_ends_with_the_lines_once(app
     monkeypatch.setattr(a, "_cl", types.SimpleNamespace(messages=types.SimpleNamespace(
         stream=lambda **k: Slow(), create=lambda **k: types.SimpleNamespace(content=[types.SimpleNamespace(text="")]))))
     monkeypatch.setattr(a, "_careful", lambda text, *x, **k: text)
+    monkeypatch.setattr(a, "_names_a_product", lambda texts: False)
     clock = iter([0.0, 3.5, 7.0] + [30.0] * 50)
     monkeypatch.setattr(a.time, "monotonic", lambda: next(clock))
     call = dict(model="m", max_tokens=100, system="S", messages=[{"role": "user", "content": NURSING}])
@@ -792,16 +797,21 @@ def test_the_alias_rules(chat):
     assert chat._not_for_children("I'm breastfeeding. I rise and feel free and calm, what helps?", []).nursing_cautions == ()
 
 
-def test_the_scan_chat_gives_the_guard_its_own_earlier_answers(chat, monkeypatch):
+def test_a_scan_chat_nursing_question_gets_no_2a(chat, monkeypatch):
+    """That page sends no history and keeps no answers across workers: no 2a there, ever.
+    The model check is not even asked."""
     chat._SCAN_CHAT_TURNS.clear()
-    chat._SCAN_CHAT_ANSWERS.clear()
-    c = chat.app.test_client()
-    _model_says(chat, monkeypatch, "Thermogenesis may help your energy.")
-    first = c.post("/member/scan-analysis/chat", json={"query": "what helps my energy?"}).get_json()["answer"]
-    assert "Thermogenesis" in first
+    asked = []
+    monkeypatch.setattr(chat, "_names_a_product", lambda texts: asked.append(1) or False)
     _model_says(chat, monkeypatch, "Rest when the baby rests.")
-    second = c.post("/member/scan-analysis/chat", json={"query": "I'm breastfeeding, is that ok for me?"}).get_json()["answer"]
-    assert _caution_only(chat, second, "thermogenesis"), second
+    c = chat.app.test_client()
+    got = c.post("/member/scan-analysis/chat", json={"query": "I'm breastfeeding, is that ok for me?"}).get_json()["answer"]
+    assert al.NURSING_LINES[0] not in got and al.AGE_WEIGHT_LINE not in got, got
+    for line in al.CONTACT_LINES:
+        assert got.count(line) == 1, got
+    assert not asked
+    got = c.post("/member/scan-analysis/chat", json={"query": "I'm breastfeeding. Is Thermogenesis ok?"}).get_json()["answer"]
+    assert _caution_only(chat, got, "thermogenesis"), got
 
 
 def test_a_turn_left_empty_is_dropped(chat):
@@ -819,3 +829,116 @@ def test_no_empty_message_reaches_the_model(chat, calls, route):
     for c in calls:
         for m in c.get("messages") or []:
             assert str(m.get("content") or "").strip(), c["messages"]
+
+
+# ── round 9: 2a fails closed ────────────────────────────────────────────────
+def _check_says(chat, monkeypatch, verdict):
+    seen = []
+
+    def check(texts):
+        seen.append(list(texts))
+        if isinstance(verdict, Exception):
+            raise verdict
+        return verdict
+    monkeypatch.setattr(chat, "_names_a_product", check)
+    return seen
+
+
+@pytest.mark.parametrize("route", ["chat", "report"])
+@pytest.mark.parametrize("verdict", [True, None])
+def test_a_yes_or_no_answer_means_no_2a(chat, monkeypatch, route, verdict):
+    _check_says(chat, monkeypatch, verdict)
+    text, _ = _events(_post(chat, route, NURSE_ENERGY))
+    assert al.NURSING_LINES[0] not in text and al.AGE_WEIGHT_LINE not in text, text
+    for line in al.CONTACT_LINES:
+        assert _once(text, line), text
+
+
+def test_the_real_check_failing_means_no_2a(appmod, monkeypatch):  # noqa: F811
+    """The real _names_a_product, its model call raising: no 2a."""
+    a = appmod
+    a._flagged = []
+    monkeypatch.setattr(a, "_about_a_child", cm.about_a_child)
+    monkeypatch.setattr(a, "_careful", lambda text, *x, **k: text)
+    monkeypatch.setattr(a, "_PRODUCT_SEEN", a.collections.OrderedDict())
+    monkeypatch.setattr(a, "_NURSING_SEEN", a.collections.OrderedDict())
+
+    class Down:
+        def with_options(self, **_):
+            return self
+
+        @property
+        def messages(self):
+            return self
+
+        def create(self, **kw):
+            raise TimeoutError("slow")
+
+        def stream(self, **kw):
+            raise TimeoutError("slow")
+    monkeypatch.setattr(a, "_cl", Down())
+    assert a._names_a_product([NURSE_ENERGY]) is None
+    barred = a._not_for_children(NURSE_ENERGY, [])
+    assert barred.kind == "nursing" and barred.may_2a is False
+    out = a._without_barred("Rest early.", barred, NURSE_ENERGY)
+    assert al.NURSING_LINES[0] not in out and out.endswith("\n\n".join(al.CONTACT_LINES))
+
+
+def test_no_and_nothing_matched_gives_2a_and_the_check_reads_both_sides(chat, monkeypatch):
+    seen = _check_says(chat, monkeypatch, False)
+    history = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "Hi, how can I help?"}]
+    text, _ = _events(_post(chat, "chat", NURSE_ENERGY, history))
+    for line in (*al.NURSING_LINES, al.AGE_WEIGHT_LINE, *al.CONTACT_LINES):
+        assert _once(text, line), text
+    assert seen and any("Hi, how can I help?" in t for t in seen[0]) and NURSE_ENERGY in seen[0]
+
+
+@pytest.mark.parametrize("said", ["Thermogenisis", "Brain Clense", "Reverse Aging", "that formula you mentioned"])
+def test_a_typo_or_variant_goes_through_the_model_yes_path(chat, monkeypatch, said):
+    _check_says(chat, monkeypatch, True)
+    q = f"I'm breastfeeding. Is {said} ok for me?"
+    assert chat._not_for_children(q, []).nursing_cautions == ()          # the matcher misses it
+    text, _ = _events(_post(chat, "chat", q))
+    assert al.NURSING_LINES[0] not in text and al.AGE_WEIGHT_LINE not in text, text
+    for line in al.CONTACT_LINES:
+        assert _once(text, line), text
+
+
+def test_a_matched_product_never_asks_the_model(chat, monkeypatch):
+    seen = _check_says(chat, monkeypatch, False)
+    chat._not_for_children("I'm breastfeeding. Is Thermogenesis ok?", [])
+    assert seen == []
+
+
+def test_the_check_is_asked_once_per_conversation(appmod, monkeypatch):  # noqa: F811
+    a = appmod
+    calls = []
+
+    class Says:
+        def with_options(self, **_):
+            return self
+
+        @property
+        def messages(self):
+            return self
+
+        def create(self, **kw):
+            calls.append(kw)
+            return types.SimpleNamespace(content=[types.SimpleNamespace(text="no")])
+    monkeypatch.setattr(a, "_cl", Says())
+    monkeypatch.setattr(a, "_PRODUCT_SEEN", a.collections.OrderedDict())
+    for _ in range(4):
+        assert a._names_a_product([NURSE_ENERGY, "Hi"]) is False
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("said,slug", [("Rise-n-Shine", "rise--shine"), ("Rise \u2018n\u2019 Shine", "rise--shine"),
+                                       ("Free \u2019n Easy", "free-and-easy"), ("vitamin B17", "b17-max")])
+def test_n_between_hyphens_and_curly_quotes_and_b17(chat, said, slug):
+    q = f"I'm breastfeeding. Is {said} ok?"
+    assert slug in {s for s, _w in chat._not_for_children(q, []).nursing_cautions}
+
+
+def test_a_refusal_as_a_list_item_goes(chat):
+    assert cm.without_refusals("Rest early.\n- I can't recommend any remedy.\n* Keep it dark.") == \
+        "Rest early.\n* Keep it dark."

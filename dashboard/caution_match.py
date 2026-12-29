@@ -504,8 +504,11 @@ def sentences(line):
     return [x for x in out if x]
 
 
+_LIST_MARK = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+")
+
+
 def refusal_sentence(sentence) -> bool:
-    plain = " ".join(str(sentence or "").translate(_PLAIN).split())
+    plain = " ".join(_LIST_MARK.sub("", str(sentence or "")).translate(_PLAIN).split())
     return bool(_REFUSAL.match(plain)) and not _NEVER_CUT.search(plain) and not _CAUTION_WORD.search(plain)
 
 

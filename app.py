@@ -5394,6 +5394,54 @@ def _nursing_turn(text):
     return verdict
 
 
+_NAMES_A_PRODUCT_SYSTEM = (
+    "You read a conversation between a visitor and a health shop's chat. Does any turn, the "
+    "visitor's or the chat's, name or refer to any specific product, supplement, remedy, formula "
+    "or bundle? Count misspellings, shortenings and nicknames, and \"it\" or \"that\" pointing "
+    "back to one. General foods, habits and nutrients named only as nutrients do not count. "
+    "Answer with one word: yes or no.")
+_PRODUCT_SEEN = collections.OrderedDict()
+
+
+def _names_a_product(texts):
+    """Card #1669: the small model's answer to "does this conversation name or point to a
+    specific product?". True, False, or None when it did not answer. Kept per conversation,
+    so one turn asks once however often the gate is read."""
+    convo = "\n\n".join(str(t) for t in dict.fromkeys(str(t or "") for t in texts or ()) if t.strip())[-6000:]
+    key = hashlib.sha256(convo.encode()).hexdigest()
+    if key in _PRODUCT_SEEN:
+        return _PRODUCT_SEEN[key]
+    verdict = None
+    try:
+        r = _cl.with_options(timeout=3, max_retries=0).messages.create(
+            model="claude-haiku-4-5-20251001", max_tokens=3, system=_NAMES_A_PRODUCT_SYSTEM,
+            messages=[{"role": "user", "content": convo or "(empty)"}])
+        word = (r.content[0].text or "").strip().split()
+        verdict = {"yes": True, "no": False}.get(word[0].strip(".").lower()) if word else None
+    except Exception as e:  # noqa: BLE001 - never break chat; no answer means no 2a
+        print(f"[chat] product check not answered: {type(e).__name__}", flush=True)
+    _PRODUCT_SEEN[key] = verdict
+    while len(_PRODUCT_SEEN) > 500:
+        _PRODUCT_SEEN.popitem(last=False)
+    return verdict
+
+
+def _no_2a_here():
+    """This request's route cannot see the conversation: no 2a on it (card #1669)."""
+    try:
+        if has_request_context():
+            g.no_2a = True
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _2a_withheld_by_route() -> bool:
+    try:
+        return bool(has_request_context() and getattr(g, "no_2a", False))
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _nursing_now(query, every):
     """The word lists find breastfeeding; the small model confirms each turn they flag.
     Unread by the model, the word lists stand, so the gate fails closed."""
@@ -5570,8 +5618,15 @@ def _gate_list(query, earlier, kind, child, nursing, offers, products, every=())
                          for s in allowed if s not in out)
     if nursing:
         # Also when a child is named too: that question stays a child's, and still gets the caution.
-        out.nursing_cautions = _nursing_cautions_named(
-            query, [*earlier, *every, *_guard_turns()], products, names)
+        convo = [*earlier, *every, *_guard_turns()]
+        out.nursing_cautions = _nursing_cautions_named(query, convo, products, names)
+        # 2a fails closed (card #1669): it shows only when the name matcher found nothing AND
+        # a second, independent check, the small model, says no product is named or pointed
+        # to anywhere in the conversation. A yes, no answer, or a route that cannot see the
+        # conversation means no 2a: the matched cautions, if any, then the contact lines.
+        out.may_2a = bool(kind == "nursing" and out.gate and not out.nursing_cautions
+                          and not _2a_withheld_by_route()
+                          and _names_a_product([query, *convo]) is False)
     return out
 
 
@@ -5605,10 +5660,18 @@ def _guard_norm(text) -> str:
     return " " + " ".join(_guard_words(text)) + " "
 
 
+_N_FOR_AND = re.compile(r"(?<![^\s\-])['\u2018\u2019`]?n['\u2018\u2019`]?(?![^\s\-])")
+
+
+def _and_for_n(text) -> str:
+    """ "Rise n Shine", "Rise-n-Shine", "Rise \u2018n\u2019 Shine": the "n" is "and"."""
+    return _N_FOR_AND.sub(" and ", str(html.unescape(str(text or ""))).lower())
+
+
 def _guard_compact(text) -> str:
     """The guard's words run together with nothing between them: "B-17 Max", "B 17 Max" and
     "b17max" are all "b17max", "Rise n Shine" is "riseandshine"."""
-    t = re.sub(r"(?<!\S)['\u2019]?n['\u2019]?(?!\S)", " and ", str(html.unescape(str(text or ""))).lower())
+    t = _and_for_n(text)
     return re.sub(r"[^0-9a-z]+", "", "".join(_guard_words(t)))
 
 
@@ -5639,7 +5702,7 @@ def _guard_aliases(products, names) -> dict:
             continue
         got = set()
         for nm in names.get(slug) or [slug]:
-            words = _guard_words(re.sub(r"(?<!\S)['\u2019]?n['\u2019]?(?!\S)", " and ", str(nm).lower()))
+            words = _guard_words(_and_for_n(nm))
             got.add(_guard_compact(nm))
             # A run that ends on "and" is not a name: "rise and", "free and".
             got.update(_guard_compact(" ".join(words[:i])) for i in range(2, len(words))
@@ -5647,6 +5710,8 @@ def _guard_aliases(products, names) -> dict:
             got.update(_guard_compact(w) for w in words
                        if len(re.sub(r"[^a-z]", "", w)) >= 5 and uses[w] <= 2 and w not in _GUARD_STOP)
         out[slug] = {a for a in got if len(a) >= 4}
+        if any("b17" in _guard_compact(nm) for nm in names.get(slug) or [slug]):
+            out[slug].add("b17")                      # "B-17", "B17", vitamin B17
     _GUARD_ALIASES.update(key=key, aliases=out)
     return out
 
@@ -5677,6 +5742,7 @@ class _Barred(dict):
     allowed = ()
     rules = ()
     nursing_cautions = ()
+    may_2a = False          # card #1669: fails closed
 
 
 def _bar_wording(barred):
@@ -5787,7 +5853,7 @@ def _with_gate_tail(text, barred) -> str:
     text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution)
     kind, allowed = getattr(barred, "kind", "child"), getattr(barred, "allowed", ())
     cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
-    if not _allowlist.gate_tail(kind, allowed, cautions):
+    if not _allowlist.gate_tail(kind, allowed, cautions, may_2a=True):
         return text
     # Every fixed line of every block, whichever block an earlier pass added: the scan chat
     # reads the same answer twice, with different turns (review round 5).
@@ -5801,7 +5867,8 @@ def _with_gate_tail(text, barred) -> str:
         # never "take it for the baby" beside it.
         cautions = [w for w in _nursing_barring_cautions() if _shown_norm(w) in shown]
     there = {c for c in cautions if _shown_norm(c) in shown}
-    paras = [p for p in _allowlist.gate_tail(kind, allowed, cautions) if p not in there]
+    paras = [p for p in _allowlist.gate_tail(kind, allowed, cautions, may_2a=getattr(barred, "may_2a", False))
+             if p not in there]
     # Before the follow-up marker lines, which the page reads and does not show.
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
     head, rest = text[:at].strip(), text[at:].strip()
@@ -50394,22 +50461,6 @@ _SCAN_CHAT_SYSTEM = (
 
 
 _SCAN_CHAT_TURNS = collections.OrderedDict()
-_SCAN_CHAT_ANSWERS = collections.OrderedDict()      # card #1669: the chat's own, for the guard
-
-
-def _scan_chat_answers(who, answer=None) -> list:
-    """The scan chat's earlier answers to this visitor, kept like _scan_chat_turns; with
-    `answer`, it is remembered too."""
-    key = str(who or "").strip().lower()
-    if not key:
-        return []
-    earlier = list(_SCAN_CHAT_ANSWERS.get(key) or [])
-    if answer is not None:
-        _SCAN_CHAT_ANSWERS[key] = (earlier + [str(answer)])[-20:]
-        _SCAN_CHAT_ANSWERS.move_to_end(key)
-        while len(_SCAN_CHAT_ANSWERS) > 2000:
-            _SCAN_CHAT_ANSWERS.popitem(last=False)
-    return earlier
 
 
 def _scan_chat_turns(email, q) -> list:
@@ -50472,7 +50523,11 @@ def member_scan_analysis_chat():
     _who = email or "anon:" + hashlib.sha256(
         f"{request.headers.get('X-Forwarded-For', request.remote_addr)}|{request.headers.get('User-Agent', '')}".encode()
     ).hexdigest()[:24]
-    _remember_guard_turns(_scan_chat_answers(_who))       # card #1669: its own earlier answers
+    # Card #1669: this page sends no history and its answers are not kept across workers,
+    # so nobody can know what was said before. A nursing visitor here never gets 2a ("take
+    # it for the baby"), only the cautions of products she names and the contact lines.
+    # A safe miss: 2a is withheld where it might have been fine.
+    _no_2a_here()
     try:
         answer = _paused_reply(q, []) or _mat_doctor_reply(q, [])
         if not answer:
@@ -50482,7 +50537,6 @@ def member_scan_analysis_chat():
                 raise ValueError("empty answer")
         answer += _closing_lines(q, answer)
         answer = _gate_text(answer, q, _scan_chat_turns(_who, q))   # card #1444
-        _scan_chat_answers(_who, answer)
     except Exception as e:
         print(f"[scan-chat] llm failed: {e!r}", flush=True)
         return jsonify({"error": "unavailable"}), 503
