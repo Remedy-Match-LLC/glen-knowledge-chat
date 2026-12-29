@@ -13,7 +13,6 @@ os.environ.setdefault("OPENAI_API_KEY", "test-key")
 os.environ.setdefault("PINECONE_API_KEY", "test-key")
 
 from dashboard import email_suppression as es
-from dashboard import live_invitation_record as lir
 
 DAY = "2026-12-30"
 COMMUNITY = f"weekly-live-community-{DAY}"
@@ -94,7 +93,7 @@ def test_date_alone_with_rows(client):
     by = {row["email"]: row for row in body["rows"]}
     assert set(by) == {"c.one@example.com", "c.two@example.com", "c.bounced@example.com"}
     assert by["c.bounced@example.com"]["suppression"] == "hard"
-    assert "recorded" not in body
+    assert "recorded" not in body and "claims" not in body
 
 
 def test_date_alone_still_rejects_a_bad_date(client):
@@ -108,7 +107,7 @@ def test_a_masterclass_campaign_id_reads_its_own_rows(client):
     body = _get(client, f"campaign_id={MASTER}").get_json()
     assert body["campaign_id"] == MASTER and body["run"] is None
     assert (body["recipients"], body["reached"], body["uncertain"]) == (2, 2, 0)
-    assert body["recorded"] is True and "rows" not in body
+    assert body["recorded"] is True and body["claims"] == 0 and "rows" not in body
     assert "@" not in str(body)
 
 
@@ -121,7 +120,7 @@ def test_campaign_id_with_rows(client):
 def test_the_community_id_matches_the_date_form(client):
     by_id = _get(client, f"campaign_id={COMMUNITY}").get_json()
     by_date = _get(client, f"date={DAY}").get_json()
-    assert by_id.pop("recorded") is True
+    assert by_id.pop("recorded") is True and by_id.pop("claims") == 0
     assert by_id == by_date
 
 
@@ -130,6 +129,7 @@ def test_an_unknown_valid_id_is_a_zero_record_not_a_404(client):
     assert r.status_code == 200
     body = r.get_json()
     assert body["ok"] is True and body["recorded"] is False and body["run"] is None
+    assert body["claims"] == 0
     assert (body["recipients"], body["reached"], body["uncertain"]) == (0, 0, 0)
     assert body["by_status"] == {}
 
@@ -178,10 +178,13 @@ def test_all_lists_every_campaign_on_the_date(client):
     assert set(by) == {COMMUNITY, MASTER, CLAIM_ONLY}
     assert by[MASTER]["recipients"] == 2 and by[MASTER]["recorded"] is True
     assert by[COMMUNITY]["reached"] == 1 and by[COMMUNITY]["run"]["transport"] == "ses"
-    assert by[CLAIM_ONLY]["recorded"] is False and by[CLAIM_ONLY]["recipients"] == 0
+    # A day claim is evidence: the sender claims a person before mailing them.
+    assert by[CLAIM_ONLY]["recorded"] is True and by[CLAIM_ONLY]["claims"] == 1
+    assert by[CLAIM_ONLY]["recipients"] == 0 and by[CLAIM_ONLY]["run"] is None
     assert "@" not in str(body)
     one = dict(by[COMMUNITY])
     one.pop("recorded")
+    one.pop("claims")
     assert one == _get(client, f"date={DAY}").get_json()
 
 
@@ -215,30 +218,61 @@ def test_all_needs_a_valid_date(client):
     assert _get(client, "date=2026-13-01&all=1").status_code == 400
 
 
-# ── 5. a database error is a 500, on every form ─────────────────────────────
-
-@pytest.mark.parametrize("query", [f"date={DAY}", f"campaign_id={MASTER}",
-                                   f"date={DAY}&all=1", f"date={DAY}&all=1&rows=1"])
-def test_a_database_error_is_a_500(client, monkeypatch, query):
-    def broken(*a, **k):
-        raise sqlite3.OperationalError("no such table: weekly_live_invitation_runs")
-    monkeypatch.setattr(lir, "summary_for_campaign", broken)
-    monkeypatch.setattr(lir, "campaigns_on", broken)
-    try:
-        r = _get(client, query)
-    except sqlite3.OperationalError:
-        return                      # propagated: not an empty answer
-    assert r.status_code == 500
+def test_a_claim_only_campaign_id_is_recorded(client):
+    body = _get(client, f"campaign_id={CLAIM_ONLY}").get_json()
+    assert (body["claims"], body["recipients"], body["recorded"]) == (1, 0, True)
 
 
-def test_a_missing_claims_table_is_a_500_not_an_empty_list(client):
+def test_claims_count_only_that_campaign(client):
     import app as appmod
     cx = sqlite3.connect(appmod.LOG_DB)
-    cx.execute("DROP TABLE weekly_live_invitation_day_claims")
+    cx.execute("INSERT INTO weekly_live_invitation_day_claims VALUES (?,?,?,?)",
+               (DAY, "m.one@example.com", MASTER, "t"))
+    cx.execute("INSERT INTO weekly_live_invitation_day_claims VALUES (?,?,?,?)",
+               (DAY, "m.two@example.com", MASTER, "t"))
     cx.commit()
     cx.close()
-    try:
-        r = _get(client, f"date={DAY}&all=1")
-    except sqlite3.OperationalError:
-        return
+    by = {c["campaign_id"]: c for c in _get(client, f"date={DAY}&all=1").get_json()["campaigns"]}
+    assert (by[MASTER]["claims"], by[CLAIM_ONLY]["claims"], by[COMMUNITY]["claims"]) == (2, 1, 0)
+
+
+# ── one read snapshot ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("query", [f"date={DAY}&all=1", f"campaign_id={MASTER}"])
+def test_the_reads_share_one_snapshot(client, monkeypatch, query):
+    """The first statement opens the snapshot and every read runs inside it."""
+    import app as appmod
+    real = appmod.db.connect
+    seen = []
+
+    def traced(*a, **k):
+        cx = real(*a, **k)
+        cx.set_trace_callback(lambda sql: seen.append((sql, cx.in_transaction)))
+        return cx
+    monkeypatch.setattr(appmod.db, "connect", traced)
+    assert _get(client, query).status_code == 200
+    assert seen[0][0] == "BEGIN"
+    selects = [inside for sql, inside in seen if sql.lstrip().upper().startswith("SELECT")]
+    assert len(selects) >= 3 and all(selects)
+
+
+# ── 5. a database error is a 500, from real failing SQL ─────────────────────
+
+def _drop(table):
+    import app as appmod
+    cx = sqlite3.connect(appmod.LOG_DB)
+    cx.execute(f"ALTER TABLE {table} RENAME TO {table}_gone")
+    cx.commit()
+    cx.close()
+
+
+@pytest.mark.parametrize("table", ["weekly_live_invitation_runs",
+                                   "weekly_live_invitation_recipients",
+                                   "weekly_live_invitation_day_claims"])
+@pytest.mark.parametrize("query", [f"campaign_id={MASTER}", f"date={DAY}&all=1",
+                                   f"date={DAY}&all=1&rows=1"])
+def test_a_missing_table_is_a_500_never_an_empty_record(client, table, query):
+    _drop(table)
+    r = _get(client, query)
     assert r.status_code == 500
+    assert b"campaign" not in r.data        # Flask's error page, not a record

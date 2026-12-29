@@ -53,6 +53,34 @@ def campaign_date(campaign_id):
     return m.group(1)
 
 
+def begin_snapshot(cx):
+    """Open one read-only snapshot, so several reads see the same moment.
+
+    db.connect gives a plain sqlite3 connection, or on Postgres a pooled psycopg
+    connection, not autocommit, whose setup was committed and whose first statement
+    opens a READ COMMITTED transaction. SET TRANSACTION as that first statement makes
+    it REPEATABLE READ, READ ONLY. On SQLite an explicit BEGIN holds one read
+    snapshot until the context manager's commit. Call it before any other statement."""
+    from dashboard import db
+    if db.backend_of(cx) == "postgres":
+        cx.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    else:
+        cx.execute("BEGIN")
+
+
+def campaign_record(cx, campaign_id, *, rows=False):
+    """summary_for_campaign() plus `claims` and `recorded`, for ?campaign_id and all=1.
+
+    A day claim is evidence too: the sender claims a person before it mails them. So
+    `recorded` is true when a run, a recipient row or a claim exists."""
+    out = summary_for_campaign(cx, campaign_id, rows=rows)
+    out["claims"] = int(cx.execute(
+        "SELECT COUNT(*) FROM weekly_live_invitation_day_claims WHERE campaign_id=?",
+        (campaign_id,)).fetchone()[0])
+    out["recorded"] = bool(out["run"] or out["recipients"] or out["claims"])
+    return out
+
+
 def campaigns_on(cx, target):
     """Every campaign_id with a run, a recipient row or a day claim for this date.
 

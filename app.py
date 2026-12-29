@@ -50736,8 +50736,8 @@ def api_console_live_invitation():
             return jsonify({"ok": False,
                             "error": "date does not match the campaign_id's date"}), 400
         with db.connect(LOG_DB) as cx:
-            out = _lir.summary_for_campaign(cx, campaign_id, rows=want_rows)
-        out["recorded"] = bool(out["run"] or out["recipients"])
+            _lir.begin_snapshot(cx)
+            out = _lir.campaign_record(cx, campaign_id, rows=want_rows)
         return jsonify(out)
     try:
         _lir.campaign_id_for(target)
@@ -50745,12 +50745,12 @@ def api_console_live_invitation():
         return jsonify({"ok": False, "error": str(e)}), 400
     if want_all:
         # Every campaign with a run, a recipient row or a day claim for the date.
+        # Discovery and every summary read one snapshot, so a send landing mid-read
+        # cannot list a campaign whose counts come from a later moment.
         with db.connect(LOG_DB) as cx:
-            found = []
-            for cid in _lir.campaigns_on(cx, target):
-                one = _lir.summary_for_campaign(cx, cid, rows=want_rows)
-                one["recorded"] = bool(one["run"] or one["recipients"])
-                found.append(one)
+            _lir.begin_snapshot(cx)
+            found = [_lir.campaign_record(cx, cid, rows=want_rows)
+                     for cid in _lir.campaigns_on(cx, target)]
         return jsonify({"ok": True, "date": target, "campaigns": found})
     with db.connect(LOG_DB) as cx:
         return jsonify(_lir.summary(cx, target, rows=want_rows))
