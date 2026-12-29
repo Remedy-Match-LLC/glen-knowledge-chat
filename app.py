@@ -5812,22 +5812,26 @@ _GUARD_STOP = frozenset(_guard_words(
     "release stress sleep brain heart cleanse immune dental powder bundle program drops "
     "complex lipid tolerance nerve scar silk vitality clarity macular reduction easy free rise"))
 _GUARD_ALIASES = {"key": None, "aliases": {}}
+_CHILD_ALIASES = {"key": None, "aliases": {}}        # the same, for a child's caution (2a check)
 
 
-def _guard_aliases(products, names) -> dict:
+def _guard_aliases(products, names, rule=None) -> dict:
     """Card #1669: {slug: {compact alias}} for every product whose caution, or a bundled
     part's, says not while breastfeeding. Each of its names in compact form; each leading
     run of two or more of its words ("Macular Wellness" for "Macular Wellness Lycopene");
     and each of its words of 5 letters or more that at most 2 catalogue names use and that
-    is not an everyday word ("thermogenesis", "blushwood"). A false match is accepted."""
+    is not an everyday word ("thermogenesis", "blushwood"). A false match is accepted.
+    `rule(warning)` picks the products instead: the 2a child check passes its child rule."""
+    rule = rule or _caution_match.not_while_breastfeeding
     key = (id(products), len(products))
-    if _GUARD_ALIASES["key"] == key:
-        return _GUARD_ALIASES["aliases"]
+    cache = _GUARD_ALIASES if rule is _caution_match.not_while_breastfeeding else _CHILD_ALIASES
+    if cache["key"] == key:
+        return cache["aliases"]
     uses = collections.Counter(w for p in {str((v or {}).get("name") or s) for s, v in products.items()}
                                for w in set(_guard_words(p)))
     out = {}
     for slug in products:
-        if not any(_caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))
+        if not any(rule((products.get(x) or {}).get("warning"))
                    for x in _with_bundle_parts([slug], products)):
             continue
         got = set()
@@ -5842,8 +5846,38 @@ def _guard_aliases(products, names) -> dict:
         out[slug] = {a for a in got if len(a) >= 4}
         if any("b17" in _guard_compact(nm) for nm in names.get(slug) or [slug]):
             out[slug].add("b17")                      # "B-17", "B17", vitamin B17
-    _GUARD_ALIASES.update(key=key, aliases=out)
+    cache.update(key=key, aliases=out)
     return out
+
+
+def _child_aliases(products, names) -> dict:
+    """The same aliases for every product whose caution limits a child (card #1669, 2a check)."""
+    return _guard_aliases(products, names, _caution_match.child_caution)
+
+
+# "Vit D", "vit. C": the guard's own word for it.
+_VIT = re.compile(r"\bvit\b\.?", re.I)
+
+
+def _guard_whole(texts, aliases) -> set:
+    """The (slug, alias) pairs whose alias stands whole inside one sentence of the texts: it starts
+    and ends on a word boundary, and no sentence end falls inside it ("B17? Max" is not
+    "B17 Max")."""
+    found = set()
+    for t in texts:
+        for sent in re.split(r"(?<=[.!?])\s+|\n+", _and_for_n(str(t or ""))):
+            words = [c for c in (re.sub(r"[^0-9a-z]+", "", w) for w in _guard_words(sent)) if c]
+            if not words:
+                continue
+            bounds, pos = {0}, 0
+            for w in words:
+                pos += len(w)
+                bounds.add(pos)
+            flat = "".join(words)
+            for slug, al in aliases.items():
+                found.update((slug, a) for a in al if (slug, a) not in found and any(
+                    m.start() in bounds and m.start() + len(a) in bounds for m in re.finditer(re.escape(a), flat)))
+    return found
 
 
 def _nursing_cautions_named(query, turns, products, names) -> tuple:
@@ -5861,15 +5895,17 @@ def _nursing_cautions_named(query, turns, products, names) -> tuple:
     # Syntropy's caution, because "b17" is one of its aliases. A find inside a longer find of
     # another product ("b17" inside "b17max") is that product's, so it does not count. Both
     # names said, or "b17" on its own, still bring both.
-    spans = {slug: [(m.start(), m.start() + len(a)) for a in al for m in re.finditer(re.escape(a), said)]
+    spans = {slug: [(m.start(), m.start() + len(a), a) for a in al for m in re.finditer(re.escape(a), said)]
              for slug, al in aliases.items()}
-    longer = [(a, b, slug) for slug, sp in spans.items() for a, b in sp]
+    # Only a product named whole, inside one sentence, can claim the shorter find.
+    whole = _guard_whole(texts, {s: {a for a in al if any(a in x for x in said.split("\n"))} for s, al in aliases.items()})
+    longer = [(a, b, slug) for slug, sp in spans.items() for a, b, al in sp if (slug, al) in whole]
 
     def inside_another(slug, a, b):
         return any(o != slug and oa <= a and b <= ob and ob - oa > b - a for oa, ob, o in longer)
     got = []
     for slug in aliases:
-        if slug in links or any(not inside_another(slug, a, b) for a, b in spans[slug]):
+        if slug in links or any(not inside_another(slug, a, b) for a, b, _al in spans[slug]):
             got += [(x, str(products[x]["warning"]).strip()) for x in _with_bundle_parts([slug], products)
                     if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
     return tuple(dict.fromkeys(got))
@@ -6029,6 +6065,7 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     # breastfeeding they give as the reason is what 2a or the caution below answers.
     text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution,
                                            nursing=kind == "nursing" or bool(getattr(barred, "nursing", False)))
+    text = _caution_match.without_capsule_steps(text, keep=_is_a_caution)     # log 4188
     text = _sources_retrieved_only(text)
     cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
     if not _allowlist.gate_tail(kind, allowed, cautions, may_2a=True):
@@ -6077,22 +6114,51 @@ def _sources_retrieved_only(text) -> str:
         got = list(getattr(g, "retrieved_sources", None) or []) if has_request_context() else []
     except Exception:  # noqa: BLE001
         got = []
-    names = {n for n in (re.sub(r"[^0-9a-z]+", " ", str(x).lower()).strip() for x in got) if len(n) >= 4}
+
+    def flat(x):
+        return " ".join(re.sub(r"[^0-9a-z]+", " ", str(x).lower()).split())
+    # A source as the prompt asks it to be cited: its name, or its name and field.
+    real_names = set()
+    for x in got:
+        name, field = (x if isinstance(x, (tuple, list)) else (x, ""))
+        if flat(name):
+            real_names.add(flat(name))
+            if flat(field):
+                real_names.add(flat(f"{name} {field}"))
 
     def real(entry):
-        e = re.sub(r"[^0-9a-z]+", " ", _rs._LINK_TARGET.sub("]", entry).lower()).strip()
-        return bool(e) and any(f" {n} " in f" {e} " or (len(e) >= 4 and f" {e} " in f" {n} ") for n in names)
-    out = []
-    for line in t.split("\n"):
+        return flat(_rs._LINK_TARGET.sub("]", entry)) in real_names
+    out, listing, kept_items, heading = [], False, [], None
+    lines = t.split("\n")
+
+    def close_list():
+        if heading is not None and kept_items:
+            out.append(heading)
+            out.extend(kept_items)
+    for line in lines:
+        if listing:
+            item = re.match(r"^\s*(?:[-*\u2022]|\d+[.)])\s+(.*)$", line)
+            if item:
+                if real(item.group(1).strip(" .*_")):
+                    kept_items.append(line)
+                continue
+            close_list()
+            listing, kept_items, heading = False, [], None
         m = _rs._LABEL.match(line)
         if not m:
             out.append(line)
             continue
         label, body, tail = m.groups()
-        kept = [e.strip() for e in _rs._entries(body) if e.strip(" .*_") and real(e)]
+        if not body.strip(" .*_"):
+            # A heading with its entries as bullet lines under it (round 2).
+            listing, kept_items, heading = True, [], line
+            continue
+        kept = [e.strip() for e in _rs._entries(body) if e.strip(" .*_") and real(e.strip(" .*_"))]
         if kept:
             out.append(label + ", ".join(kept) + tail)
-    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip()
+    if listing:
+        close_list()
+    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip("\n").rstrip()
 
 
 def _child_is_breastfeeding(barred, query) -> bool:
@@ -6106,18 +6172,30 @@ def _child_is_breastfeeding(barred, query) -> bool:
     try:
         if not getattr(barred, "nursing", False):
             return False
-        turns = [str(query if query is not None else getattr(barred, "query", "") or ""),
-                 *(str(t) for t in getattr(barred, "every", ()) or ())]
-        if not any(_caution_match.child_breastfeeding(t) for t in turns):
+        q = str(query if query is not None else getattr(barred, "query", "") or "")
+        # Oldest first, the question last. The newest message that says either way wins, and
+        # "no longer breastfeeding" anywhere in that message cancels it.
+        turns = [*(str(t) for t in getattr(barred, "every", ()) or () if str(t) != q), q]
+        said = None
+        for t in reversed(turns):
+            if _caution_match.child_not_breastfeeding(t):
+                said = False
+                break
+            if _caution_match.child_breastfeeding(t):
+                said = True
+                break
+        if not said:
             return False
         _run_2a_reads()                                # a memory read late is read here too
         products = (_PRODUCTS or {}).get("products", {}) or {}
         names = _all_product_names(products)
-        not_for_kids = {s: names.get(s) or [s] for s in products
-                        if any(_caution_match.not_for_children((products.get(x) or {}).get("warning"))
-                               for x in _with_bundle_parts([s], products))}
         texts = [*turns, *(t for _r, t in _guard_turns()), *_gate_context(), *_answer_drafts()]
-        return not any(_names_one_of(t, not_for_kids) for t in texts if str(t or "").strip())
+        # The nursing guard's alias matcher, for products whose caution limits a child: any
+        # alias found withholds 2a ("Vit D Syntropy", "Vitamin D"). A false match is accepted.
+        flat = "\n".join(_guard_compact(_VIT.sub("vitamin", str(t))) for t in texts if str(t or "").strip())
+        links = {m.lower() for t in texts for m in _PRODUCT_LINK_IN_ANSWER.findall(str(t))}
+        return not any(s in links or any(a in flat for a in al)
+                       for s, al in _child_aliases(products, names).items())
     except Exception as e:  # noqa: BLE001 - unread, so the child's lines as before
         print(f"[chat] breastfeeding child not read: {type(e).__name__}", flush=True)
         return False
@@ -8792,7 +8870,8 @@ def _remember_retrieved_sources(sources):
     try:
         if has_request_context():
             g.retrieved_sources = [*(getattr(g, "retrieved_sources", None) or []),
-                                   *(str(x.get("name") or "") for x in sources if str(x.get("name") or "").strip())]
+                                   *((str(x.get("name") or ""), str(x.get("field") or ""))
+                                     for x in sources if str(x.get("name") or "").strip())]
     except Exception:  # noqa: BLE001 - never break chat
         pass
 
