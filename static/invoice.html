@@ -20,6 +20,7 @@
   .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 12px; }
   .line { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border); }
   .line:last-child { border-bottom:0; }
+  .amygdalin-notice { font-size:14px; line-height:1.5; margin:10px 0 0; }
   .line .nm { flex:1; font-size:14px; }
   .line .bx { flex:0 0 auto; min-width:48px; font-size:12px; color:var(--muted); }
   .line .pr { color:var(--muted); font-size:13px; min-width:72px; text-align:right; }
@@ -121,6 +122,7 @@
   <div class="card" id="items-card">
     <h2>Items</h2>
     <div id="lines"></div>
+    <p id="amygdalin-notice" class="amygdalin-notice" role="note" hidden></p>
     <div class="row-add" id="add-row" style="display:none">
       <input id="add-search" type="text" placeholder="type to filter…" autocomplete="off" style="margin-right:6px"><select id="add-sel"><option value="">+ add a product…</option></select>
       <button class="ghost" onclick="addProduct()">Add</button>
@@ -224,7 +226,7 @@ function svcFirst(lines){ return lines.map((x,i)=>[x,i])
 // on screen (names, lines, amounts, pay controls). Only the holding line shows.
 function showHeld(msg) {
   ORDER = null; LINES = [];
-  ['billto-nm','billto-ph','shipto-k','shipto-v','lines','totals','payments-list','pay-due',
+  ['billto-nm','billto-ph','shipto-k','shipto-v','lines','amygdalin-notice','totals','payments-list','pay-due',
    'pay-notice','pay-instr','order-notes','pay-msg','cancel-msg','note-text','savings',
    'membership-offer','print-root'].forEach(function(id){
     const el = $(id); if (el) { el.innerHTML = ''; el.textContent = ''; } });
@@ -447,6 +449,9 @@ function renderLines() {
     return '<div class="line'+(l.service?' svc':'')+'">'+bx+'<span class="nm">'+esc(l.name)+svcAnchor(l,true)+'</span>'
       + packaging + qty + '<span class="pr">'+(l.no_price ? '' : money(l.unit_cents*l.qty))+'</span>' + del + '</div>' + noteHtml;
   }).join('') || '<div class="muted">No items.</div>';
+  // Amygdalin notice (card 1728): plain text under the lines, from the server's view.
+  const _amyg = $('amygdalin-notice');
+  if (_amyg) { _amyg.textContent = (LINES.length && ORDER.amygdalin_notice) || ''; _amyg.hidden = !_amyg.textContent; }
   $('add-row').style.display = ORDER.editable ? 'flex' : 'none';
 }
 function renderTotals() {

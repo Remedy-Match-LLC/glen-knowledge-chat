@@ -32,6 +32,7 @@
     .line{ display:flex; align-items:center; flex-wrap:wrap; gap:12px 14px;
       padding:16px 0; border-bottom:1px solid var(--border); }
     .line a{ font-weight:600; font-size:15px; color:var(--cream); flex:1 1 auto; min-width:160px; }
+    .amygdalin-notice{ font-size:15px; line-height:1.6; margin:14px 0 0; color:var(--cream); }
     .badge{ font-size:12px; color:var(--muted); border:1px solid var(--border);
       border-radius:999px; padding:3px 10px; }
     .qty{ display:inline-flex; align-items:center; gap:8px; font-family:var(--heading); }
@@ -107,6 +108,7 @@
     <h1>Your cart</h1>
     <p class="muted">Your price, shipping and any member savings are confirmed at checkout.</p>
     <div id="cart-items" aria-live="polite">Loading&hellip;</div>
+    <p id="amygdalin-notice" class="amygdalin-notice" role="note" hidden></p>
     <div class="ship-block">
       <button type="button" id="ship-toggle" class="text-link" aria-expanded="false" aria-controls="ship-form">Ship to a different address</button>
       <div id="ship-form" class="ship-form" hidden>
@@ -220,6 +222,10 @@
       return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]; }); }
     function render(d){
       var items = (d && d.items) || [];
+      // Amygdalin notice (card 1728): plain text, so "&" shows as "&".
+      var notice = document.getElementById("amygdalin-notice");
+      notice.textContent = (items.length && d && d.amygdalin_notice) || "";
+      notice.hidden = !notice.textContent;
       btn.disabled = !items.some(function(i){ return i.available; });
       if (!items.length){
         box.innerHTML = '<p>Your cart is empty. <a class="text-link" id="browse-remedies" href="#">Browse remedies</a>.</p>';
@@ -264,7 +270,7 @@
     // names the ones that are paid or cancelled. Only those are forgotten, plus a key no
     // order ever appeared for after a day, so another shopper on this browser, a slow
     // write or a failed lookup never erases a real unpaid order (review round 2).
-    var ZELLE_KEY = "rm_cart_zelle_keys", ZELLE_MAX = 10, ZELLE_ORPHAN_MS = 24 * 3600 * 1000;
+    var ZELLE_STORE_NAME = "rm_cart_zelle_keys", ZELLE_MAX = 10, ZELLE_ORPHAN_MS = 24 * 3600 * 1000;
     var zelleBox = document.getElementById("zelle-done");
     var zelleShown = {};   // order_ref -> instructions, from replies and lookups
     function payMethod(){
@@ -273,13 +279,13 @@
     }
     function zelleKeys(){
       var v = [];
-      try { v = JSON.parse(localStorage.getItem(ZELLE_KEY) || "[]"); } catch (e) {}
+      try { v = JSON.parse(localStorage.getItem(ZELLE_STORE_NAME) || "[]"); } catch (e) {}
       return Array.isArray(v) ? v.filter(function(k){
         return k && /^[0-9a-f]{32}$/.test(k.r || ""); }) : [];
     }
     function writeZelleKeys(list){
-      try { if (list.length) localStorage.setItem(ZELLE_KEY, JSON.stringify(list.slice(0, ZELLE_MAX)));
-            else localStorage.removeItem(ZELLE_KEY); } catch (e) {}
+      try { if (list.length) localStorage.setItem(ZELLE_STORE_NAME, JSON.stringify(list.slice(0, ZELLE_MAX)));
+            else localStorage.removeItem(ZELLE_STORE_NAME); } catch (e) {}
     }
     function addZelleKey(ref){
       writeZelleKeys([{r: ref, at: Date.now()}].concat(zelleKeys().filter(function(k){ return k.r !== ref; })));

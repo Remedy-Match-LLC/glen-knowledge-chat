@@ -9672,7 +9672,10 @@ def begin_biofield_order_preview(token):
         return jsonify({"ok": True, "lines": lines, "subtotal_cents": subtotal,
                         "shipping_cents": shipping,
                         "savings_cents": int(priced.get("discount_cents") or 0),
-                        "total_cents": subtotal + shipping, "not_ready": not_ready})
+                        "total_cents": subtotal + shipping, "not_ready": not_ready,
+                        # Card 1728: shown under the review's lines. Display only.
+                        "amygdalin_notice": _amygdalin_notice_for(
+                            [ln["slug"] for ln in lines if ln.get("slug")])})
     except Exception as e:
         print(f"[biofield-cart] preview failed: {e!r}", flush=True)
         return jsonify({"ok": False}), 200
@@ -21588,8 +21591,17 @@ def begin_concierge_add():
             points_redeemed_cents=order.get("points_redeemed_cents") or 0,
             shipping_cents=order.get("shipping_cents") or 0,
             adjustment_cents=order.get("adjustment_cents") or 0)
+        # Card 1728: from the order as now stored, re-read after this add, so an
+        # earlier add whose response was lost still counts. Display only.
+        try:
+            _notice = _order_amygdalin_notice(
+                _bos_orders.find_order_by_external_ref(cx, invoice_id))
+        except Exception as _e:  # noqa: BLE001 - the add already succeeded
+            print(f"[amygdalin-notice] concierge re-read failed: {_e!r}", flush=True)
+            _notice = ""
         return jsonify({"ok": True, "added": p["name"], "qty": qty,
-                        "total": round(new_total / 100.0, 2)})
+                        "total": round(new_total / 100.0, 2),
+                        "amygdalin_notice": _notice})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
     finally:
@@ -32116,6 +32128,94 @@ def _format_still_applies(slug, fmt):
     return bool(p) and _clean_format(p, fmt) == (fmt or "").strip().lower()
 
 
+def _amygdalin_notice_for(slugs):
+    """The amygdalin cart notice (card 1728) for these slugs in cart order, or "".
+    Each slug resolves to its live twin through _get_product, the cart's own resolver,
+    so a retired duplicate counts as its survivor. Display only: never raises, never
+    blocks checkout, never changes a price."""
+    try:
+        from dashboard import amygdalin_notice as _amyg
+        lines = []
+        for s in slugs or []:
+            p = _get_product((s or "").strip().lower()) if s else None
+            if p:
+                lines.append((p["slug"], p.get("name") or p["slug"]))
+        return _amyg.notice(lines)
+    except Exception as e:  # noqa: BLE001 - display only
+        print(f"[amygdalin-notice] skipped: {e!r}", flush=True)
+        return ""
+
+
+def _order_line_live_slug(line):
+    """The live catalogue slug for one stored order line, or None. A slug goes through
+    _get_product (the cart's resolver). A name-only line goes through
+    _resolve_remedy_slug: exact catalogue name, title or alias, never a substring."""
+    s = (line.get("slug") or "").strip().lower()
+    if s:
+        p = _get_product(s)
+        if p:
+            return p["slug"]
+    if (line.get("name") or "").strip():
+        return _resolve_remedy_slug({"name": line.get("name")})
+    return None
+
+
+def _order_amygdalin_notice(order):
+    """The amygdalin notice (card 1728) from what the server has STORED for an order:
+    its items plus every line saved in qbo_lines_json, where concierge additions live
+    by name only. Fails safe to "": any product line that cannot be resolved to a
+    live slug, or an order (any status) whose items and checkout-written qbo lines
+    disagree (an edit rewrites items but not qbo_lines_json), shows no notice. A wrong number is worse
+    than none. Shipping lines and membership lines are not products. Never raises."""
+    try:
+        order = order or {}
+        try:
+            stored = json.loads(order.get("qbo_lines_json") or "null")
+        except (TypeError, ValueError):
+            return ""
+        # Absent or null: no stored lines. Anything else must be the object checkout
+        # writes, {"lines": [line dict, ...]}, or it is unreadable: no notice.
+        if stored is None:
+            qbo_lines = None
+        elif (isinstance(stored, dict) and isinstance(stored.get("lines"), list)
+              and all(isinstance(ln, dict) for ln in stored["lines"])):
+            qbo_lines = stored["lines"]
+        else:
+            return ""
+        _ship_names = {ln["name"] for ln in _shipping_line(1)}
+
+        def _slugs(lines, skip):
+            out = []
+            for ln in lines or []:
+                if not isinstance(ln, dict):
+                    return None
+                if skip(ln) or _bos_orders.line_qty(ln, 1) <= 0:
+                    continue
+                slug = _order_line_live_slug(ln)
+                if not slug:
+                    return None          # unresolvable: fail safe
+                out.append(slug)
+            return out
+
+        item_slugs = _slugs(order.get("items"), lambda ln: ln.get("kind") == "membership")
+        # A concierge add is the only writer of a bare {name, amount, qty} line
+        # (begin_concierge_add) and never touches items. Every other stored line
+        # mirrors the items as written at checkout.
+        _added = lambda ln: set(ln) <= {"name", "amount", "qty"}
+        mirror = _slugs(qbo_lines, lambda ln: ln.get("name") in _ship_names or _added(ln))
+        added = _slugs(qbo_lines, lambda ln: not _added(ln))
+        if item_slugs is None or mirror is None or added is None:
+            return ""
+        # Any status: an edit rewrites items, never qbo_lines_json. Lists that
+        # disagree mean neither can be trusted.
+        if qbo_lines and set(mirror) != set(item_slugs):
+            return ""
+        return _amygdalin_notice_for(item_slugs + added)
+    except Exception as e:  # noqa: BLE001 - display only
+        print(f"[amygdalin-notice] order skipped: {e!r}", flush=True)
+        return ""
+
+
 def _cart_payload(cx, token):
     if not token:
         return {"ok": True, "items": [], "count": 0}
@@ -32143,7 +32243,10 @@ def _cart_payload(cx, token):
         # matches the tile badge from dashboard/cart_block.py. An unavailable row
         # is surfaced by its `available` flag, not by silently changing the count.
         count += it["qty"]
-    return {"ok": True, "items": out, "count": count}
+    # The store cart page and the portal basket both read this payload (card 1728).
+    return {"ok": True, "items": out, "count": count,
+            "amygdalin_notice": _amygdalin_notice_for(
+                [i["slug"] for i in out if int(i.get("qty") or 0) > 0])}
 
 
 @app.route("/api/cart", methods=["GET"])
@@ -72612,6 +72715,8 @@ def _invoice_summary(order):
         "ship_to": _invoice_ship_to(order),   # Glen 2026-11-23: confirm where it goes
         "invoice_note": order.get("invoice_note") or "",
         "lines": [_invoice_line_view(l, store=_store) for l in lines],
+        # Card 1728: shown under the lines on the invoice page, from the stored order.
+        "amygdalin_notice": _order_amygdalin_notice(order),
         "physical_units": _order_physical_units(order),
         # The customer invoice keeps the original two counts; per-size counts are for
         # the Orders board only (a new field ships through every serializer it touches).
