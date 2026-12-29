@@ -751,3 +751,71 @@ def test_the_portal_stores_what_the_visitor_saw(chat, q):
         stored = [m["content"] for m in portal_chat.list_messages(cx, "route-test@example.invalid", limit=40)
                   if m.get("role") != portal_chat.CLIENT]
     assert stored and stored[-1] == text, (stored[-1:], text)
+
+
+# ── round 8: aliases, built the same way for every barred name ────────────────
+@pytest.mark.parametrize("said,slug", [
+    ("Mercury Detox Syntropy", "mercury-detox-syntropy-powder"),
+    ("Macular Wellness", "macular-wellness-lycopene"),
+    ("B-17 Max", "b17-max"), ("B 17 Max", "b17-max"), ("b17max", "b17-max"),
+    ("Blushwood B-17 Complex", "b17-syntropy"),
+    ("Vir-Ex", "virex"), ("Vir Ex", "virex"),
+    ("Rise n Shine", "rise--shine"), ("Free n Easy", "free-and-easy"),
+    ("Vital Energy B", "vital-energy-be"),
+    ("thermogenesis", "thermogenesis"), ("blushwood", "b17-syntropy"), ("mercury", "mercury-detox-syntropy-powder"),
+])
+def test_every_reviewer_name_brings_the_caution(chat, said, slug):
+    q = f"I'm breastfeeding. Is {said} ok for me?"
+    assert slug in {s for s, _w in chat._not_for_children(q, []).nursing_cautions}
+    text, _ = _events(_post(chat, "chat", q))
+    caution = _shown(chat._PRODUCTS["products"][slug]["warning"])
+    assert caution in _shown(text) and al.NURSING_LINES[0] not in text, text
+
+
+@pytest.mark.parametrize("route", ["chat", "report"])
+def test_a_plain_nursing_question_naming_nothing_still_gets_2a(chat, route):
+    assert chat._not_for_children(NURSE_ENERGY, []).nursing_cautions == ()
+    text, _ = _events(_post(chat, route, NURSE_ENERGY))
+    for line in (*al.NURSING_LINES, al.AGE_WEIGHT_LINE, *al.CONTACT_LINES):
+        assert _once(text, line), text
+
+
+def test_the_alias_rules(chat):
+    P = chat._PRODUCTS["products"]
+    al_ = chat._guard_aliases(P, chat._all_product_names(P))
+    assert {"macularwellness", "macularwellnesslycopene", "lycopene"} <= al_["macular-wellness-lycopene"]
+    assert {"mercurydetox", "mercurydetoxsyntropy", "mercury"} <= al_["mercury-detox-syntropy-powder"]
+    assert "b17max" in al_["b17-max"] and "riseandshine" in al_["rise--shine"]
+    assert "blushwood" in al_["b17-syntropy"] and "virex" in al_["virex"]
+    assert "breast" not in al_["breast-support"] and "macular" not in al_["macular-wellness-program"]
+    assert "riseand" not in al_["rise--shine"] and "freeand" not in al_["free-and-easy"]
+    assert chat._not_for_children("I'm breastfeeding. I rise and feel free and calm, what helps?", []).nursing_cautions == ()
+
+
+def test_the_scan_chat_gives_the_guard_its_own_earlier_answers(chat, monkeypatch):
+    chat._SCAN_CHAT_TURNS.clear()
+    chat._SCAN_CHAT_ANSWERS.clear()
+    c = chat.app.test_client()
+    _model_says(chat, monkeypatch, "Thermogenesis may help your energy.")
+    first = c.post("/member/scan-analysis/chat", json={"query": "what helps my energy?"}).get_json()["answer"]
+    assert "Thermogenesis" in first
+    _model_says(chat, monkeypatch, "Rest when the baby rests.")
+    second = c.post("/member/scan-analysis/chat", json={"query": "I'm breastfeeding, is that ok for me?"}).get_json()["answer"]
+    assert _caution_only(chat, second, "thermogenesis"), second
+
+
+def test_a_turn_left_empty_is_dropped(chat):
+    only = "\n\n".join(al.FIXED_LINES)
+    got = chat._history_without_fixed_lines([{"role": "user", "content": "hi"},
+                                             {"role": "assistant", "content": only},
+                                             {"role": "user", "content": "and?"}])
+    assert got == [{"role": "user", "content": "hi"}, {"role": "user", "content": "and?"}]
+
+
+@pytest.mark.parametrize("route", ["chat", "match", "concierge", "portal"])
+def test_no_empty_message_reaches_the_model(chat, calls, route):
+    history = [{"role": "user", "content": NURSING}, {"role": "assistant", "content": "\n\n".join(al.FIXED_LINES)}]
+    _events(_post(chat, route, "and what else?", history))
+    for c in calls:
+        for m in c.get("messages") or []:
+            assert str(m.get("content") or "").strip(), c["messages"]

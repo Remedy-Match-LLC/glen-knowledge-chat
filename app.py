@@ -5451,8 +5451,15 @@ def _history_without_fixed_lines(history, key="content"):
     """A browser or stored history with the fixed lines out of every turn (card #1669)."""
     if not isinstance(history, list):
         return history
-    return [{**t, key: _without_fixed_lines(t.get(key))} if isinstance(t, dict) and isinstance(t.get(key), str)
-            else t for t in history]
+    out = []
+    for t in history:
+        if isinstance(t, dict) and isinstance(t.get(key), str):
+            c = _without_fixed_lines(t.get(key))
+            if t.get(key).strip() and not c.strip():
+                continue                    # nothing but fixed lines: never an empty message
+            t = {**t, key: c}
+        out.append(t)
+    return out
 
 
 def _history_user_turns(history, user_role="user", key="content", role_key="role"):
@@ -5598,13 +5605,50 @@ def _guard_norm(text) -> str:
     return " " + " ".join(_guard_words(text)) + " "
 
 
-def _guard_named(name, said, joined) -> bool:
-    words = _guard_words(name)
-    if not words:
-        return False
-    run = "".join(words)
-    run = run[:-1] if len(run) > 3 and run.endswith("s") and not run.endswith("ss") else run
-    return f" {' '.join(words)} " in said or (len(words) > 1 and run in joined)
+def _guard_compact(text) -> str:
+    """The guard's words run together with nothing between them: "B-17 Max", "B 17 Max" and
+    "b17max" are all "b17max", "Rise n Shine" is "riseandshine"."""
+    t = re.sub(r"(?<!\S)['\u2019]?n['\u2019]?(?!\S)", " and ", str(html.unescape(str(text or ""))).lower())
+    return re.sub(r"[^0-9a-z]+", "", "".join(_guard_words(t)))
+
+
+# Everyday words never stand for a product on their own, however rare in the catalogue.
+_GUARD_STOP = frozenset(_guard_words(
+    "builder sustain moisturize solve perfect vital pulse health rhythm section shine breast "
+    "blood reverse detox synergy thyroid glucose cinnamon relief energy wellness support "
+    "release stress sleep brain heart cleanse immune dental powder bundle program drops "
+    "complex lipid tolerance nerve scar silk vitality clarity macular reduction easy free rise"))
+_GUARD_ALIASES = {"key": None, "aliases": {}}
+
+
+def _guard_aliases(products, names) -> dict:
+    """Card #1669: {slug: {compact alias}} for every product whose caution, or a bundled
+    part's, says not while breastfeeding. Each of its names in compact form; each leading
+    run of two or more of its words ("Macular Wellness" for "Macular Wellness Lycopene");
+    and each of its words of 5 letters or more that at most 2 catalogue names use and that
+    is not an everyday word ("thermogenesis", "blushwood"). A false match is accepted."""
+    key = (id(products), len(products))
+    if _GUARD_ALIASES["key"] == key:
+        return _GUARD_ALIASES["aliases"]
+    uses = collections.Counter(w for p in {str((v or {}).get("name") or s) for s, v in products.items()}
+                               for w in set(_guard_words(p)))
+    out = {}
+    for slug in products:
+        if not any(_caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))
+                   for x in _with_bundle_parts([slug], products)):
+            continue
+        got = set()
+        for nm in names.get(slug) or [slug]:
+            words = _guard_words(re.sub(r"(?<!\S)['\u2019]?n['\u2019]?(?!\S)", " and ", str(nm).lower()))
+            got.add(_guard_compact(nm))
+            # A run that ends on "and" is not a name: "rise and", "free and".
+            got.update(_guard_compact(" ".join(words[:i])) for i in range(2, len(words))
+                       if words[i - 1] not in ("and", "of", "the", "for"))
+            got.update(_guard_compact(w) for w in words
+                       if len(re.sub(r"[^a-z]", "", w)) >= 5 and uses[w] <= 2 and w not in _GUARD_STOP)
+        out[slug] = {a for a in got if len(a) >= 4}
+    _GUARD_ALIASES.update(key=key, aliases=out)
+    return out
 
 
 def _nursing_cautions_named(query, turns, products, names) -> tuple:
@@ -5614,19 +5658,14 @@ def _nursing_cautions_named(query, turns, products, names) -> tuple:
 
     Any name, any case, on whole words. A false match is accepted: it shows a caution where
     2a would have gone. A miss would show 2a beside a product her caution bars."""
-    words = _guard_words("\n".join([str(query or ""), *[str(t) for t in turns or ()]]))
-    said = " " + " ".join(words) + " "
-    # A name written without its spaces, "ReverseAGE", is the same name.
-    joined = {w for w in words if len(w) > 5}
-    links = {m.lower() for t in [query, *(turns or ())] for m in _PRODUCT_LINK_IN_ANSWER.findall(str(t or ""))}
+    texts = [str(query or ""), *[str(t) for t in turns or ()]]
+    said = "\n".join(_guard_compact(t) for t in texts)
+    links = {m.lower() for t in texts for m in _PRODUCT_LINK_IN_ANSWER.findall(t)}
     got = []
-    for slug in products:
-        parts = [x for x in _with_bundle_parts([slug], products)
-                 if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
-        if not parts:
-            continue
-        if slug in links or any(_guard_named(nm, said, joined) for nm in names.get(slug) or [slug]):
-            got += [(x, str(products[x]["warning"]).strip()) for x in parts]
+    for slug, aliases in _guard_aliases(products, names).items():
+        if slug in links or any(a in said for a in aliases):
+            got += [(x, str(products[x]["warning"]).strip()) for x in _with_bundle_parts([slug], products)
+                    if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
     return tuple(dict.fromkeys(got))
 
 
@@ -6887,6 +6926,7 @@ def _portal_scoped_reply(email, query, q_vec, uploaded=False):
             turns = [("user", m.get("content") or "") if m.get("role") == _pc_thread.CLIENT
                      else ("assistant", _without_fixed_lines(_pcz_s.scrub_proton(m.get("content") or "")))
                      for m in _pc_thread.list_messages(cx, email, limit=40)]
+            turns = [t for t in turns if t[0] == "user" or t[1].strip()]
         # A file sent earlier is named in the stored message, never its contents.
         return turns, any(r == "user" and "[Attached: " in t for r, t in turns)
     return _scoped_reply(query, _read, q_vec, uploaded=uploaded)
@@ -6903,7 +6943,8 @@ def _session_turns(session_id, history):
                 "SELECT query, answer, extracted_image_data, image_count FROM query_log "
                 "WHERE session_id=? AND ts>=? ORDER BY id DESC LIMIT 20",
                 (session_id, since)).fetchall() if session_id else []
-        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", _without_fixed_lines(a)))]
+        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", _without_fixed_lines(a)))
+                 if str(t[1] or "").strip()]
         turns += [(t.get("role"), t.get("content")) for t in history or [] if isinstance(t, dict)]
         return turns, any(up or n for _, _, up, n in rows)
     _read.history = history      # for a pause, when the log cannot be read
@@ -6927,7 +6968,8 @@ def _report_turns(log_id):
                 "SELECT query, answer, extracted_image_data, image_count FROM query_log "
                 "WHERE session_id=? AND id<? AND ts>=? ORDER BY id DESC LIMIT 20",
                 (row[0], log_id, since)).fetchall() if row[0] else []
-        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", _without_fixed_lines(a)))]
+        turns = [t for q, a, _, _ in reversed(rows) for t in (("user", q), ("assistant", _without_fixed_lines(a)))
+                 if str(t[1] or "").strip()]
         return turns, any(up or n for up, n in [row[2:4]] + [r[2:4] for r in rows])
     return _read
 
@@ -50352,6 +50394,22 @@ _SCAN_CHAT_SYSTEM = (
 
 
 _SCAN_CHAT_TURNS = collections.OrderedDict()
+_SCAN_CHAT_ANSWERS = collections.OrderedDict()      # card #1669: the chat's own, for the guard
+
+
+def _scan_chat_answers(who, answer=None) -> list:
+    """The scan chat's earlier answers to this visitor, kept like _scan_chat_turns; with
+    `answer`, it is remembered too."""
+    key = str(who or "").strip().lower()
+    if not key:
+        return []
+    earlier = list(_SCAN_CHAT_ANSWERS.get(key) or [])
+    if answer is not None:
+        _SCAN_CHAT_ANSWERS[key] = (earlier + [str(answer)])[-20:]
+        _SCAN_CHAT_ANSWERS.move_to_end(key)
+        while len(_SCAN_CHAT_ANSWERS) > 2000:
+            _SCAN_CHAT_ANSWERS.popitem(last=False)
+    return earlier
 
 
 def _scan_chat_turns(email, q) -> list:
@@ -50410,6 +50468,11 @@ def member_scan_analysis_chat():
     if _ally_ov:
         system = _ally_ov + "\n\n" + system
 
+    # A visitor with no member cookie is remembered by address and browser (round 3).
+    _who = email or "anon:" + hashlib.sha256(
+        f"{request.headers.get('X-Forwarded-For', request.remote_addr)}|{request.headers.get('User-Agent', '')}".encode()
+    ).hexdigest()[:24]
+    _remember_guard_turns(_scan_chat_answers(_who))       # card #1669: its own earlier answers
     try:
         answer = _paused_reply(q, []) or _mat_doctor_reply(q, [])
         if not answer:
@@ -50418,11 +50481,8 @@ def member_scan_analysis_chat():
             if not answer:
                 raise ValueError("empty answer")
         answer += _closing_lines(q, answer)
-        # A visitor with no member cookie is remembered by address and browser (round 3).
-        _who = email or "anon:" + hashlib.sha256(
-            f"{request.headers.get('X-Forwarded-For', request.remote_addr)}|{request.headers.get('User-Agent', '')}".encode()
-        ).hexdigest()[:24]
         answer = _gate_text(answer, q, _scan_chat_turns(_who, q))   # card #1444
+        _scan_chat_answers(_who, answer)
     except Exception as e:
         print(f"[scan-chat] llm failed: {e!r}", flush=True)
         return jsonify({"error": "unavailable"}), 503
