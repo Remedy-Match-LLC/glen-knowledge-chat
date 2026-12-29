@@ -5527,10 +5527,11 @@ def _attachments_for_gate(text, given, some_lost=False):
     return text
 
 
-def _ally_memory(subject):
-    """ash_ally.ally_overlay, remembered for 2a (card #1669). The overlay gives "" on any
-    error, so a memory that is on but cannot be read is checked here: then no 2a."""
-    ov = ash_ally.ally_overlay(LOG_DB, subject)
+def _ally_memory(ov, subject):
+    """The memory overlay a route just read with ash_ally.ally_overlay, for the identity that
+    route proved (`subject`, never an email from the request), remembered for 2a (card
+    #1669). The overlay gives "" on any error, so for a nursing turn the same subject is read
+    again: a memory found then is read for a barred product, and a failed read means no 2a."""
     if ov:
         _remember_gate_context(ov)
     elif (subject or "").strip():
@@ -6023,9 +6024,16 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     # Before the follow-up marker lines, which the page reads and does not show.
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
     head, rest = text[:at].strip(), text[at:].strip()
+    # Glen's prescriber or caregiver line stays last (cards #1430, #1457): the fixed lines go
+    # before it, and the line's own "already there" check still sees it at the end.
+    last = ""
+    for line in (_doctor_line_mod.PRESCRIBER, _doctor_line_mod.CAREGIVER):
+        if head.endswith(line):
+            head, last = head[:-len(line)].strip(), line
+            break
     if not head:
         head = _caution_match.ASK_MORE
-    return "\n\n".join(x for x in (head, "\n\n".join(paras), rest) if x)
+    return "\n\n".join(x for x in (head, "\n\n".join(paras), last, rest) if x)
 
 
 def _nursing_decision(barred, query, answer, shown, cautions):
@@ -11598,7 +11606,7 @@ def chat():
         # surface the soft opt-in. Decided BEFORE the stream so gated content
         # never partially leaks. Members are unaffected (no classifier call).
         _system = get_system_prompt(level)
-        _ally_ov = _ally_memory(_memory_email)
+        _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _memory_email), _memory_email)
         if _ally_ov:
             _system = _ally_ov + "\n\n" + _system
         # Before the Terms, a question that touches an opted-in caution gets the caution
@@ -12361,7 +12369,7 @@ def begin_match_chat():
             _match_system = _REMEDY_MATCH_SYSTEM + _EDUCATE_ONLY_POLICY
             yield sse({"gate": True})
         _ally_subject = _memory_email if for_whom != "someone-else" else ""
-        _ally_ov = _ally_memory(_ally_subject)
+        _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _ally_subject), _ally_subject)
         if _ally_ov:
             _match_system = _ally_ov + "\n\n" + _match_system
         _match_system += _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
@@ -21943,7 +21951,7 @@ def begin_concierge_chat():
                            if bought_slug else priors_block, unreadable=bool(bought_slug and not bought))
 
     _memory_email = _proved_email()   # never an email typed into the request
-    _ally_ov = _ally_memory(_memory_email)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _memory_email), _memory_email)
     _sys_concierge = (_ally_ov + "\n\n" + _CONCIERGE_SYSTEM) if _ally_ov else _CONCIERGE_SYSTEM
     _sys_concierge += _STANDING_USE_RULE + _NOT_YOUR_STORY_RULE
 
@@ -32198,7 +32206,7 @@ def api_practitioner_chat():
     # Only act on a client this practitioner actually owns (authorization re-checked
     # every turn — client_email from the request is never trusted). Empty/unowned -> "".
     _subject = client_email if (client_email and _pp.client_belongs_to_practitioner(pid, client_email)) else ""
-    _ally_ov = _ally_memory(_subject)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _subject), _subject)
 
     catalog = _build_ff_catalog()
     result = _chat.scoped_reply(message, history, catalog, overlay=_ally_ov)
@@ -32335,7 +32343,7 @@ def api_client_chat(code):
 
     catalog = _build_ff_catalog()
     _memory_email = _proved_email()   # never the email in the request body
-    _ally_ov = _ally_memory(_memory_email)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, _memory_email), _memory_email)
     _offered, _ally_ov = _catalog_for(message, history, catalog, _ally_ov)
     result = _chat.scoped_reply(message, history, _offered, overlay=_ally_ov)
     result = _with_closing_lines(result, message, history)
@@ -41358,7 +41366,7 @@ def api_portal_chat(token):
                  "\nUse this only to orient the member, explain the visible page, and suggest a relevant next step. "
                  "Do not claim they clicked, read, or completed anything merely because it is visible.")
         _remember_gate_context("\n".join(page_lines))                         # card #1669
-    _ally_ov = _ally_memory(email)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, email), email)
     if _ally_ov:
         _sys = _ally_ov + "\n\n" + _sys
     # RAG (best-effort, fail-open) — embed the query ONCE and reuse for both the
@@ -50765,7 +50773,7 @@ def member_scan_analysis_chat():
     else:
         system = system + _EDUCATE_ONLY_POLICY
 
-    _ally_ov = _ally_memory(email)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, email), email)
     if _ally_ov:
         system = _ally_ov + "\n\n" + system
 
@@ -73994,7 +74002,7 @@ def api_invoice_chat(token):
     email = (order.get("email") or "").strip().lower()
     body = request.get_json(silent=True) or {}
     catalog = _build_ff_catalog()
-    _ally_ov = _ally_memory(email)
+    _ally_ov = _ally_memory(ash_ally.ally_overlay(LOG_DB, email), email)
     _msg = body.get("message") or ""
     _offered, _ally_ov = _catalog_for(_msg, _history_without_fixed_lines(body.get("history") or []), catalog, _ally_ov)
     result = _with_closing_lines(
