@@ -263,7 +263,9 @@ def _drop(table):
     cx = sqlite3.connect(appmod.LOG_DB)
     cx.execute(f"ALTER TABLE {table} RENAME TO {table}_gone")
     cx.commit()
+    left = {r[0] for r in cx.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     cx.close()
+    assert table not in left and f"{table}_gone" in left     # the rename really landed
 
 
 @pytest.mark.parametrize("table", ["weekly_live_invitation_runs",
@@ -271,8 +273,20 @@ def _drop(table):
                                    "weekly_live_invitation_day_claims"])
 @pytest.mark.parametrize("query", [f"campaign_id={MASTER}", f"date={DAY}&all=1",
                                    f"date={DAY}&all=1&rows=1"])
-def test_a_missing_table_is_a_500_never_an_empty_record(client, table, query):
+def test_a_missing_table_is_a_500_never_an_empty_record(client, monkeypatch, table, query):
+    """What production does with the error. 169 test files that run earlier in the full
+    suite set app.config["TESTING"] = True and never restore it. In testing mode Flask
+    re-raises instead of answering 500, so this pins both switches off for itself."""
+    import app as appmod
+    monkeypatch.setitem(appmod.app.config, "TESTING", False)
+    monkeypatch.setitem(appmod.app.config, "PROPAGATE_EXCEPTIONS", False)
     _drop(table)
     r = _get(client, query)
     assert r.status_code == 500
     assert b"campaign" not in r.data        # Flask's error page, not a record
+    still = sqlite3.connect(appmod.LOG_DB)
+    try:                                    # the route created nothing on its read path
+        names = {n for (n,) in still.execute("SELECT name FROM sqlite_master")}
+    finally:
+        still.close()
+    assert table not in names
