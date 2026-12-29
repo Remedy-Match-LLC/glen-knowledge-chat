@@ -529,8 +529,7 @@ def gate_rule(kind, allowed=()):
             # anything after the answer: often only a caution follows.
             "Never give breastfeeding, nursing or a child's age as a reason for anything, never say what you "
             "can or cannot recommend, and never tell them to ask their own doctor or physician instead. "
-            "Never mention a follow-up, a later or separate answer, Dr. Glen's own answer, or anything that "
-            "will appear below, after or separately. "
+            "Never promise a follow-up, a later or separate answer, or Dr. Glen's own answer. "
             # Log 4188: a toddler got a pinch in applesauce and refilled capsules, and the
             # capsule line with a clause added to it.
             "Never describe opening a capsule, taking a pinch of powder, mixing a powder into food or drink, "
@@ -546,9 +545,10 @@ def gate_rule(kind, allowed=()):
 # a sentence can carry safety advice ("check with your pediatrician right away if ...").
 _A = r"(?:'|’)"
 _FOR_KID = r"(?:them|him|her|your (?:child|toddler|baby|son|daughter|kid))"
+_ANY_GOODS = r"(?:remed(?:y|ies)|products?|supplements?|formulas?)"
 _REFUSAL_CLAUSE = (
-    rf"(?:I (?:won{_A}?t|will not|can{_A}?t|cannot|can not) (?:name,? link,? (?:or|and) )?recommend "
-    rf"any (?:remed(?:y|ies)|products?)(?: (?:or|and) (?:remed(?:y|ies)|products?))?(?: for (?:you|{_FOR_KID}))?"
+    rf"(?:I (?:won{_A}?t|will not|can{_A}?t|cannot|can not) (?:name,? link,? (?:or|and) )?(?:recommend|suggest) "
+    rf"any (?:of our )?{_ANY_GOODS}(?: (?:or|and) {_ANY_GOODS})?(?: of ours)?(?: for (?:you|{_FOR_KID}))?"
     r"(?: right now| at this time| at the moment)?"
     r"|no product(?: of ours| we offer)? is cleared for (?:young )?children"
     rf"|I (?:can{_A}?t|cannot|can not) give you (?:any )?guidance for your (?:child|toddler|baby|son|daughter|kid))")

@@ -400,6 +400,10 @@ LIVE_2502_NURSING = [
 LIVE_2502_CHILD = [
     "No product is cleared for young children.",                                              # 4196
     "I can't recommend any remedy or product for you right now.",
+    # Round 3: echoes of the gate prompt's own wording.
+    "I cannot name, link or suggest any product of ours.",
+    "I can't recommend any of our remedies for you right now.",
+    "I can't recommend any supplement for you right now.",
 ]
 STAYS_2502 = [
     "Do not use while breastfeeding.",
@@ -413,6 +417,10 @@ STAYS_2502 = [
     "I can't recommend any remedy while you're nursing and your baby has a rash.",
     "No product is cleared for use while breastfeeding, so avoid sage.",
     "I cannot give you guidance on whether any product is right for you while you're breastfeeding twins.",
+    # Digit-free, so only the end anchor keeps it.
+    "No product is cleared for use while breastfeeding a newborn without your midwife's advice.",
+    "I can't suggest any product of ours without seeing your baby's rash.",
+    "I can't recommend any supplement for you right now except vitamin D drops.",
 ]
 
 
@@ -420,6 +428,12 @@ STAYS_2502 = [
 def test_a_2502_nursing_refusal_goes_under_the_nursing_gate(x):
     assert cm.without_refusals("Rest early. " + x + " Keep it dark.", nursing=True) == "Rest early. Keep it dark."
     assert cm.without_refusals("Rest early.\n\n" + x + "\n\nKeep it dark.", nursing=True) == "Rest early.\n\nKeep it dark."
+
+
+@pytest.mark.parametrize("x", LIVE_2502_CHILD)
+@pytest.mark.parametrize("nursing", [True, False])
+def test_a_2502_refusal_goes_under_either_gate(x, nursing):
+    assert cm.without_refusals("Rest early. " + x + " Keep it dark.", nursing=nursing) == "Rest early. Keep it dark."
 
 
 @pytest.mark.parametrize("x", LIVE_2502_CHILD)
@@ -443,8 +457,9 @@ def test_the_gate_prompt_states_nothing_the_model_can_repeat(kind, allowed):
     low = rule.lower()
     assert "cleared for" not in low and "added after" not in low
     assert "is added" not in low and "follows below" not in low
-    assert ("Never mention a follow-up, a later or separate answer, Dr. Glen's own answer, or anything that "
-            "will appear below, after or separately.") in rule
+    assert "Never promise a follow-up, a later or separate answer, or Dr. Glen's own answer." in rule
+    # Round 3: nothing that would stop "if a rash appears after ..." advice.
+    assert "appear" not in low and "below" not in low and "separately" not in low
     # Every other rule is still there.
     assert "Do not name, link or suggest any" in rule
     assert "product, formula, remedy, bundle or device of ours, not even to say why not" in rule
