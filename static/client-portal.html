@@ -2504,6 +2504,7 @@ function buildOasisHtml(v){
 // visit without needing the whole portal payload re-fetched.
 function buildCartHtml(){
   return `<div class="card" data-fold-id="cart"><h2>My Cart</h2><div id="cart-body" class="muted">Loading…</div>
+    <p class="small amygdalin-notice" role="note" hidden></p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:1rem">
       <button type="button" class="btn ghost portal-continue-shopping">Continue Shopping</button>
       <button type="button" class="btn portal-review-order">Review my order</button>
@@ -2588,6 +2589,11 @@ function renderUnifiedPortalCart(d){
   if(cartHost) cartHost.innerHTML = rows || '<p class="muted">Your cart is empty.</p>';
   const empty = document.getElementById('orderEmpty');
   if(empty) empty.hidden = !!items.length;
+  // Amygdalin notice (card 1728): plain text under each basket view's lines.
+  document.querySelectorAll('.amygdalin-notice').forEach(el => {
+    el.textContent = (items.length && d && d.amygdalin_notice) || '';
+    el.hidden = !el.textContent;
+  });
   window.__portalCartCount = (d && d.count) || 0;
   window.__portalCartOrderRef = (d && d.order_ref) || "";
   const orderNo = document.getElementById('portalBasketOrderNo');
@@ -5635,6 +5641,7 @@ function render(d, v){
       </label>
       <p class="small muted" id="celloRefillStatus" style="margin:-.35rem 0 .65rem"></p>
       <div id="curatedOrderItems">${rows}</div>
+      <p class="small amygdalin-notice" role="note" hidden></p>
       <p class="small muted" id="orderEmpty" ${rows ? "hidden" : ""}>Your basket is empty. Add remedies using any “Add to basket” button.</p>
       <div style="margin-top:1rem;padding-top:.8rem;border-top:1px dashed var(--line)">
         <label for="orderAddSearch" class="small"><strong>Add another remedy</strong></label>
@@ -10136,11 +10143,11 @@ loadClientZone();
   //    choice, so testing on a client's portal can't change what they see later.
   // Precedence: preview -> serverPref -> computed deficient element (Automatic).
   const PORTAL_ID = (location.pathname.match(/\/portal\/([^\/?#]+)/) || [])[1] || 'default';
-  const PREVIEW_KEY = 'rm_scene_preview:' + PORTAL_ID;
+  const PREVIEW_STORE_NAME = 'rm_scene_preview:' + PORTAL_ID;
   let autoSetting = null;   // element_state.setting from the server (the Automatic value)
   let serverPref = null;    // element_state.override — the member's saved choice
-  const preview = () => { try { return sessionStorage.getItem(PREVIEW_KEY); } catch (e) { return null; } };
-  const setPreview = (v) => { try { if (v === null) sessionStorage.removeItem(PREVIEW_KEY); else sessionStorage.setItem(PREVIEW_KEY, v); } catch (e) {} };
+  const preview = () => { try { return sessionStorage.getItem(PREVIEW_STORE_NAME); } catch (e) { return null; } };
+  const setPreview = (v) => { try { if (v === null) sessionStorage.removeItem(PREVIEW_STORE_NAME); else sessionStorage.setItem(PREVIEW_STORE_NAME, v); } catch (e) {} };
   // The active preference: a session preview wins over the saved choice; either may be
   // null/'auto' -> Automatic.
   const activePref = () => { const pv = preview(); return (pv !== null) ? pv : serverPref; };

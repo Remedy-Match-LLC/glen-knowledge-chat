@@ -1,0 +1,135 @@
+{
+ "_comment": "Breast Support's entries on origin/main at 1118fde1, 2026-12-28. Card 1725 must not change them. Held by tests/test_amygdalin_scaled_warnings_card_1285.py.",
+ "products-manual-corrections.json": {
+  "chat_caution": true,
+  "content_since": "2026-10-26T22:25:00+00:00",
+  "copy_pinned": [
+   "directions"
+  ],
+  "directions": "Take 1 capsule once a day with food, or as guided.",
+  "ingredients": [
+   {
+    "dose": "5 mg",
+    "name": "Vitamin B15: Pangamic Acid"
+   },
+   {
+    "dose": "100 mg",
+    "name": "Vitamin B17: Amygdalin"
+   },
+   {
+    "dose": "35 mcg",
+    "name": "Selenium (Methylselenocysteine)"
+   },
+   {
+    "dose": "100 mg",
+    "name": "Oxindole Alkaloids 5% (Uncaria tomentosa) (bark)"
+   },
+   {
+    "dose": "50 mg",
+    "name": "Curcumin & Tetrahydrocurcumin (Curcuma longa)"
+   },
+   {
+    "dose": "50 mg",
+    "name": "Xanthohumol 10% (Humulus lupulus)"
+   },
+   {
+    "dose": "40 mg",
+    "name": "Artemisinin (Artemesia annua)"
+   },
+   {
+    "dose": "30 mg",
+    "name": "Bitters 10% (Momordica charantia) (seed)"
+   },
+   {
+    "dose": "10 mg",
+    "name": "Puerarin 98% (Pueraria lobata)"
+   },
+   {
+    "dose": "10 mg",
+    "name": "Suma 10:1 (Pfaffia paniculata) (root)"
+   },
+   {
+    "dose": "7 mg",
+    "name": "Ginsenosides 80% (Panax ginseng)"
+   },
+   {
+    "dose": "1 mg",
+    "name": "Mistletoe 4:1 (Viscum album)"
+   }
+  ],
+  "ingredients_source": "t33; puerarin 98% (Pueraria lobata), raw 5207 (Glen, 2026-10-25)",
+  "note": "Glen 2026-10-26, platform tab: \"yes\" to \"1 capsule up to 6 times a day with food, or as guided.\" (store spec production/05 Formulations/breast-support/2026-10-25) and \"Puerarin 98% (Pueraria lobata)\". Only the directions are pinned; no caution is approved yet. Glen 2026-10-31, production tab: one dose a day for amygdalin products (production/05 Formulations/b17-max/2026-10-31/one-dose-a-day.md).",
+  "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
+  "warning": "This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 100 mg of amygdalin. That is about four times a published one-day limit for cyanide in an adult. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children."
+ },
+ "products.json": {
+  "bottle_type": "30 Caps",
+  "chat_caution": true,
+  "content_since": "2026-10-26T22:25:00+00:00",
+  "copy_pinned": [
+   "directions"
+  ],
+  "description": "Breast Support . Breast Support Breast Support Breast Support supplies nutrients and botanicals for breast wellness. Breast Support . Each chlorophyl vegicap of Breast Support supplies: Vitamin Factors: Vitamin B15: Pangamic Acid 5 mg * Vitamin B17: Amygdalin 100 mg * Mineral Factors: Selenium (Methylselenocysteine) 35 mcg 50% Botanical Factors: Oxindole Alkaloids 5% ( Uncaria tomentosa ) (bark) 50 mg * Curcumin ( Curcuma longa ) 50 mg * Xanthohumol 10% (Humulus lupulus) 50 mg * Artemisinin ( Artemesia annua ) 40 mg * Bitters 10% ( Momordica charantia ) (seed) 30 mg * Puerarin 98% (Pueraria lobata)...",
+  "directions": "Take 1 capsule once a day with food, or as guided.",
+  "fmp_id": "451",
+  "ingredients": [
+   {
+    "dose": "5 mg",
+    "name": "Vitamin B15: Pangamic Acid"
+   },
+   {
+    "dose": "100 mg",
+    "name": "Vitamin B17: Amygdalin"
+   },
+   {
+    "dose": "35 mcg",
+    "name": "Selenium (Methylselenocysteine)"
+   },
+   {
+    "dose": "100 mg",
+    "name": "Oxindole Alkaloids 5% (Uncaria tomentosa) (bark)"
+   },
+   {
+    "dose": "50 mg",
+    "name": "Curcumin & Tetrahydrocurcumin (Curcuma longa)"
+   },
+   {
+    "dose": "50 mg",
+    "name": "Xanthohumol 10% (Humulus lupulus)"
+   },
+   {
+    "dose": "40 mg",
+    "name": "Artemisinin (Artemesia annua)"
+   },
+   {
+    "dose": "30 mg",
+    "name": "Bitters 10% (Momordica charantia) (seed)"
+   },
+   {
+    "dose": "10 mg",
+    "name": "Puerarin 98% (Pueraria lobata)"
+   },
+   {
+    "dose": "10 mg",
+    "name": "Suma 10:1 (Pfaffia paniculata) (root)"
+   },
+   {
+    "dose": "7 mg",
+    "name": "Ginsenosides 80% (Panax ginseng)"
+   },
+   {
+    "dose": "1 mg",
+    "name": "Mistletoe 4:1 (Viscum album)"
+   }
+  ],
+  "ingredients_source": "t33; puerarin 98% (Pueraria lobata), raw 5207 (Glen, 2026-10-25)",
+  "legacy_store_url": "https://remedymatch.com/remedies/syntropy/223-breast-support",
+  "name": "Breast Support",
+  "note_card_1285": "Glen approved the warning principle on card 1285 ('Go ahead with it.') and card 1290 ('scaled to the amount.'), 2026-12-28. Text from YouCloned/Reports/three-missing-warnings-2026-12-16.md, scaled to each product's amygdalin, appended after the existing caution with one space.",
+  "pinecone_title": "Breast Support",
+  "price_cents": 7000,
+  "qty_pricing": true,
+  "url": "https://myhealingoasis.com/begin/product/breast-support",
+  "warning": "This formula contains amygdalin, also called vitamin B17. The body breaks it down into cyanide. One dose gives about 100 mg of amygdalin. That is about four times a published one-day limit for cyanide in an adult. Take only one dose a day. Do not take it with other amygdalin or B17 products. Apricot kernels, bitter almonds and fruit pits count too. Vitamin C increases the amount of cyanide released. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting or confusion. Call Poison Control on 1-800-222-1222. Do not use it in pregnancy or while breastfeeding. Do not give it to children."
+ }
+}

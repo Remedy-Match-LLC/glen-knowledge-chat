@@ -563,10 +563,21 @@ def test_two_passes_child_then_nursing_and_back_keep_each_line_once(chat, order)
     assert text.endswith("\n\n".join(al.CONTACT_LINES))
 
 
+def _sustain_holds_breast_support(chat, monkeypatch):
+    """Card 1725 (main, 2026-12-29) reworded Sustain's amygdalin caution, so the catalogue no
+    longer holds one caution inside another. The case is built here: Sustain's caution holds
+    Breast Support's whole. Returns Breast Support's caution."""
+    inner = " ".join(chat._PRODUCTS["products"]["breast-support"]["warning"].split())
+    monkeypatch.setitem(chat._PRODUCTS["products"]["sustain"], "warning",
+                        "This formula contains vinpocetine, so do not use it if you are pregnant "
+                        "or could become pregnant. " + inner)
+    return inner
+
+
 def test_sustain_s_caution_keeps_breast_support_s_inside_it(chat, monkeypatch):
     q = "I'm breastfeeding. Can I take Sustain?"
+    inner = _sustain_holds_breast_support(chat, monkeypatch)
     caution = chat._PRODUCTS["products"]["sustain"]["warning"].strip()
-    inner = " ".join(chat._PRODUCTS["products"]["breast-support"]["warning"].split())
     assert inner in " ".join(caution.split())                     # the case: one inside the other
     lead = chat._PRE_TERMS_CAUTION_LEAD.format(name="Sustain")
     _model_says(chat, monkeypatch, lead + "\n\n" + caution + "\n\nRest when you can.")
@@ -589,17 +600,24 @@ def test_no_lone_markdown_is_left_by_a_removed_sentence(text, out):
     assert cm.without_refusals(text) == out
 
 
-def test_the_cut_of_other_cautions_spares_a_kept_one_that_holds_them(chat):
+def test_the_cut_of_other_cautions_spares_a_kept_one_that_holds_them(chat, monkeypatch):
     """The routes answer "Can I take Sustain?" with code's own caution reply, so this reads
     the model's quoting of it straight through the gate's cleaning."""
     q = "I'm breastfeeding. Can I take Sustain?"
+    inner = _sustain_holds_breast_support(chat, monkeypatch)
     caution = chat._PRODUCTS["products"]["sustain"]["warning"].strip()
     lead = chat._PRE_TERMS_CAUTION_LEAD.format(name="Sustain")
     barred = chat._not_for_children(q, [])
     assert "breast-support" in barred and "sustain" in {s for s, _w in barred.nursing_cautions}
+    assert inner in caution                                       # the case: one inside the other
     out = chat._without_barred(lead + "\n\n" + caution + "\n\nRest when you can.", barred, q)
     assert out.count(caution) == 1, out
     assert out.startswith(lead + "\n\n" + caution + "\n\nRest when you can.\n\n" + al.CONTACT_LINES[0]), out
+    # Naming Breast Support too makes the cut run: its caution goes, except inside Sustain's.
+    out = chat._without_barred(lead + "\n\n" + caution + "\n\nBreast Support may also help.", barred, q)
+    assert "Breast Support may also help" not in out, out
+    assert out.count(caution) == 1, out
+    assert out.startswith(lead + "\n\n" + caution + "\n\n"), out   # held in place, not re-added by the tail
 
 
 # ── round 6: the guard reads the whole conversation, any case ─────────────────
