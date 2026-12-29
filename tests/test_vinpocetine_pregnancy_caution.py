@@ -67,8 +67,10 @@ FOLLOWED = {
     "Contains 7-keto DHEA, which is prohibited in sport. If you compete in drug-tested sport, "
     "do not use this product.")}
 # Card 1285, 2026-12-28: the amygdalin paragraph, scaled to each product's amount, follows the
-# line. Held word for word by tests/test_amygdalin_scaled_warnings_card_1285.py.
+# line. Card 1725, 2026-12-29: the approved rewrite for these three keeps the line first.
+# Both held word for word by tests/test_amygdalin_scaled_warnings_card_1285.py.
 from tests.test_amygdalin_scaled_warnings_card_1285 import AMYGDALIN_BY_SLUG as _AMYG  # noqa: E402
+from tests.test_amygdalin_scaled_warnings_card_1285 import CARD_1725  # noqa: E402
 FOLLOWED.update({s: _AMYG[s] for s in ("sustain", "vital-energy-be", "rise--shine")})
 # Its label's Bioavailability Factors list vinpocetine, while the app rows wait on the panel
 # spec (formulation, 2026-10-31-macular-wellness-safranal-contents).
@@ -366,6 +368,9 @@ def test_a_full_enrichment_run_twice_keeps_every_line(tmp_path, monkeypatch):
         for s in ALL:
             assert out[s]["warning"] == want[s]["warning"], s
             assert out[s]["chat_caution"] is True, s
+            if s in CARD_1725:   # card 1725: the approved file's exact text, md5-pinned
+                assert out[s]["warning"] == CARD_1725[s], s
+                assert out[s]["warning"].startswith(LINE + " "), s
             if s != "vinpocetine":
                 for k in ("ingredients_source", "gk_stale"):
                     assert out[s].get(k) == control[s].get(k), (s, k)

@@ -9,6 +9,13 @@ limit sentence. Rise & Shine adds one sentence after its limit sentence.
 Each product keeps its earlier caution (the vinpocetine line on three of them), then one space,
 then the amygdalin paragraph. Breast Support had no caution at all, so the paragraph is its
 whole caution, and its chat caution is switched on.
+
+Card 1725, 29 Dec 2026: Glen approved new cautions for Rise & Shine, Vital Energy Be and
+Sustain. Each states the combined daily amount of the three instead of forbidding other
+amygdalin products. The approved text is marketing/04 Copy/amygdalin-caution-2026-12-29/
+change.md, lines 13, 23 and 33 without the "> " quote mark. A byte copy is committed at
+tests/fixtures/amygdalin-caution-card-1725-change.md and pinned by its md5. Breast Support
+keeps its card 1285 caution unchanged.
 """
 import hashlib
 import importlib
@@ -79,8 +86,56 @@ def expected(slug):
     return f"{before} {paragraph(version)}" if before else paragraph(version)
 
 
+# Card 1725: the approved file, its md5, and the line each slug's caution sits on.
+APPROVED_1725 = os.path.join(ROOT, "tests", "fixtures", "amygdalin-caution-card-1725-change.md")
+APPROVED_1725_MD5 = "e55b3c73b2b7f5c73965301317952766"
+APPROVED_1725_LINES = {"rise--shine": 13, "vital-energy-be": 23, "sustain": 33}
+# The card 1285 sentence that card 1725 removed. Breast Support still carries it.
+FORBIDS = "Do not take it with other amygdalin or B17 products."
+
+
+def _approved_1725():
+    raw = open(APPROVED_1725, "rb").read()
+    assert hashlib.md5(raw).hexdigest() == APPROVED_1725_MD5
+    lines = raw.decode("utf-8").split("\n")
+    out = {}
+    for slug, n in APPROVED_1725_LINES.items():
+        assert lines[n - 1].startswith("> "), (slug, n)
+        out[slug] = lines[n - 1][2:]   # drop the "> " quote mark
+    return out
+
+
+CARD_1725 = _approved_1725()
+
+
+def current(slug):
+    """The caution each product carries now: card 1725's text, else card 1285's."""
+    return CARD_1725.get(slug) or expected(slug)
+
+
+def _amygdalin_part(slug):
+    before = PRODUCTS[slug][1]
+    text = current(slug)
+    if before:
+        assert text.startswith(before + " "), slug
+        return text[len(before) + 1:]
+    return text
+
+
 # Imported by tests/test_vinpocetine_pregnancy_caution.py, which pins the earlier line.
-AMYGDALIN_BY_SLUG = {s: paragraph(v) for s, (v, _) in PRODUCTS.items()}
+AMYGDALIN_BY_SLUG = {s: _amygdalin_part(s) for s in PRODUCTS}
+
+
+def test_the_card_1725_text_keeps_the_earlier_line_and_drops_the_forbidding_sentence():
+    assert set(CARD_1725) == {"sustain", "vital-energy-be", "rise--shine"}
+    for slug, text in CARD_1725.items():
+        assert text.startswith(VINPO + " "), slug
+        assert text.count(VINPO) == 1, slug
+        assert FORBIDS not in text, slug
+        assert "One more amygdalin product the same day" not in text, slug
+        assert "give about 145 mg of amygdalin a day." in text, slug
+        assert "—" not in text, slug
+    assert current("breast-support") == paragraph("100") and FORBIDS in current("breast-support")
 
 
 def _load(name):
@@ -112,12 +167,16 @@ def test_each_version_differs_from_100_mg_only_where_allowed(version):
 def test_the_record_and_its_correction_carry_it(slug):
     p, c = _load("products.json")[slug], _load("products-manual-corrections.json")[slug]
     for r in (p, c):
-        assert r["warning"] == expected(slug)
+        assert r["warning"] == current(slug)
         assert r["chat_caution"] is True
         assert r["warning"].count("amygdalin, also called vitamin B17") == 1
     before = PRODUCTS[slug][1]
     for s in _sentences(before) if before else []:
         assert s in p["warning"], s
+    # The enrichment source carries no caution for these slugs, so it cannot bring the card
+    # 1285 text back. If it ever carries one, it must be the current text.
+    e = _load("products-enrich-clean.json").get(slug, {}).get("warning") or ""
+    assert e in ("", current(slug)), slug
 
 
 def test_b17_products_are_untouched():
@@ -141,7 +200,9 @@ def test_a_rebuild_keeps_it(tmp_path, monkeypatch):
     ae.main()
     rebuilt = json.load(open(tmp_path / "products.json"))["products"]
     for slug in PRODUCTS:
-        assert rebuilt[slug]["warning"] == expected(slug), slug
+        assert rebuilt[slug]["warning"] == current(slug), slug
+    for slug, text in CARD_1725.items():   # the approved file's exact text, card 1725
+        assert rebuilt[slug]["warning"] == text, slug
         assert rebuilt[slug]["chat_caution"] is True, slug
     # A second run on its own output changes nothing: the paragraph is set, never appended,
     # so it is not doubled, and the flags hold (review round 2).
@@ -153,6 +214,8 @@ def test_a_rebuild_keeps_it(tmp_path, monkeypatch):
         got = {k: again[slug].get(k) for k in ("warning", "chat_caution", "note_card_1285")}
         assert got == first[slug], slug
         assert got["warning"].count("This formula contains amygdalin") == 1, slug
+        if slug in CARD_1725:
+            assert got["warning"] == CARD_1725[slug], slug
         assert got["warning"].count("This formula contains vinpocetine") == (
             1 if PRODUCTS[slug][1] else 0), slug
 
@@ -173,7 +236,7 @@ def test_the_store_page_caution_section_serves_it(appmod, slug):
     assert r.status_code == 200
     secs = {s["id"]: s for s in r.get_json()["sections"]}
     body = secs["caution"]["body"]
-    assert body == expected(slug)
+    assert body == current(slug)
     assert AMYGDALIN_BY_SLUG[slug] in body
     before = PRODUCTS[slug][1]
     assert not before or body.startswith(before + " ")
@@ -190,7 +253,7 @@ def test_the_chat_quotes_it(appmod, slug):
         block = appmod._named_product_facts(q)
         assert f"### {name}" in block, q
         assert "has no caution" not in block and f"carries no caution for {name}" not in block
-        assert expected(slug) in block, q
+        assert current(slug) in block, q
 
 
 @pytest.mark.parametrize("member", [False, True])
@@ -202,7 +265,7 @@ def test_the_live_chat_block_never_says_there_is_none(appmod, slug, member):
     assert f"carries no caution for {name}" not in block and "has no caution" not in block
     if member:
         # The members' chat quotes the caution in full (Glen, 2026-11-01).
-        assert f"Caution: {expected(slug)}" in block
+        assert f"Caution: {current(slug)}" in block
     else:
         # The public chat links it instead: the block says the caution applies, withholds its
         # words, and the answer gets a button that opens the page's Caution section, which
