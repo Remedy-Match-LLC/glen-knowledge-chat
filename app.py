@@ -6704,6 +6704,33 @@ def _fixed_answer_slugs(text):
     return out
 
 
+def _fixed_answer_cautions(query, prior_user_turns=None) -> list:
+    """The caution paragraphs a code-written answer carries: one for each product whose
+    caution the facts block would serve for this question (pinned or chat_caution, the
+    same rule, read through its caution_out), in the form the code-written caution replies
+    use: the lead line, then the record's warning verbatim (coordinator, 2026-12-29:
+    "Never drop a caution"). Raises on a failed read, so no answer goes out without it."""
+    products = (_PRODUCTS or {}).get("products", {}) or {}
+    served = set()
+    _named_product_facts(_carried_query(query, prior_user_turns), caution_out=served)
+    if not served and not _fixed_answer_slugs(query):
+        # "Can I open them?" after "I take Fibrosolve capsules.": the fixed answer is about
+        # the product of the latest earlier turn naming one (fixed_answers._subject), and so
+        # is its caution, though _carried_query carries only a follow-up it recognises.
+        for turn in reversed([str(t) for t in prior_user_turns or []][-3:]):
+            if _fixed_answer_slugs(turn):
+                _named_product_facts(turn, caution_out=served)
+                break
+    out = []
+    for slug in sorted(served):
+        pr = products.get(slug) or {}
+        warn = (pr.get("warning") or "").strip()
+        if warn:
+            name = html.unescape(pr.get("name") or slug).strip()
+            out.append(_PRE_TERMS_CAUTION_LEAD.format(name=name) + "\n\n" + warn)
+    return out
+
+
 def _fixed_answer(query, prior_user_turns=None, scoped=False):
     """The whole answer when an entry of dashboard/fixed_answers.py answers this question,
     else "". The model is not called for it. A child or a nursing mother gets "": the child
@@ -6714,7 +6741,8 @@ def _fixed_answer(query, prior_user_turns=None, scoped=False):
         from dashboard import fixed_answers as _fa
         prior = [str(t) for t in prior_user_turns or [] if str(t or "").strip()]
         hit = _fa.find(query, prior, _fixed_answer_slugs, scoped=scoped,
-                       products=(_PRODUCTS or {}).get("products", {}) or {})
+                       products=(_PRODUCTS or {}).get("products", {}) or {},
+                       cautions=lambda: _fixed_answer_cautions(query, prior))
         if not hit:
             return ""
         try:

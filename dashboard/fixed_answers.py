@@ -55,6 +55,7 @@ class Asked:
     resolve: Callable
     scoped: bool = False
     products: dict = None
+    cautions: Callable = None
 
 
 @dataclass(frozen=True)
@@ -71,11 +72,13 @@ class Hit:
     text: str
 
 
-def find(query, earlier=(), resolve=lambda text: [], scoped=False, products=None):
+def find(query, earlier=(), resolve=lambda text: [], scoped=False, products=None, cautions=None):
     """The first entry that matches, as a Hit, or None. Never raises: a failure is None,
-    and the chat answers as it did before. `products` is the catalogue, {slug: product}."""
+    and the chat answers as it did before. `products` is the catalogue, {slug: product}.
+    `cautions()` gives the caution paragraphs the chat would have served for the products
+    named, verbatim and in the code-written form; an entry never drops one."""
     asked = Asked(str(query or ""), tuple(str(t or "") for t in earlier or ()), resolve, scoped,
-                  products or {})
+                  products or {}, cautions)
     for entry in TABLE:
         try:
             if entry.matches(asked):
@@ -125,12 +128,8 @@ _ASKS = [
     re.compile(r"\b(?:powder|contents)\s+(?:inside|out of|from|in)\b", re.I),
     re.compile(r"\b(?:take|taking|use|using|eat|eating|swallow|swallowing|get|getting)\s+"
                r"(?:just\s+|only\s+)?(?:the\s+)?(?:powder|contents)\b", re.I),
-    # "can't swallow capsules", "trouble swallowing pills", "capsules make me gag"
-    re.compile(r"\b(?:cant|cannot|can not|couldnt|unable to|not able to|hard to|hard time|trouble|"
-               r"difficulty|difficult|struggle|struggles|struggling|problem|problems|hate|dont like)\s+"
-               r"(?:\S+\s+){0,2}?swallow\w*", re.I),
-    re.compile(r"\bswallow\w*\s+(?:\S+\s+){0,3}?(?:is|are|is so|are so)\s+(?:hard|difficult|tough)\b", re.I),
-    re.compile(r"\b(?:make|makes|making)\s+me\s+(?:gag|choke)\b|\bgag\w*\s+on\b", re.I),
+    # "Can't swallow capsules" on its own is not an opening intent: it goes the ordinary way,
+    # which keeps the swallowing-technique answer (coordinator, 2026-12-29).
 ]
 
 
@@ -186,9 +185,9 @@ def _opens_a_capsule(verb, obj, asked, anchored):
 
 
 def asks_about_opening(asked):
-    """The visitor asks about opening a capsule, taking what is inside one, or not being able
-    to swallow one. A capsule must be in sight: a capsule word in this message or the three
-    before it, or a capsule product named. Unsure is no."""
+    """The visitor asks about opening a capsule or taking what is inside one. Not being able
+    to swallow one is not enough on its own. A capsule must be in sight: a capsule word in
+    this message or the three before it, or a capsule product named. Unsure is no."""
     q = _plain(asked.query)
     said = " ".join([*(_plain(t) for t in asked.earlier[-3:]), q])
     slugs, _ = _subject(asked)
@@ -208,15 +207,23 @@ def capsule_case(asked):
     return "other"
 
 
+def _cautions(asked):
+    """The caution paragraphs for the products named. A failed read raises, so the entry
+    is skipped and the chat answers the ordinary way: a caution is never silently lost."""
+    return list(asked.cautions() or []) if asked.cautions else []
+
+
 def capsule_answer(asked):
     case = capsule_case(asked)
     if case == "microbiome":
-        return "2-microbiome", "\n\n".join(MICROBIOME)
+        return "2-microbiome", "\n\n".join((*MICROBIOME, *_cautions(asked)))
     if case == "drcaps" and CASE1_APPROVED:      # pragma: no cover - not approved yet
         raise NotImplementedError("case 1 waits for Glen's approval of its lead-in")
     label = "1-drcaps-as-3" if case == "drcaps" else "3-other"
-    # The practitioner, client and invoice chats may name no Remedy Match address.
-    return label, "\n\n".join((GUARD,) if asked.scoped else (GUARD, *CONTACT))
+    # Never drop a caution (coordinator, 2026-12-29): after the guard line, before the
+    # contact lines. The practitioner, client and invoice chats may name no Remedy Match
+    # address, so they get no contact lines.
+    return label, "\n\n".join((GUARD, *_cautions(asked), *(() if asked.scoped else CONTACT)))
 
 
 TABLE = [

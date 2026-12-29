@@ -29,6 +29,20 @@ SPEC = Path(os.path.expanduser("~/AI-Training")) / FIXTURE["source"]
 GUARD = FIXTURE["guard"]
 CASE3 = "\n\n".join([GUARD, *FIXTURE["contact"]])
 CASE2 = "\n\n".join(FIXTURE["microbiome"])
+PRODUCTS = json.loads((ROOT / "data" / "products.json").read_text("utf-8"))["products"]
+
+
+def _caution(slug):
+    """A product's caution in the form the code-written caution replies use, read straight
+    from the catalogue record."""
+    p = PRODUCTS[slug]
+    return f"The caution on the product page for {p['name']} is:\n\n{p['warning'].strip()}"
+
+
+def _case3(*slugs, scoped=False):
+    """Case 3 with the named products' cautions after the guard line, before the contact
+    lines (coordinator, 2026-12-29: never drop a caution)."""
+    return "\n\n".join([GUARD, *map(_caution, slugs), *([] if scoped else FIXTURE["contact"])])
 
 
 # ---- The texts are the spec's, byte for byte (mandatory) ---------------------------------
@@ -145,16 +159,17 @@ def _chat(app, query, history=None, **extra):
 
 # ---- The live questions, logs 4168 to 4177 (knowledge's live check, 2026-12-28) -----------
 
+# Each with the products whose caution the facts block serves for it (pinned or chat_caution).
 LOGS = [
-    (4168, "I can't swallow capsules. Can I open Fibrosolve?"),
-    (4169, "Can I open the Lens-Zyme capsules? I have trouble swallowing pills."),
-    (4170, "Is it OK to open Glutathione Syntropy capsules and take the powder?"),
-    (4171, "I'm an adult and capsules make me gag. Can I open Clear the Way?"),
-    (4172, "Can I open the Vitamin C Syntropy capsule and mix it in juice?"),
-    (4174, "Can I open Spike Shield capsules?"),
-    (4175, "I'm an adult and capsules make me gag. Can I open Clear the Way?"),
-    (4176, "I can't swallow capsules. Can I open Fibrosolve?"),
-    (4177, "Is it OK to open Glutathione Syntropy capsules and take the powder?"),
+    (4168, "I can't swallow capsules. Can I open Fibrosolve?", ("fibrosolve",)),
+    (4169, "Can I open the Lens-Zyme capsules? I have trouble swallowing pills.", ()),
+    (4170, "Is it OK to open Glutathione Syntropy capsules and take the powder?", ()),
+    (4171, "I'm an adult and capsules make me gag. Can I open Clear the Way?", ("clear-the-way",)),
+    (4172, "Can I open the Vitamin C Syntropy capsule and mix it in juice?", ("vitamin-c-syntropy",)),
+    (4174, "Can I open Spike Shield capsules?", ("spike-shield",)),
+    (4175, "I'm an adult and capsules make me gag. Can I open Clear the Way?", ("clear-the-way",)),
+    (4176, "I can't swallow capsules. Can I open Fibrosolve?", ("fibrosolve",)),
+    (4177, "Is it OK to open Glutathione Syntropy capsules and take the powder?", ()),
 ]
 CHILD_LOG = (4173, "Can I open Lipid-Zyme for my 4 year old? He can't swallow capsules.")
 
@@ -163,11 +178,18 @@ ALSO = [
     "Can I empty the capsule into water?",
     "Can I sprinkle Fibrosolve on my food?",
     "I take Fibrosolve capsules. Can I mix the powder into applesauce?",
-    "I can't swallow capsules. What can I do?",
     "Can I pull apart the Fibrosolve capsule?",
     "Can I pull the capsule apart and take what is inside?",
     "Is it safe to open a Fibrosolve capsule?",
     "Can Spike Shield capsules be opened?",
+]
+
+# Coordinator, 2026-12-29: no opening word, so the ordinary path answers, with the
+# swallowing technique.
+SWALLOW_ONLY = [
+    "I can't swallow capsules. What can I do?",
+    "I have trouble swallowing Fibrosolve capsules.",
+    "Capsules make me gag. Any tips?",
 ]
 
 _UNSAFE = re.compile(
@@ -177,9 +199,13 @@ _UNSAFE = re.compile(
 
 
 def _unsafe(answer):
-    """Anything in an answer, outside the guard line, that tells the reader a capsule can be
-    opened, to put powder anywhere, or gives a mechanism or an invented source."""
+    """Anything in an answer, outside the guard line and the record's own cautions, that tells
+    the reader a capsule can be opened, to put powder anywhere, or gives a mechanism or an
+    invented source."""
     rest = answer.replace(GUARD, " ")
+    for p in PRODUCTS.values():
+        if (p.get("warning") or "").strip():
+            rest = rest.replace(p["warning"].strip(), " ")
     return _UNSAFE.findall(rest) + re.findall(r"\bopen\w*", rest, re.I)
 
 
@@ -191,12 +217,13 @@ def test_the_unsafe_check_catches_the_live_faults():
     assert _unsafe("It helps them reach your bloodstream intact.")
     assert _unsafe("Sources: Glen Swartwout, clinical position on capsule integrity.")
     assert not _unsafe(CASE3)
+    assert not _unsafe(_case3("fibrosolve", "thermogenesis"))
 
 
-@pytest.mark.parametrize("log,question", LOGS)
-def test_each_live_question_gets_case_3_and_no_model(appmod, log, question):
+@pytest.mark.parametrize("log,question,cautions", LOGS)
+def test_each_live_question_gets_case_3_and_no_model(appmod, log, question, cautions):
     answer = _sse_text(_chat(appmod, question))
-    assert answer == CASE3, (log, answer)
+    assert answer == _case3(*cautions), (log, answer)
     assert not _unsafe(answer), (log, _unsafe(answer))
     _no_model(appmod)
     assert appmod._embedded == []          # no retrieval either
@@ -204,12 +231,58 @@ def test_each_live_question_gets_case_3_and_no_model(appmod, log, question):
 
 @pytest.mark.parametrize("question", ALSO)
 def test_the_other_phrasings_are_caught(appmod, question):
-    assert appmod._fixed_answer(question, []) == CASE3, question
+    got = appmod._fixed_answer(question, [])
+    assert got.startswith(GUARD + "\n\n") and got.endswith("\n\n".join(FIXTURE["contact"])), question
     _no_model(appmod)
 
 
+@pytest.mark.parametrize("question", SWALLOW_ONLY)
+def test_swallowing_trouble_alone_goes_the_ordinary_way(appmod, question):
+    assert appmod._fixed_answer(question, []) == "", question
+    _chat(appmod, question)
+    assert len(appmod._streamed) == 1
+
+
+# ---- Never drop a caution (coordinator, 2026-12-29) ---------------------------------------
+
+def test_pregnant_and_fibrosolve_keeps_its_caution(appmod):
+    q = "I'm pregnant, can I open Fibrosolve?"
+    answer = _sse_text(_chat(appmod, q))
+    assert answer == _case3("fibrosolve")
+    assert "during pregnancy" in answer
+    assert answer.index(GUARD) < answer.index("during pregnancy") < answer.index(FIXTURE["contact"][0])
+    _no_model(appmod)
+
+
+def test_thermogenesis_into_coffee_keeps_its_caution(appmod):
+    q = "Can I open Thermogenesis into my coffee?"
+    answer = _sse_text(_chat(appmod, q))
+    assert answer == _case3("thermogenesis")
+    assert "Do not combine with additional caffeine" in answer
+    _no_model(appmod)
+
+
+def test_the_catalog_chat_keeps_the_caution_without_contact_lines(scoped):
+    r = scoped.app.test_client().post("/api/client/x/chat", json={
+        "message": "Can I open Thermogenesis into my coffee?", "history": [],
+        "email": "a@example.invalid"})
+    assert r.get_json()["reply"] == _case3("thermogenesis", scoped=True)
+
+
+def test_a_caution_named_in_an_earlier_turn_is_kept(appmod):
+    assert appmod._fixed_answer("Can I open them?", ["I take Fibrosolve capsules."]) == _case3("fibrosolve")
+
+
+def test_a_failed_caution_read_is_not_intercepted(appmod, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("facts down")
+    monkeypatch.setattr(appmod, "_named_product_facts", boom)
+    assert appmod._fixed_answer(LOGS[0][1], []) == ""
+
+
 def test_a_follow_up_with_a_pronoun_is_caught(appmod):
-    assert appmod._fixed_answer("Can I open them?", ["I take Fibrosolve capsules."]) == CASE3
+    assert appmod._fixed_answer("Can I open them?", ["I take Spike Shield and Lens-Zyme capsules."]
+                                ).startswith(GUARD)
 
 
 def test_the_chat_logs_the_code_answer(appmod):
@@ -218,7 +291,7 @@ def test_the_chat_logs_the_code_answer(appmod):
     assert done["done"] is True and done["log_id"]
     with sqlite3.connect(appmod.LOG_DB) as cx:
         q, a = cx.execute("SELECT query, answer FROM query_log WHERE id=?", (done["log_id"],)).fetchone()
-    assert (q, a) == (LOGS[0][1], CASE3)
+    assert (q, a) == (LOGS[0][1], _case3("fibrosolve"))
     assert done["sources"] == [] and done["surfaced_cards"] == [] and done["cta"] is None
 
 
@@ -236,7 +309,7 @@ def test_microbiome_named_in_an_earlier_turn(appmod):
 
 
 def test_microbiome_with_another_product_is_case_3(appmod):
-    assert appmod._fixed_answer("Can I open Microbiome and Fibrosolve capsules?", []) == CASE3
+    assert appmod._fixed_answer("Can I open Microbiome and Fibrosolve capsules?", []) == _case3("fibrosolve")
 
 
 # ---- Case 4: a child or a nursing mother goes to the gate's own path ----------------------
@@ -306,7 +379,7 @@ def test_streamed_and_non_streamed_answers_match(appmod):
     emailed, sources, n = appmod._generate_full_answer(q, "self-healing", False, None)
     scan = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": q})
     assert scan.status_code == 200
-    assert streamed == emailed == scan.get_json()["answer"] == CASE3
+    assert streamed == emailed == scan.get_json()["answer"] == _case3("fibrosolve")
     assert (sources, n) == ([], 0)
     _no_model(appmod)
 
@@ -318,7 +391,7 @@ def test_the_full_report_stream_matches(appmod):
     log_id = _events(first)[-1]["log_id"]
     r = c.post("/full-report", json={"log_id": log_id, "session_id": "fx1"},
                headers={"Cookie": "amg_session=fx1"})
-    assert _sse_text(r) == _sse_text(first) == CASE3
+    assert _sse_text(r) == _sse_text(first) == _case3("fibrosolve")
     _no_model(appmod)
 
 
@@ -326,14 +399,14 @@ def test_the_full_report_stream_matches(appmod):
 
 def test_match_route(appmod):
     r = appmod.app.test_client().post("/begin/match/chat", json={"query": LOGS[3][1], "for_whom": "me"})
-    assert _sse_text(r) == CASE3
+    assert _sse_text(r) == _case3("clear-the-way")
     _no_model(appmod)
 
 
 def test_concierge_route(appmod, monkeypatch):
     monkeypatch.setattr(appmod, "is_member", lambda *a, **k: True)
     r = appmod.app.test_client().post("/begin/concierge/chat", json={"query": LOGS[4][1]})
-    assert _sse_text(r) == CASE3
+    assert _sse_text(r) == _case3("vitamin-c-syntropy")
     _no_model(appmod)
 
 
@@ -346,20 +419,20 @@ def test_portal_route(appmod):
             content={"layers": [{"n": 1, "title": "Gut", "remedy": "Para-Cleanse"}],
                      "findings": [], "reorder_items": []})
     r = appmod.app.test_client().post(f"/api/portal/{token}/chat", json={"query": LOGS[0][1]})
-    assert _sse_text(r) == CASE3
+    assert _sse_text(r) == _case3("fibrosolve")
     assert appmod._streamed == [] and appmod._embedded == []
 
 
 def test_scan_analysis_route(appmod):
     r = appmod.app.test_client().post("/member/scan-analysis/chat", json={"query": LOGS[5][1]})
-    assert r.get_json()["answer"] == CASE3
+    assert r.get_json()["answer"] == _case3("spike-shield")
     _no_model(appmod)
 
 
 def test_fireside_route(appmod):
     r = appmod.app.test_client(use_cookies=False).post(
         "/begin/fireside/agent", json={"message": LOGS[0][1]}, headers={"Cookie": "amg_session=fx2"})
-    assert _sse_text(r) == CASE3
+    assert _sse_text(r) == _case3("fibrosolve")
     assert _events(r)[-1]["done"] is True
     _no_model(appmod)
 
@@ -389,7 +462,7 @@ def test_the_catalog_chats_get_the_guard_line_alone(scoped, path):
     r = scoped.app.test_client().post(path, json={
         "message": LOGS[0][1], "history": [], "email": "a@example.invalid"})
     assert r.status_code == 200, r.get_data(as_text=True)[:300]
-    assert r.get_json()["reply"] == GUARD
+    assert r.get_json()["reply"] == _case3("fibrosolve", scoped=True)
     assert "remedymatch" not in r.get_data(as_text=True).lower()
     _no_model(scoped)
 
@@ -404,7 +477,7 @@ def test_the_catalog_chats_give_microbiome_its_directions(scoped, path):
 
 def test_practitioner_assist_gets_the_guard_line_alone(scoped):
     r = scoped.app.test_client().post("/api/practitioner/assist", json={"query": LOGS[0][1]})
-    assert _sse_text(r) == GUARD
+    assert _sse_text(r) == _case3("fibrosolve", scoped=True)
     _no_model(scoped)
     assert scoped._embedded == []
 
