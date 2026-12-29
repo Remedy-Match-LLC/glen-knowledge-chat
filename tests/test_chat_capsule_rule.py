@@ -374,3 +374,14 @@ def test_microbiome_keeps_only_its_own_directions():
     assert "Microbiome" not in listed.split(", ")
     assert "Microbiome" not in cr.DRCAPS
     assert "Microbiome's approved directions" in cr.EXCEPTIONS[0]["text"]
+
+
+def test_no_prompt_carries_any_size4_text():
+    """2026-12-29 live fault: no fragment of the size 4 answer reaches any prompt."""
+    for rule in (cr.RULE, cr.SCOPED_RULE):
+        for frag in ('size "4"', "Size 4", "vegicaps-size-4", "encapsulate", "enteric capsule",
+                     "card 1667", "size-4"):
+            assert frag not in rule, frag
+        # The base rule covers everyone, a child included.
+        assert "Never tell anyone a capsule can be opened" in rule
+        assert cr.LINE in rule
