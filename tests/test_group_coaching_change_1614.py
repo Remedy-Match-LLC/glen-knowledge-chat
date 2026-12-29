@@ -129,9 +129,14 @@ def rig(monkeypatch, tmp_path):
                            fake_send=fake_send)
 
 
+def _hashes(emails, sep=","):
+    return sep.join(hashlib.sha256(e.strip().lower().encode()).hexdigest()[:8]
+                    for e in emails)
+
+
 def _args(**kw):
     base = dict(date="2026-12-29", dry_run=False, send=True, expect_count=2,
-                paid_hub_unsub_decided="exclude", steps=None,
+                paid_hub_unsub_decided="exclude", expect_hashes=_hashes(FINAL), steps=None,
                 step_wait_minutes=None, complaint_max=None)
     base.update(kw)
     return SimpleNamespace(**base)
@@ -348,28 +353,39 @@ def test_the_other_modes_are_unchanged():
     assert weekly._mode(True)["copy"] is weekly._masterclass_copy
 
 
-def _main(weekly, monkeypatch, argv):
+def _main(weekly, monkeypatch, argv, refusal=None):
+    """Runs main(). With `refusal`, main must raise exactly that RuntimeError; without,
+    it must exit through SystemExit from the mode it routed to."""
     monkeypatch.setattr(sys, "argv", ["weekly_live_invitation.py"] + argv)
     called = []
     monkeypatch.setattr(weekly, "run", lambda a: called.append("run") or 0)
     monkeypatch.setattr(weekly, "run_group_coaching_change",
                         lambda a: called.append("gcc") or 0)
-    with pytest.raises((SystemExit, RuntimeError)):
-        weekly.main()
+    if refusal:
+        with pytest.raises(RuntimeError, match=refusal):
+            weekly.main()
+    else:
+        with pytest.raises(SystemExit) as stop:
+            weekly.main()
+        assert stop.value.code == 0
     return called
 
 
 def test_main_routes_the_flag_and_leaves_other_runs_alone(monkeypatch):
     weekly = _weekly()
-    assert _main(weekly, monkeypatch, ["--dry-run", "--date", "2026-12-29",
-                                       "--group-coaching-change-1614"]) == ["gcc"]
-    assert _main(weekly, monkeypatch, ["--dry-run", "--date", "2026-12-29",
-                                       "--masterclass-only", "--duration", "120"]) == ["run"]
-    assert _main(weekly, monkeypatch, ["--dry-run", "--date", "2026-12-29",
-                                       "--expect-count", "3"]) == []
-    assert _main(weekly, monkeypatch, ["--dry-run", "--date", "2026-12-29",
-                                       "--group-coaching-change-1614",
-                                       "--masterclass-only"]) == []
+    day = ["--dry-run", "--date", "2026-12-29"]
+    assert _main(weekly, monkeypatch, day + ["--group-coaching-change-1614"]) == ["gcc"]
+    assert _main(weekly, monkeypatch,
+                 day + ["--masterclass-only", "--duration", "120"]) == ["run"]
+    only = ("--expect-count, --expect-hashes and --paid-hub-unsub-decided are only for "
+            "--group-coaching-change-1614")
+    for extra in (["--expect-count", "3"], ["--expect-hashes", "deadbeef"],
+                  ["--paid-hub-unsub-decided=exclude"]):
+        assert _main(weekly, monkeypatch, day + extra, refusal=only) == []
+    alone = ("--group-coaching-change-1614 runs alone: no --masterclass-only, "
+             "--correction, --test-to or --only-list")
+    assert _main(weekly, monkeypatch, day + ["--group-coaching-change-1614",
+                                             "--masterclass-only"], refusal=alone) == []
 
 
 # ── review round 2: no hub-unsubscribe waiver, the cutoff, unresolved rows ─────
@@ -466,3 +482,64 @@ def test_never_verified_sent_while_an_unresolved_row_exists(rig, capsys):
     report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert report["status"] == "needs_attention"
     assert report["counts"]["unresolved_rows"] == 1
+
+
+# ── review round 3: combined hub tags, --expect-hashes ─────────────────────────
+
+def _add_people_row(path, email, tags):
+    cx = sqlite3.connect(path)
+    cx.execute("INSERT INTO people (email, first_name, name, tags) VALUES (?,?,?,?)",
+               (email, "", "", json.dumps(tags)))
+    cx.commit()
+    cx.close()
+
+
+def test_a_case_variant_row_tagged_unsubscribed_removes_the_person(rig, capsys):
+    _add_people_row(rig.path, "Ana.Client@Mailhost.org", [es.UNSUBSCRIBED_TAG])
+    rig.go(send=False, dry_run=True, expect_count=None, expect_hashes=None)
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert _sha8(ANA) not in report["recipients_sha256_8"]
+    assert report["counts"]["removed_hub_unsubscribe_unpaid_sha256_8"] == sorted(
+        [_sha8(ANA), _sha8(HUBFREE)])
+
+
+def test_the_check_before_each_send_reads_the_combined_tags(rig):
+    def send_and_tag_ben(email, subject, text, body_html):
+        if email == ANA:   # Ben unsubscribes on a case-variant row after the plan
+            _add_people_row(rig.path, " BEN.Client@Mailhost.ORG", [es.UNSUBSCRIBED_TAG])
+        return rig.fake_send(email, subject, text, body_html)
+    rig.go(send_one=send_and_tag_ben)
+    assert [m["email"] for m in rig.sent] == [ANA]
+    assert _rows(rig.path) == {ANA: "sent", BEN: "suppressed"}
+
+
+def test_dry_run_prints_the_expect_hashes_value(rig, capsys):
+    rig.go(send=False, dry_run=True, expect_count=None, expect_hashes=None)
+    report = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert report["expect_hashes"] == _hashes(FINAL)
+    assert report["expect_hashes_render_runner"] == _hashes(FINAL, ":")
+
+
+def test_send_without_expect_hashes_refuses(rig):
+    with pytest.raises(RuntimeError, match="--expect-hashes"):
+        rig.go(expect_hashes=None)
+    assert rig.sent == [] and rig.zoom_calls == []
+
+
+def test_an_added_person_refuses_and_is_named(rig):
+    with pytest.raises(RuntimeError) as err:
+        rig.go(expect_hashes=_hashes([ANA]), expect_count=2)
+    assert f"added {_sha8(BEN)}; missing none" in str(err.value)
+    assert rig.sent == [] and _rows(rig.path) == {}
+
+
+def test_a_missing_person_refuses_and_is_named(rig):
+    with pytest.raises(RuntimeError) as err:
+        rig.go(expect_hashes=_hashes(FINAL) + ",deadbeef", expect_count=2)
+    assert "added none; missing deadbeef" in str(err.value)
+    assert rig.sent == [] and _rows(rig.path) == {}
+
+
+def test_the_colon_form_of_the_hashes_is_accepted(rig):
+    assert rig.go(expect_hashes=_hashes(FINAL, ":")) == 0
+    assert sorted(m["email"] for m in rig.sent) == FINAL

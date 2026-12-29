@@ -1737,6 +1737,24 @@ GCC_UNRESOLVED = ("unknown", "sending")
 GCC_PAID_HUB_UNSUB_MESSAGE = "paid member removed by hub unsubscribe only: needs Glen"
 
 
+def _gcc_block_reason(cx, email, hub_tags=None):
+    """suppression_reason, but the hub unsubscribe is read from the COMBINED tags of every
+    people row for the address (review round 3). suppression_reason reads one row, so a
+    case-variant second row tagged unsubscribed was missed. Database errors raise."""
+    email = _email(email)
+    reason = email_suppression.suppression_reasons(cx, [email]).get(email)
+    if reason is not None:
+        return reason
+    if hub_tags is None:
+        hub_tags = []
+        for row in cx.execute("SELECT tags FROM people WHERE lower(trim(email))=?",
+                              (email,)).fetchall():
+            hub_tags.extend(email_suppression._tags_of(row[0]))
+    if email_suppression.has_unsubscribed_tag(hub_tags):
+        return email_suppression.UNSUBSCRIBED_TAG
+    return None
+
+
 def _gcc_filter(cx, registrants, hosts, hub, paid=frozenset()):
     """[(email, hub first name)] in address order, and the counts. Filters run in the
     order of GCC_FILTER_ORDER; each person is counted by the first filter that removes
@@ -1763,7 +1781,7 @@ def _gcc_filter(cx, registrants, hosts, hub, paid=frozenset()):
         if _gcc_is_test(email, reg.get("first_name"), reg.get("last_name"), first, name):
             counts["removed_test"] += 1
             continue
-        reason = email_suppression.suppression_reason(cx, email)
+        reason = _gcc_block_reason(cx, email, _tags)
         if reason is not None:
             key = {"optout": "removed_email_optout", "ghl-dnd": "removed_ghl_dnd",
                    email_suppression.UNSUBSCRIBED_TAG: "removed_hub_unsubscribe"
@@ -1791,6 +1809,18 @@ def _gcc_unresolved(cx):
                           (GCC_CAMPAIGN_ID, *GCC_UNRESOLVED)).fetchone()[0] or 0)
 
 
+def _gcc_parse_hashes(raw):
+    """The --expect-hashes list as a set. Commas or colons separate; each is 8 hex chars."""
+    parts = [p.strip().lower() for p in re.split(r"[,:]", raw or "") if p.strip()]
+    bad = [p for p in parts if not re.fullmatch(r"[0-9a-f]{8}", p)]
+    if bad:
+        raise RuntimeError(f"--expect-hashes holds {len(bad)} value(s) that are not "
+                           "8-character hashes")
+    if len(set(parts)) != len(parts):
+        raise RuntimeError("--expect-hashes repeats a hash")
+    return set(parts)
+
+
 def _gcc_past_cutoff(clock):
     return clock() >= GCC_SEND_DEADLINE
 
@@ -1799,7 +1829,8 @@ def _gcc_send_one_person(connect, email, first, waived, subject, send_one):
     """Check, claim, build, send and record one person. No portal token and no day claim.
     Returns the row's final status, or 'held' when another run holds the row."""
     with connect() as cx:
-        if _suppressed_for_invitation(cx, email, waived):
+        if (_suppressed_for_invitation(cx, email, waived)
+                or _gcc_block_reason(cx, email) is not None):
             _record_suppressed(cx, GCC_CAMPAIGN_ID, email)
             return ("held" if _existing_status(cx, GCC_CAMPAIGN_ID, email) in HOLD_STATES
                     else "suppressed")
@@ -1832,6 +1863,8 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, clock=None):
     if args.send:
         if expect is None:
             raise RuntimeError("--send needs --expect-count N, the dry run's final_count")
+        if getattr(args, "expect_hashes", None) is None:
+            raise RuntimeError("--send needs --expect-hashes, the dry run's expect_hashes")
         if _gcc_past_cutoff(clock):
             raise RuntimeError("the MasterClass this email announces has started; "
                                "refusing to send it now")
@@ -1864,6 +1897,10 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, clock=None):
     plan = [end - start for start, end in _step_slices(len(sendable), steps)]
     report = {"transport": "ses", "campaign_id": GCC_CAMPAIGN_ID, "subject": subject,
               "counts": counts, "recipients_sha256_8": [_sha8(e) for e, _f in final_list],
+              # The exact --expect-hashes value. render-script-job.py refuses commas in an
+              # argument, so the colon form is the one to pass through that runner.
+              "expect_hashes": ",".join(_sha8(e) for e, _f in final_list),
+              "expect_hashes_render_runner": ":".join(_sha8(e) for e, _f in final_list),
               "step_sizes": plan, "step_wait_minutes": wait_minutes,
               "complaint_max": complaint_max, "sender": FROM_ADDRESS}
     if args.dry_run:
@@ -1887,6 +1924,13 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, clock=None):
                           "campaign_id": GCC_CAMPAIGN_ID}, sort_keys=True), flush=True)
         print(GCC_PAID_HUB_UNSUB_MESSAGE, flush=True)
         return 8
+    wanted = _gcc_parse_hashes(args.expect_hashes)
+    have = {_sha8(e) for e, _f in final_list}
+    if wanted != have:
+        added, missing = sorted(have - wanted), sorted(wanted - have)
+        raise RuntimeError("the final recipients differ from --expect-hashes: added "
+                           f"{','.join(added) or 'none'}; missing "
+                           f"{','.join(missing) or 'none'}; nobody was mailed")
     if int(expect) != counts["final_count"]:
         raise RuntimeError(f"--expect-count {expect} does not match the final count "
                            f"{counts['final_count']}; nobody was mailed")
@@ -2021,6 +2065,9 @@ def main():
                         choices=("exclude",), default=None,
                         help="with --group-coaching-change-1614 --send: Glen decided that "
                              "paid members unsubscribed in the hub only are left out")
+    parser.add_argument("--expect-hashes", dest="expect_hashes", default=None,
+                        help="with --group-coaching-change-1614 --send: the dry run's "
+                             "expect_hashes (commas or colons); any difference refuses")
     args = parser.parse_args()
     try:
         # The launcher passes this with --transport. A sender from before the SES path
@@ -2034,9 +2081,10 @@ def main():
                 raise RuntimeError("--group-coaching-change-1614 runs alone: no "
                                    "--masterclass-only, --correction, --test-to or --only-list")
             raise SystemExit(run_group_coaching_change(args))
-        if args.expect_count is not None or args.paid_hub_unsub_decided is not None:
-            raise RuntimeError("--expect-count and --paid-hub-unsub-decided are only for "
-                               "--group-coaching-change-1614")
+        if (args.expect_count is not None or args.paid_hub_unsub_decided is not None
+                or args.expect_hashes is not None):
+            raise RuntimeError("--expect-count, --expect-hashes and --paid-hub-unsub-decided "
+                               "are only for --group-coaching-change-1614")
         if args.test_to:
             if args.correction:
                 raise RuntimeError("--test-to cannot be combined with --correction")
