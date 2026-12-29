@@ -84,14 +84,14 @@ def test_the_rule_carries_the_titration_line_verbatim():
 
 def test_the_rule_forbids_saying_a_capsule_can_be_opened():
     assert ("Never tell anyone a capsule can be opened, emptied, sprinkled or mixed into food, "
-            "unless you are quoting a product's own approved directions word for word, or giving "
-            "one of these approved answers whole:") in cr.RULE
+            "with this exception only:") in cr.RULE
 
 
 def test_the_rule_names_microbiomes_directions_as_allowed():
     """Glen, 2026-10-13: Microbiome's directions say to open the capsule, then close it and
     swallow it. The rule must not forbid them."""
-    assert "Microbiome's approved directions are one such case" in cr.RULE
+    assert "Microbiome is the only product whose directions say to open a capsule" in cr.RULE
+    assert "one such case" not in cr.RULE and "a product's own approved directions" not in cr.RULE
     assert "close the capsule and swallow it" in cr.RULE
 
 
@@ -205,8 +205,8 @@ def test_the_scan_chat_route_sends_it(appmod):
 # These check what is sent to the model. What the model then says is untested: that needs a
 # real model.
 
-EXCEPTION = "unless you are quoting a product's own approved directions word for word"
-MICROBIOME = "Microbiome's approved directions are one such case"
+EXCEPTION = "with this exception only:"
+MICROBIOME = "Microbiome is the only product whose directions say to open a capsule"
 
 
 def _together(system, rule=None):
@@ -373,7 +373,7 @@ def test_microbiome_keeps_only_its_own_directions():
     listed = size4.split("opening a capsule of ", 1)[1].split(", you may give", 1)[0]
     assert "Microbiome" not in listed.split(", ")
     assert "Microbiome" not in cr.DRCAPS
-    assert "Microbiome's approved directions" in cr.EXCEPTIONS[0]["text"]
+    assert "Microbiome is the only product" in cr.EXCEPTIONS[0]["text"]
 
 
 def test_no_prompt_carries_any_size4_text():
