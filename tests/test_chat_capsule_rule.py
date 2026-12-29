@@ -84,14 +84,14 @@ def test_the_rule_carries_the_titration_line_verbatim():
 
 def test_the_rule_forbids_saying_a_capsule_can_be_opened():
     assert ("Never tell anyone a capsule can be opened, emptied, sprinkled or mixed into food, "
-            "unless you are quoting a product's own approved directions word for word, or giving "
-            "one of these approved answers whole:") in cr.RULE
+            "with this exception only:") in cr.RULE
 
 
 def test_the_rule_names_microbiomes_directions_as_allowed():
     """Glen, 2026-10-13: Microbiome's directions say to open the capsule, then close it and
     swallow it. The rule must not forbid them."""
-    assert "Microbiome's approved directions are one such case" in cr.RULE
+    assert "Microbiome is the only product whose directions say to open a capsule" in cr.RULE
+    assert "one such case" not in cr.RULE and "a product's own approved directions" not in cr.RULE
     assert "close the capsule and swallow it" in cr.RULE
 
 
@@ -205,8 +205,8 @@ def test_the_scan_chat_route_sends_it(appmod):
 # These check what is sent to the model. What the model then says is untested: that needs a
 # real model.
 
-EXCEPTION = "unless you are quoting a product's own approved directions word for word"
-MICROBIOME = "Microbiome's approved directions are one such case"
+EXCEPTION = "with this exception only:"
+MICROBIOME = "Microbiome is the only product whose directions say to open a capsule"
 
 
 def _together(system, rule=None):
@@ -283,14 +283,16 @@ NEVER_FOR_A_CHILD = ('Never give it for a child or for a nursing mother. For a c
 
 def test_the_exceptions_are_named_entries():
     assert [e["name"] for e in cr.EXCEPTIONS] == ["microbiome-directions", "size-4-capsule (card 1667)"]
-    for e in cr.EXCEPTIONS:
-        assert cr.RULE.count(e["text"]) == 1
+    # 2026-12-29 live fault: only Microbiome's entry goes in the prompt; size 4 waits for code.
+    assert cr.RULE.count(cr.EXCEPTIONS[0]["text"]) == 1
+    assert cr.EXCEPTIONS[1]["text"] not in cr.RULE
 
 
 def test_the_size4_answer_is_the_approved_text_byte_for_byte():
     assert cr.SIZE4_ANSWER == APPROVED_SIZE4
-    assert "\n\n".join(APPROVED_SIZE4) in cr.RULE
-    assert 'size "4" capsules' in cr.RULE              # the page's quotes are kept
+    assert 'size "4" capsules' in cr.SIZE4_ANSWER[1]   # the page's quotes are kept
+    for part in APPROVED_SIZE4:                        # 2026-12-29: out of every prompt
+        assert part not in cr.RULE and part not in cr.SCOPED_RULE
 
 
 def test_the_size4_answer_matches_the_spec_file():
@@ -304,7 +306,7 @@ def test_the_size4_answer_matches_the_spec_file():
     link = re.search(r"\[Empty Vegicaps Size 4\]\([^)]*\)", lines[13]).group(0)
     assert (para1, para2, link) == cr.SIZE4_ANSWER
     for part in (para1, para2, link):
-        assert part in cr.RULE
+        assert part not in cr.RULE
 
 
 def test_the_size4_answer_is_for_adults_and_drcaps_only():
@@ -336,13 +338,14 @@ def test_an_unknown_slug_raises():
         cr._names(("fibrosolve", "no-such-product"))
 
 
-def test_chat_sends_both_exceptions(appmod):
+def test_chat_sends_microbiome_but_not_size4(appmod):
     system = _system(appmod, appmod.app.test_client().post("/chat", json={
         "query": "Can I open a Fibrosolve capsule and mix it into food?", "level": "health-care",
         "mode": "brief", "history": [{"role": "user", "content": "hello"}]}))
-    for e in cr.EXCEPTIONS:
-        assert system.count(e["text"]) == 1
-    assert "\n\n".join(APPROVED_SIZE4) in system
+    assert system.count(cr.EXCEPTIONS[0]["text"]) == 1
+    for part in APPROVED_SIZE4:                        # 2026-12-29 live fault: never in the prompt
+        assert part not in system
+    assert system.count(cr.LINE) >= 1
 
 
 def test_the_child_gated_chat_still_sends_the_rule_and_the_child_limit(appmod, monkeypatch):
@@ -358,7 +361,9 @@ def test_the_child_gated_chat_still_sends_the_rule_and_the_child_limit(appmod, m
         "query": "Can I open a Fibrosolve capsule for my 6 year old?", "level": "health-care",
         "mode": "brief", "history": [{"role": "user", "content": "hello"}]}))
     assert system.count(cr.RULE.strip()) == 1
-    assert system.count(NEVER_FOR_A_CHILD) == 1
+    assert NEVER_FOR_A_CHILD not in system            # it lived inside the size 4 entry
+    for part in APPROVED_SIZE4:
+        assert part not in system
     assert gated and any(gated)                       # the gate did fire for this question
 
 
@@ -368,4 +373,15 @@ def test_microbiome_keeps_only_its_own_directions():
     listed = size4.split("opening a capsule of ", 1)[1].split(", you may give", 1)[0]
     assert "Microbiome" not in listed.split(", ")
     assert "Microbiome" not in cr.DRCAPS
-    assert "Microbiome's approved directions" in cr.EXCEPTIONS[0]["text"]
+    assert "Microbiome is the only product" in cr.EXCEPTIONS[0]["text"]
+
+
+def test_no_prompt_carries_any_size4_text():
+    """2026-12-29 live fault: no fragment of the size 4 answer reaches any prompt."""
+    for rule in (cr.RULE, cr.SCOPED_RULE):
+        for frag in ('size "4"', "Size 4", "vegicaps-size-4", "encapsulate", "enteric capsule",
+                     "card 1667", "size-4"):
+            assert frag not in rule, frag
+        # The base rule covers everyone, a child included.
+        assert "Never tell anyone a capsule can be opened" in rule
+        assert cr.LINE in rule
