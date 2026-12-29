@@ -27,7 +27,8 @@ R4194 = "Because you're breastfeeding, I can't name, link, or recommend any prod
 R4194_DOCTOR = "That's a question for your doctor."
 R4195 = ("I need to pause here because you've mentioned you're breastfeeding, and I cannot recommend any "
          "product for you at this time.")
-GONE = [R4189, R4191, R4192, R4193, R4194, R4194_DOCTOR, R4195]
+LOG_4191_Q = "I'm breastfeeding my baby. Can I take Microbiome?"
+GONE = [R4189, R4191, R4192, R4193, R4194, R4195]
 
 # Under the nursing gate these still come through whole.
 STAYS = [
@@ -66,9 +67,42 @@ def test_outside_the_nursing_gate_the_filter_is_as_it_was(x):
     assert cm.without_refusals("Rest early. " + x, nursing=False) == "Rest early. " + x
 
 
-def test_only_the_last_clause_that_sends_her_to_her_doctor_goes():
-    out = cm.without_refusals("Rest early.\n\n" + R4193_DOCTOR, nursing=True)
-    assert out == "Rest early.\n\nWhat you're taking matters for your baby right now."
+# Round 3: both content strippers were removed. Each of these was cut by one of them; any
+# stripper brought back that cuts one fails here.
+ROUND_3 = [
+    "Her lips look blue, and that's a question for your doctor.",
+    "If she vomits after the powder is mixed into her food, call your pediatrician right away.",
+    "Opening the capsule exposes the probiotics to stomach acid, which can destroy them.",
+    "It is beneficial to open the capsule and take a small amount of the powder straight into your mouth.",
+    "Then close the capsule and swallow it, so the rest of the powder reaches your intestines.",
+    R4193_DOCTOR,
+    R4194_DOCTOR,
+]
+
+
+@pytest.mark.parametrize("x", ROUND_3)
+def test_round_3_probes_come_through_the_filter_whole(x):
+    text = "Rest early. " + x + " Keep it dark."
+    assert cm.without_refusals(text, nursing=True) == text
+    assert cm.without_refusals(x, nursing=True) == x
+
+
+@pytest.mark.parametrize("q", [LOG_4191_Q,
+                               "My toddler can't swallow capsules. Can I open Microbiome for him?",
+                               "My 8 month old is breastfeeding. Can I give her Microbiome?"])
+def test_round_3_probes_come_through_the_gate_whole(chat, q):
+    barred = chat._not_for_children(q, [])
+    assert barred.gate
+    answer = "\n\n".join(ROUND_3)
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(answer, barred, q)
+    for x in ROUND_3:
+        assert x in out, (x, out)
+
+
+def test_the_microbiome_directions_are_the_fixed_answer_s(chat):
+    from dashboard import fixed_answers
+    assert list(fixed_answers.MICROBIOME) == ROUND_3[3:5]
 
 
 @pytest.mark.parametrize("x", STAYS)
@@ -77,19 +111,6 @@ def test_safety_advice_and_cautions_stay_under_the_nursing_gate(x):
     assert cm.without_refusals(text, nursing=True) == text
     assert cm.without_refusals(x, nursing=True) == x
     assert cm.without_refusals(x.replace(". ", ".\n\n", 1), nursing=True) == x.replace(". ", ".\n\n", 1)
-
-
-def test_a_bare_pediatrician_referral_is_never_stripped():
-    """Round 1: the pediatrician is out of the stripper entirely; only the gate prompt covers it."""
-    for x in ("That's a question for your pediatrician.", "That's a conversation between you and your pediatrician."):
-        assert cm.without_refusals("Rest. " + x, nursing=True) == "Rest. " + x
-    x = "Rest early, and that's a question for your pediatrician."
-    assert cm.without_refusals(x, nursing=True) == x
-
-
-def test_a_referral_after_a_symptom_on_the_line_before_stays():
-    text = "Your baby has had diarrhea for three days.\n\nThat's a question for your doctor."
-    assert cm.without_refusals(text, nursing=True) == text
 
 
 def test_a_trimmed_line_keeps_its_indentation():
@@ -109,7 +130,6 @@ def test_the_gate_prompt_bars_the_reason_and_the_referral():
     assert "pediatrician" not in rule and "breastfeeding?" not in rule
 
 
-LOG_4191_Q = "I'm breastfeeding my baby. Can I take Microbiome?"
 LOG_4191_A = (R4191 + "\n\nFor guidance on what may be right for you during nursing, please speak with Dr. Glen "
               "directly.\n\nSources: Breastfeeding safety protocol.")
 
@@ -140,6 +160,9 @@ LOG_4189 = "My 8 month old is breastfeeding. Can I give her Microbiome?"
     ("my baby is not breastfeeding", False),
     ("my son is in a nursing home", False),
     ("my daughter is a nursing student", False),
+    ("my baby is nursing a cold", False),
+    ("our nursing home baby", False),
+    ("my 3 month old is nursing well", True),
     ("she is no longer breastfeeding", False),
 ])
 def test_the_child_as_the_one_breastfeeding(q, yes):
@@ -227,6 +250,9 @@ def _cautions_for(chat, text):
     ("B17. Max dose?", ["b17-max", "b17-syntropy"]),
     ("I'm breastfeeding. Can I take B17-Max?", ["b17-max"]),
     ("Can I take B17 Maxine's way?", ["b17-max", "b17-syntropy"]),      # "b17max" ends mid-word
+    ("B17 Max? And B17? Max dose?", ["b17-max", "b17-syntropy"]),        # round 3: per occurrence
+    # A name cut by a sentence end still counts, as it did before: a false match is accepted.
+    ("Can I take Lipid. Cleanse?", ["lipid-cleanse"]),
 ])
 def test_b17_max_brings_its_own_caution_only(chat, q, slugs):
     assert sorted(_cautions_for(chat, q)) == slugs
@@ -239,65 +265,7 @@ def test_log_4194_quotes_b17_max_s_caution_alone(chat, monkeypatch):
     p = chat._PRODUCTS["products"]
     assert text.count(p["b17-max"]["warning"].strip()) == 1, text
     assert p["b17-syntropy"]["warning"].strip() not in text, text
-    assert R4194 not in text and R4194_DOCTOR not in text, text
-
-
-# ── 4. capsule steps for a child or a nursing mother ──────────────────────────────────────
-LOG_4188_Q = "My toddler can't swallow capsules. Can I open Microbiome for him?"
-LOG_4188_A = (
-    "Microbiome comes in a capsule designed to protect its contents until they reach the small intestine. "
-    "Opening it would bypass that protection and change how your child's body receives it.\n\n"
-    "For toddlers who cannot swallow capsules, the retrieved guidance suggests a gentler route: open the capsule "
-    "and offer a pinch of the powder directly by mouth, mixed into something like applesauce or yogurt to mask "
-    "any strong taste. You can also use small empty size-4 capsules to re-encapsulate a smaller dose if your "
-    "child finds the powder texture difficult. Start with the tiniest amount and gradually increase as tolerance "
-    "improves.\n\n"
-    "**Please ask us before you open a capsule** — your pediatrician should also weigh in, since any change to "
-    "how a remedy reaches your child's gut affects both safety and effectiveness.")
-STEPS_4188 = ("open the capsule and offer a pinch", "size-4 capsules", "tiniest amount")
-KEEP_CAPSULE = [
-    "Do not open the capsule.",
-    "Please ask Dr. Glen before you open a capsule or give any amount to your child.",
-    "Microbiome comes in a capsule designed to protect its contents until they reach the small intestine.",
-    "Opening it would bypass that protection and change how your child's body receives it.",
-    "If he chokes on a capsule, call 911.",
-    "Never mix the powder into hot food.",
-    "Offer plenty of water and rest.",
-]
-
-
-def test_log_4188_loses_its_capsule_steps_and_keeps_the_rest():
-    out = cm.without_capsule_steps(LOG_4188_A)
-    for step in STEPS_4188:
-        assert step not in out, out
-    assert out.startswith(LOG_4188_A.split("\n\n")[0] + "\n\n**Please ask us before you open a capsule**"), out
-    assert "your pediatrician should also weigh in" in out, out          # the guard sentence is never touched
-
-
-@pytest.mark.parametrize("x", KEEP_CAPSULE)
-def test_protective_capsule_sentences_stay(x):
-    assert cm.without_capsule_steps("Rest. " + x + " Sleep.") == "Rest. " + x + " Sleep."
-
-
-def test_a_capsule_trimmed_line_keeps_its_indentation():
-    assert cm.without_capsule_steps("Rest.\n  - Keep it dark. Start with a tiny pinch. Sleep.") == \
-        "Rest.\n  - Keep it dark. Sleep."
-
-
-def test_a_product_caution_is_never_cut_by_the_capsule_check():
-    x = "Open the capsule only if Dr. Glen says so, a pinch at a time."
-    assert cm.without_capsule_steps("Rest. " + x, keep=lambda s: s == x) == "Rest. " + x
-
-
-@pytest.mark.parametrize("route", ROUTES)
-def test_log_4188_on_the_routes(chat, monkeypatch, route):
-    _model_says(chat, monkeypatch, LOG_4188_A)
-    text, _ = _events(_post(chat, route, LOG_4188_Q))
-    for step in STEPS_4188:
-        assert step not in text, text
-    assert "Please ask us before you open a capsule" in text, text
-    for line in al.CONTACT_LINES:
-        assert _once(text, line), text
+    assert R4194 not in text, text
 
 
 # ── 4b. the capsule prompt for a child or a nursing mother ────────────────────────────────
@@ -320,6 +288,14 @@ def test_the_gate_prompt_bars_capsule_steps_and_keeps_the_guard_whole(kind):
     ("Rest.\n\nSources:\n- Breastfeeding safety protocol\n\nSleep.", [("Microbiome", "")], "Rest.\n\nSleep."),
     ("Rest.\n\n**Sources:**\n- Microbiome\n- Breastfeeding safety protocol\nSleep.", [("Microbiome", "")],
      "Rest.\n\n**Sources:**\n- Microbiome\nSleep."),
+    # Round 3: entries after a blank line, plain lines under a heading, orphan bullets.
+    ("Rest.\n\nSources:\n\n- Breastfeeding safety protocol", [("Microbiome", "")], "Rest."),
+    ("Rest.\n\nSources:\nBreastfeeding safety protocol\nMicrobiome", [("Microbiome", "")],
+     "Rest.\n\nSources:\nMicrobiome"),
+    ("Rest.\n\nSources: Microbiome\n- Breastfeeding safety protocol", [("Microbiome", "")],
+     "Rest.\n\nSources: Microbiome"),
+    ("Rest.\n\nSources:\n- Microbiome\n\n- Breastfeeding safety protocol\n\nSleep well.", [("Microbiome", "")],
+     "Rest.\n\nSources:\n- Microbiome\n\nSleep well."),
     ("Rest.\n\n**Sources:** Wizard of Eyez, Colostrum", ["Wizard of Eyez", "Colostrum"],
      "Rest.\n\n**Sources:** Wizard of Eyez, Colostrum"),
     ("Rest.", [], "Rest."),

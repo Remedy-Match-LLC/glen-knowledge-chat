@@ -5859,25 +5859,23 @@ def _child_aliases(products, names) -> dict:
 _VIT = re.compile(r"\bvit\b\.?", re.I)
 
 
-def _guard_whole(texts, aliases) -> set:
-    """The (slug, alias) pairs whose alias stands whole inside one sentence of the texts: it starts
-    and ends on a word boundary, and no sentence end falls inside it ("B17? Max" is not
-    "B17 Max")."""
-    found = set()
+def _guard_sentences(texts):
+    """(flat, bounds): every sentence of the texts in the guard's compact form, one per line,
+    and the offsets in it where a word starts or ends. A name that stands whole starts and
+    ends on one of them, with no sentence end inside it ("B17? Max" is not "B17 Max")."""
+    parts, bounds, pos = [], {0}, 0
     for t in texts:
         for sent in re.split(r"(?<=[.!?])\s+|\n+", _and_for_n(str(t or ""))):
-            words = [c for c in (re.sub(r"[^0-9a-z]+", "", w) for w in _guard_words(sent)) if c]
-            if not words:
-                continue
-            bounds, pos = {0}, 0
-            for w in words:
-                pos += len(w)
-                bounds.add(pos)
-            flat = "".join(words)
-            for slug, al in aliases.items():
-                found.update((slug, a) for a in al if (slug, a) not in found and any(
-                    m.start() in bounds and m.start() + len(a) in bounds for m in re.finditer(re.escape(a), flat)))
-    return found
+            for w in _guard_words(sent):
+                c = re.sub(r"[^0-9a-z]+", "", w)
+                if c:
+                    parts.append(c)
+                    pos += len(c)
+                    bounds.add(pos)
+            parts.append("\n")
+            pos += 1
+            bounds.add(pos)
+    return "".join(parts), bounds
 
 
 def _nursing_cautions_named(query, turns, products, names) -> tuple:
@@ -5895,17 +5893,20 @@ def _nursing_cautions_named(query, turns, products, names) -> tuple:
     # Syntropy's caution, because "b17" is one of its aliases. A find inside a longer find of
     # another product ("b17" inside "b17max") is that product's, so it does not count. Both
     # names said, or "b17" on its own, still bring both.
-    spans = {slug: [(m.start(), m.start() + len(a), a) for a in al for m in re.finditer(re.escape(a), said)]
-             for slug, al in aliases.items()}
-    # Only a product named whole, inside one sentence, can claim the shorter find.
-    whole = _guard_whole(texts, {s: {a for a in al if any(a in x for x in said.split("\n"))} for s, al in aliases.items()})
-    longer = [(a, b, slug) for slug, sp in spans.items() for a, b, al in sp if (slug, al) in whole]
+    # Decided per occurrence, by position, in the texts cut into sentences: a find claimed
+    # only where that very occurrence sits inside a longer name standing whole there
+    # ("B17 Max? And B17? Max dose?" keeps B17 Syntropy for its second "B17").
+    flat, bounds = _guard_sentences(texts)
+    hits = {slug: [(m.start(), m.start() + len(a), a) for a in al if a in flat
+                   for m in re.finditer(re.escape(a), flat)] for slug, al in aliases.items()}
+    longer = [(a, b, slug) for slug, sp in hits.items() for a, b, _al in sp if a in bounds and b in bounds]
 
     def inside_another(slug, a, b):
         return any(o != slug and oa <= a and b <= ob and ob - oa > b - a for oa, ob, o in longer)
     got = []
-    for slug in aliases:
-        if slug in links or any(not inside_another(slug, a, b) for a, b, _al in spans[slug]):
+    for slug, al in aliases.items():
+        if slug in links or (any(a in said for a in al)
+                             and (not hits[slug] or any(not inside_another(slug, a, b) for a, b, _x in hits[slug]))):
             got += [(x, str(products[x]["warning"]).strip()) for x in _with_bundle_parts([slug], products)
                     if _caution_match.not_while_breastfeeding((products.get(x) or {}).get("warning"))]
     return tuple(dict.fromkeys(got))
@@ -6065,7 +6066,6 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     # breastfeeding they give as the reason is what 2a or the caution below answers.
     text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution,
                                            nursing=kind == "nursing" or bool(getattr(barred, "nursing", False)))
-    text = _caution_match.without_capsule_steps(text, keep=_is_a_caution)     # log 4188
     text = _sources_retrieved_only(text)
     cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
     if not _allowlist.gate_tail(kind, allowed, cautions, may_2a=True):
@@ -6128,36 +6128,55 @@ def _sources_retrieved_only(text) -> str:
 
     def real(entry):
         return flat(_rs._LINK_TARGET.sub("]", entry)) in real_names
-    out, listing, kept_items, heading = [], False, [], None
-    lines = t.split("\n")
+    # Round 3: a Sources label starts a list. After it, every bullet line counts as an entry,
+    # across blank lines, until a paragraph that is not a bullet; a heading with nothing after
+    # its colon also takes the plain lines right under it. A bullet that names no retrieved
+    # source goes, and so does the label when no entry of it is left.
+    bullet = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+(.*)$")
+    out, block = [], None          # block: [label line or None, kept inline, kept lines, held blanks, plain ok]
 
-    def close_list():
-        if heading is not None and kept_items:
-            out.append(heading)
-            out.extend(kept_items)
-    for line in lines:
-        if listing:
-            item = re.match(r"^\s*(?:[-*\u2022]|\d+[.)])\s+(.*)$", line)
-            if item:
-                if real(item.group(1).strip(" .*_")):
-                    kept_items.append(line)
+    def close():
+        if block is None:
+            return
+        label_line, inline, items, _blanks, _plain = block
+        if inline is not None:
+            out.append(inline)
+        elif items:
+            out.append(label_line)
+        out.extend(items)
+    for line in t.split("\n"):
+        if block is not None:
+            if "\u27e6" in line:
+                close()
+                out.extend(block[3])
+                block = None
+            elif not line.strip():
+                block[3].append(line)
+                block[4] = False                    # plain lines only right under the heading
                 continue
-            close_list()
-            listing, kept_items, heading = False, [], None
-        m = _rs._LABEL.match(line)
+            else:
+                item = bullet.match(line)
+                if item or block[4]:
+                    if item:
+                        block[4] = False            # a list of bullets ends at its first plain line
+                    text_ = (item.group(1) if item else line).strip(" .*_")
+                    if text_ and real(text_):
+                        block[2].append(line)
+                    continue
+                close()
+                out.extend(block[3])
+                block = None
+        m = _rs._LABEL.match(line) if block is None else None
         if not m:
             out.append(line)
             continue
         label, body, tail = m.groups()
         if not body.strip(" .*_"):
-            # A heading with its entries as bullet lines under it (round 2).
-            listing, kept_items, heading = True, [], line
+            block = [line, None, [], [], True]
             continue
         kept = [e.strip() for e in _rs._entries(body) if e.strip(" .*_") and real(e.strip(" .*_"))]
-        if kept:
-            out.append(label + ", ".join(kept) + tail)
-    if listing:
-        close_list()
+        block = [label.rstrip() + tail.strip(), (label + ", ".join(kept) + tail) if kept else None, [], [], False]
+    close()
     return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip("\n").rstrip()
 
 

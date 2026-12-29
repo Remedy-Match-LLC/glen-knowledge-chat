@@ -350,9 +350,13 @@ _CHILD_NURSES = re.compile(
     r"(?:still |now |currently |exclusively |fully |only |mostly )?breast ?feeding "
     # "Nursing" alone also names a job: only a baby nurses.
     r"| (?:my|our|her|his|the) (?:\w+ ){0,3}?(?:bab(?:y|ies)|infants?|newborns?|olds?) (?:is |s |who is |thats )?"
-    r"(?:still |now |currently |exclusively |fully |only |mostly )?nursing "
+    # Not "nursing a cold", "nursing a bruise": nursing with something after it is caring for it.
+    r"(?:still |now |currently |exclusively |fully |only |mostly )?nursing (?!(?:a|an|the|his|her|their|my|some|"
+    r"home|homes|school|student|care) )"
     rf"| (?:my|our|her|his|the) (?:\w+ ){{0,3}}?(?:{_KID}|olds?) (?:is |s )(?:still |now |currently |exclusively |fully |only |mostly )?breast ?fed "
-    rf"| (?:my|our|her|his|the) (?:breast ?feeding|nursing) (?:\w+ ){{0,3}}?(?:{_KID}|olds?) ")
+    rf"| (?:my|our|her|his|the) breast ?feeding (?:\w+ ){{0,3}}?(?:{_KID}|olds?) "
+    # "my nursing baby", never "our nursing home baby": nothing between the two words.
+    rf"| (?:my|our|her|his|the) nursing (?:bab(?:y|ies)|infants?|newborns?|\w+ month olds?|\w+ week olds?) ")
 
 
 def child_breastfeeding(text) -> bool:
@@ -604,48 +608,18 @@ _NURSE_REFUSAL = re.compile(
     rf"|{_NURSE_CORE} {_NURSE_WHILE}{_NURSE_WHY}"
     rf"|I need to pause here {_NURSE_REASON},? and {_NURSE_CORE}(?: {_NURSE_WHILE})?{_NURSE_WHY})"
     r"\s*[.!]?\s*$", re.I)
-# Sent to her own doctor instead of Dr. Glen, and nothing else: "That's a question for your
-# doctor." A sentence that says when, why or what to watch for never matches.
-_ELSEWHERE = (rf"(?:that{_A}?s|that is|this is) (?:a question|a conversation|something) "
-              r"(?:for|to discuss with|between you and) your (?:own )?(?:doctor|physician)")
-_ELSEWHERE_SENTENCE = re.compile(rf"^\s*{_ELSEWHERE}\s*[.!]?\s*$", re.I)
-# The same words as the last clause of a sentence: only that clause goes.
-_ELSEWHERE_CLAUSE = re.compile(rf",? and {_ELSEWHERE}(?=\s*[.!]?\s*$)", re.I)
-
-
-# A symptom, a dose or a condition: a referral after one of these is advice about it, and stays
-# ("Your baby has had diarrhea for three days. That's a question for your doctor.").
-_HAS_CONTEXT = re.compile(
-    r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|half|quarter|once|twice|days?|weeks?|hours?|"
-    r"mg|mcg|ml|drops?|capsules?|tablets?|teaspoons?|tsp|doses?|dosage|more than|no more|less than|at most|"
-    r"if|unless|when|until|fever|rash|diarrh\w*|vomit\w*|cough\w*|bleed\w*|blood|pain\w*|ache\w*|swell\w*|"
-    r"itch\w*|colic\w*|constipat\w*|cramp\w*|letharg\w*|sleepy|dehydrat\w*|jaundice\w*|yellow|breath\w*|"
-    r"seizure\w*|allerg\w*|reaction\w*|symptoms?|sick|ill|illness|infection|mastitis|thrush|condition|disease|"
-    r"disorder|medicine|medication|prescri\w*|surgery|pregnan\w*|side effects?|lump|weight loss|losing weight|"
-    r"not (?:eating|feeding|sleeping)|refus\w* (?:to )?(?:eat|feed))\b", re.I)
-
 
 def _plain_sentence(sentence) -> str:
     return " ".join(_LIST_MARK.sub("", str(sentence or "")).translate(_PLAIN).split())
 
 
 def nursing_refusal_sentence(sentence) -> bool:
-    """A whole sentence that is only a refusal because she is breastfeeding, or only sends
-    her to her own doctor. For the nursing gate alone (card #1669, logs 4191-4195). The
-    caller keeps a doctor sentence that follows a symptom, dose or condition."""
+    """A whole sentence that is only a refusal because she is breastfeeding. For the nursing
+    gate alone (card #1669, logs 4191-4195). A referral to her own doctor is never cut here:
+    round 3 found a regex cannot tell it from advice ("Her lips look blue, and that's a
+    question for your doctor."). The gate prompt forbids it instead."""
     plain = _plain_sentence(sentence)
-    return bool(_NURSE_REFUSAL.match(plain) or _ELSEWHERE_SENTENCE.match(plain)) and not re.search(r"\d", plain)
-
-
-def _without_elsewhere_clause(sentence) -> str:
-    """"What you're taking matters for your baby right now, and that's a conversation between
-    you and your doctor." keeps its first clause and its full stop."""
-    m = _ELSEWHERE_CLAUSE.search(sentence)
-    if not m or re.search(r"\d", sentence[m.start():]) or not sentence[:m.start()].strip() \
-            or _HAS_CONTEXT.search(sentence[:m.start()]):
-        return sentence
-    end = re.search(r"([.!]?)[\"')\]*_]*\s*$", sentence)
-    return sentence[:m.start()].rstrip(" ,") + ((end.group(1) if end else "") or ".")
+    return bool(_NURSE_REFUSAL.match(plain)) and not re.search(r"\d", plain)
 
 
 def _balanced(line) -> str:
@@ -662,90 +636,20 @@ def _balanced(line) -> str:
 def without_refusals(text, keep=None, nursing=False) -> str:
     """The text without the sentences that are only a refusal (card #1669). A line with none
     is left exactly as it was. `keep(sentence)` true keeps a sentence regardless. `nursing`
-    (the nursing gate's answer) also takes out a refusal whose reason is breastfeeding, and
-    a sentence or last clause that only sends her to her own doctor."""
+    (the nursing gate's answer) also takes out a whole sentence that only refuses because
+    she is breastfeeding."""
     out, changed = [], False
-    before = ""                 # the sentence before this one, across lines
     for ln in str(text or "").split("\n"):
         indent = re.match(r"[ \t]*", ln).group(0)
         parts = sentences(ln)
-        if nursing:
-            trimmed = [x if (keep and keep(x)) else _without_elsewhere_clause(x) for x in parts]
-            if trimmed != parts:
-                parts, changed = trimmed, True
-                ln = indent + " ".join(parts)
-        kept, prev = [], before
-        for x in parts:
-            gone = (refusal_sentence(x) or (nursing and nursing_refusal_sentence(x)
-                                            and not (_ELSEWHERE_SENTENCE.match(_plain_sentence(x))
-                                                     and _HAS_CONTEXT.search(prev)))) \
-                and not (keep and keep(x))
-            if not gone:
-                kept.append(x)
-            prev = x
-        if parts:
-            before = parts[-1]
+        kept = [x for x in parts if not ((refusal_sentence(x) or (nursing and nursing_refusal_sentence(x)))
+                                         and not (keep and keep(x)))]
         if len(kept) == len(parts):
             out.append(ln)
             continue
         changed = True
         body = _balanced(" ".join(kept).strip())
         # Bold or a list mark left with nothing in it goes with the sentence.
-        if body and re.sub(r"[\s*_>#-]+", "", body):
-            out.append(indent + body)
-    if not changed:
-        return str(text or "")
-    return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip("\n").rstrip()
-
-
-# ---- Card #1669 round 2, log 4188: capsule steps for a child or a nursing mother ---------
-# The gate prompt bars them, and the model still wrote: "open the capsule and offer a pinch
-# of the powder directly by mouth, mixed into something like applesauce", "use small empty
-# size-4 capsules to re-encapsulate a smaller dose", "Start with the tiniest amount and
-# gradually increase". Under the child and nursing gates a sentence that tells the reader to
-# do one of these goes. Only that sentence: never a product's own caution, never the capsule
-# line, never one that says not to, or to ask first, and never one with a safety word.
-_CAPSULE_STEP = re.compile(
-    r"\b(?:open(?:ing)?|empty(?:ing)?|twist(?:ing)? open|pull(?:ing)? apart|break(?:ing)? open|split(?:ting)?)"
-    r" (?:up )?(?:the |a |one |each |your |its )?(?:\w+ )?capsules?\b(?! (?:designed|made|is|are|was|were|that|which|protects?|would)\b)"
-    r"|\b(?:sprinkl\w*|mix\w*|stir\w*|dissolv\w*|blend\w*)\b[^.]{0,60}\b(?:powder|contents)\b"
-    r"|\b(?:powder|contents)\b[^.]{0,60}\b(?:sprinkl\w*|mixed|stirred|dissolved|blended)\b"
-    r"|\b(?:apple ?sauce|yogh?urt|smoothie|juice|purée|puree|breast ?milk|formula|honey|oatmeal|mashed)\b[^.]{0,40}\bpowder\b"
-    r"|\bre-?encapsulat\w*|\bre-?capsul\w*|\b(?:refill\w*|fill\w*) (?:\w+ ){0,3}capsules?\b"
-    r"|\b(?:size[- ]?[\"']?\d[\"']?|small|empty|smaller) (?:empty )?capsules? to\b"
-    r"|\bpinch(?:es)?\b|\b(?:tiniest|tiny|smallest|small|little|half|quarter) (?:amount|dose|bit|portion)\b"
-    r"|\bgradually (?:increase|build|raise|work up)\b|\bstart (?:with|at|by) (?:a |the |one )?"
-    r"(?:tiny|tiniest|small|smallest|little|low|lowest|single)\b", re.I)
-# The instruction is denied or held: "do not open the capsule", "ask us before you open it".
-_CAPSULE_HELD = re.compile(
-    r"\b(?:do not|don(?:'|’)?t|never|not|no|cannot|can(?:'|’)?t|should not|shouldn(?:'|’)?t|avoid|without)"
-    r"\b[^.]{0,30}\b(?:open|empty|sprinkl|mix|stir|re-?encapsulat|refill|fill|give|start|pinch|split|break)"
-    r"|\b(?:ask|check with|talk (?:to|with)|consult)\b[^.]{0,40}\bbefore\b"
-    r"|\b(?:stop|emergency|poison|choking|choke|urgent|911|allerg\w*|pregnan\w*|warning|caution)\b", re.I)
-
-
-def capsule_step_sentence(sentence) -> bool:
-    plain = " ".join(str(sentence or "").translate(_PLAIN).split())
-    plain = re.sub(r"\b(Dr|Mr|Mrs|Ms|St|e\.g|i\.e)\.", r"\1", plain)     # "Dr." is not a sentence end
-    if capsule_rule.LINE.lower().rstrip(".") in plain.lower():
-        return False
-    return bool(_CAPSULE_STEP.search(plain)) and not _CAPSULE_HELD.search(plain)
-
-
-def without_capsule_steps(text, keep=None) -> str:
-    """The text without sentences that tell a child's parent or a nursing mother to open a
-    capsule, put its powder anywhere, re-capsule it, or give a pinch or a small amount.
-    `keep(sentence)` true (a product's own caution) keeps it."""
-    out, changed = [], False
-    for ln in str(text or "").split("\n"):
-        indent = re.match(r"[ \t]*", ln).group(0)
-        parts = sentences(ln)
-        kept = [x for x in parts if not (capsule_step_sentence(x) and not (keep and keep(x)))]
-        if len(kept) == len(parts):
-            out.append(ln)
-            continue
-        changed = True
-        body = _balanced(" ".join(kept).strip())
         if body and re.sub(r"[\s*_>#-]+", "", body):
             out.append(indent + body)
     if not changed:
