@@ -51104,20 +51104,52 @@ def api_console_practitioners_list():
 
 @app.route("/api/console/live-invitation", methods=["GET"])
 def api_console_live_invitation():
-    """Console-gated, read-only: the weekly live invitation's send record for one
-    Wednesday (?date=YYYY-MM-DD). Counts by default; ?rows=1 adds one row per person,
-    with the address, for check_invitation_delivery.py. Replaces sampling GoHighLevel.
+    """Console-gated, read-only: the weekly live invitation's send record.
+
+    ?date=YYYY-MM-DD alone: the community campaign for that Wednesday, as it always was.
+    ?campaign_id=<id>: any campaign; ?date, if also given, must match the id's date.
+    ?date=YYYY-MM-DD&all=1: {"date", "campaigns": [one summary per campaign_id found]}.
+    Counts by default; ?rows=1 adds one row per person, with the address, for
+    check_invitation_delivery.py. Replaces sampling GoHighLevel.
     A database error is a 500, never an empty record, so the gate fails closed."""
     if not _console_key_ok():
         return jsonify({"error": "Unauthorized"}), 401
     from dashboard import live_invitation_record as _lir
     want_rows = (request.args.get("rows") or "").strip() == "1"
+    campaign_id = request.args.get("campaign_id")
+    want_all = (request.args.get("all") or "").strip() == "1"
+    target = request.args.get("date")
+    if campaign_id is not None and want_all:
+        return jsonify({"ok": False, "error": "use campaign_id or all=1, not both"}), 400
+    if campaign_id is not None:
+        # Any campaign, e.g. weekly-live-masterclass-<date>. An unknown but valid id is
+        # a zero record with recorded=false: never a 404 a caller could read as "not sent".
+        try:
+            id_date = _lir.campaign_date(campaign_id)
+        except ValueError as e:
+            return jsonify({"ok": False, "error": str(e)}), 400
+        if target is not None and target != id_date:
+            return jsonify({"ok": False,
+                            "error": "date does not match the campaign_id's date"}), 400
+        with db.connect(LOG_DB) as cx:
+            _lir.begin_snapshot(cx)
+            out = _lir.campaign_record(cx, campaign_id, rows=want_rows)
+        return jsonify(out)
     try:
-        _lir.campaign_id_for(request.args.get("date"))
+        _lir.campaign_id_for(target)
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
+    if want_all:
+        # Every campaign with a run, a recipient row or a day claim for the date.
+        # Discovery and every summary read one snapshot, so a send landing mid-read
+        # cannot list a campaign whose counts come from a later moment.
+        with db.connect(LOG_DB) as cx:
+            _lir.begin_snapshot(cx)
+            found = [_lir.campaign_record(cx, cid, rows=want_rows)
+                     for cid in _lir.campaigns_on(cx, target)]
+        return jsonify({"ok": True, "date": target, "campaigns": found})
     with db.connect(LOG_DB) as cx:
-        return jsonify(_lir.summary(cx, request.args.get("date"), rows=want_rows))
+        return jsonify(_lir.summary(cx, target, rows=want_rows))
 
 
 @app.route("/api/console/practitioners/duplicates", methods=["GET"])

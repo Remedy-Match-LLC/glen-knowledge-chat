@@ -33,12 +33,84 @@ def campaign_id_for(target):
     return f"weekly-live-community-{text}"
 
 
+# Any campaign the sender writes: lowercase letters, digits and hyphens, ending in the
+# Wednesday it is for. ASCII digits only, matched whole, so no trailing newline slips by.
+_CAMPAIGN = re.compile(r"[a-z0-9][a-z0-9-]*-([0-9]{4}-[0-9]{2}-[0-9]{2})")
+CAMPAIGN_ID_MAX = 80
+
+
+def campaign_date(campaign_id):
+    """The ISO date a campaign id ends in. ValueError unless the id is strictly valid."""
+    text = campaign_id if isinstance(campaign_id, str) else ""
+    m = _CAMPAIGN.fullmatch(text)
+    if not m or len(text) > CAMPAIGN_ID_MAX:
+        raise ValueError("campaign_id must be lowercase letters, digits and hyphens, "
+                         f"at most {CAMPAIGN_ID_MAX} characters, ending in YYYY-MM-DD")
+    try:
+        date.fromisoformat(m.group(1))
+    except ValueError:
+        raise ValueError("campaign_id must end in a valid date") from None
+    return m.group(1)
+
+
+def begin_snapshot(cx):
+    """Open one read-only snapshot, so several reads see the same moment.
+
+    db.connect gives a plain sqlite3 connection, or on Postgres a pooled psycopg
+    connection, not autocommit, whose setup was committed and whose first statement
+    opens a READ COMMITTED transaction. SET TRANSACTION as that first statement makes
+    it REPEATABLE READ, READ ONLY. On SQLite an explicit BEGIN holds one read
+    snapshot until the context manager's commit. Call it before any other statement."""
+    from dashboard import db
+    if db.backend_of(cx) == "postgres":
+        cx.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    else:
+        cx.execute("BEGIN")
+
+
+def campaign_record(cx, campaign_id, *, rows=False):
+    """summary_for_campaign() plus `claims` and `recorded`, for ?campaign_id and all=1.
+
+    A day claim is evidence too: the sender claims a person before it mails them. So
+    `recorded` is true when a run, a recipient row or a claim exists."""
+    out = summary_for_campaign(cx, campaign_id, rows=rows)
+    out["claims"] = int(cx.execute(
+        "SELECT COUNT(*) FROM weekly_live_invitation_day_claims WHERE campaign_id=?",
+        (campaign_id,)).fetchone()[0])
+    out["recorded"] = bool(out["run"] or out["recipients"] or out["claims"])
+    return out
+
+
+def campaigns_on(cx, target):
+    """Every campaign_id with a run, a recipient row or a day claim for this date.
+
+    Runs and claims carry target_date; recipient rows carry only the id, whose suffix is
+    the date. A database error raises, so the caller never reads "none" from a failure."""
+    campaign_date("x-" + str(target or ""))      # the same date check, ValueError if bad
+    found = set()
+    for sql, arg in (
+            ("SELECT DISTINCT campaign_id FROM weekly_live_invitation_runs "
+             "WHERE target_date=?", target),
+            ("SELECT DISTINCT campaign_id FROM weekly_live_invitation_recipients "
+             "WHERE campaign_id LIKE ?", "%-" + target),
+            ("SELECT DISTINCT campaign_id FROM weekly_live_invitation_day_claims "
+             "WHERE target_date=?", target)):
+        for (cid,) in cx.execute(sql, (arg,)).fetchall():
+            if cid:
+                found.add(str(cid))
+    return sorted(found)
+
+
 def summary(cx, target, *, rows=False):
-    """Counts for one Wednesday's campaign; per-person rows only when asked.
+    """Counts for one Wednesday's community campaign; per-person rows only when asked.
 
     `rows` carries addresses, for check_invitation_delivery.py's git-ignored file. The
     counts never do."""
-    campaign_id = campaign_id_for(target)
+    return summary_for_campaign(cx, campaign_id_for(target), rows=rows)
+
+
+def summary_for_campaign(cx, campaign_id, *, rows=False):
+    """summary() for any campaign id. The caller validates the id."""
     run = cx.execute(
         "SELECT status, started_at, updated_at, counts_json FROM weekly_live_invitation_runs "
         "WHERE campaign_id=?", (campaign_id,)).fetchone()
