@@ -3522,23 +3522,65 @@ function portalIntakeIsActive(){
   return !!panel && !panel.hidden;
 }
 
-// A member placing the cursor or typing must never have the page rebuilt under
-// them (member report 2026-12-30: "when I go to place the cursor so that I can
-// write something, the page scrolls to another area"). render() replaces #app
-// and the shell composer, which wipes typed text and focus, and its panel
-// restore scrolls the panel into view. Background refreshes check this first.
-function portalHasActiveEditing(){
-  const isEditable = el => !!el && el !== document.body && (
-    el.isContentEditable ||
-    el.tagName === "TEXTAREA" || el.tagName === "SELECT" ||
-    (el.tagName === "INPUT" && !/^(button|submit|reset|checkbox|radio|file|image|hidden|range|color)$/i.test(el.type || "")));
-  if(isEditable(document.activeElement)) return true;
-  // Focus may have left for an iframe or another app while text stays unsent.
-  // Only fields on screen count: a hidden panel's prefilled form is not typing.
-  const roots = [document.getElementById("app"), document.getElementById("portalShellMount")];
-  return roots.some(root => root && Array.from(root.querySelectorAll("input, textarea")).some(el =>
-    isEditable(el) && el.getClientRects().length > 0 && el.value !== el.defaultValue));
+// A member typing must never have the page rebuilt under her (member report
+// 2026-12-30: "when I go to place the cursor so that I can write something, the
+// page scrolls to another area"). render() replaces #app and the shell composer,
+// which wipes typed text, and its panel restore scrolls the panel into view.
+//
+// Only text the member typed herself counts. A field is marked on a trusted
+// "input" event and unmarked when it is sent or submitted. Text set by code or by
+// browser autofill, read-only and disabled fields, and a focused but empty field
+// all count as idle, so refresh-on-return (PR #1355) keeps working after she has
+// clicked into the chat box once. A chat reply still streaming also blocks a
+// rebuild, because the rebuild would detach the bubble it is streaming into.
+const _portalTypedFields = new WeakSet();
+let _portalRefreshOwed = false;
+function portalFieldIsTextEntry(el){
+  if(!el || el.nodeType !== 1) return false;
+  if(el.isContentEditable) return true;
+  if(el.tagName === "TEXTAREA") return true;
+  return el.tagName === "INPUT" &&
+    !/^(button|submit|reset|checkbox|radio|file|image|hidden|range|color)$/i.test(el.type || "");
 }
+function portalFieldIsWritable(el){
+  return portalFieldIsTextEntry(el) && !el.disabled && !el.readOnly;
+}
+function portalFieldText(el){
+  return el.isContentEditable ? (el.textContent || "") : (el.value || "");
+}
+function portalForgetTypedText(el){
+  if(el) _portalTypedFields.delete(el);
+}
+function portalHasActiveEditing(){
+  if(window.__portalChatInFlight) return true;
+  // Only fields on screen count: a hidden panel's form is not being typed in.
+  const roots = [document.getElementById("app"), document.getElementById("portalShellMount")];
+  return roots.some(root => root && Array.from(root.querySelectorAll("input, textarea, [contenteditable]")).some(el =>
+    _portalTypedFields.has(el) && portalFieldIsWritable(el) &&
+    el.getClientRects().length > 0 && portalFieldText(el).trim() !== ""));
+}
+// A background load skipped for editing is owed, not dropped. It runs once the
+// member stops: focus leaves a field, or a form is submitted, with nothing left
+// unsent. The chat send itself does not trigger it: the redraw would replace the
+// answer she has just started reading. Her next blur or return does.
+function portalSettleOwedRefresh(){
+  if(!_portalRefreshOwed || portalHasActiveEditing()) return;
+  _portalRefreshOwed = false;
+  load({preserveActiveIntake:true, preserveActivePanel:true, background:true});
+}
+function portalSettleOwedRefreshSoon(){
+  // Deferred: on focusout, activeElement and a just-cleared value settle after the event.
+  if(_portalRefreshOwed) window.setTimeout(portalSettleOwedRefresh, 0);
+}
+document.addEventListener("input", function(e){
+  if(e.isTrusted && portalFieldIsWritable(e.target)) _portalTypedFields.add(e.target);
+}, true);
+document.addEventListener("submit", function(e){
+  const form = e.target;
+  if(form && form.elements) Array.from(form.elements).forEach(portalForgetTypedText);
+  portalSettleOwedRefreshSoon();
+}, true);
+document.addEventListener("focusout", portalSettleOwedRefreshSoon, true);
 
 function portalDetailPanelIsActive(){
   const panel = Array.from(document.querySelectorAll('[data-panel]'))
@@ -3558,7 +3600,7 @@ async function load(options){
   // or using it. Rebuilding #app resets the visible panel and destroys local UI
   // state; the next background refresh can safely run once they return home.
   if(options.preserveActivePanel && portalDetailPanelIsActive()) return false;
-  if(options.background && portalHasActiveEditing()) return false;
+  if(options.background && portalHasActiveEditing()){ _portalRefreshOwed = true; return false; }
   // Two independent sources: content (biofield + reorder, token-or-session) and
   // the role-aware view (account/orders/upgrade, identity seam). Which one MUST
   // succeed depends on the page: a token link lives on its content; the logged-in
@@ -3601,13 +3643,22 @@ async function load(options){
   }
   if(options.preserveActiveIntake && portalIntakeIsActive()) return false;
   if(options.preserveActivePanel && portalDetailPanelIsActive()) return false;
-  if(options.background && portalHasActiveEditing()) return false;
+  if(options.background && portalHasActiveEditing()){ _portalRefreshOwed = true; return false; }
   _recoPayload = recoResult.kind === "ok" ? recoResult.data : null;
   _onboardingPayload = onboardingResult.kind === "ok" ? onboardingResult.data : null;
   // render()'s panel restore calls scrollIntoView. A refresh the member did not
   // ask for must leave the page where they were reading it.
+  // An idle member may still have the cursor in an empty field: put it back.
   const keepScrollY = options.background ? (window.scrollY || 0) : null;
+  const active = document.activeElement;
+  const keepFocusId = options.background && portalFieldIsTextEntry(active) && active.id ? active.id : null;
   render(dataResult.data, viewResult.data);
+  if(keepFocusId){
+    const again = document.getElementById(keepFocusId);
+    if(again && again !== document.activeElement && portalFieldIsWritable(again)){
+      try{ again.focus({preventScroll:true}); }catch(e){}
+    }
+  }
   if(keepScrollY !== null) window.scrollTo(window.scrollX || 0, keepScrollY);
   window.__portalLastLoadedAt = Date.now();
   // Content and account/view can degrade independently. Recommendations are
@@ -3636,7 +3687,7 @@ function refreshPortalWhenReturning(){
   const lastLoadedAt = Number(window.__portalLastLoadedAt || 0);
   if(Date.now() - lastLoadedAt < 30000) return;
   if(portalDetailPanelIsActive()) return;
-  if(portalHasActiveEditing()) return;
+  if(portalHasActiveEditing()){ _portalRefreshOwed = true; return; }
   load({preserveActiveIntake:true, background:true});
 }
 document.addEventListener("visibilitychange", refreshPortalWhenReturning);
@@ -3651,6 +3702,9 @@ function pollPending(){
   // client is working in Intake. The next interval tick after they leave will
   // refresh the pending analysis normally.
   if(portalIntakeIsActive()) return;
+  // Same for a member typing elsewhere: a skipped tick must not spend a retry,
+  // or the timer runs out and the "Preparing" card is left up for good.
+  if(portalHasActiveEditing()){ _portalRefreshOwed = true; return; }
   _ppPolls++;
   if(_ppPolls > PP_MAX){
     clearInterval(_ppTimer); _ppTimer = null;
@@ -9863,6 +9917,7 @@ function _wireChatCardBoxOnce(){
     if(!text && !(window.PortalChatAttach && window.PortalChatAttach.ready().length)) return;
     real.value = text;
     box.value = "";
+    portalForgetTypedText(box);
     sendChatMessage();
   }
   document.addEventListener("click", function(e){
@@ -9986,6 +10041,8 @@ async function sendChatMessage(){
   var routedDoor = (window.PortalShell && window.__portalView && window.__portalView.shell_enabled)
     ? window.PortalShell.routeIntent(query) : null;
   input.value = "";
+  portalForgetTypedText(input);
+  window.__portalChatInFlight = true;
   input.disabled = true;
   sendBtn.disabled = true;
   var completed = false;
@@ -9999,7 +10056,11 @@ async function sendChatMessage(){
     // Do not make the member retype a message after a network, deployment, or
     // AI-provider interruption. Only restore it when she has not started typing
     // something new while the request was in flight.
-    if(input && !(input.value || "").trim()) input.value = query;
+    if(input && !(input.value || "").trim()){
+      input.value = query;
+      // Her own words, restored: protect them like text she typed.
+      _portalTypedFields.add(input);
+    }
   }
   var assistantBubble = null;
   try{
@@ -10116,6 +10177,7 @@ async function sendChatMessage(){
     try{ showChatRetry("The connection was interrupted. Your message is ready to retry."); }
     catch(innerErr){ /* never break the portal */ }
   } finally {
+    window.__portalChatInFlight = false;
     if(input) input.disabled = false;
     if(sendBtn) sendBtn.disabled = false;
     if(input) input.focus();
