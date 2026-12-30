@@ -509,8 +509,8 @@ def test_a_caution_already_in_the_answer_stays_where_it_is(chat):
     lead = "The caution on the product page for Reverse AGE is:"
     answer = lead + "\n\n" + caution + "\n\nRest early."
     out = chat._with_gate_tail(answer, barred)
-    # Card #1740: the question names Reverse AGE, so the model's "Rest early." goes.
-    assert out == lead + "\n\n" + caution + "\n\n" + "\n\n".join(al.CONTACT_LINES), out
+    # Card #1740 review round 2: the quoted caution's own urgent words keep the answer as it was.
+    assert out.startswith(lead + "\n\n" + caution + "\n\nRest early.\n\n" + al.CONTACT_LINES[0]), out
     assert out.count(caution) == 1
     assert chat._with_gate_tail(out, barred) == out
 
@@ -634,9 +634,8 @@ def test_the_cut_of_other_cautions_spares_a_kept_one_that_holds_them(chat, monke
     assert inner in caution                                       # the case: one inside the other
     out = chat._without_barred(lead + "\n\n" + caution + "\n\nRest when you can.", barred, q)
     assert out.count(caution) == 1, out
-    # Card #1740: the question names Sustain, so the model's own sentence goes.
-    assert out.startswith(lead + "\n\n" + caution + "\n\n" + al.CONTACT_LINES[0]), out
-    assert "Rest when you can" not in out, out
+    # Card #1740 review round 2: the quoted caution's own urgent words keep the answer as it was.
+    assert out.startswith(lead + "\n\n" + caution + "\n\nRest when you can.\n\n" + al.CONTACT_LINES[0]), out
     # Naming Breast Support too makes the cut run: its caution goes, except inside Sustain's.
     out = chat._without_barred(lead + "\n\n" + caution + "\n\nBreast Support may also help.", barred, q)
     assert "Breast Support may also help" not in out, out

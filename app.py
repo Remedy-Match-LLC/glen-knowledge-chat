@@ -5838,7 +5838,6 @@ _GUARD_STOP = frozenset(_guard_words(
     "complex lipid tolerance nerve scar silk vitality clarity macular reduction easy free rise"))
 _GUARD_ALIASES = {"key": None, "aliases": {}}
 _CHILD_ALIASES = {"key": None, "aliases": {}}        # the same, for a child's caution (2a check)
-_ANY_ALIASES = {"key": None, "aliases": {}}          # the same, for every product (card #1740)
 
 
 def _guard_aliases(products, names, rule=None) -> dict:
@@ -5919,7 +5918,7 @@ def _nursing_cautions_named(query, turns, products, names) -> tuple:
     return tuple(dict.fromkeys(got))
 
 
-def _slugs_named(texts, aliases, whole=False) -> list:
+def _slugs_named(texts, aliases) -> list:
     """The slugs of `aliases` ({slug: {compact alias}}) named anywhere in the texts, or linked.
     The matcher of card #1669 (#2502), shared by the nursing guard and card #1740."""
     texts = [str(t or "") for t in texts]
@@ -5939,56 +5938,34 @@ def _slugs_named(texts, aliases, whole=False) -> list:
 
     def inside_another(slug, a, b):
         return any(o != slug and oa <= a and b <= ob and ob - oa > b - a for oa, ob, o in longer)
-    if whole:
-        # Card #1740: only a find that stands whole, on word bounds, and is no part of a longer one.
-        return [slug for slug in aliases if slug in links or any(
-            a in bounds and b in bounds and not inside_another(slug, a, b) for a, b, _x in hits[slug])]
     return [slug for slug, al in aliases.items()
             if slug in links or (any(a in said for a in al)
                                  and (not hits[slug] or any(not inside_another(slug, a, b) for a, b, _x in hits[slug])))]
 
 
-def _name_aliases(products, names) -> dict:
-    """Card #1740: {slug: {compact alias}} for every product: each of its names of two or more
-    words, and each leading run of two or more of its words, built as _guard_aliases builds
-    them. A one-word name is left to the gate's own test (asked_about): "can't sleep" and
-    "my energy" are not products."""
-    key = (id(products), len(products))
-    if _ANY_ALIASES["key"] == key:
-        return _ANY_ALIASES["aliases"]
-    out = {}
-    for slug in products:
-        got = set()
-        for nm in names.get(slug) or [slug]:
-            words = [w for w in _guard_words(_and_for_n(nm)) if re.search(r"[0-9a-z]", w)]
-            if len(words) < 2:
-                continue
-            got.add(_guard_compact(nm))
-            got.update(_guard_compact(" ".join(words[:i])) for i in range(2, len(words))
-                       if words[i - 1] not in ("and", "of", "the", "for"))
-        out[slug] = {a for a in got if len(a) >= 4}
-    _ANY_ALIASES.update(key=key, aliases=out)
-    return out
-
-
 def _question_names_products(query) -> list:
-    """Card #1740: the slugs of the products the visitor's question names. The matcher of
-    #2502 (_slugs_named) with its own aliases for every product whose caution bars a nursing
-    mother or limits a child, as the guard reads them; every other product by a whole name of
-    two or more words standing whole; a one-word name only where the gate's own test
-    (asked_about) says she asks about it; and a linked product page. A false match is
-    accepted: it shows Glen's approved lines without the model's text."""
+    """Card #1740: the slugs of the products the visitor's question names as products. Every
+    catalogue name, and each leading run of two or more words of a longer one ("Vitamin D"
+    of "Vitamin D Syntropy"), is read by caution_match.named_as_product, which the gate's own
+    asked_about must agree with (review round 2: "my heart health", "can vitamin D help" and
+    "sleep deprivation" are no products). A find inside a longer find of another product is
+    that product's, as in #2502 ("B17" inside "B17 Max"). A linked product page counts."""
     products = (_PRODUCTS or {}).get("products", {}) or {}
-    names = _all_product_names(products)
-    q = str(query or "")
-    barring = {}
-    for got in (_guard_aliases(products, names), _child_aliases(products, names)):
-        for slug, al in got.items():
-            barring.setdefault(slug, set()).update(al)
-    found = set(_slugs_named([_VIT.sub("vitamin", q)], barring))       # "Vit D", as the 2a child check reads it
-    found.update(_slugs_named([q], _name_aliases(products, names), whole=True))
-    found.update(s for s, ns in names.items() if s not in found and any(
-        len(n.split()) == 1 and _caution_match.asked_about(q, n) for n in ns))
+    q = _VIT.sub(lambda m: "Vitamin" if m.group(0)[0].isupper() else "vitamin", str(query or ""))
+    q = html.unescape(q)
+    spans = []
+    for slug, ns in _all_product_names(products).items():
+        for nm in ns:
+            words = nm.split()
+            runs = [nm] + [" ".join(words[:i]) for i in range(2, len(words))
+                           if words[i - 1].lower() not in ("and", "of", "the", "for", "&", "+")]
+            for r in runs:
+                if not re.search(re.escape(r.split()[0]), q, re.I):
+                    continue
+                spans += [(a, b, slug) for a, b in _caution_match.named_as_product(q, r)]
+    found = {slug for a, b, slug in spans
+             if not any(o != slug and oa <= a and b <= ob and ob - oa > b - a for oa, ob, o in spans)}
+    found |= {m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(q)} & set(products)
     return sorted(found)
 
 
@@ -6239,12 +6216,12 @@ def _approved_lines_only(barred, query, head) -> tuple:
                     or _caution_match.urgent_symptoms(t)):
                 print("[chat] card 1740: urgent words, the model's answer kept", flush=True)
                 return ()
-        # A product's own caution says "Call 911" (B17 Max): it is no referral of the model's.
-        said = _shown_norm(_without_fixed_lines(head))
-        for w in _caution_sentences(set(products)):
-            said = said.replace(_shown_norm(w), " ")
-        if _caution_match.urgent_referral(said):
-            print("[chat] card 1740: urgent advice in the answer, kept", flush=True)
+        # Review round 2: the answer as written, a quoted caution included. Any urgent-care or
+        # danger-sign wording, or any symptom word, keeps it whole.
+        said = _without_fixed_lines(head)
+        if (_caution_match.urgent_referral(said) or _caution_match.urgent_symptoms(said)
+                or warning_signs(said) or _sa.is_urgent(said) or _mat_caution.is_emergency(said)):
+            print("[chat] card 1740: urgent wording in the answer, kept", flush=True)
             return ()
         return tuple(named)
     except Exception as e:  # noqa: BLE001 - never break chat; today's answer

@@ -124,17 +124,6 @@ def test_log_4219_s_refusal_is_gone_and_lipid_zyme_s_caution_shows(chat, monkeyp
                             + "\n\n" + CONTACTS), text
 
 
-def test_b17_max_s_own_call_911_is_no_referral_of_the_model_s(chat, monkeypatch):
-    """B17 Max's caution says "Call 911". Quoted, it must not keep the model's text."""
-    q = "I'm breastfeeding. Can I take B17 Max?"
-    caution = chat._PRODUCTS["products"]["b17-max"]["warning"].strip()
-    assert "911" in caution
-    _model_says(chat, monkeypatch, "I'm not able to recommend any specific product or supplement for you at this "
-                "time.\n\n" + caution)
-    text, _ = _events(_post(chat, "chat", q))
-    assert "not able to recommend" not in text and text.count(caution) == 1, text
-
-
 # ── 3. no product named: today's answer ──────────────────────────────────────────────────
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("q", [NURSING_PLAIN, CHILD_PLAIN])
@@ -279,3 +268,93 @@ def test_no_opening_line_is_added(chat):
     with chat.app.test_request_context():
         out = chat._with_gate_tail(OWN, barred, CHILD_NAMED)
     assert out == CONTACTS, out
+
+
+# ── review round 2 ───────────────────────────────────────────────────────────────────────
+# 1. Any urgent-care or danger-sign wording in the answer keeps the whole answer, word order free.
+ROUND2_URGENT_ANSWERS = [
+    "If your child becomes difficult to wake, seek immediate medical attention.",
+    "Get her seen promptly if the rash spreads.",
+    "Take him to the hospital if he stops feeding.",
+    "Call a doctor if she has fewer wet diapers.",
+    "Watch for signs of dehydration.",
+    "Blue lips are a danger sign.",
+    "If he has a seizure, get help.",
+    "Go to A&E if she will not settle.",
+    "If she is not breathing normally, act at once.",
+]
+
+
+@pytest.mark.parametrize("said", ROUND2_URGENT_ANSWERS)
+def test_round2_any_urgent_wording_in_the_answer_keeps_it(chat, said):
+    for q in (NURSING_NAMED, CHILD_NAMED):
+        barred = chat._not_for_children(q, [])
+        with chat.app.test_request_context():
+            got = chat._with_gate_tail(OWN + "\n\n" + said, barred, q)
+        assert said in got and OWN in got, (q, got)
+
+
+@pytest.mark.parametrize("said", ROUND2_URGENT_ANSWERS)
+def test_round2_the_referral_list_reads_it(said):
+    assert cm.urgent_referral(said), said
+
+
+# 2. The answer is read as written: a quoted caution's own urgent words count too.
+def test_round2_a_quoted_caution_with_call_911_keeps_the_answer(chat):
+    q = "I'm breastfeeding. Can I take B17 Max?"
+    caution = chat._PRODUCTS["products"]["b17-max"]["warning"].strip()
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        got = chat._with_gate_tail(OWN + "\n\n" + caution, barred, q)
+    assert OWN in got, got
+
+
+# 3. An everyday phrase that is also a product name is no product.
+@pytest.mark.parametrize("q", ["I'm breastfeeding. How can I improve my heart health?",
+                               "I'm breastfeeding and have heart health worries",
+                               "Can vitamin D help my 4 year old?",
+                               "I'm breastfeeding. Is vitamin D good for my baby?",
+                               "Is sleep deprivation affecting my milk?",
+                               "I'm breastfeeding, my sleep deprivation is bad"])
+def test_round2_an_everyday_phrase_names_no_product(chat, q):
+    assert chat._question_names_products(q) == [], q
+
+
+@pytest.mark.parametrize("q", ["I'm breastfeeding. How can I improve my heart health?",
+                               "Can vitamin D help my 4 year old?", "Is sleep deprivation affecting my milk?"])
+def test_round2_an_everyday_phrase_keeps_the_model_s_answer(chat, q):
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        got = chat._with_gate_tail(OWN, barred, q)
+    assert got.startswith(OWN), got
+
+
+def test_round2_a_longer_name_wins(chat):
+    assert chat._question_names_products("I'm breastfeeding. Can I take B17 Max?") == ["b17-max"]
+
+
+def test_round2_symptom_words_in_the_answer_keep_it(chat):
+    """No referral wording at all, only symptoms: the symptom detectors read the answer too."""
+    said = "If the rash spreads or the fever climbs, she needs to be looked at."
+    assert not cm.urgent_referral(said) and cm.urgent_symptoms(said)
+    barred = chat._not_for_children(CHILD_NAMED, [])
+    with chat.app.test_request_context():
+        got = chat._with_gate_tail(OWN + "\n\n" + said, barred, CHILD_NAMED)
+    assert said in got, got
+
+
+def test_round2_the_gate_s_asked_about_must_agree(chat):
+    """"start sleep training": a taking word before "sleep", but asked_about says no product."""
+    assert not cm.asked_about("Can I start sleep training?", "Sleep")
+    assert chat._question_names_products("I'm breastfeeding. Can I start sleep training?") == []
+
+
+def test_round2_a_shorter_name_inside_a_longer_one_is_the_longer_one_s(chat):
+    q = "I'm breastfeeding. Can I take Macular Wellness Safranal?"
+    assert chat._question_names_products(q) == ["macular-wellness-safranal"]
+
+
+@pytest.mark.parametrize("q,slug", [("I'm breastfeeding. Can I take reverse age?", "reverse-age"),
+                                    ("Can I give her vitamin d syntropy?", "vitamin-d-syntropy")])
+def test_round2_a_lowercase_name_after_a_taking_word_is_a_product(chat, q, slug):
+    assert chat._question_names_products(q) == [slug], q

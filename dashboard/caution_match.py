@@ -700,14 +700,18 @@ _SIGN_WORDS = (
     r"|chest pain|stroke|heart attack|suicid\w*|self harm\w*|kill (?:my|him|her)self|want to die"
     r"|inconsolable|screaming|high pitched cry\w*|crying (?:non ?stop|for hours|all night)|sunken|severe\w*|sudden\w*|worse")
 _URGENT_SIGN = re.compile(r" (?:" + _SIGN_WORDS + r") ")
-# What the model writes when it sends someone for urgent care. Read in the answer with every
-# product's own caution taken out first: B17 Max's caution itself says "Call 911".
+# Card #1740, review round 2: any urgent-care or danger-sign wording in the model's answer
+# keeps the whole answer. Read on the answer exactly as written, a quoted caution included,
+# with no word order: "seek immediate medical attention" and "difficult to wake" both count.
+# Wide on purpose: a false keep costs little, a false strip can hurt a child.
 _URGENT_REFERRAL = re.compile(
-    r" (?:911|999|112|emergency|emergencies|urgent care|poison control|poison centre|poison center|ambulance"
-    r"|(?:the|an) er|a and e|hospital"
-    r"|(?:seek|get|find) (?:\w+ ){0,2}(?:care|help|attention) (?:right away|immediately|at once|now|urgently)"
-    r"|(?:call|see|contact|phone) (?:your |a |the |her |his |their )?(?:doctor|pediatrician|paediatrician|gp|physician|midwife|nurse)"
-    r" (?:right away|immediately|at once|now|today|urgently)) ")
+    r" (?:immediate\w*|right away|promptly|at once|urgent\w*|emergenc\w*|911|999|112|er|a e|a and e"
+    r"|poison\w*|hospital\w*|ambulance\w*|paramedic\w*"
+    r"|seek (?:\w+ ){0,2}(?:medical|care|help|attention)|medical (?:attention|care|help|advice)"
+    r"|(?:call|see|contact|phone|ring|visit) (?:a|an|your|the|her|his|their|our) (?:\w+ )?(?:doctor|pediatrician|paediatrician|gp|physician|midwife|nurse)"
+    r"|difficult to wake|hard to wake|wont wake|cant wake|not waking"
+    r"|not breathing|stop\w* breathing|trouble breathing|difficulty breathing|struggling to breathe"
+    r"|seizur\w*|convuls\w*|blue lips|bluish|lips (?:\w+ ){0,3}blue|dehydrat\w*|danger sign\w*|warning sign\w*) ")
 
 
 def urgent_symptoms(text) -> bool:
@@ -716,8 +720,35 @@ def urgent_symptoms(text) -> bool:
 
 
 def urgent_referral(text) -> bool:
-    """Card #1740: the text sends someone for urgent or emergency care."""
+    """Card #1740: the text has urgent-care or danger-sign wording, in any order."""
     return bool(_URGENT_REFERRAL.search(norm(text)))
+
+
+# Card #1740, review round 2: a word that puts a product where it stands as a thing taken.
+_TAKEN = (r"(?:take|taking|took|give|giving|gave|use|using|try|trying|tried|buy|buying|bought|order|ordering|ordered"
+          r"|start|starting|open|opening)")
+_OBJECT = r"(?:(?:him|her|them|the|your|some|my|our|his|their)(?: \w+)? )?"
+
+
+def named_as_product(text, name) -> list:
+    """Card #1740, review round 2: [(start, end)] of each place the text names this product as
+    a product, never as an everyday phrase. Written with the name's own capitals ("Heart
+    Health", "Vitamin D Syntropy"), a one-word name inside a sentence and not at its start,
+    or after a word for taking it ("take reverse age", "give her vitamin d syntropy").
+    "improve my heart health", "can vitamin D help" and "sleep deprivation" name nothing.
+    The gate's own test (asked_about) must agree as well."""
+    raw = str(text or "").replace("\u2122", "")
+    words = [w for w in re.split(r"[\s-]+", str(name or "").replace("\u2122", "").strip()) if w]
+    if not words or not asked_about(raw, " ".join(words)):
+        return []
+    body = r"[\s-]*".join(map(re.escape, words))
+    end = _WORD_ONLY if len(words) == 1 else r"(?!\w)"
+    spans = []
+    if any(c.isupper() for c in "".join(words)):
+        lead = r"(?<=[\w,\"'\u2019] )[\"'\u201c]?" if len(words) == 1 else r"(?<!\w)"
+        spans += [m.span() for m in re.finditer(lead + "(" + body + ")" + end, raw)]
+    spans += [m.span(1) for m in re.finditer(r"(?i)\b" + _TAKEN + " " + _OBJECT + "(" + body + ")" + end, raw)]
+    return sorted(set(spans))
 
 
 GATE_AGAIN = ("Write that answer again in full. It named a product that may not be named for this visitor: {names}. "
