@@ -125,7 +125,12 @@ def test_no_other_product_or_key_changes(name):
                 "spleen-support", "macular-wellness-crocin", "immune-intelligence-powder"}  # card #1288
         # Card #1512, 2026-12-23: Astaxanthin's list pinned (tests/test_card_1512_lycopene_astaxanthin_rows.py).
         # Card 1655, 2026-12-28: standalone Lycopene's caution (tests/test_danshen_caution_card_1655.py).
-        assert added <= seven | dhea | mats | {"macular-wellness-astaxanthin", "seaaminos", "lycopene"}, added
+        # 2026-12-30: Quercetin Dihydrate's description pinned after two sentences were
+        # deleted (tests/test_bracket_notes_reader.py).
+        assert added <= seven | dhea | mats | {"macular-wellness-astaxanthin", "seaaminos", "lycopene",
+                                               "quercetin-dihydrate"}, added
+        if "quercetin-dihydrate" in added:
+            assert set(new["quercetin-dihydrate"]) == {"description", "ingredients_source"}
         if "lycopene" in added:
             assert set(new["lycopene"]) == {"warning", "ingredients_source", "note_card_1655"}
         for s in dhea:

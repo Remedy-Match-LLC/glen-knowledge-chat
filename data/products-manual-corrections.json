@@ -6176,5 +6176,9 @@
     "ingredients_source": "fmp_new",
     "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
     "note_card_1655": "Card 1655 (Glen, 2026-12-28T21:00:47Z): caution on every product holding salvianolic acid. Text from marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md v4, section Lycopene, word for word."
+  },
+  "quercetin-dihydrate": {
+    "ingredients_source": "fmp-547-2026-09-20",
+    "description": "Quercetin Dihydrate . Quercetin Dihydrate Quercetin Dihydrate Quercetin Dihydrate Background Quercetin dihydrate is a naturally occurring flavonoid found in many fruits, vegetables, leaves, seeds, and grains. Its discovery dates back to 1815 when Vogel and Pelletier isolated a \"yellow colouring-matter\" from plant sources. Quercetin Dihydrate..."
   }
 }

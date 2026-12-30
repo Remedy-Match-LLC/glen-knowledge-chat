@@ -212,3 +212,41 @@ def test_the_biofield_writer_cleans_a_string_row_too():
     rows = bn._trusted_ingredients({"ingredients": ["Herb [internal note]",
                                                     {"name": "Root [x]", "dose": "5 mg"}]})
     assert _names(rows) == ["Herb", "Root"]
+
+
+# ---- quercetin-dihydrate: two sentences deleted (2026-12-30) -------------------------
+# One is curcumin's history misattributed to quercetin; the other is a treatment claim.
+_QUERCETIN_GONE = (
+    "The chemical structure of quercetin was identified in 1910 by Milobedzka and Lampe",
+    "revealing its potential in treating approximately 80 diseases",
+)
+
+
+def test_the_two_quercetin_sentences_reach_no_reader():
+    for slug, p in _products().items():
+        for field in ("description", "intro", "learn_markdown", "how_it_works"):
+            text = p.get(field) or ""
+            assert not any(s in text for s in _QUERCETIN_GONE), (slug, field)
+    # Nor the sources apply_enrichment replays from.
+    for name in ("products-enrich-clean.json", "products-manual-corrections.json"):
+        with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
+            raw = json.dumps(json.load(f), ensure_ascii=False)
+        assert not any(s in raw for s in _QUERCETIN_GONE), name
+
+
+def test_a_reapply_of_the_enrichment_does_not_restore_them(tmp_path, monkeypatch):
+    import shutil
+    import sys
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import apply_enrichment as ae
+    for name, attr in (("products.json", "PRODUCTS"), ("products-enrich-clean.json", "CLEAN"),
+                       ("products-manual-corrections.json", "CORRECTIONS")):
+        shutil.copy(os.path.join(ROOT, "data", name), tmp_path / name)
+        monkeypatch.setattr(ae, attr, str(tmp_path / name))
+    runs = []
+    for _ in range(2):
+        ae.main()
+        with open(tmp_path / "products.json", encoding="utf-8") as f:
+            runs.append(json.load(f)["products"]["quercetin-dihydrate"]["description"])
+    assert runs[0] == runs[1] == _products()["quercetin-dihydrate"]["description"]
+    assert not any(s in runs[0] for s in _QUERCETIN_GONE)
