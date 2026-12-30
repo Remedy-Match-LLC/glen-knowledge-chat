@@ -13,4 +13,17 @@ def test_portal_refreshes_stale_data_when_member_returns_to_open_tab():
 
 def test_return_refresh_protects_hidden_tabs_and_active_intake():
     assert 'if(document.visibilityState === "hidden") return;' in HTML
-    assert 'load({preserveActiveIntake:true});' in HTML
+    assert 'load({preserveActiveIntake:true, background:true});' in HTML
+
+
+def test_background_refresh_never_rebuilds_over_a_member_who_is_typing():
+    # Behaviour is driven in Chromium by test_portal_return_refresh_behavior.py.
+    # These pin the wiring so a refactor cannot drop the guard silently.
+    assert "function portalHasActiveEditing()" in HTML
+    assert HTML.count("if(options.background && portalHasActiveEditing()) return false;") == 2
+    assert "if(portalHasActiveEditing()) return;" in HTML
+    assert "window.scrollTo(window.scrollX || 0, keepScrollY);" in HTML
+    # Every background caller of load() must mark itself as background.
+    for line in HTML.splitlines():
+        if "load({preserveActiveIntake" in line:
+            assert "background" in line, line

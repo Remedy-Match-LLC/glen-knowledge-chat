@@ -2105,7 +2105,7 @@ async function loadClientZone(){
     }
   }catch(e){}
   // The page rendered with the browser's zone; show it again in the stored one (round 1).
-  if(CLIENT_TZ !== guess) load({preserveActiveIntake: true, preserveActivePanel: true});
+  if(CLIENT_TZ !== guess) load({preserveActiveIntake: true, preserveActivePanel: true, background: true});
   fillTimeZoneCard();
 }
 function fillTimeZoneCard(){
@@ -3522,6 +3522,24 @@ function portalIntakeIsActive(){
   return !!panel && !panel.hidden;
 }
 
+// A member placing the cursor or typing must never have the page rebuilt under
+// them (member report 2026-12-30: "when I go to place the cursor so that I can
+// write something, the page scrolls to another area"). render() replaces #app
+// and the shell composer, which wipes typed text and focus, and its panel
+// restore scrolls the panel into view. Background refreshes check this first.
+function portalHasActiveEditing(){
+  const isEditable = el => !!el && el !== document.body && (
+    el.isContentEditable ||
+    el.tagName === "TEXTAREA" || el.tagName === "SELECT" ||
+    (el.tagName === "INPUT" && !/^(button|submit|reset|checkbox|radio|file|image|hidden|range|color)$/i.test(el.type || "")));
+  if(isEditable(document.activeElement)) return true;
+  // Focus may have left for an iframe or another app while text stays unsent.
+  // Only fields on screen count: a hidden panel's prefilled form is not typing.
+  const roots = [document.getElementById("app"), document.getElementById("portalShellMount")];
+  return roots.some(root => root && Array.from(root.querySelectorAll("input, textarea")).some(el =>
+    isEditable(el) && el.getClientRects().length > 0 && el.value !== el.defaultValue));
+}
+
 function portalDetailPanelIsActive(){
   const panel = Array.from(document.querySelectorAll('[data-panel]'))
     .find(candidate => !candidate.hidden);
@@ -3540,6 +3558,7 @@ async function load(options){
   // or using it. Rebuilding #app resets the visible panel and destroys local UI
   // state; the next background refresh can safely run once they return home.
   if(options.preserveActivePanel && portalDetailPanelIsActive()) return false;
+  if(options.background && portalHasActiveEditing()) return false;
   // Two independent sources: content (biofield + reorder, token-or-session) and
   // the role-aware view (account/orders/upgrade, identity seam). Which one MUST
   // succeed depends on the page: a token link lives on its content; the logged-in
@@ -3582,9 +3601,14 @@ async function load(options){
   }
   if(options.preserveActiveIntake && portalIntakeIsActive()) return false;
   if(options.preserveActivePanel && portalDetailPanelIsActive()) return false;
+  if(options.background && portalHasActiveEditing()) return false;
   _recoPayload = recoResult.kind === "ok" ? recoResult.data : null;
   _onboardingPayload = onboardingResult.kind === "ok" ? onboardingResult.data : null;
+  // render()'s panel restore calls scrollIntoView. A refresh the member did not
+  // ask for must leave the page where they were reading it.
+  const keepScrollY = options.background ? (window.scrollY || 0) : null;
   render(dataResult.data, viewResult.data);
+  if(keepScrollY !== null) window.scrollTo(window.scrollX || 0, keepScrollY);
   window.__portalLastLoadedAt = Date.now();
   // Content and account/view can degrade independently. Recommendations are
   // optional and intentionally remain quiet when absent.
@@ -3612,7 +3636,8 @@ function refreshPortalWhenReturning(){
   const lastLoadedAt = Number(window.__portalLastLoadedAt || 0);
   if(Date.now() - lastLoadedAt < 30000) return;
   if(portalDetailPanelIsActive()) return;
-  load({preserveActiveIntake:true});
+  if(portalHasActiveEditing()) return;
+  load({preserveActiveIntake:true, background:true});
 }
 document.addEventListener("visibilitychange", refreshPortalWhenReturning);
 window.addEventListener("focus", refreshPortalWhenReturning);
@@ -3629,10 +3654,10 @@ function pollPending(){
   _ppPolls++;
   if(_ppPolls > PP_MAX){
     clearInterval(_ppTimer); _ppTimer = null;
-    load({preserveActiveIntake:true, preserveActivePanel:true}); // final re-render swaps the spinner for the "we'll text you" line.
+    load({preserveActiveIntake:true, preserveActivePanel:true, background:true}); // final re-render swaps the spinner for the "we'll text you" line.
     return;
   }
-  load({preserveActiveIntake:true, preserveActivePanel:true});
+  load({preserveActiveIntake:true, preserveActivePanel:true, background:true});
 }
 
 // Entity hover/tap pop-ups (stress patterns, remedies, functions) + link-out are
