@@ -132,6 +132,7 @@
 
     /* ── CTA section ── */
     .sp-cta-wrap{ padding:6px 0 4px; }
+    .sp-dose-line{ font-size:14px; color:var(--cream); margin:14px 0 6px; }
     .cta-btn{ display:inline-block; background:var(--gold); color:#0a150d; font-family:var(--heading);
       font-weight:700; font-size:15px; letter-spacing:0.03em; padding:14px 34px; border-radius:999px;
       transition:opacity .25s var(--ease), transform .25s var(--ease); }
@@ -1598,6 +1599,34 @@
       return div;
     }
 
+    // The dose above Order, open with no click (Glen, 2026-12-30). Only a record that
+    // opts in sends dose_above_order; with empty directions nothing renders. Label and
+    // paragraphs match the What's inside slot.
+    function renderDoseLine(data){
+      var d = data && data.dose_above_order;
+      if (!d || !d.directions) return null;
+      var paras = String(d.directions).split(/\n\s*\n/).map(function(x){ return x.trim(); })
+        .filter(Boolean);
+      if (!paras.length) return null;
+      var wrap = document.createElement('div');
+      wrap.className = 'sp-dose-wrap';
+      wrap.id = 'sp-dose';
+      paras.forEach(function(para, k){
+        var dp = document.createElement('p');
+        dp.className = 'sp-dose-line';
+        if (k === 0){
+          var dh = document.createElement('span');
+          dh.className = 'sp-ing-label';
+          dh.textContent = typeof d.directions_label === 'string'
+            ? d.directions_label : 'Suggested use: ';
+          dp.appendChild(dh);
+        }
+        dp.appendChild(document.createTextNode(para));
+        wrap.appendChild(dp);
+      });
+      return wrap;
+    }
+
     // ── Build persistent CTA block (not an accordion) ────────────────────────
     function buildCtaBlock(ctaUrl){
       var wrap = document.createElement('div');
@@ -1974,6 +2003,8 @@
       (data.sections || []).forEach(function(sec){
         if (sec.id === 'cta'){
           // CTA is always-visible — rendered as a persistent block, not an accordion
+          var doseEl = renderDoseLine(data);
+          if (doseEl) container.appendChild(doseEl);
           container.appendChild(buildCtaBlock(ctaUrl));
         } else {
           container.appendChild(buildAccordion(sec, openSet, ctaUrl, mironAssets, mironStory));
