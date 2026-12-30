@@ -168,3 +168,47 @@ def test_the_biofield_writer_gets_no_bracketed_ingredient_name():
            for n in _names(bn._trusted_ingredients(p))
            if "[" in str(n) or "]" in str(n)]
     assert bad == []
+
+
+# ---- round 2 (outside review, 2026-12-30) -------------------------------------------
+
+@pytest.mark.parametrize("text", [
+    "See the [details][1] here.",                          # reference link
+    "[1]: https://example.org/paper",                      # reference definition
+    "Text.\n[2]: https://example.org/b",                   # definition on a later line
+    "A [link](https://example.org/x[1]) here.",            # marker inside a destination
+    "A note (see table[3]) here.",                         # inside parentheses
+    "[3] Smith J. Paper. 2019.",                           # a reference-list line
+    "As shown [2](https://example.org/b) here.",           # a numbered inline link
+])
+def test_a_footnote_strip_leaves_markdown_reference_syntax_alone(text):
+    assert strip_footnote_markers(text) == text
+
+
+def test_a_mid_line_marker_before_a_colon_still_goes():
+    assert strip_footnote_markers("The finding[1]: more.") == "The finding: more."
+
+
+@pytest.mark.parametrize("raw, shown", [
+    ("Herb [internal [source] note]", "Herb"),
+    ("Herb [a [b [c]] d], Root", "Herb, Root"),
+    ("Amygdalin, [Laetrile: drug name], B17", "Amygdalin, B17"),
+])
+def test_nested_brackets_go_whole(raw, shown):
+    assert strip_bracket_notes(raw) == shown
+
+
+@pytest.mark.parametrize("raw", [
+    "Herb [internal [source] note]", "Amygdalin, [Laetrile: drug name], B17",
+    "Roman coriander,[3][6] black onion seed[8] and kalonji.[5]", "a ] stray [ bracket",
+    "x [unclosed", "Plain name",
+])
+def test_cleaning_twice_is_cleaning_once(raw):
+    assert strip_bracket_notes(strip_bracket_notes(raw)) == strip_bracket_notes(raw)
+
+
+def test_the_biofield_writer_cleans_a_string_row_too():
+    from dashboard import biofield_narrative as bn
+    rows = bn._trusted_ingredients({"ingredients": ["Herb [internal note]",
+                                                    {"name": "Root [x]", "dose": "5 mg"}]})
+    assert _names(rows) == ["Herb", "Root"]
