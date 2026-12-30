@@ -506,7 +506,9 @@
     border-bottom:1px dashed var(--line);padding:9px 0;margin:0;cursor:pointer;text-align:left;
     font:inherit;color:inherit}
   .histrow:last-child{border-bottom:0}
+  .histrow .pill{margin-left:auto}
   .histrow .histbadges{margin-left:auto;display:flex;gap:6px}
+  .histrow .histbadges .pill{margin-left:0}
   /* Card 1780: the reading on screen. "Current" is the newest reading, a separate idea. */
   .histrow.is-viewing{background:var(--brand-soft);font-weight:700;border-radius:8px;padding-left:8px;padding-right:8px}
   .pill.pill-viewing{background:transparent;border:1px solid var(--brand);color:var(--brand)}
@@ -2814,15 +2816,12 @@ document.addEventListener("click", async function(ev){
 // Card 1780 (Glen, 2026-12-30): two ideas, two words. "Current" badges the NEWEST
 // reading (data.newest_scan_date); "Viewing" marks the reading on screen
 // (data.scan_date). Before this the badge followed the viewed/pinned reading.
-function newestScanDate(dates){
-  const ok = (Array.isArray(dates) ? dates : []).map(String)
-    .filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x)).sort();
-  return ok.length ? ok[ok.length - 1] : null;
-}
+// A row that is not on screen keeps the pre-1780 markup exactly (a bare pill), so a
+// legacy payload renders byte-identical to before; only the viewed row is wrapped.
 function histBadgesHtml(isNewest, isViewing){
-  const b = (isNewest ? '<span class="pill">Current</span>' : "")
-    + (isViewing ? '<span class="pill pill-viewing">Viewing</span>' : "");
-  return b ? ` <span class="histbadges">${b}</span>` : "";
+  if(!isViewing) return isNewest ? ' <span class="pill">Current</span>' : "";
+  return ` <span class="histbadges">${isNewest ? '<span class="pill">Current</span>' : ""}`
+    + `<span class="pill pill-viewing">Viewing</span></span>`;
 }
 function scanHistoryRowHtml(dt, isNewest, memberEmail, isViewing){
   return `<button type="button" class="histrow${isViewing?" is-viewing":""}" data-scan="${esc(dt)}"${memberEmail?` data-member="${esc(memberEmail)}"`:""}${isViewing?' aria-current="true"':""}>
@@ -2874,7 +2873,10 @@ function buildScanHistoryHtml(d){
       const mDates = Array.isArray(m.scan_dates) ? m.scan_dates : null;
       let inner;
       if(mDates && mDates.length){
-        const mNewest = legacy ? m.current_scan_date : newestScanDate(mDates);
+        // The server's newest across this member's reports AND reveals. Badge only a
+        // listed row equal to it; an entry without the key keeps the old pointer mark.
+        const mNewest = (!legacy && Object.prototype.hasOwnProperty.call(m, "newest_scan_date"))
+          ? m.newest_scan_date : m.current_scan_date;
         inner = mDates.map(dt => memberScanRowHtml(m.email, dt, dt === mNewest)).join("");
       } else if(mDates){
         inner = `<p class="muted small">No scans yet.</p>`;

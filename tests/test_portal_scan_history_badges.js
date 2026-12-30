@@ -24,7 +24,7 @@ function constLine(marker, endMarker) {
 const code = [
   constLine('const esc = ', '\n'),
   constLine('const fmtDate = ', '\n};'),
-  fn('newestScanDate'), fn('histBadgesHtml'), fn('scanHistoryRowHtml'),
+  fn('histBadgesHtml'), fn('scanHistoryRowHtml'),
   fn('memberScanRowHtml'), fn('buildScanHistoryHtml'),
   'return buildScanHistoryHtml;'
 ].join('\n');
@@ -49,10 +49,16 @@ function marks(html) {
 }
 const only = (rows, d) => Object.keys(rows).filter(k => rows[k][d]);
 
+// The pre-1780 markup, captured by running buildScanHistoryHtml from a3388b35 (origin/main
+// before card 1780) on the same payloads. A legacy payload must render byte-identical.
+const OLD = JSON.parse(fs.readFileSync(
+  path.join(__dirname, 'fixtures', 'scan-history-a3388b35.json'), 'utf8'));
+
 // 1. Legacy payload: Current follows current_scan_date, even when it is older and
 //    another reading is on screen. No Viewing, no highlight, no aria-current.
 const legacy = { scan_dates: ['2026-08-01', '2026-07-09', '2026-07-02'],
                  current_scan_date: '2026-07-02', scan_date: '2026-07-09' };
+assert.strictEqual(build(legacy), OLD.legacy_pointer_older);
 let rows = marks(build(legacy));
 assert.deepStrictEqual(Object.keys(rows), legacy.scan_dates);
 assert.deepStrictEqual(only(rows, 'current'), ['2026-07-02']);
@@ -69,10 +75,12 @@ assert.deepStrictEqual(only(rows, 'viewing'), []);
 
 // 3. Legacy household: each other member's Current is their own pointer, not their newest.
 search = '';
-rows = marks(build({ scan_dates: ['2026-08-01'], current_scan_date: '2026-08-01',
+const legacyHousehold = { scan_dates: ['2026-08-01'], current_scan_date: '2026-08-01',
   scan_date: '2026-08-01',
   household: [{ email: 'kid@example.invalid', label: 'Kid',
-                scan_dates: ['2026-06-25', '2026-06-01'], current_scan_date: '2026-06-01' }] }));
+                scan_dates: ['2026-06-25', '2026-06-01'], current_scan_date: '2026-06-01' }] };
+assert.strictEqual(build(legacyHousehold), OLD.legacy_household);
+rows = marks(build(legacyHousehold));
 assert.deepStrictEqual(only(rows, 'current').sort(), ['2026-06-01', '2026-08-01']);
 assert.deepStrictEqual(only(rows, 'viewing'), []);
 
@@ -84,11 +92,23 @@ assert.deepStrictEqual(only(rows, 'viewing'), ['2026-06-30']);
 assert.deepStrictEqual(only(rows, 'highlighted'), ['2026-06-30']);
 assert.deepStrictEqual(only(rows, 'aria'), ['2026-06-30']);
 
-// 5. New payload household: another member's Current is their newest listed date.
-rows = marks(build({ scan_dates: ['2026-08-01'], newest_scan_date: '2026-08-01',
-  scan_date: '2026-08-01',
-  household: [{ email: 'kid@example.invalid', label: 'Kid',
-                scan_dates: ['2026-06-25', '2026-06-01'], current_scan_date: '2026-06-01' }] }));
-assert.deepStrictEqual(only(rows, 'current').sort(), ['2026-06-25', '2026-08-01']);
+// 5. New payload household: member K has a June report (pointer) and a newer December
+//    reveal. Current goes on K's newest_scan_date, never on the June pointer.
+const kRows = (k) => {
+  const html = build({ scan_dates: ['2026-08-01'], newest_scan_date: '2026-08-01',
+    scan_date: '2026-08-01', household: [k] });
+  const out = {};
+  const re = /data-viewmember-date="1"\s+data-member="[^"]+" data-scan="([^"]+)">([\s\S]*?)<\/button>/g;
+  let m;
+  while ((m = re.exec(html))) out[m[1]] = m[2].indexOf('>Current<') !== -1;
+  return out;
+};
+assert.deepStrictEqual(kRows({ email: 'k@example.invalid', label: 'K',
+  scan_dates: ['2026-12-28', '2026-06-30'], current_scan_date: '2026-06-30',
+  newest_scan_date: '2026-12-28' }), { '2026-12-28': true, '2026-06-30': false });
+// 6. Newest not in the member's list: no row is Current.
+assert.deepStrictEqual(kRows({ email: 'k@example.invalid', label: 'K',
+  scan_dates: ['2026-06-30'], current_scan_date: '2026-06-30',
+  newest_scan_date: '2026-12-28' }), { '2026-06-30': false });
 
 console.log('ok test_portal_scan_history_badges');
