@@ -140,7 +140,8 @@ def test_log_4191_loses_its_refusal_and_fake_source_and_keeps_2a(chat, monkeypat
     text, _ = _events(_post(chat, route, LOG_4191_Q))
     assert R4191 not in text and "not able to recommend" not in text, text
     assert "Breastfeeding safety protocol" not in text and "Sources:" not in text, text
-    assert "please speak with Dr. Glen directly." in text, text
+    # Card #1740: the question names Microbiome, so none of the model's text is shown.
+    assert "please speak with Dr. Glen directly." not in text, text
     assert _shows_2a(text), text
     for line in al.CONTACT_LINES:
         assert _once(text, line), text
@@ -334,7 +335,8 @@ def test_a_real_retrieved_source_survives_on_the_route(chat, monkeypatch):
     monkeypatch.setattr(chat, "query_all_namespaces", lambda vec: [_Match(meta)])
     monkeypatch.setattr(chat, "_match_query_namespaces", lambda vec: [_Match(meta)], raising=False)
     _model_says(chat, monkeypatch, f"Rest early.\n\nSources:\n- {label}\n- Breastfeeding safety protocol")
-    text, _ = _events(_post(chat, "chat", LOG_4191_Q))
+    # A question naming no product: card #1740 shows a product-named one no Sources line at all.
+    text, _ = _events(_post(chat, "chat", "I'm breastfeeding my baby. What helps my energy?"))
     assert f"Sources:\n- {label}" in text, text
     assert "Breastfeeding safety protocol" not in text, text
 

@@ -152,7 +152,8 @@ def test_log_4161_gets_no_refusal_and_the_contact_lines_once(chat, route):
     whole = text + json.dumps([e for e in events if "token" not in e])
     assert not [r for r in REFUSALS if r.lower() in text.lower()], text
     assert not [n for n in NAMES if n in whole], whole
-    assert GENERAL in text
+    # Card #1740: it names Microbiome, so the model's own text is not shown at all.
+    assert GENERAL not in text
     for line in al.CONTACT_LINES:
         assert _once(text, line), text
     for line in (*al.NURSING_LINES, al.AGE_WEIGHT_LINE):
@@ -391,6 +392,20 @@ def test_log_4161_s_exact_answer_loses_its_refusals_and_keeps_the_rest(chat, mon
     for gone in ("I can't give you guidance for your toddler.", "is cleared for young children",
                  "won't name, link, or recommend"):
         assert gone not in text, text
+    # Card #1740: LOG_4161 names Microbiome, so none of the model's text is shown, the
+    # pediatrician sentence included. The filter itself still leaves it (next test).
+    assert "pediatrician" not in text and "I'm here to help" not in text, text
+    for line in al.CONTACT_LINES:
+        assert _once(text, line), text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_the_filter_leaves_the_pediatrician_sentence_when_no_product_is_named(chat, monkeypatch, route):
+    _model_says(chat, monkeypatch, REFUSAL_4161)
+    text, _ = _events(_post(chat, route, "My toddler can't swallow capsules. What can I do for his tummy?"))
+    for gone in ("I can't give you guidance for your toddler.", "is cleared for young children",
+                 "won't name, link, or recommend"):
+        assert gone not in text, text
     # The pediatrician sentence is the rule's to prevent, never the filter's to cut.
     assert text.startswith("Please talk with your pediatrician about safe options for your child's health.\n\n"
                            "If you have questions about your own health, I'm here to help.")
@@ -399,7 +414,8 @@ def test_log_4161_s_exact_answer_loses_its_refusals_and_keeps_the_rest(chat, mon
 
 
 def test_the_code_written_doctor_line_and_a_caution_survive_under_the_gate(chat):
-    barred = chat._not_for_children(LOG_4161, [])
+    # A question naming no product: card #1740 leaves the answer to the filter.
+    barred = chat._not_for_children("My toddler can't swallow capsules. What can I do for his tummy?", [])
     text = ("Please check with your doctor before using any product or device for this.\n\n"
             "Do not use if you are pregnant or breastfeeding. It is not for children.\n\n"
             "I can't recommend any remedy.")
@@ -407,6 +423,10 @@ def test_the_code_written_doctor_line_and_a_caution_survive_under_the_gate(chat)
     assert out.startswith("Please check with your doctor before using any product or device for this.\n\n"
                           "Do not use if you are pregnant or breastfeeding. It is not for children.\n\n" + al.CONTACT_LINES[0])
     assert "I can't recommend any remedy." not in out and out.count(al.CONTACT_LINES[1]) == 1
+    # Naming Microbiome (card #1740): code's doctor line stays, the rest goes.
+    out = chat._with_gate_tail(text, chat._not_for_children(LOG_4161, []))
+    assert out == "Please check with your doctor before using any product or device for this.\n\n" + "\n\n".join(
+        al.CONTACT_LINES), out
 
 
 def test_outside_the_gate_nothing_is_taken_out(chat):
@@ -489,7 +509,8 @@ def test_a_caution_already_in_the_answer_stays_where_it_is(chat):
     lead = "The caution on the product page for Reverse AGE is:"
     answer = lead + "\n\n" + caution + "\n\nRest early."
     out = chat._with_gate_tail(answer, barred)
-    assert out.startswith(lead + "\n\n" + caution + "\n\nRest early.\n\n" + al.CONTACT_LINES[0]), out
+    # Card #1740: the question names Reverse AGE, so the model's "Rest early." goes.
+    assert out == lead + "\n\n" + caution + "\n\n" + "\n\n".join(al.CONTACT_LINES), out
     assert out.count(caution) == 1
     assert chat._with_gate_tail(out, barred) == out
 
@@ -613,7 +634,9 @@ def test_the_cut_of_other_cautions_spares_a_kept_one_that_holds_them(chat, monke
     assert inner in caution                                       # the case: one inside the other
     out = chat._without_barred(lead + "\n\n" + caution + "\n\nRest when you can.", barred, q)
     assert out.count(caution) == 1, out
-    assert out.startswith(lead + "\n\n" + caution + "\n\nRest when you can.\n\n" + al.CONTACT_LINES[0]), out
+    # Card #1740: the question names Sustain, so the model's own sentence goes.
+    assert out.startswith(lead + "\n\n" + caution + "\n\n" + al.CONTACT_LINES[0]), out
+    assert "Rest when you can" not in out, out
     # Naming Breast Support too makes the cut run: its caution goes, except inside Sustain's.
     out = chat._without_barred(lead + "\n\n" + caution + "\n\nBreast Support may also help.", barred, q)
     assert "Breast Support may also help" not in out, out

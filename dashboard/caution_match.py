@@ -675,6 +675,51 @@ def without_refusals(text, keep=None, nursing=False) -> str:
     return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip("\n").rstrip()
 
 
+# Card #1740 (Glen, 2026-12-30): under the gate, a question that names a product is answered
+# with his approved lines only, and the model's own text is dropped. No path answers an urgent
+# symptom before the gate: the model's own urgent-care advice is the only referral there is.
+# So a question that may describe one keeps today's answer, model text and all. The three
+# existing checks (portal_triage.warning_signs, scoped_answers.is_urgent,
+# mat_caution.is_emergency) miss "my baby's lips are blue", "not breathing", "a seizure" and
+# "swallowed a bottle", so this list is read beside them. It is wide on purpose: a false
+# match only keeps today's answer, while a miss would drop an emergency referral.
+_SIGN_WORDS = (
+    r"emergenc\w*|urgent\w*|911|ambulance|hospital\w*|(?:the|an) er|a and e|poison\w*|overdos\w*|toxic\w*"
+    r"|(?:swallowed|ingested|ate|eaten|drank|chewed|got into|took) (?:a |an |the |some |too |many |all |half |\d+ |her |his |their |my |whole )*"
+    r"(?:bottle|pills?|capsules?|tablets?|jar|pack\w*|container|much|many)"
+    r"|too (?:much|many)|accidental\w*|double dose\w*"
+    r"|breath\w*|wheez\w*|chok\w*|gasp\w*|apnea|blue|bluish|purple|grey|gray|pale|mottled"
+    r"|seizur\w*|convuls\w*|fits|having a fit|twitch\w*|jerking|stiff neck|bulging"
+    r"|unconscious\w*|unresponsive|limp|floppy|letharg\w*|wont wake|cant wake|hard to wake|not waking|wont stay awake"
+    r"|passed out|pass out|faint\w*|collaps\w*|blacked out|dizz\w*"
+    r"|blood\w*|bleed\w*|fever\w*|feaver\w*|temperature|temp of|hot to the touch"
+    r"|rash\w*|hives|swell\w*|swollen|allerg\w*|anaphyla\w*|reaction"
+    r"|vomit\w*|throwing up|threw up|throw up|diarrh\w*|dehydrat\w*|no wet|dry diaper\w*|not feeding|wont feed|wont eat|not eating"
+    r"|refus\w* (?:to )?(?:feed|eat|drink|nurse)|jaundice\w*|yellow"
+    r"|burn\w*|head injur\w*|hit (?:his|her|their|my) head|fell (?:off|down|from|out)|broken|fracture\w*"
+    r"|chest pain|stroke|heart attack|suicid\w*|self harm\w*|kill (?:my|him|her)self|want to die"
+    r"|inconsolable|screaming|high pitched cry\w*|crying (?:non ?stop|for hours|all night)|sunken|severe\w*|sudden\w*|worse")
+_URGENT_SIGN = re.compile(r" (?:" + _SIGN_WORDS + r") ")
+# What the model writes when it sends someone for urgent care. Read in the answer with every
+# product's own caution taken out first: B17 Max's caution itself says "Call 911".
+_URGENT_REFERRAL = re.compile(
+    r" (?:911|999|112|emergency|emergencies|urgent care|poison control|poison centre|poison center|ambulance"
+    r"|(?:the|an) er|a and e|hospital"
+    r"|(?:seek|get|find) (?:\w+ ){0,2}(?:care|help|attention) (?:right away|immediately|at once|now|urgently)"
+    r"|(?:call|see|contact|phone) (?:your |a |the |her |his |their )?(?:doctor|pediatrician|paediatrician|gp|physician|midwife|nurse)"
+    r" (?:right away|immediately|at once|now|today|urgently)) ")
+
+
+def urgent_symptoms(text) -> bool:
+    """Card #1740: the text may describe an urgent symptom or an accident."""
+    return bool(_URGENT_SIGN.search(norm(text)))
+
+
+def urgent_referral(text) -> bool:
+    """Card #1740: the text sends someone for urgent or emergency care."""
+    return bool(_URGENT_REFERRAL.search(norm(text)))
+
+
 GATE_AGAIN = ("Write that answer again in full. It named a product that may not be named for this visitor: {names}. "
               "Leave every product of ours out completely. Say only the answer.")
 
