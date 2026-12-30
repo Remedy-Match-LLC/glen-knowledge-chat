@@ -2852,8 +2852,12 @@ function buildScanHistoryHtml(d){
   const dates = Array.isArray(d.scan_dates) ? d.scan_dates : [];
   // "Current" = newest reading, never the persisted pointer d.current_scan_date (which
   // can pin an older report and never names a reveal). "Viewing" = d.scan_date.
-  const newest = d.newest_scan_date || newestScanDate(dates);
-  const viewing = d.scan_date || null;
+  // A payload without newest_scan_date (older server, or the server flag off) keeps
+  // the pre-1780 marks exactly: Current on the pointer, no Viewing, no highlight.
+  const legacy = !Object.prototype.hasOwnProperty.call(d, "newest_scan_date");
+  const newest = legacy ? (d.current_scan_date || (dates.length ? dates[0] : null))
+                        : d.newest_scan_date;
+  const viewing = legacy ? null : (d.scan_date || null);
   const household = Array.isArray(d.household) ? d.household : [];
   const viewingEmail = (new URLSearchParams(location.search).get("member") || "").toLowerCase();
   let body = "";
@@ -2870,7 +2874,7 @@ function buildScanHistoryHtml(d){
       const mDates = Array.isArray(m.scan_dates) ? m.scan_dates : null;
       let inner;
       if(mDates && mDates.length){
-        const mNewest = newestScanDate(mDates);
+        const mNewest = legacy ? m.current_scan_date : newestScanDate(mDates);
         inner = mDates.map(dt => memberScanRowHtml(m.email, dt, dt === mNewest)).join("");
       } else if(mDates){
         inner = `<p class="muted small">No scans yet.</p>`;
