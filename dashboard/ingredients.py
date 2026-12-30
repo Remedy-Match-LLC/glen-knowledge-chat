@@ -132,11 +132,15 @@ def _groups_by_page():
     return _GROUPS_CACHE
 
 
-def formulations_with(name):
+def formulations_with(name, slug=None):
     """Products to link from an ingredient page. An ingredient Glen asked to link by formula
     data (ingredient_formulations.json) lists every live product whose formula contains it,
-    in the file's order. Any other ingredient keeps the exact-name match."""
-    target = slugify(name)
+    in the file's order. Any other ingredient keeps the exact-name match.
+
+    `slug` is the page's own address. The page shows a name cleaned of bracketed notes,
+    whose slug differs from the stored name's ("cancer bush,[2]"), so the page matches on
+    its address (review round 3, 2026-12-30)."""
+    target = slug or slugify(name)
     out = []
     try:
         prods = json.loads(_PRODUCTS.read_text()).get("products", {})

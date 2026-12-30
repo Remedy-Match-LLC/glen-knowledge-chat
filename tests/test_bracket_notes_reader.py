@@ -250,3 +250,117 @@ def test_a_reapply_of_the_enrichment_does_not_restore_them(tmp_path, monkeypatch
             runs.append(json.load(f)["products"]["quercetin-dihydrate"]["description"])
     assert runs[0] == runs[1] == _products()["quercetin-dihydrate"]["description"]
     assert not any(s in runs[0] for s in _QUERCETIN_GONE)
+
+
+# ---- round 3 (blind review of c87b60fc, 2026-12-30) ---------------------------------
+
+def _approved_page_data(monkeypatch, tmp_path, slug, research=None):
+    import sqlite3
+    from dashboard import ingredient_pages as ip
+    db = str(tmp_path / "chat_log.db")
+    monkeypatch.setattr(app, "LOG_DB", db)
+    monkeypatch.setattr(app, "_active_membership_for_email", lambda e: {"ok": True})
+    monkeypatch.setattr(app, "INGREDIENT_PAGES_PAID_ONLY", True, raising=False)
+    monkeypatch.setattr(app, "get_authenticated_user", lambda req: {"email": "paid@x.com"})
+    monkeypatch.setattr(ingredients, "research_studies", research or (lambda name, k=12: []))
+    with sqlite3.connect(db) as cx:
+        ip.init_table(cx)
+        ip.upsert_section(cx, slug, "what_it_is", "Hello.")
+        ip.set_state(cx, slug, "approved", by="glen")
+    return app.app.test_client().get(f"/begin/ingredient-page-data/{slug}").get_json()
+
+
+@pytest.mark.parametrize("slug, product", [
+    ("sutherlandia-cancer-bush-2-balloon-pea-s", "candida-cleanse"),
+    ("comfrey-common-comfrey-2-or-true-comfrey", "dental-regen-powder"),
+])
+def test_an_ingredient_page_under_its_old_address_still_lists_its_product(
+        monkeypatch, tmp_path, slug, product):
+    body = _approved_page_data(monkeypatch, tmp_path, slug)
+    assert product in [f["slug"] for f in body["formulations"]]
+    assert "[" not in body["name"]
+
+
+def test_the_ingredient_details_panel_shows_no_bracket(monkeypatch, tmp_path):
+    slug = next(s for s, n in ingredients._name_index().items() if n.startswith("Chalcones:"))
+    body = _approved_page_data(monkeypatch, tmp_path, slug)
+    shown = json.dumps(body["fmp"], ensure_ascii=False)
+    assert body["fmp"] and "[" not in shown and "]" not in shown
+
+
+def test_the_old_amygdalin_address_resolves_after_a_reapply(tmp_path, monkeypatch):
+    """apply_enrichment rewrites the two Amygdalin rows without page_slug (it did so on
+    origin/main too). The old address must still resolve, from the FileMaker record."""
+    import shutil
+    import sys
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import apply_enrichment as ae
+    for name, attr in (("products.json", "PRODUCTS"), ("products-enrich-clean.json", "CLEAN"),
+                       ("products-manual-corrections.json", "CORRECTIONS")):
+        shutil.copy(os.path.join(ROOT, "data", name), tmp_path / name)
+        monkeypatch.setattr(ae, attr, str(tmp_path / name))
+    ae.main()
+    with open(tmp_path / "products.json", encoding="utf-8") as f:
+        rebuilt = json.load(f)["products"]
+    assert not any(isinstance(i, dict) and i.get("page_slug")
+                   for s in ("rise--shine", "vital-energy-be")
+                   for i in rebuilt[s]["ingredients"])
+    from pathlib import Path
+    monkeypatch.setattr(ingredients, "_PRODUCTS", Path(tmp_path / "products.json"))
+    ingredients._name_index.cache_clear()
+    try:
+        info = ingredients.resolve("amygdalin-laetrile-drug-name-b17")
+        assert info and info["name"] == "Amygdalin, B17"
+    finally:
+        ingredients._name_index.cache_clear()
+
+
+def test_the_fmp_amygdalin_record_is_as_on_origin_main():
+    with open(os.path.join(ROOT, "data", "fmp-ingredient-content.json"), encoding="utf-8") as f:
+        rec = json.load(f)["ingredients"]["amygdalin laetrile drug name b17"]
+    assert rec["name"] == "Amygdalin, [Laetrile: drug name], B17"
+
+
+def test_apply_enrichment_clean_desc_strips_markers_and_keeps_links():
+    import sys
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import apply_enrichment as ae
+    got = ae._clean_desc("A herb [1][4]. See the [Bluetooth version](/begin/product/x) "
+                         "and [details][2].")
+    assert got == "A herb. See the [Bluetooth version](/begin/product/x) and [details][2]."
+
+
+@pytest.mark.parametrize("raw, shown", [
+    ("[HYGROSCOPIC]", "HYGROSCOPIC"),
+    ("[Laetrile [drug name]]", "Laetrile drug name"),
+    ("[ , ]", "[ , ]"),
+])
+def test_a_name_that_is_all_bracket_keeps_its_text(raw, shown):
+    assert strip_bracket_notes(raw) == shown
+
+
+@pytest.mark.parametrize("text, want", [
+    ("An aside (unclosed. Later a claim[1]. End.", "An aside (unclosed. Later a claim. End."),
+    ("Line one (open\nLine two herb[2].", "Line one (open\nLine two herb."),
+    ("Inside (table[3]) and outside[4].", "Inside (table[3]) and outside."),
+])
+def test_an_unclosed_paren_does_not_hide_a_later_marker(text, want):
+    assert strip_footnote_markers(text) == want
+
+
+def test_propose_meaning_sends_clean_ingredient_names():
+    from dashboard import biofield_meanings as bm
+    sent = {}
+
+    class _Msgs:
+        def create(self, **kw):
+            sent["user"] = kw["messages"][0]["content"]
+            raise RuntimeError("stop")
+
+    class _Client:
+        messages = _Msgs()
+
+    bm.propose_meaning({"slug": "x", "name": "X",
+                        "ingredients": ["Herb [internal note]", {"name": "Root [y]"}]}, _Client())
+    line = next(l for l in sent["user"].splitlines() if l.startswith("Key ingredients:"))
+    assert line == "Key ingredients: Herb, Root"

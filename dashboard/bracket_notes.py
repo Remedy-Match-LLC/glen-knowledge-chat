@@ -31,10 +31,15 @@ def strip_bracket_notes(name):
         return name
     # Innermost first, until nothing changes: "Herb [internal [source] note]" -> "Herb".
     # An unmatched bracket is left, so a second pass changes nothing.
-    prev = None
+    raw, prev = name, None
     while prev != name:
         prev, name = name, _BRACKETED.sub(" ", name)
-    return _tidy(name)
+    out = _tidy(name)
+    if out:
+        return out
+    # Nothing outside the brackets: a name is never emptied, so keep the inner text
+    # without its brackets ("[HYGROSCOPIC]" -> "HYGROSCOPIC"). Punctuation alone stays.
+    return _tidy(raw.replace("[", " ").replace("]", " ")) or raw
 
 
 def strip_footnote_markers(text):
@@ -49,8 +54,8 @@ def strip_footnote_markers(text):
 def _is_footnote(text, m):
     """A bare marker follows a word or punctuation on its own line, so a line-start
     reference definition ("[1]: url") is never one. It is not a reference link
-    ("[details][1]"), a link ("[1](url)"), or inside parentheses, which covers a link
-    destination ("(url[1])")."""
+    ("[details][1]"), a link ("[1](url)"), or inside a balanced (...) on its line, which
+    covers a link destination ("(url[1])")."""
     start, end = m.start(), m.end()
     line_start = text.rfind("\n", 0, start) + 1
     before = text[line_start:start].rstrip(" \t")
@@ -58,10 +63,24 @@ def _is_footnote(text, m):
         return False
     if text[end:end + 1] == "(":
         return False
-    depth = 0
-    for ch in text[:start]:
+    # Inside parentheses only when a "(" on this line before it is closed after it on
+    # this line. An unclosed "(" earlier in the prose does not hide later markers.
+    line_end = text.find("\n", end)
+    line_end = len(text) if line_end < 0 else line_end
+    open_before = 0
+    for ch in text[line_start:start]:
+        if ch == "(":
+            open_before += 1
+        elif ch == ")" and open_before:
+            open_before -= 1
+    if not open_before:
+        return True
+    depth = open_before
+    for ch in text[end:line_end]:
         if ch == "(":
             depth += 1
-        elif ch == ")" and depth:
+        elif ch == ")":
             depth -= 1
-    return depth == 0
+            if depth < open_before:
+                return False
+    return True
