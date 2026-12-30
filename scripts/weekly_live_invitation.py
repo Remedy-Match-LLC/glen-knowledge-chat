@@ -2041,11 +2041,406 @@ def run_group_coaching_change(args, *, send_one=None, sleep=None, clock=None):
             "halted_complaints": 4, "stopped_failures": 5, "stopped_cutoff": 7}[final]
 
 
+# ---------------------------------------------------------------------------
+# Card 1777, Glen approved 2026-12-30T21:19:20Z. The free MasterClass of Tuesday
+# 29 December 2026 never opened: the host did not start it. This mode sends the approved
+# apology to that occurrence's Zoom registrants, once each, through SES. The class has
+# moved to Tuesday 5 January 2027 at 14:00 HST, which the copy names, so a real send
+# first reads that occurrence back from Zoom and refuses unless it starts then.
+#
+# Zoom occurrence ids are the occurrence's ORIGINAL start. Both of these were moved from
+# a Wednesday (e9eba1f4 moved the 30 Dec one), so their ids decode to Wednesdays:
+# 1798675200000 is Wed 30 Dec and 1799280000000 is Wed 6 Jan. The gate therefore reads
+# the occurrence's start_time from Zoom and never decodes the id.
+# ---------------------------------------------------------------------------
+MM_CAMPAIGN_ID = "masterclass-missed-2026-12-29-apology"
+MM_CAMPAIGN_NAME = "MasterClass missed 29 Dec apology | card 1777"
+MM_DATE = datetime(2026, 12, 29).date()
+MM_COPY_PATH = Path(__file__).resolve().parents[1] / "data" / "masterclass-missed-2026-12-29.md"
+MM_COPY_MD5 = "d08ebd8466dd68fe06e5e537376d3521"
+MM_SUBJECT = "Tuesday, December 29 MasterClass did not open"
+MM_GREETING = "Aloha {first_name},"
+MM_LINK_PLACEHOLDER = "{portal link}"
+MM_SERIES_MEETING_ID = "97681044460"
+MM_MISSED_OCCURRENCE = "1798675200000"      # the 29 Dec class that never opened
+MM_NEXT_OCCURRENCE = "1799280000000"        # the 5 Jan class the email names
+MM_NEXT_EVENT_ROW = 21                      # masterclass_events row for 5 Jan
+MM_NEXT_START = datetime(2027, 1, 5, 14, 0, tzinfo=HST)
+# render-script-job.py refuses "@" in an argument, so the one test inbox is a constant.
+TEST_INBOX = "emaryvanmerlin@gmail.com"
+# A run that stopped part way, with no row left 'sending' or 'unknown', may be resumed
+# with --resume: the per-person claims skip everyone already sent.
+MM_RESUMABLE = ("stopped_error", "stopped_failures")
+_MM_SOURCE = {}
+
+
+def _mm_copy_source(path=None):
+    """(subject, body template) from the pinned file. Refuses unless its md5 matches."""
+    import hashlib
+    raw = Path(path or MM_COPY_PATH).read_bytes()
+    digest = hashlib.md5(raw).hexdigest()
+    if digest != MM_COPY_MD5:
+        raise RuntimeError(f"masterclass apology copy md5 is {digest}, expected "
+                           f"{MM_COPY_MD5}; refusing to send unapproved wording")
+    if digest in _MM_SOURCE:
+        return _MM_SOURCE[digest]
+    lines = raw.decode("utf-8").split("\n")
+    if not lines[0].startswith("Subject: "):
+        raise RuntimeError("masterclass apology copy: first line is not the Subject")
+    subject = lines[0][len("Subject: "):].strip()
+    body = [i for i, line in enumerate(lines) if line.strip() and i > 0]
+    if not body or lines[body[0]] != MM_GREETING:
+        raise RuntimeError(f"masterclass apology copy: the body does not start with "
+                           f"{MM_GREETING!r}")
+    template = "\n".join(lines[body[0]:]).rstrip("\n")
+    rest = template.replace(MM_GREETING, "", 1).replace(MM_LINK_PLACEHOLDER, "", 1)
+    if template.count(MM_LINK_PLACEHOLDER) != 1 or "{" in rest or "}" in rest:
+        raise RuntimeError("masterclass apology copy: placeholders are not exactly "
+                           "{first_name} and {portal link}")
+    _MM_SOURCE[digest] = (subject, template)
+    return subject, template
+
+
+def _mm_copy(first_name, portal_url, eligible=False, target_date=None, email="", *,
+             footer=True):
+    """The same arguments as _copy. The greeting follows the weekly rule: a real first
+    name, else plain "Aloha,". The link is the weekly Live Calendar link."""
+    _subject, template = _mm_copy_source()
+    first_name = (first_name or "").strip()
+    if _built_from_address(first_name, email):
+        first_name = ""
+    greeting = f"Aloha {first_name}," if first_name else "Aloha,"
+    text = template.replace(MM_GREETING, greeting, 1).replace(
+        MM_LINK_PLACEHOLDER, portal_url or "", 1)
+    body_html = _html_body(text, portal_url)
+    if email and footer:
+        from dashboard import unsubscribe as _un
+        text = text + _un.footer_text(email, UNSUB_SCOPE)
+        body_html = body_html + _un.footer_html(email, UNSUB_SCOPE)
+    return text, body_html
+
+
+def _mm_zoom():
+    """(token, zoom module) after checking the free-masterclass series row names the
+    expected Zoom meeting."""
+    from dashboard import zoom   # after `import app` at the top: gevent patches first
+    with appmod.db.connect(appmod.LOG_DB) as cx:
+        row = cx.execute("SELECT zoom_meeting_id FROM live_event_series "
+                         "WHERE series_key='free-masterclass'").fetchone()
+    if not row or str(row[0] or "").strip() != MM_SERIES_MEETING_ID:
+        raise RuntimeError("the free-masterclass series row does not name Zoom meeting "
+                           f"{MM_SERIES_MEETING_ID}")
+    token = zoom.get_token(os.environ["ZOOM_ACCOUNT_ID"], os.environ["ZOOM_CLIENT_ID"],
+                           os.environ["ZOOM_CLIENT_SECRET"])
+    return token, zoom
+
+
+def _mm_registrants(token, zoom):
+    return zoom.list_registrants(token, MM_SERIES_MEETING_ID,
+                                 occurrence_id=MM_MISSED_OCCURRENCE)
+
+
+def _mm_date_gate(token, zoom):
+    """Issues with the 5 Jan class the email names, [] when it is right. Reads the
+    occurrence back from Zoom, and checks the portal row the Live Calendar shows."""
+    issues = []
+    meeting = zoom.get_meeting(token, MM_SERIES_MEETING_ID)
+    if str(meeting.get("meeting_id") or "") != MM_SERIES_MEETING_ID:
+        issues.append("Zoom returned a different meeting")
+    occ = [o for o in meeting.get("occurrences") or []
+           if str(o.get("occurrence_id") or "") == MM_NEXT_OCCURRENCE]
+    if not occ:
+        issues.append(f"Zoom occurrence {MM_NEXT_OCCURRENCE} not found")
+    else:
+        occ = occ[0]
+        if str(occ.get("status") or "available").lower() == "deleted":
+            issues.append(f"Zoom occurrence {MM_NEXT_OCCURRENCE} is deleted")
+        try:
+            start = datetime.fromisoformat(str(occ.get("start_time") or "")
+                                           .replace("Z", "+00:00"))
+        except ValueError:
+            start = None
+        if start is None or start.tzinfo is None or start != MM_NEXT_START:
+            shown = start.astimezone(HST).isoformat() if start and start.tzinfo else start
+            issues.append(f"Zoom occurrence {MM_NEXT_OCCURRENCE} starts at {shown}, "
+                          f"expected {MM_NEXT_START.isoformat()}")
+    with appmod.db.connect(appmod.LOG_DB) as cx:
+        row = cx.execute("SELECT start_ts,zoom_meeting_id,zoom_occurrence_id FROM "
+                         "masterclass_events WHERE id=?", (MM_NEXT_EVENT_ROW,)).fetchone()
+    if not row:
+        issues.append(f"masterclass_events row {MM_NEXT_EVENT_ROW} missing")
+    else:
+        try:   # read as _masterclass_gate reads start_ts: local HST, first 19 chars
+            row_start = datetime.fromisoformat(str(row[0] or "")[:19])
+        except ValueError:
+            row_start = None
+        if row_start != MM_NEXT_START.replace(tzinfo=None):
+            issues.append(f"masterclass_events row {MM_NEXT_EVENT_ROW} starts at {row[0]}")
+        if (str(row[1] or "").strip() != MM_SERIES_MEETING_ID
+                or str(row[2] or "").strip() != MM_NEXT_OCCURRENCE):
+            issues.append(f"masterclass_events row {MM_NEXT_EVENT_ROW} does not point at "
+                          f"occurrence {MM_NEXT_OCCURRENCE}")
+    return issues
+
+
+MM_DROP_ORDER = ("dropped_no_valid_email", "dropped_duplicate", "dropped_host",
+                 "dropped_test", "dropped_suppressed")
+
+
+def _mm_filter(cx, registrants, hosts, hub, waived, paid):
+    """([(email, first name)] in address order, counts). Each person is counted by the
+    first reason that drops them. Suppression is the weekly invitation's own check,
+    _suppressed_for_invitation, with its waiver: every suppression-table row blocks, and
+    a hub unsubscribe tag alone is waived for paid members and certification."""
+    counts = {"zoom_registrants": len(registrants), "matched_to_contacts": 0}
+    counts.update({key: 0 for key in MM_DROP_ORDER})
+    reasons, dropped_paid = {}, []
+    kept, seen = [], set()
+    for reg in registrants:
+        email = _email(reg.get("email"))
+        if not email:
+            counts["dropped_no_valid_email"] += 1
+            continue
+        if email in seen:
+            counts["dropped_duplicate"] += 1
+            continue
+        seen.add(email)
+        if email in hub:
+            counts["matched_to_contacts"] += 1
+        hub_first, hub_name, _tags = hub.get(email, ("", "", []))
+        drop = None
+        if email in hosts:
+            drop = "dropped_host"
+        elif _gcc_is_test(email, reg.get("first_name"), reg.get("last_name"),
+                          hub_first, hub_name):
+            drop = "dropped_test"
+        elif _suppressed_for_invitation(cx, email, waived):
+            drop = "dropped_suppressed"
+            reason = email_suppression.suppression_reason(cx, email) or "unknown"
+            reasons[reason] = reasons.get(reason, 0) + 1
+        if drop:
+            counts[drop] += 1
+            if email in paid:
+                dropped_paid.append(email)
+            continue
+        first = (hub_first or reg.get("first_name") or "").strip()
+        kept.append((email, first))
+    kept.sort()
+    counts["dropped_suppressed_by_reason"] = dict(sorted(reasons.items()))
+    counts["dropped_paid_sha256_12"] = sorted(_address_hash(e) for e in dropped_paid)
+    counts["final_count"] = len(kept)
+    counts["no_first_name"] = sum(1 for _e, f in kept if not f)
+    return kept, counts
+
+
+def _mm_ledger(cx):
+    """(rows in a hold state, rows 'sending' or 'unknown', the run row's status)."""
+    marks = ",".join("?" * len(HOLD_STATES))
+    held = cx.execute("SELECT COUNT(*) FROM weekly_live_invitation_recipients "
+                      f"WHERE campaign_id=? AND status IN ({marks})",
+                      (MM_CAMPAIGN_ID, *HOLD_STATES)).fetchone()[0]
+    unresolved = cx.execute("SELECT COUNT(*) FROM weekly_live_invitation_recipients "
+                            "WHERE campaign_id=? AND status IN ('sending','unknown')",
+                            (MM_CAMPAIGN_ID,)).fetchone()[0]
+    row = cx.execute("SELECT status FROM weekly_live_invitation_runs WHERE campaign_id=?",
+                     (MM_CAMPAIGN_ID,)).fetchone()
+    return int(held or 0), int(unresolved or 0), (row[0] if row else "")
+
+
+def _mm_send_one(connect, email, first, waived, subject, send_one, *, to=None,
+                 record=True, portal_url=None):
+    """Check, claim, build, send and record one person. With record=False (the test
+    run) nothing is written: no claim, no ledger row, no portal token, and the mail goes
+    to `to`. Returns the final status, or 'held' when another run holds the row."""
+    with connect() as cx:
+        if _suppressed_for_invitation(cx, email, waived):
+            if record:
+                _record_suppressed(cx, MM_CAMPAIGN_ID, email)
+                return ("held" if _existing_status(cx, MM_CAMPAIGN_ID, email) in HOLD_STATES
+                        else "suppressed")
+            return "suppressed"
+        if record and not _claim(cx, MM_CAMPAIGN_ID, email):
+            return "held"
+    try:
+        if portal_url is None:
+            with connect() as cx:
+                token = client_portal.ensure_token(cx, email, "")
+                cx.commit()
+            portal_url = portal_link(token)
+        text, body_html = _mm_copy(first, portal_url, False, MM_DATE, to or email,
+                                   footer=False)
+        if any(bad in (text + body_html).lower()
+               for bad in ("practicebetter", "practice better", "skool", "zoom.us/")):
+            raise RuntimeError("deprecated or private destination found in the copy")
+    except Exception as exc:
+        if record:
+            with connect() as cx:
+                _record_recipient(cx, MM_CAMPAIGN_ID, email, "", "", "failed",
+                                  f"before send: {type(exc).__name__}")
+        raise
+    status, message_id, error = send_one(to or email, subject, text, body_html)
+    if record:
+        with connect() as cx:
+            _record_recipient(cx, MM_CAMPAIGN_ID, email, "", message_id, status, error)
+    return status
+
+
+def _mm_stored_link(cx, email):
+    """The person's existing Live Calendar link, read only, or None if no token is stored.
+    The test run uses this so it creates no portal for anyone."""
+    from dashboard import notify_state as _ns
+    token = _ns.get_state(cx, email).get("portal_token") or ""
+    return portal_link(token) if token else None
+
+
+def run_masterclass_missed(args, *, send_one=None, sleep=None, clock=None):
+    """Dry run (default), --test-run, or --send. Prints counts only: never an address,
+    a name or a link."""
+    if datetime.fromisoformat(args.date).date() != MM_DATE:
+        raise RuntimeError(f"--masterclass-missed-1777 is for --date {MM_DATE}")
+    test_run = bool(getattr(args, "test_run", False))
+    subject, _template = _mm_copy_source()
+    if subject != MM_SUBJECT:
+        raise RuntimeError("masterclass apology subject is not the approved one")
+    _refuse_em_dash(subject, MM_DATE, _mm_copy)
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    send_one = send_one or _ses_send_one
+    sleep = sleep or time.sleep
+    if (args.send or test_run) and clock() >= MM_NEXT_START:
+        raise RuntimeError("the 5 January class this email names has started; refusing")
+    if args.send or test_run:
+        _require_ses_on()
+    steps, wait_minutes, complaint_max = _ramp_config(args)
+    token, zoom = _mm_zoom()
+    gate_issues = _mm_date_gate(token, zoom)
+    if args.send and gate_issues:
+        raise RuntimeError("5 January date gate failed: " + "; ".join(gate_issues))
+    registrants = _mm_registrants(token, zoom)
+    hosts = _gcc_host_addresses()
+    hub = _hub_people()
+    paid, certification = _authoritative_access_sets()
+    waived = paid | certification
+    connect = lambda: appmod.db.connect(appmod.LOG_DB)
+    with connect() as cx:
+        final_list, counts = _mm_filter(cx, registrants, hosts, hub, waived, waived)
+        _init_run_tables(cx)
+        held, unresolved, run_status = _mm_ledger(cx)
+        sendable = [(e, f) for e, f in final_list
+                    if _existing_status(cx, MM_CAMPAIGN_ID, e) not in HOLD_STATES]
+    counts.update({"already_in_ledger": held, "unresolved_rows": unresolved,
+                   "would_send": len(sendable)})
+    report = {"campaign_id": MM_CAMPAIGN_ID, "transport": "ses", "subject": subject,
+              "counts": counts, "date_gate_ok": not gate_issues,
+              "date_gate_issues": gate_issues, "run_status": run_status,
+              "step_sizes": [e - s for s, e in _step_slices(len(sendable), steps)],
+              "step_wait_minutes": wait_minutes, "complaint_max": complaint_max}
+
+    if not args.send and not test_run:
+        print(json.dumps({"status": "DRY_RUN", **report}, sort_keys=True))
+        return 0
+
+    if test_run:
+        # One rendered email, for the first would-send registrant who already has a
+        # stored portal token, to TEST_INBOX only. Nothing is written anywhere.
+        with connect() as cx:
+            pick = next(((e, f, link) for e, f in sendable
+                         for link in [_mm_stored_link(cx, e)] if link), None)
+        if pick is None:
+            raise RuntimeError("no would-send registrant has a stored portal token")
+        email, first, link = pick
+        status = _mm_send_one(connect, email, first, waived, "[TEST] " + subject, send_one,
+                              to=TEST_INBOX, record=False, portal_url=link)
+        print(json.dumps({"status": f"TEST_{status.upper()}", "campaign_id": MM_CAMPAIGN_ID,
+                          "registrant_sha256_12": _address_hash(email),
+                          "first_name_present": bool(first),
+                          "date_gate_ok": not gate_issues}, sort_keys=True))
+        return 0 if status == "sent" else 2
+
+    # The real send.
+    if unresolved:
+        raise RuntimeError(f"{unresolved} ledger row(s) are 'sending' or 'unknown'; "
+                           "resolve them first. Nobody was mailed")
+    if held:
+        if not getattr(args, "resume", False):
+            raise RuntimeError(f"{MM_CAMPAIGN_ID} already has {held} send(s); refusing a "
+                               "second run. Nobody was mailed")
+        if run_status not in MM_RESUMABLE:
+            raise RuntimeError(f"{MM_CAMPAIGN_ID} run is {run_status!r}, not an "
+                               "interrupted run; --resume refused. Nobody was mailed")
+    with connect() as cx:
+        _refuse_if_running(cx, MM_CAMPAIGN_ID)
+        cx.execute(
+            "INSERT INTO weekly_live_invitation_runs "
+            "(campaign_id,target_date,campaign_name,subject,status,counts_json,started_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(campaign_id) DO UPDATE SET "
+            "status=excluded.status,counts_json=excluded.counts_json,updated_at=excluded.updated_at",
+            (MM_CAMPAIGN_ID, MM_DATE.isoformat(), MM_CAMPAIGN_NAME, subject, "sending",
+             json.dumps(counts, sort_keys=True), _now(), _now()))
+        cx.commit()
+    counts.update({"sent": 0, "failed": 0, "unknown": 0, "suppressed": 0,
+                   "held_by_other_run": 0, "complaints": 0, "steps_done": 0})
+    final, failures_in_a_row = None, 0
+    try:
+        for step_no, (start, end) in enumerate(_step_slices(len(sendable), steps), start=1):
+            if (step_no > 1 or held) and wait_minutes:
+                _touch_run(connect, MM_CAMPAIGN_ID)
+                sleep(wait_minutes * 60)
+                _touch_run(connect, MM_CAMPAIGN_ID)
+            with connect() as cx:
+                rep = _campaign_reputation(cx, MM_CAMPAIGN_ID)
+            counts["complaints"] = rep["complaints"]
+            if _over_threshold(rep, complaint_max):
+                final = "halted_complaints"
+                break
+            for email, first in sendable[start:end]:
+                status = _mm_send_one(connect, email, first, waived, subject, send_one)
+                if status == "held":
+                    counts["held_by_other_run"] += 1
+                    continue
+                counts[status] = counts.get(status, 0) + 1
+                if status == "unknown":
+                    final = "stopped_unknown"
+                    break
+                failures_in_a_row = failures_in_a_row + 1 if status == "failed" else 0
+                if failures_in_a_row >= MAX_CONSECUTIVE_FAILURES:
+                    final = "stopped_failures"
+                    break
+                sleep(SES_PAUSE_SECONDS)
+            counts["steps_done"] = step_no
+            print(json.dumps({"campaign_id": MM_CAMPAIGN_ID, "step": step_no,
+                              "sent_total": counts["sent"],
+                              "failed_total": counts["failed"]}, sort_keys=True), flush=True)
+            if final:
+                break
+    except BaseException:
+        with connect() as cx:
+            cx.execute("UPDATE weekly_live_invitation_runs SET status=?,counts_json=?,"
+                       "updated_at=? WHERE campaign_id=?",
+                       ("stopped_error", json.dumps(counts, sort_keys=True), _now(),
+                        MM_CAMPAIGN_ID))
+            cx.commit()
+        raise
+    if final is None:
+        final = ("verified_sent" if counts["failed"] == 0 and counts["held_by_other_run"] == 0
+                 else "needs_attention")
+    with connect() as cx:
+        cx.execute("UPDATE weekly_live_invitation_runs SET status=?,counts_json=?,updated_at=? "
+                   "WHERE campaign_id=?",
+                   (final, json.dumps(counts, sort_keys=True), _now(), MM_CAMPAIGN_ID))
+        cx.commit()
+    print(json.dumps({"status": final, **report, "counts": counts}, sort_keys=True))
+    return {"verified_sent": 0, "needs_attention": 2, "stopped_unknown": 3,
+            "halted_complaints": 4, "stopped_failures": 5}[final]
+
+
 def main():
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--send", action="store_true")
+    mode.add_argument("--test-run", dest="test_run", action="store_true",
+                      help="with --masterclass-missed-1777: one rendered email to "
+                           "TEST_INBOX only, nothing written")
     parser.add_argument("--date", required=True,
                         help="HST date, YYYY-MM-DD: a Wednesday, or any day with --masterclass-only")
     parser.add_argument("--masterclass-only", dest="masterclass_only", action="store_true",
@@ -2087,8 +2482,26 @@ def main():
     parser.add_argument("--expect-hashes", dest="expect_hashes", default=None,
                         help="with --group-coaching-change-1614 --send: the dry run's "
                              "expect_hashes (commas or colons); any difference refuses")
+    parser.add_argument("--masterclass-missed-1777", dest="masterclass_missed_1777",
+                        action="store_true",
+                        help="card 1777: the apology to the 29 Dec MasterClass registrants, "
+                             "through SES; --date 2026-12-29")
+    parser.add_argument("--resume", action="store_true",
+                        help="with --masterclass-missed-1777 --send: resume an interrupted run")
     args = parser.parse_args()
     try:
+        if args.masterclass_missed_1777:
+            if args.expect_transport and args.expect_transport != "ses":
+                raise RuntimeError(f"--masterclass-missed-1777 sends through ses, "
+                                   f"expected {args.expect_transport}")
+            if (args.masterclass_only or args.correction or args.test_to or args.only_list
+                    or args.group_coaching_change_1614 or args.expect_count is not None
+                    or args.expect_hashes is not None
+                    or args.paid_hub_unsub_decided is not None):
+                raise RuntimeError("--masterclass-missed-1777 runs alone")
+            raise SystemExit(run_masterclass_missed(args))
+        if args.test_run or args.resume:
+            raise RuntimeError("--test-run and --resume are only for --masterclass-missed-1777")
         # The launcher passes this with --transport. A sender from before the SES path
         # rejects the unknown argument, so a job sent ahead of the deploy cannot quietly
         # run the GHL path instead.
