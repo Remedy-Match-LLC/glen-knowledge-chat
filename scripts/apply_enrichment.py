@@ -78,7 +78,7 @@ def apply_corrections(products, corr):
         # A description-only entry pins the approved text and nothing else: it leaves the
         # source tag, and so the stale-page flag, to the upstream import (sentence
         # deletions, 2026-12-30). Only note_* keys may sit beside it.
-        desc_only = {k for k in c if not k.startswith("note")} == {"description"}
+        desc_only = {k for k in c if not k.startswith("note_")} == {"description"}
         if not dose_only and not desc_only:
             p["ingredients_source"] = c.get("ingredients_source", "manual")
         # description/bottle_type are corrected here too, or the GK-scraped
