@@ -2069,8 +2069,12 @@ MM_NEXT_START = datetime(2027, 1, 5, 14, 0, tzinfo=HST)
 # render-script-job.py refuses "@" in an argument, so the one test inbox is a constant.
 TEST_INBOX = "emaryvanmerlin@gmail.com"
 # A run that stopped part way, with no row left 'sending' or 'unknown', may be resumed
-# with --resume: the per-person claims skip everyone already sent.
-MM_RESUMABLE = ("stopped_error", "stopped_failures")
+# with --resume, and only then. Any other prior run refuses a second one outright.
+# 'sending' here is a run whose process died: _refuse_if_running still refuses one that
+# was touched in the last three hours. A resume retries only people with no ledger row
+# or a 'failed' row, never one sent, suppressed or left unsent at the cutoff.
+MM_RESUMABLE = ("stopped_error", "stopped_failures", "needs_attention", "sending")
+MM_RETRY_ON_RESUME = ("", "failed")
 _MM_SOURCE = {}
 
 
@@ -2247,11 +2251,19 @@ def _mm_ledger(cx):
     return int(held or 0), int(unresolved or 0), (row[0] if row else "")
 
 
-def _mm_send_one(connect, email, first, waived, subject, send_one, *, to=None,
+def _mm_past_cutoff(clock):
+    return clock() >= MM_NEXT_START
+
+
+def _mm_send_one(connect, email, first, waived, subject, send_one, clock, *, to=None,
                  record=True, portal_url=None):
     """Check, claim, build, send and record one person. With record=False (the test
     run) nothing is written: no claim, no ledger row, no portal token, and the mail goes
-    to `to`. Returns the final status, or 'held' when another run holds the row."""
+    to `to`. Returns the final status, 'held' when another run holds the row, or
+    'cutoff' when 5 Jan 14:00 HST passed before the SES call: nothing was sent.
+
+    Review round 2: suppression and the cutoff are checked again after the token and
+    the render, immediately before send_one, so neither can change unseen in between."""
     with connect() as cx:
         if _suppressed_for_invitation(cx, email, waived):
             if record:
@@ -2278,6 +2290,20 @@ def _mm_send_one(connect, email, first, waived, subject, send_one, *, to=None,
                 _record_recipient(cx, MM_CAMPAIGN_ID, email, "", "", "failed",
                                   f"before send: {type(exc).__name__}")
         raise
+    with connect() as cx:
+        blocked = _suppressed_for_invitation(cx, email, waived)
+        if blocked and record:
+            # This run holds the row ('sending'), so it is ours to mark.
+            _record_recipient(cx, MM_CAMPAIGN_ID, email, "", "", "suppressed",
+                              "suppressed after the claim; not sent")
+    if blocked:
+        return "suppressed"
+    if _mm_past_cutoff(clock):
+        if record:
+            with connect() as cx:
+                _record_recipient(cx, MM_CAMPAIGN_ID, email, "", "", GCC_CUTOFF_STATUS,
+                                  "cutoff passed after the claim; not sent")
+        return "cutoff"
     status, message_id, error = send_one(to or email, subject, text, body_html)
     if record:
         with connect() as cx:
@@ -2306,7 +2332,7 @@ def run_masterclass_missed(args, *, send_one=None, sleep=None, clock=None):
     clock = clock or (lambda: datetime.now(timezone.utc))
     send_one = send_one or _ses_send_one
     sleep = sleep or time.sleep
-    if (args.send or test_run) and clock() >= MM_NEXT_START:
+    if (args.send or test_run) and _mm_past_cutoff(clock):
         raise RuntimeError("the 5 January class this email names has started; refusing")
     if args.send or test_run:
         _require_ses_on()
@@ -2325,8 +2351,11 @@ def run_masterclass_missed(args, *, send_one=None, sleep=None, clock=None):
         final_list, counts = _mm_filter(cx, registrants, hosts, hub, waived, waived)
         _init_run_tables(cx)
         held, unresolved, run_status = _mm_ledger(cx)
+        resume = bool(getattr(args, "resume", False))
         sendable = [(e, f) for e, f in final_list
-                    if _existing_status(cx, MM_CAMPAIGN_ID, e) not in HOLD_STATES]
+                    if (_existing_status(cx, MM_CAMPAIGN_ID, e) in MM_RETRY_ON_RESUME
+                        if resume
+                        else _existing_status(cx, MM_CAMPAIGN_ID, e) not in HOLD_STATES)]
     counts.update({"already_in_ledger": held, "unresolved_rows": unresolved,
                    "would_send": len(sendable)})
     report = {"campaign_id": MM_CAMPAIGN_ID, "transport": "ses", "subject": subject,
@@ -2349,7 +2378,7 @@ def run_masterclass_missed(args, *, send_one=None, sleep=None, clock=None):
             raise RuntimeError("no would-send registrant has a stored portal token")
         email, first, link = pick
         status = _mm_send_one(connect, email, first, waived, "[TEST] " + subject, send_one,
-                              to=TEST_INBOX, record=False, portal_url=link)
+                              clock, to=TEST_INBOX, record=False, portal_url=link)
         print(json.dumps({"status": f"TEST_{status.upper()}", "campaign_id": MM_CAMPAIGN_ID,
                           "registrant_sha256_12": _address_hash(email),
                           "first_name_present": bool(first),
@@ -2360,13 +2389,20 @@ def run_masterclass_missed(args, *, send_one=None, sleep=None, clock=None):
     if unresolved:
         raise RuntimeError(f"{unresolved} ledger row(s) are 'sending' or 'unknown'; "
                            "resolve them first. Nobody was mailed")
-    if held:
-        if not getattr(args, "resume", False):
-            raise RuntimeError(f"{MM_CAMPAIGN_ID} already has {held} send(s); refusing a "
-                               "second run. Nobody was mailed")
+    # Review round 2: any prior run refuses, whatever it left in the ledger. Only an
+    # interrupted one may go on, and only with --resume.
+    if resume:
+        if not run_status:
+            raise RuntimeError(f"{MM_CAMPAIGN_ID} has no prior run: nothing to resume")
         if run_status not in MM_RESUMABLE:
             raise RuntimeError(f"{MM_CAMPAIGN_ID} run is {run_status!r}, not an "
                                "interrupted run; --resume refused. Nobody was mailed")
+    elif run_status in MM_RESUMABLE:
+        raise RuntimeError(f"{MM_CAMPAIGN_ID} run stopped as {run_status!r}; refusing a "
+                           "second run. Pass --resume to finish it. Nobody was mailed")
+    elif run_status or held:
+        raise RuntimeError(f"{MM_CAMPAIGN_ID} already ran ({run_status or 'no run row'}, "
+                           f"{held} send(s)); refusing a second run. Nobody was mailed")
     with connect() as cx:
         _refuse_if_running(cx, MM_CAMPAIGN_ID)
         cx.execute(
@@ -2392,8 +2428,15 @@ def run_masterclass_missed(args, *, send_one=None, sleep=None, clock=None):
             if _over_threshold(rep, complaint_max):
                 final = "halted_complaints"
                 break
+            if _mm_past_cutoff(clock):
+                final = "stopped_cutoff"
+                break
             for email, first in sendable[start:end]:
-                status = _mm_send_one(connect, email, first, waived, subject, send_one)
+                status = _mm_send_one(connect, email, first, waived, subject, send_one,
+                                      clock)
+                if status == "cutoff":
+                    final = "stopped_cutoff"
+                    break
                 if status == "held":
                     counts["held_by_other_run"] += 1
                     continue
@@ -2430,7 +2473,7 @@ def run_masterclass_missed(args, *, send_one=None, sleep=None, clock=None):
         cx.commit()
     print(json.dumps({"status": final, **report, "counts": counts}, sort_keys=True))
     return {"verified_sent": 0, "needs_attention": 2, "stopped_unknown": 3,
-            "halted_complaints": 4, "stopped_failures": 5}[final]
+            "halted_complaints": 4, "stopped_failures": 5, "stopped_cutoff": 7}[final]
 
 
 def main():

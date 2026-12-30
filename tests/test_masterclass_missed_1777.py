@@ -133,11 +133,13 @@ def rig(monkeypatch, tmp_path):
         sent.append({"email": email, "subject": subject, "text": text, "html": body_html})
         return "sent", f"ses-{len(sent)}", ""
 
+    clock = SimpleNamespace(now=BEFORE)
+
     def go(send_one=None, **kw):
         return weekly.run_masterclass_missed(_args(**kw), send_one=send_one or fake_send,
-                                             sleep=lambda s: None, clock=lambda: BEFORE)
+                                             sleep=lambda s: None, clock=lambda: clock.now)
     return SimpleNamespace(weekly=weekly, path=path, sent=sent, go=go, meeting=meeting,
-                           zoom_calls=zoom_calls)
+                           zoom_calls=zoom_calls, clock=clock, fake_send=fake_send)
 
 
 def _args(**kw):
@@ -367,4 +369,114 @@ def test_main_refuses_flags_outside_the_mode(rig, monkeypatch, argv):
     monkeypatch.setattr("sys.argv", ["weekly_live_invitation.py", *argv])
     with pytest.raises(RuntimeError):
         rig.weekly.main()
+    assert rig.sent == []
+
+
+# ── round 2: checks right before each send, and the run guard ───────────────
+
+AFTER = datetime(2027, 1, 6, 0, 0, tzinfo=timezone.utc)   # 5 Jan 14:00 HST
+
+
+def _while_rendering(rig, monkeypatch, who, action):
+    """Run `action` while `who`'s email is being rendered: after the claim and the
+    first suppression check, before the SES call."""
+    real = rig.weekly._mm_copy
+
+    def wrapped(first_name, portal_url, eligible=False, target_date=None, email="", **kw):
+        if email == who:
+            action()
+        return real(first_name, portal_url, eligible, target_date, email, **kw)
+    monkeypatch.setattr(rig.weekly, "_mm_copy", wrapped)
+
+
+def _set_run_status(path, status):
+    cx = sqlite3.connect(path)
+    cx.execute("UPDATE weekly_live_invitation_runs SET status=? "
+               "WHERE campaign_id='masterclass-missed-2026-12-29-apology'", (status,))
+    cx.commit()
+    cx.close()
+
+
+def test_cutoff_passing_mid_run_stops_before_the_next_send(rig, monkeypatch):
+    _while_rendering(rig, monkeypatch, BEN, lambda: setattr(rig.clock, "now", AFTER))
+    assert rig.go(dry_run=False, send=True) == 7
+    assert [m["email"] for m in rig.sent] == [ANA]
+    ledger = _ledger(rig.path)
+    assert ledger[BEN] == "cutoff_unsent" and HUBPAID not in ledger
+    assert _q(rig.path, "SELECT status FROM weekly_live_invitation_runs") == [("stopped_cutoff",)]
+
+
+def test_suppression_committed_during_render_blocks_that_send(rig, monkeypatch):
+    def bounce_ben():
+        cx = sqlite3.connect(rig.path)
+        es.add(cx, BEN, "hard", "test", "test")
+        cx.commit()
+        cx.close()
+    _while_rendering(rig, monkeypatch, BEN, bounce_ben)
+    rig.go(dry_run=False, send=True)
+    assert [m["email"] for m in rig.sent] == [ANA, HUBPAID]
+    assert _ledger(rig.path)[BEN] == "suppressed"
+
+
+@pytest.mark.parametrize("status", ["verified_sent", "halted_complaints", "stopped_cutoff",
+                                    "stopped_unknown"])
+def test_any_finished_run_refuses_a_second_even_with_nobody_held(rig, status):
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_runs (campaign_id,status) VALUES "
+               "('masterclass-missed-2026-12-29-apology', ?)", (status,))
+    cx.commit()
+    cx.close()
+    with pytest.raises(RuntimeError, match="refusing a second run"):
+        rig.go(dry_run=False, send=True)
+    with pytest.raises(RuntimeError, match="not an interrupted run"):
+        rig.go(dry_run=False, send=True, resume=True)
+    assert rig.sent == []
+
+
+@pytest.mark.parametrize("status", ["stopped_error", "stopped_failures", "needs_attention"])
+def test_an_interrupted_run_needs_resume_even_with_nobody_held(rig, status):
+    cx = sqlite3.connect(rig.path)
+    rig.weekly._init_run_tables(cx)
+    cx.execute("INSERT INTO weekly_live_invitation_runs (campaign_id,status) VALUES "
+               "('masterclass-missed-2026-12-29-apology', ?)", (status,))
+    cx.commit()
+    cx.close()
+    with pytest.raises(RuntimeError, match="--resume"):
+        rig.go(dry_run=False, send=True)
+    assert rig.sent == []
+    assert rig.go(dry_run=False, send=True, resume=True) == 0
+    assert sorted(m["email"] for m in rig.sent) == SENT_TO
+
+
+def test_resume_with_no_prior_run_refuses(rig):
+    with pytest.raises(RuntimeError, match="nothing to resume"):
+        rig.go(dry_run=False, send=True, resume=True)
+    assert rig.sent == []
+
+
+def test_needs_attention_resumes_only_the_failed(rig):
+    def ben_fails(email, subject, text, body_html):
+        if email == BEN:
+            return "failed", "", "test failure"
+        return rig.fake_send(email, subject, text, body_html)
+    assert rig.go(dry_run=False, send=True, send_one=ben_fails) == 2
+    assert _ledger(rig.path)[BEN] == "failed"
+    rig.sent.clear()
+    assert rig.go(dry_run=False, send=True, resume=True) == 0
+    assert [m["email"] for m in rig.sent] == [BEN]
+
+
+def test_resume_never_retries_a_suppressed_or_cutoff_row(rig):
+    rig.go(dry_run=False, send=True)
+    cx = sqlite3.connect(rig.path)
+    cx.execute("UPDATE weekly_live_invitation_recipients SET status='suppressed' "
+               "WHERE email=?", (BEN,))
+    cx.execute("UPDATE weekly_live_invitation_recipients SET status='cutoff_unsent' "
+               "WHERE email=?", (HUBPAID,))
+    cx.commit()
+    cx.close()
+    _set_run_status(rig.path, "needs_attention")
+    rig.sent.clear()
+    rig.go(dry_run=False, send=True, resume=True)
     assert rig.sent == []

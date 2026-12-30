@@ -88,12 +88,13 @@ def test_both_send_paths_use_the_paid_member_check():
     """The weekly run, the correction run and the SES path must all apply the same rule.
     The SES path checks twice: once to plan the steps, again right before each send.
     The card 1614 Group Coaching change send checks once more, right before each send.
-    The card 1777 MasterClass apology checks twice: to plan, and right before each send."""
+    The card 1777 MasterClass apology checks three times: to plan, before the claim, and
+    again after the render, immediately before each send (review round 2)."""
     src = (Path(__file__).resolve().parent.parent / "scripts" / "weekly_live_invitation.py").read_text()
     body = src.split("def _suppressed_for_invitation", 1)[1].split("\ndef ", 1)[1]
     assert "email_suppression.is_suppressed(" not in body
     assert "ses_mail.deliver(" not in body
-    assert body.count("_suppressed_for_invitation(cx, ") == 8
+    assert body.count("_suppressed_for_invitation(cx, ") == 9
 
 
 # ── run(), the weekly send path ─────────────────────────────────────────────
