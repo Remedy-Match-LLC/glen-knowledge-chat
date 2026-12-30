@@ -675,53 +675,43 @@ def without_refusals(text, keep=None, nursing=False) -> str:
     return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip("\n").rstrip()
 
 
-# Card #1740 (Glen, 2026-12-30): under the gate, a question that names a product is answered
-# with his approved lines only, and the model's own text is dropped. No path answers an urgent
-# symptom before the gate: the model's own urgent-care advice is the only referral there is.
-# So a question that may describe one keeps today's answer, model text and all. The three
-# existing checks (portal_triage.warning_signs, scoped_answers.is_urgent,
-# mat_caution.is_emergency) miss "my baby's lips are blue", "not breathing", "a seizure" and
-# "swallowed a bottle", so this list is read beside them. It is wide on purpose: a false
-# match only keeps today's answer, while a miss would drop an emergency referral.
-_SIGN_WORDS = (
-    r"emergenc\w*|urgent\w*|911|ambulance|hospital\w*|(?:the|an) er|a and e|poison\w*|overdos\w*|toxic\w*"
-    r"|(?:swallowed|ingested|ate|eaten|drank|chewed|got into|took) (?:a |an |the |some |too |many |all |half |\d+ |her |his |their |my |whole )*"
-    r"(?:bottle|pills?|capsules?|tablets?|jar|pack\w*|container|much|many)"
-    r"|too (?:much|many)|accidental\w*|double dose\w*"
-    r"|breath\w*|wheez\w*|chok\w*|gasp\w*|apnea|blue|bluish|purple|grey|gray|pale|mottled"
-    r"|seizur\w*|convuls\w*|fits|having a fit|twitch\w*|jerking|stiff neck|bulging"
-    r"|unconscious\w*|unresponsive|limp|floppy|letharg\w*|wont wake|cant wake|hard to wake|not waking|wont stay awake"
-    r"|passed out|pass out|faint\w*|collaps\w*|blacked out|dizz\w*"
-    r"|blood\w*|bleed\w*|fever\w*|feaver\w*|temperature|temp of|hot to the touch"
-    r"|rash\w*|hives|swell\w*|swollen|allerg\w*|anaphyla\w*|reaction"
-    r"|vomit\w*|throwing up|threw up|throw up|diarrh\w*|dehydrat\w*|no wet|dry diaper\w*|not feeding|wont feed|wont eat|not eating"
-    r"|refus\w* (?:to )?(?:feed|eat|drink|nurse)|jaundice\w*|yellow"
-    r"|burn\w*|head injur\w*|hit (?:his|her|their|my) head|fell (?:off|down|from|out)|broken|fracture\w*"
-    r"|chest pain|stroke|heart attack|suicid\w*|self harm\w*|kill (?:my|him|her)self|want to die"
-    r"|inconsolable|screaming|high pitched cry\w*|crying (?:non ?stop|for hours|all night)|sunken|severe\w*|sudden\w*|worse")
-_URGENT_SIGN = re.compile(r" (?:" + _SIGN_WORDS + r") ")
-# Card #1740, review round 2: any urgent-care or danger-sign wording in the model's answer
-# keeps the whole answer. Read on the answer exactly as written, a quoted caution included,
-# with no word order: "seek immediate medical attention" and "difficult to wake" both count.
-# Wide on purpose: a false keep costs little, a false strip can hurt a child.
-_URGENT_REFERRAL = re.compile(
-    r" (?:immediate\w*|right away|promptly|at once|urgent\w*|emergenc\w*|911|999|112|er|a e|a and e"
-    r"|poison\w*|hospital\w*|ambulance\w*|paramedic\w*"
-    r"|seek (?:\w+ ){0,2}(?:medical|care|help|attention)|medical (?:attention|care|help|advice)"
-    r"|(?:call|see|contact|phone|ring|visit) (?:a|an|your|the|her|his|their|our) (?:\w+ )?(?:doctor|pediatrician|paediatrician|gp|physician|midwife|nurse)"
-    r"|difficult to wake|hard to wake|wont wake|cant wake|not waking"
-    r"|not breathing|stop\w* breathing|trouble breathing|difficulty breathing|struggling to breathe"
-    r"|seizur\w*|convuls\w*|blue lips|bluish|lips (?:\w+ ){0,3}blue|dehydrat\w*|danger sign\w*|warning sign\w*) ")
+# Card #1740 and #1791: under the gate, a question that names a product is answered with
+# Glen's approved lines only, and the model's own text is dropped. A question that may
+# describe an emergency keeps the model's answer, and every gated answer ends with the
+# Poison Control and 911 line. Round 2 of card #1791: urgency comes from the visitor's
+# own words only, never from the answer, and the list is narrow. "Contact your doctor
+# before use", an allergy, a temperature or a blood word is no emergency.
+_URGENT_Q = re.compile(
+    # A child took something.
+    r" (?:swallowed|has swallowed|just swallowed|ingest\w*|drank|drunk some|got into|gotten into|chewed (?:on |up )?(?:a|the|some|my|her|his)"
+    r"|ate (?:some|a|an|the|all|half|part|several|many|a few|\d+)|overdos\w*|poison\w*|double dose\w*"
+    r"|(?:gave|given|took|taken|had) (?:(?:him|her|them|my \w+) )?too (?:much|many)"
+    r"|accidentally (?:took|taken|gave|given|swallowed|ate|eaten|drank|had)"
+    # Breathing.
+    r"|not breathing|stop\w* breathing|trouble breathing|difficulty breathing|hard to breathe|struggling to breathe"
+    r"|cant breathe|can not breathe|gasp\w*|chok\w*|turn\w* blue|blue lips|lips (?:\w+ ){0,3}blue|bluish"
+    r"|anaphyla\w*|throat (?:is )?(?:swell\w*|swollen|closing|tight)"
+    # Unresponsive.
+    r"|unresponsive|unconscious|not responding|wont wake|cant wake|hard to wake|difficult to wake|not waking"
+    r"|limp|floppy|passed out|fainted|collapsed"
+    # Seizure.
+    r"|seizur\w*|convuls\w*|having a fit|fitting"
+    # Asked outright.
+    r"|emergenc\w*|911|ambulance|urgent\w*"
+    r"|(?:checked|seen|looked at) by (?:a|the|her|his|our) (?:doctor|pediatrician|paediatrician|gp|nurse|midwife) (?:today|tonight|now|right away)"
+    r") ")
+# A baby who is not latching and is sleepy.
+_NOT_LATCHING = re.compile(r" (?:(?:not|wont|cant|isnt|stopped|no longer|refus\w* to|unable to|struggling to) latch\w*"
+                           r"|latch\w* (?:poorly|badly|weakly)) ")
+_SLEEPY = re.compile(r" (?:sleepy|letharg\w*|drowsy|too tired|hard to wake|wont wake|cant wake|wont stay awake) ")
 
 
-def urgent_symptoms(text) -> bool:
-    """Card #1740: the text may describe an urgent symptom or an accident."""
-    return bool(_URGENT_SIGN.search(norm(text)))
-
-
-def urgent_referral(text) -> bool:
-    """Card #1740: the text has urgent-care or danger-sign wording, in any order."""
-    return bool(_URGENT_REFERRAL.search(norm(text)))
+def urgent_question(text) -> bool:
+    """Card #1791: the visitor's words may describe an emergency: a child who swallowed
+    something, breathing, an unresponsive child, a seizure, or a baby not latching and
+    sleepy. Product names are taken out by the caller first."""
+    t = norm(text)
+    return bool(_URGENT_Q.search(t) or (_NOT_LATCHING.search(t) and _SLEEPY.search(t)))
 
 
 # Card #1740, review round 2: a word that puts a product where it stands as a thing taken.

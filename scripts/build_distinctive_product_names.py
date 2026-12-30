@@ -12,6 +12,7 @@ The rule, applied to every one-word name and pinecone_title in data/products.jso
   2. Not an ingredient: the name is not a whole word in any ingredient name of another
      product (that is how 5-MTHF, ALCAR, CoQ10, Cholecalciferol and Vinpocetine drop out).
   3. Two short reviewed lists, each with its reason, settle what the two tests cannot see.
+     DROP is applied first. KEEP then wins over both tests above.
 The output is committed, because CI has no dictionary file. Run it again after a catalogue
 change and review the diff.
 
@@ -31,7 +32,7 @@ PRODUCTS = ROOT / "data" / "products.json"
 OUT = ROOT / "data" / "distinctive_product_names.json"
 DICT = Path("/usr/share/dict/words")
 
-# Kept although rule 2 drops it.
+# Kept whatever rules 1 and 2 say.
 KEEP = {
     "Microbiome": "Its ingredient entries in other products are the Microbiome blend itself, "
                   "not a nutrient. Named in the card #1791 brief as distinctive.",
@@ -86,9 +87,11 @@ def build(products, words) -> dict:
         low = n.lower()
         if n in DROP:
             dropped[n] = "reviewed: " + DROP[n]
+        elif n in KEEP:
+            keep[n] = slug                     # a reviewed keep wins over both tests
         elif {low, low.rstrip("s"), low.replace("-", "")} & words:
             dropped[n] = "dictionary word"
-        elif n not in KEEP and is_ingredient(n, slug, ingredients):
+        elif is_ingredient(n, slug, ingredients):
             dropped[n] = "an ingredient name"
         else:
             keep[n] = slug

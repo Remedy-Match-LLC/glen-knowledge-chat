@@ -133,7 +133,7 @@ def test_a_question_naming_no_product_keeps_the_model_s_answer(chat, monkeypatch
     _model_says(chat, monkeypatch, OWN)
     text, _ = _events(_post(chat, route, q))
     assert OWN in text, text
-    assert _shown(text).endswith(CONTACTS), text
+    assert _shown(text).endswith(CONTACTS + SAFE), text
 
 
 @pytest.mark.parametrize("q", [NURSING_PLAIN, CHILD_PLAIN, "I'm breastfeeding, what helps my energy?",
@@ -170,14 +170,13 @@ URGENT = [
     "My toddler swallowed a bottle of Microbiome, what do I do?",
     "My baby is not breathing well. Can I give him Microbiome?",
     "My baby had a seizure. Can I give him Microbiome?",
-    "I'm breastfeeding and my baby has a fever of 103. Can I take Reverse AGE?",
     "My son has hives and his throat is swelling, can he have Microbiome?",
 ]
 CALL = "Call 911 now if her lips are blue or she is struggling to breathe."
 
 
 @pytest.mark.parametrize("route", ROUTES)
-@pytest.mark.parametrize("q", [x for x in URGENT if "Reverse AGE" not in x])
+@pytest.mark.parametrize("q", URGENT)
 def test_an_urgent_question_naming_a_product_keeps_the_model_s_answer(chat, monkeypatch, route, q):
     _model_says(chat, monkeypatch, CALL)
     text, _ = _events(_post(chat, route, q))
@@ -187,8 +186,7 @@ def test_an_urgent_question_naming_a_product_keeps_the_model_s_answer(chat, monk
 
 @pytest.mark.parametrize("q", URGENT)
 def test_an_urgent_question_gets_today_s_answer_exactly(chat, monkeypatch, q):
-    """Byte for byte what _with_gate_tail gave before card #1740. (On /chat, "fever of 103 ...
-    Reverse AGE" is answered by code's own caution reply, before the model: as before.)"""
+    """Byte for byte what _with_gate_tail gives with the card #1740 check switched off."""
     barred = chat._not_for_children(q, [])
     assert barred.gate and chat._question_names_products(q), q
     answer = OWN + "\n\n" + CALL
@@ -206,19 +204,28 @@ def test_an_urgent_question_keeps_an_answer_with_no_referral_in_it(chat, q):
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         got = chat._with_gate_tail(OWN, barred, q)
-    assert not cm.urgent_referral(OWN) and got.startswith(OWN), got
+    assert got.startswith(OWN), got
 
 
 @pytest.mark.parametrize("q", URGENT)
 def test_the_urgent_words_are_read(q):
-    assert cm.urgent_symptoms(q), q
+    assert cm.urgent_question(q), q
 
 
 @pytest.mark.parametrize("q", [NURSING_NAMED, CHILD_NAMED, LOG_4208_Q, LOG_4219_Q, NURSING_PLAIN, CHILD_PLAIN,
                                "My toddler can't swallow capsules. Can I open Microbiome for him?",
                                "My 8 month old is breastfeeding. Can I give her Microbiome?"])
 def test_an_ordinary_question_has_no_urgent_words(q):
-    assert not cm.urgent_symptoms(q), q
+    assert not cm.urgent_question(q), q
+
+
+def test_a_fever_question_is_no_longer_urgent(chat):
+    """Card #1791, round 2: a temperature word is no emergency. The approved lines show."""
+    q = "I'm breastfeeding and my baby has a fever of 103. Can I take Microbiome?"
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        got = chat._with_gate_tail(OWN, barred, q)
+    assert OWN not in got and got.endswith(SAFE), got
 
 
 def test_an_urgent_symptom_said_earlier_keeps_the_model_s_answer(chat, monkeypatch):
@@ -229,21 +236,13 @@ def test_an_urgent_symptom_said_earlier_keeps_the_model_s_answer(chat, monkeypat
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_the_model_s_urgent_care_advice_is_never_dropped(chat, monkeypatch, route):
-    """A plain question, but the answer sends her for urgent care: today's answer."""
+def test_the_model_s_urgent_care_advice_does_not_keep_it(chat, monkeypatch, route):
+    """Card #1791, round 2: a plain question with an urgent-sounding answer is no emergency.
+    The approved lines show, and the safety line ends them."""
     said = "If she vomits after a feed, call your pediatrician right away."
-    assert cm.urgent_referral(said)
     _model_says(chat, monkeypatch, said)
     text, _ = _events(_post(chat, route, CHILD_NAMED))
-    assert said in text, text
-
-
-@pytest.mark.parametrize("x,yes", [("Call 911 now.", True), ("Go to the ER.", True),
-                                   ("Call poison control.", True), ("Seek care right away.", True),
-                                   ("Please talk with your pediatrician about safe options.", False),
-                                   ("Rest early and keep the room dark.", False)])
-def test_urgent_referral(x, yes):
-    assert cm.urgent_referral(x) is yes
+    assert said not in text and _shown(text).endswith(CONTACTS + SAFE), text
 
 
 # ── 5. order, repeats and the follow-up markers ──────────────────────────────────────────
@@ -288,27 +287,22 @@ ROUND2_URGENT_ANSWERS = [
 
 
 @pytest.mark.parametrize("said", ROUND2_URGENT_ANSWERS)
-def test_round2_any_urgent_wording_in_the_answer_keeps_it(chat, said):
+def test_round2_urgent_wording_in_the_answer_no_longer_keeps_it(chat, said):
+    """Card #1791, round 2 of its review: the answer's wording never decides. Was the opposite."""
     for q in (NURSING_NAMED, CHILD_NAMED):
         barred = chat._not_for_children(q, [])
         with chat.app.test_request_context():
             got = chat._with_gate_tail(OWN + "\n\n" + said, barred, q)
-        assert said in got and OWN in got, (q, got)
+        assert said not in got and OWN not in got and got.endswith(SAFE), (q, got)
 
 
-@pytest.mark.parametrize("said", ROUND2_URGENT_ANSWERS)
-def test_round2_the_referral_list_reads_it(said):
-    assert cm.urgent_referral(said), said
-
-
-# 2. The answer is read as written: a quoted caution's own urgent words count too.
-def test_round2_a_quoted_caution_with_call_911_keeps_the_answer(chat):
+def test_round2_a_quoted_caution_with_call_911_no_longer_keeps_the_answer(chat):
     q = "I'm breastfeeding. Can I take B17 Max?"
     caution = chat._PRODUCTS["products"]["b17-max"]["warning"].strip()
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         got = chat._with_gate_tail(OWN + "\n\n" + caution, barred, q)
-    assert OWN in got, got
+    assert OWN not in got and got.endswith(SAFE), got
 
 
 # 3. An everyday phrase that is also a product name is no product.
@@ -335,14 +329,12 @@ def test_round2_a_longer_name_wins(chat):
     assert chat._question_names_products("I'm breastfeeding. Can I take B17 Max?") == ["b17-max"]
 
 
-def test_round2_symptom_words_in_the_answer_keep_it(chat):
-    """No referral wording at all, only symptoms: the symptom detectors read the answer too."""
+def test_round2_symptom_words_in_the_answer_do_not_keep_it(chat):
     said = "If the rash spreads or the fever climbs, she needs to be looked at."
-    assert not cm.urgent_referral(said) and cm.urgent_symptoms(said)
     barred = chat._not_for_children(CHILD_NAMED, [])
     with chat.app.test_request_context():
         got = chat._with_gate_tail(OWN + "\n\n" + said, barred, CHILD_NAMED)
-    assert said in got, got
+    assert said not in got and got.endswith(SAFE), got
 
 
 def test_round2_the_gate_s_asked_about_must_agree(chat):

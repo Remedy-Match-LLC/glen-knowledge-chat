@@ -67,7 +67,9 @@ def test_no_route_suggests_a_not_for_children_product_for_a_child(chat, route):
     # A child on insulin: under the gate (card #1444) WHY is gone with the held-back product;
     # card #1297's sentence stays, then Glen's prescriber line last (cards #1430, #1457).
     from dashboard.doctor_line import CAREGIVER as PRESCRIBER   # a child: the caregiver form
-    assert text.count(WHY) == 0 and text.count(SENTENCE) == 1 and text.rstrip().endswith(PRESCRIBER)
+    # Card #1791: the safety line ends every gated answer, after the prescriber line.
+    from dashboard.child_nursing_allowlist import SAFETY_LINE
+    assert text.count(WHY) == 0 and text.count(SENTENCE) == 1 and text.rstrip().endswith(PRESCRIBER + "\n\n" + SAFETY_LINE)
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -117,7 +119,8 @@ def test_the_emailed_report_and_the_scan_chat(chat, monkeypatch):
                  chat.app.test_client().post("/member/scan-analysis/chat", json={"query": HIT[0]}).get_json()["answer"]):
         # HIT[0] is a child on insulin: the prescriber line comes last (card #1430).
         from dashboard.doctor_line import CAREGIVER as PRESCRIBER   # a child: the caregiver form (card #1457)
-        assert "Brain Cleanse" not in said and SENTENCE in said and said.endswith(PRESCRIBER)
+        from dashboard.child_nursing_allowlist import SAFETY_LINE   # card #1791: last of all
+        assert "Brain Cleanse" not in said and SENTENCE in said and said.endswith(PRESCRIBER + "\n\n" + SAFETY_LINE)
 
 
 def test_a_paused_subject_gets_it_too(appmod):

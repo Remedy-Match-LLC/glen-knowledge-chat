@@ -87,9 +87,12 @@ def test_round_3_probes_come_through_the_filter_whole(x):
     assert cm.without_refusals(x, nursing=True) == x
 
 
-@pytest.mark.parametrize("q", [LOG_4191_Q,
-                               "My toddler can't swallow capsules. Can I open Microbiome for him?",
-                               "My 8 month old is breastfeeding. Can I give her Microbiome?"])
+# Card #1791: a question naming a product, or a child's capsule question, now gets the
+# approved lines only, so the model's text is not shown at all. The filter is tested on
+# questions that keep the model's answer.
+@pytest.mark.parametrize("q", ["I'm breastfeeding my baby. What helps my energy?",
+                               "My toddler is a picky eater. What can I do for his tummy?",
+                               "My 8 month old is breastfeeding. What helps her sleep?"])
 def test_round_3_probes_come_through_the_gate_whole(chat, q):
     barred = chat._not_for_children(q, [])
     assert barred.gate
@@ -235,7 +238,7 @@ def test_the_mother_as_subject_stays_the_child_s_answer(chat):
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail("Rest early.", barred, q)
-    assert not _shows_2a(out) and out.endswith("\n\n".join(al.CONTACT_LINES)), out
+    assert not _shows_2a(out) and _less_safety(out).endswith("\n\n".join(al.CONTACT_LINES)), out
 
 
 # ── 3. only the product asked about is quoted ─────────────────────────────────────────────

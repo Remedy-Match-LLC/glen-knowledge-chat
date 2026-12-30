@@ -3,7 +3,8 @@
 
 Fetches https://clinicalpraxis.com/titration, takes the section under the heading
 "Young Children and Nursing Infants" and compares it, sentence by sentence, with
-data/titration_children_paragraph.json. On drift it prints which sentences were added,
+data/titration_children_paragraph.json. It first runs the chat's own loader on the stored
+file and checks its block and sha256. On drift it prints which sentences were added,
 removed or changed, and exits 1. It only alerts. It never edits the data file and never
 turns anything off: the chat keeps the approved text until a person updates it.
 
@@ -106,11 +107,40 @@ def fetch(url: str) -> str:
         return r.read().decode("utf-8", "replace")
 
 
+def runtime_problems(data_path) -> list:
+    """Card #1791, round 2: what the chat's own loader makes of the stored file. It must
+    load, and its block and sha256 must be the heading and sentences, as stored."""
+    import hashlib
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "titration_paragraph", ROOT / "dashboard" / "titration_paragraph.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    rec = mod.load(data_path)
+    if rec is None:
+        return ["the chat's loader returns nothing: the file is missing, unreadable or fails its sha256"]
+    out = []
+    block = "\n".join([rec["heading"], *rec["sentences"]])
+    if rec["block"] != block:
+        out.append("the stored block is not the heading and sentences")
+    if hashlib.sha256(block.encode("utf-8")).hexdigest() != rec["sha256"]:
+        out.append("the stored sha256 does not match the block")
+    if not mod.answer_block(data_path).startswith(block):
+        out.append("the chat's answer block does not start with the stored block")
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--html", help="read a saved copy of the page instead of fetching it")
     ap.add_argument("--data", default=str(DATA))
     args = ap.parse_args(argv)
+    problems = runtime_problems(args.data)
+    if problems:
+        print("ALERT: the stored children's paragraph fails the chat's own loader.")
+        for p in problems:
+            print("  " + p)
+        return 1
     rec = json.loads(Path(args.data).read_text(encoding="utf-8"))
     html = Path(args.html).read_text(encoding="utf-8") if args.html else fetch(URL)
     live = section(html, rec["heading"])

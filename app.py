@@ -5638,9 +5638,10 @@ def _without_fixed_lines(text) -> str:
     """A turn with card #1669's fixed lines taken out, before it goes back to the model, so
     the model never learns to write them itself."""
     t = str(text or "")
-    if not any(line in t for line in _allowlist.FIXED_LINES):
+    lines = _allowlist.fixed_lines()
+    if not any(line in t for line in lines):
         return t
-    for line in sorted(_allowlist.FIXED_LINES, key=len, reverse=True):
+    for line in sorted(lines, key=len, reverse=True):
         t = t.replace(line, "")
     return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", t).strip()
 
@@ -5949,14 +5950,20 @@ _DISTINCTIVE = {}
 def _distinctive_names() -> frozenset:
     """Card #1791: one-word product names no visitor writes for anything else, from
     data/distinctive_product_names.json (scripts/build_distinctive_product_names.py). A
-    missing or unreadable file gives none, so every one-word name is read as generic."""
-    if "names" not in _DISTINCTIVE:
-        try:
-            d = json.loads((DATA_DIR / "distinctive_product_names.json").read_text(encoding="utf-8"))
-            _DISTINCTIVE["names"] = frozenset(d.get("distinctive") or {})
-        except Exception:  # noqa: BLE001 - none: the narrower reading
-            _DISTINCTIVE["names"] = frozenset()
-    return _DISTINCTIVE["names"]
+    missing or unreadable file gives none this time, so every one-word name is read as
+    generic, and the file is read again on the next call."""
+    if "names" in _DISTINCTIVE:
+        return _DISTINCTIVE["names"]
+    try:
+        d = json.loads((DATA_DIR / "distinctive_product_names.json").read_text(encoding="utf-8"))
+        names = frozenset(d.get("distinctive") or {})
+    except Exception as e:  # noqa: BLE001 - none this time: the narrower reading
+        print(f"[chat] card 1791: distinctive product names unreadable, retried next time: {type(e).__name__}",
+              flush=True)
+        names = frozenset()
+    if names:
+        _DISTINCTIVE["names"] = names      # only a good read is kept; an empty one is retried
+    return names
 
 
 _HEADS_OF = {"key": None, "heads": frozenset()}
@@ -6179,27 +6186,35 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     text = _caution_match.without_refusals(str(text or ""), keep=_is_a_caution,
                                            nursing=kind == "nursing" or bool(getattr(barred, "nursing", False)))
     text = _sources_retrieved_only(text)
-    cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
-    if not _allowlist.gate_tail(kind, allowed, cautions, may_2a=True):
-        return text
     # Every fixed line of every block, whichever block an earlier pass added: the scan chat
     # reads the same answer twice, with different turns (review round 5).
-    for p in sorted(set(_allowlist.FIXED_LINES), key=len, reverse=True):
+    for p in sorted(set(_allowlist.fixed_lines()), key=len, reverse=True):
         text = text.replace(p, "")
-    text = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", text)
+    text = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", text).strip()
+    cautions = [w for _s, w in getattr(barred, "nursing_cautions", ()) or ()]
+    if not _allowlist.gate_tail(kind, allowed, cautions, may_2a=True):
+        return _with_safety_line(text)
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
     shown = _shown_norm(text[:at])
-    # Card #1740: a question naming a product gets Glen's approved lines only.
-    named = _approved_lines_only(barred, query, text[:at])
     q_now = str(query if query is not None else getattr(barred, "query", "") or "")
+    # Card #1740: a question naming a product gets Glen's approved lines only. Card #1791,
+    # round 2: a failed check fails closed, to the contact lines and the safety line.
+    try:
+        named = _approved_lines_only(barred, query, text[:at])
+    except Exception as e:  # noqa: BLE001 - never the model's text unchecked
+        print(f"[chat] card 1791: approved-lines check failed, fallback lines shown: {type(e).__name__}", flush=True)
+        return "\n\n".join(x for x in (*_allowlist.CONTACT_LINES, _allowlist.SAFETY_LINE, text[at:].strip()) if x)
     # Card #1791 (Glen, card #1779): a child's capsule or powder question gets the titration
-    # page's children's paragraph, whole, unless the conversation may be urgent.
+    # page's children's paragraph, whole, unless the question may be urgent. When the stored
+    # copy fails to load, the page's link stands in for it, never the model's dosing text.
     para = ""
-    if kind == "child" and _allowlist.TITRATION_BLOCK and _capsule_question(q_now):
-        if named or not _gate_urgent(barred, q_now, text[:at]):
-            para = _allowlist.TITRATION_BLOCK
+    if kind == "child" and _capsule_question(q_now, named):
+        if named or not _gate_urgent(barred, q_now):
+            para = _allowlist.titration_block()
+            if not para:
+                _titration_load_alert()
+                para = _allowlist.TITRATION_FALLBACK
     approved = bool(named) or bool(para)
-    urgent = not approved and _gate_urgent(barred, q_now, text[:at])
     if named:
         cautions = list(dict.fromkeys([*cautions, *_named_cautions_barring(barred, named)]))
     may_2a = False
@@ -6226,18 +6241,42 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
         if head.endswith(line):
             head, last = head[:-len(line)].strip(), line
             break
-    if approved:
-        # No opening line: ASK_MORE is not wording Glen approved for this answer. Card #1791:
-        # the children's paragraph first, the safety line last, before the marker lines.
-        return "\n\n".join(x for x in (para, head, "\n\n".join(paras), last, _allowlist.SAFETY_LINE, rest) if x)
-    if not head:
+    if not approved and not head:
         head = _caution_match.ASK_MORE
-    body = [head, "\n\n".join(paras), last]
-    # Card #1791: an answer kept whole because it may be urgent ends with the safety line too,
-    # unless it already gives the Poison Control number.
-    if urgent and not any(_allowlist.POISON_NUMBER in x for x in body):
-        body.append(_allowlist.SAFETY_LINE)
-    return "\n\n".join(x for x in (*body, rest) if x)
+    # No opening line on an approved answer: ASK_MORE is not wording Glen approved for it.
+    # Card #1791: the children's paragraph first, and on every gated answer the safety line
+    # last, before the marker lines.
+    return "\n\n".join(x for x in (para, head, "\n\n".join(paras), last, _allowlist.SAFETY_LINE, rest) if x)
+
+
+def _with_safety_line(text) -> str:
+    """Card #1791, round 2: the answer with the safety line once, last before the markers."""
+    t = str(text or "")             # the fixed lines, this one too, are already out
+    at = t.index("\u27e6") if "\u27e6" in t else len(t)
+    head, rest = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", t[:at]).strip(), t[at:].strip()
+    return "\n\n".join(x for x in (head, _allowlist.SAFETY_LINE, rest) if x)
+
+
+_TITRATION_ALERTED = {"at": 0.0}
+
+
+def _titration_load_alert():
+    """Card #1791, round 2: the stored children's paragraph failed to load. The owner of
+    scripts/check_titration_paragraph.py is told, at most once an hour."""
+    print("[ALERT] card 1791: data/titration_children_paragraph.json failed to load or failed its "
+          "sha256. The chat shows the titration link instead. Run scripts/check_titration_paragraph.py.",
+          flush=True)
+    now = time.time()
+    if now - _TITRATION_ALERTED["at"] < 3600:
+        return
+    _TITRATION_ALERTED["at"] = now
+    try:
+        _send_token_alert("Chat: children's titration paragraph failed to load",
+                          "data/titration_children_paragraph.json failed to load or failed its sha256.\n"
+                          "Child capsule questions now get the titration link and the safety line.\n"
+                          "Run scripts/check_titration_paragraph.py and restore the file.")
+    except Exception:  # noqa: BLE001 - the log line above stands
+        pass
 
 
 def _approved_lines_in(head, cautions) -> str:
@@ -6268,58 +6307,53 @@ def _approved_lines_in(head, cautions) -> str:
 def _approved_lines_only(barred, query, head) -> tuple:
     """Card #1740 (Glen, 2026-12-30): the slugs a gated question names, when its answer is to
     be his approved lines only, or () for today's answer. Today's answer stays when the
-    question names no product, when anything in the conversation may describe an urgent
-    symptom, and when the model's answer sends them for urgent care: no path answers an
-    emergency before the gate, so that advice is the model's alone. Unread means today's."""
-    try:
-        q = str(query if query is not None else getattr(barred, "query", "") or "")
-        named = _question_names_products(q)
-        if not named:
-            return ()
-        if _gate_urgent(barred, q, head, named):
-            return ()
-        return tuple(named)
-    except Exception as e:  # noqa: BLE001 - never break chat; today's answer
-        print(f"[chat] card 1740 check failed, today's answer: {type(e).__name__}", flush=True)
+    question names no product, or when the visitor's words may describe an emergency.
+    Card #1791, round 2: the answer's own wording never decides it, and an error here is
+    raised to _with_gate_tail, which then shows the fallback lines, never the model's text."""
+    q = str(query if query is not None else getattr(barred, "query", "") or "")
+    named = _question_names_products(q)
+    if not named:
         return ()
+    if _gate_urgent(barred, q, named):
+        return ()
+    return tuple(named)
 
 
-def _gate_urgent(barred, query, head, named=None) -> bool:
-    """Card #1740 and #1791: anything in the conversation may describe an urgent symptom, or
-    the model's answer sends them for urgent care. Then the model's answer is kept whole.
-    A failed read counts as urgent: the kept answer then carries the safety line."""
+def _gate_urgent(barred, query, named=None) -> bool:
+    """Card #1740 and #1791: the visitor's own words, this question or an earlier one, may
+    describe an emergency. Product names are taken out first ("Is Blood Cleanse safe?").
+    The model's answer is never read for this. A failed read counts as not urgent: the
+    approved lines are then shown, and the safety line ends every gated answer anyway."""
     try:
-        from dashboard import scoped_answers as _sa
-        from dashboard.portal_triage import warning_signs
         q = str(query if query is not None else getattr(barred, "query", "") or "")
         products = (_PRODUCTS or {}).get("products", {}) or {}
         for t in [q, *(str(x) for x in getattr(barred, "every", ()) or ())]:
-            # A product's own name is no symptom: "Is Blood Cleanse safe?"
-            t = _without_product_names(t, named if (t == q and named is not None) else _question_names_products(t),
-                                       products)
-            if (warning_signs(t) or _sa.is_urgent(t) or _mat_caution.is_emergency(t)
-                    or _caution_match.urgent_symptoms(t)):
-                print("[chat] card 1740: urgent words, the model's answer kept", flush=True)
+            slugs = named if (t == q and named is not None) else _question_names_products(t)
+            if _caution_match.urgent_question(_without_product_names(t, slugs, products)):
+                print("[chat] card 1740: urgent words in the question, the model's answer kept", flush=True)
                 return True
-        # Review round 2: the answer as written, a quoted caution included. Any urgent-care or
-        # danger-sign wording, or any symptom word, keeps it whole.
-        said = _without_fixed_lines(head)
-        if (_caution_match.urgent_referral(said) or _caution_match.urgent_symptoms(said)
-                or warning_signs(said) or _sa.is_urgent(said) or _mat_caution.is_emergency(said)):
-            print("[chat] card 1740: urgent wording in the answer, kept", flush=True)
-            return True
         return False
-    except Exception as e:  # noqa: BLE001 - never break chat; urgent, so the safety line shows
-        print(f"[chat] card 1791 urgency check failed, read as urgent: {type(e).__name__}", flush=True)
+    except Exception as e:  # noqa: BLE001 - not urgent; the safety line still shows
+        print(f"[chat] card 1791 urgency check failed, read as not urgent: {type(e).__name__}", flush=True)
+        return False
+
+
+_CAPSULE_WORD = re.compile(r"(?i)\b(?:capsules?|caps|capsuled|pullulan|enteric)\b")
+_POWDER_WORD = re.compile(r"(?i)\bpowder(?:s|ed)?\b")
+# Powders that are no remedy: taken out before the powder word is looked for.
+_OTHER_POWDER = re.compile(r"(?i)\b(?:baby|washing|laundry|talc|talcum|detergent|milk|bleaching|baking|teething"
+                           r"|face|body|foot|chilli|chili|curry|cocoa|custard|gun)\s+powders?\b")
+_REMEDY_WORD = re.compile(r"(?i)\b(?:remed(?:y|ies)|supplements?|capsules?|caps|products?|herbs?|herbal)\b")
+
+
+def _capsule_question(query, named=()) -> bool:
+    """Card #1791: a question about capsules, or about a remedy's powder. "powder" counts only
+    beside a remedy word or a product name: "baby powder" and "washing powder" do not."""
+    q = html.unescape(str(query or ""))
+    if _CAPSULE_WORD.search(q):
         return True
-
-
-_CAPSULE_WORD = re.compile(r"(?i)\b(?:capsules?|caps|capsuled|powders?|powdered|pullulan|enteric)\b")
-
-
-def _capsule_question(query) -> bool:
-    """Card #1791: a question about capsules, opening them, or the powder inside."""
-    return bool(_CAPSULE_WORD.search(html.unescape(str(query or ""))))
+    q = _OTHER_POWDER.sub(" ", q)
+    return bool(_POWDER_WORD.search(q) and (named or _REMEDY_WORD.search(q)))
 
 
 def _named_cautions_barring(barred, named) -> list:
