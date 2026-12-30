@@ -1611,15 +1611,19 @@
       var wrap = document.createElement('div');
       wrap.className = 'sp-dose-wrap';
       wrap.id = 'sp-dose';
+      // A blank label falls back, and label and text are joined by exactly one space,
+      // so "" or "Directions:" never gives unlabelled or run-together text.
+      var label = (typeof d.directions_label === 'string' && d.directions_label.trim())
+        ? d.directions_label.trim() : 'Suggested use:';
       paras.forEach(function(para, k){
         var dp = document.createElement('p');
         dp.className = 'sp-dose-line';
         if (k === 0){
           var dh = document.createElement('span');
           dh.className = 'sp-ing-label';
-          dh.textContent = typeof d.directions_label === 'string'
-            ? d.directions_label : 'Suggested use: ';
+          dh.textContent = label;
           dp.appendChild(dh);
+          dp.appendChild(document.createTextNode(' '));
         }
         dp.appendChild(document.createTextNode(para));
         wrap.appendChild(dp);

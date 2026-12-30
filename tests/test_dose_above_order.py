@@ -214,6 +214,20 @@ def test_line_uses_the_records_own_label(appmod, monkeypatch):
     assert dose["text"] == "Directions: Take one scoop daily."
 
 
+@pytest.mark.parametrize("label,shown", [
+    ("", "Suggested use: "),
+    ("   ", "Suggested use: "),
+    ("Directions:", "Directions: "),
+    ("Directions: ", "Directions: "),
+    ("  Directions:   ", "Directions: "),
+])
+def test_label_is_never_blank_and_joins_with_one_space(appmod, monkeypatch, label, shown):
+    d = _data(appmod, "sustain", monkeypatch, directions="Take one scoop daily.",
+              label=label)
+    dose = next(k for k in _render(d) if k["id"] == "sp-dose")
+    assert dose["text"] == shown + "Take one scoop daily."
+
+
 def test_no_line_when_directions_are_empty(appmod):
     for s in OPTED:
         kids = _render(_page(appmod, s))
