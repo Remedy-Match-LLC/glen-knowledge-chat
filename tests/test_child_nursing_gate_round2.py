@@ -262,3 +262,13 @@ def test_a_future_timestamp_with_a_timezone_is_rejected(gate, monkeypatch):  # n
     gate.recipe(*CLEAN)
     gate.run(1, "2027-01-02T00:00:00+00:00", *CLEAN)
     assert gate.allowed() == set()
+
+
+# ── round 4: an orphan run clears nothing ────────────────────────────────────
+def test_any_run_with_no_formulation_clears_nothing(gate):  # noqa: F811
+    """A run that failed to link to its formula may be the newest run of any product."""
+    gate.recipe(*CLEAN)
+    gate.run(1, "2026-06-01", *CLEAN)
+    assert gate.allowed() == {"b17-max"}
+    gate.db.execute("INSERT INTO production_runs (id, formulation_id, run_date) VALUES (2, NULL, '2026-07-01')")
+    assert gate.allowed() == set()

@@ -30,8 +30,13 @@ A product is allowed for an audience only when ALL of these hold:
      (UTC). A line is a material (capsule shell, bottle, label), and left out, only when
      it has a material_id and no ingredient_id. item_type is not trusted: every other
      line, blank and unknown types included, counts as an ingredient.
-     A run whose formulation_id is NULL is not seen. The importer keeps id_fk_product out
-     of production_runs.extras, so such a run cannot be traced to its formula here.
+     If ANY production run has formulation_id NULL, nothing is cleared at all. Such a run
+     failed to link to its formula, and it may be the newest run of any product. The
+     importer keeps id_fk_product out of production_runs.extras, so it cannot be traced
+     here. Prod had one such run on 2026-12-30 (193 runs, 192 linked), so nothing clears
+     until that is fixed. It costs nothing today: the cleared list is empty.
+     Follow-up: the import keeps id_fk_product; then block only the formulas an orphan
+     may belong to.
   3. Every ingredient in the recipe and every ingredient in that run is cleared for every
      audience asked about. A line with no name clears nothing. A line whose typed name and
      linked ingredient differ counts both names, so either one uncleared blocks.
@@ -240,6 +245,10 @@ def _run_when(value):
         return None
 
 
+class OrphanRun(Exception):
+    """A production run with no formulation_id: it may be any product's newest run."""
+
+
 def _utcnow():
     return datetime.now(timezone.utc)
 
@@ -277,7 +286,9 @@ def read_runs(cx, form_ids) -> dict:
             "FROM production_runs r "
             "LEFT JOIN production_run_items it ON it.production_run_id = r.id "
             "LEFT JOIN ingredients g ON g.id = it.ingredient_id "
-            f"WHERE r.formulation_id IN ({marks})", tuple(ids)).fetchall():
+            f"WHERE r.formulation_id IN ({marks}) OR r.formulation_id IS NULL", tuple(ids)).fetchall():
+        if form_id is None:
+            raise OrphanRun(f"production run {rid} has no formulation_id")
         run = runs.setdefault(form_id, {}).setdefault(int(rid), {"day": day, "names": []})
         if item_id is None or (mat_id is not None and ing_id is None):
             continue
@@ -311,7 +322,12 @@ def read_bottles(cx, products) -> dict:
     for form_id, slugs in forms.items():
         for slug in slugs:
             by_slug.setdefault(slug, []).append(form_id)
-    recipe, run = read_recipes(cx, set(forms)), read_runs(cx, set(forms))
+    try:
+        run = read_runs(cx, set(forms))
+    except OrphanRun as e:
+        print(f"[allowlist] {e}; no product allowed until runs carry id_fk_product", flush=True)
+        return {}
+    recipe = read_recipes(cx, set(forms))
     out = {}
     for slug, ids in by_slug.items():
         if len(ids) != 1:
