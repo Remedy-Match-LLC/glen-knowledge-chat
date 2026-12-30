@@ -2062,7 +2062,9 @@ MM_SUBJECT = "Tuesday, December 29 MasterClass did not open"
 MM_GREETING = "Aloha {first_name},"
 MM_LINK_PLACEHOLDER = "{portal link}"
 MM_SERIES_MEETING_ID = "97681044460"
-MM_MISSED_OCCURRENCE = "1798675200000"      # the 29 Dec class that never opened
+# The 29 Dec class that never opened. Kept for the record: Zoom lists the same series
+# registrants with or without it, so the audience is chosen with --audience instead.
+MM_MISSED_OCCURRENCE = "1798675200000"
 MM_NEXT_OCCURRENCE = "1799280000000"        # the 5 Jan class the email names
 MM_NEXT_EVENT_ROW = 21                      # masterclass_events row for 5 Jan
 MM_NEXT_START = datetime(2027, 1, 5, 14, 0, tzinfo=HST)
@@ -2139,9 +2141,51 @@ def _mm_zoom():
     return token, zoom
 
 
-def _mm_registrants(token, zoom):
-    return zoom.list_registrants(token, MM_SERIES_MEETING_ID,
-                                 occurrence_id=MM_MISSED_OCCURRENCE)
+MM_AUDIENCES = ("zoom", "event20")
+MM_MISSED_EVENT_ROW = 20                    # masterclass_events row for 29 Dec
+MM_MISSED_START = datetime(2026, 12, 29, 14, 0)
+
+
+def _mm_zoom_registrants(token, zoom):
+    """Audience Z. Zoom returns the same registrants with or without an occurrence id
+    (measured 2026-12-30: 48 either way), so this is the series-wide list."""
+    return zoom.list_registrants(token, MM_SERIES_MEETING_ID)
+
+
+def _mm_event_registrants():
+    """Audience E: the portal's own RSVPs for the 29 Dec row, as registrant dicts.
+    The name is used only by the test-registration filter, never for the greeting."""
+    with appmod.db.connect(appmod.LOG_DB) as cx:
+        rows = cx.execute("SELECT email, name FROM masterclass_registrations "
+                          "WHERE event_id=? ORDER BY id", (MM_MISSED_EVENT_ROW,)).fetchall()
+        event = cx.execute("SELECT start_ts FROM masterclass_events WHERE id=?",
+                           (MM_MISSED_EVENT_ROW,)).fetchone()
+    try:
+        start = datetime.fromisoformat(str(event[0] or "")[:19]) if event else None
+    except ValueError:
+        start = None
+    issues = ([] if start == MM_MISSED_START else
+              [f"masterclass_events row {MM_MISSED_EVENT_ROW} is not the 29 Dec 14:00 class"])
+    return [{"email": r[0], "first_name": r[1] or ""} for r in rows], issues
+
+
+def _mm_addresses(registrants):
+    out = {_email(r.get("email")) for r in registrants}
+    out.discard("")
+    return out
+
+
+def _mm_read_hashes(path):
+    """12-char sha256 prefixes, one per line; blank lines and # comments skipped."""
+    out = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.split("#", 1)[0].strip().lower()
+        if not line:
+            continue
+        if not re.fullmatch(r"[0-9a-f]{12}", line):
+            raise RuntimeError("--check-hashes: every line must be a 12-character hash")
+        out.append(line)
+    return out
 
 
 def _mm_date_gate(token, zoom):
@@ -2196,7 +2240,7 @@ def _mm_filter(cx, registrants, hosts, hub, waived, paid):
     first reason that drops them. Suppression is the weekly invitation's own check,
     _suppressed_for_invitation, with its waiver: every suppression-table row blocks, and
     a hub unsubscribe tag alone is waived for paid members and certification."""
-    counts = {"zoom_registrants": len(registrants), "matched_to_contacts": 0}
+    counts = {"listed": len(registrants), "matched_to_contacts": 0}
     counts.update({key: 0 for key in MM_DROP_ORDER})
     reasons, dropped_paid = {}, []
     kept, seen = [], set()
@@ -2227,8 +2271,9 @@ def _mm_filter(cx, registrants, hosts, hub, waived, paid):
             if email in paid:
                 dropped_paid.append(email)
             continue
-        first = (hub_first or reg.get("first_name") or "").strip()
-        kept.append((email, first))
+        # Round 3: the hub's first name only, never Zoom's or the portal's. _mm_copy
+        # then applies the weekly rule; anything else greets "Aloha,".
+        kept.append((email, (hub_first or "").strip()))
     kept.sort()
     counts["dropped_suppressed_by_reason"] = dict(sorted(reasons.items()))
     counts["dropped_paid_sha256_12"] = sorted(_address_hash(e) for e in dropped_paid)
@@ -2279,7 +2324,9 @@ def _mm_send_one(connect, email, first, waived, subject, send_one, clock, *, to=
                 token = client_portal.ensure_token(cx, email, "")
                 cx.commit()
             portal_url = portal_link(token)
-        text, body_html = _mm_copy(first, portal_url, False, MM_DATE, to or email,
+        # Round 3: rendered for the registrant (greeting rule against THEIR address);
+        # only the delivery goes to `to`.
+        text, body_html = _mm_copy(first, portal_url, False, MM_DATE, email,
                                    footer=False)
         if any(bad in (text + body_html).lower()
                for bad in ("practicebetter", "practice better", "skool", "zoom.us/")):
@@ -2341,30 +2388,58 @@ def run_masterclass_missed(args, *, send_one=None, sleep=None, clock=None):
     gate_issues = _mm_date_gate(token, zoom)
     if args.send and gate_issues:
         raise RuntimeError("5 January date gate failed: " + "; ".join(gate_issues))
-    registrants = _mm_registrants(token, zoom)
+    audience = getattr(args, "audience", None)
+    if (args.send or test_run) and audience not in MM_AUDIENCES:
+        raise RuntimeError("--send and --test-run need --audience zoom or "
+                           "--audience event20")
+    check_hashes = getattr(args, "check_hashes", None)
+    if check_hashes and (args.send or test_run):
+        raise RuntimeError("--check-hashes is for a dry run only")
+    zoom_regs = _mm_zoom_registrants(token, zoom)
+    event_regs, event_issues = _mm_event_registrants()
+    if audience == "event20" and (args.send or test_run) and event_issues:
+        raise RuntimeError("; ".join(event_issues))
+    z_set, e_set = _mm_addresses(zoom_regs), _mm_addresses(event_regs)
+    overlap = {"zoom_series": len(z_set), "event20": len(e_set),
+               "event20_and_zoom": len(e_set & z_set),
+               "event20_not_on_zoom": len(e_set - z_set)}
     hosts = _gcc_host_addresses()
     hub = _hub_people()
     paid, certification = _authoritative_access_sets()
     waived = paid | certification
     connect = lambda: appmod.db.connect(appmod.LOG_DB)
+    resume = bool(getattr(args, "resume", False))
+    per = {}
     with connect() as cx:
-        final_list, counts = _mm_filter(cx, registrants, hosts, hub, waived, waived)
         _init_run_tables(cx)
         held, unresolved, run_status = _mm_ledger(cx)
-        resume = bool(getattr(args, "resume", False))
-        sendable = [(e, f) for e, f in final_list
-                    if (_existing_status(cx, MM_CAMPAIGN_ID, e) in MM_RETRY_ON_RESUME
-                        if resume
-                        else _existing_status(cx, MM_CAMPAIGN_ID, e) not in HOLD_STATES)]
-    counts.update({"already_in_ledger": held, "unresolved_rows": unresolved,
-                   "would_send": len(sendable)})
+        for name, regs in (("zoom", zoom_regs), ("event20", event_regs)):
+            final_list, counts = _mm_filter(cx, regs, hosts, hub, waived, waived)
+            sendable = [(e, f) for e, f in final_list
+                        if (_existing_status(cx, MM_CAMPAIGN_ID, e) in MM_RETRY_ON_RESUME
+                            if resume
+                            else _existing_status(cx, MM_CAMPAIGN_ID, e) not in HOLD_STATES)]
+            counts["would_send"] = len(sendable)
+            per[name] = (sendable, counts)
+    shown = audience or "zoom"
+    sendable, counts = per[shown]
+    counts.update({"already_in_ledger": held, "unresolved_rows": unresolved})
     report = {"campaign_id": MM_CAMPAIGN_ID, "transport": "ses", "subject": subject,
-              "counts": counts, "date_gate_ok": not gate_issues,
+              "audience": audience, "counts": counts if audience else None,
+              "audiences": {name: c for name, (_s, c) in per.items()},
+              "audience_overlap": overlap, "event20_issues": event_issues,
+              "already_in_ledger": held, "unresolved_rows": unresolved,
+              "date_gate_ok": not gate_issues,
               "date_gate_issues": gate_issues, "run_status": run_status,
               "step_sizes": [e - s for s, e in _step_slices(len(sendable), steps)],
               "step_wait_minutes": wait_minutes, "complaint_max": complaint_max}
 
     if not args.send and not test_run:
+        if check_hashes:
+            e_hashes = {_address_hash(e) for e in e_set}
+            print(json.dumps({"status": "HASH_CHECK", "in_event20": {
+                h: ("yes" if h in e_hashes else "no")
+                for h in _mm_read_hashes(check_hashes)}}, sort_keys=True), flush=True)
         print(json.dumps({"status": "DRY_RUN", **report}, sort_keys=True))
         return 0
 
@@ -2529,6 +2604,12 @@ def main():
                         action="store_true",
                         help="card 1777: the apology to the 29 Dec MasterClass registrants, "
                              "through SES; --date 2026-12-29")
+    parser.add_argument("--audience", choices=("zoom", "event20"), default=None,
+                        help="with --masterclass-missed-1777: who is mailed; required "
+                             "for --send and --test-run, no default")
+    parser.add_argument("--check-hashes", dest="check_hashes", default=None,
+                        help="with --masterclass-missed-1777 --dry-run: a file of 12-char "
+                             "sha256 prefixes; prints whether each is in event 20")
     parser.add_argument("--resume", action="store_true",
                         help="with --masterclass-missed-1777 --send: resume an interrupted run")
     args = parser.parse_args()
@@ -2543,8 +2624,9 @@ def main():
                     or args.paid_hub_unsub_decided is not None):
                 raise RuntimeError("--masterclass-missed-1777 runs alone")
             raise SystemExit(run_masterclass_missed(args))
-        if args.test_run or args.resume:
-            raise RuntimeError("--test-run and --resume are only for --masterclass-missed-1777")
+        if args.test_run or args.resume or args.audience or args.check_hashes:
+            raise RuntimeError("--test-run, --resume, --audience and --check-hashes are "
+                               "only for --masterclass-missed-1777")
         # The launcher passes this with --transport. A sender from before the SES path
         # rejects the unknown argument, so a job sent ahead of the deploy cannot quietly
         # run the GHL path instead.

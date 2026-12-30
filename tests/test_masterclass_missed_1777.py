@@ -33,18 +33,20 @@ BEFORE = datetime(2026, 12, 31, 0, 0, tzinfo=timezone.utc)
 NEXT_START_UTC = "2027-01-06T00:00:00Z"              # 5 Jan 14:00 HST
 
 ANA = "ana.client@mailhost.org"           # hub first name Ana, has a stored portal token
-BEN = "ben.client@mailhost.org"           # not in the hub, Zoom first name blank
+BEN = "ben.client@mailhost.org"           # not in the hub: Zoom's "Ben" is never used
 HUBPAID = "hubpaid@mailhost.org"          # paid, hub unsubscribe tag only: waived, sent
 HUBFREE = "hubfree@mailhost.org"          # not paid, hub unsubscribe tag: dropped
 BOUNCED = "bounced@mailhost.org"          # SES hard bounce row: dropped
 OPTED = "opted@mailhost.org"              # opt-out row, and paid: dropped, hash reported
 DND = "dnd@mailhost.org"                  # GHL do-not-disturb row: dropped
 SENT_TO = sorted([ANA, BEN, HUBPAID])
+RSVP1, RSVP2 = "rsvp.only@mailhost.org", "rsvp.two@mailhost.org"   # E only, not on Zoom
+EVENT20 = [ANA, "BEN.client@mailhost.org", OPTED, RSVP1, RSVP2]    # BEN in another case
 
 REGISTRANTS = [
     {"email": ANA, "first_name": "Ana", "last_name": "Client"},
     {"email": " Ana.Client@Mailhost.org ", "first_name": "Ana", "last_name": "C"},  # dup
-    {"email": BEN, "first_name": "", "last_name": "Client"},
+    {"email": BEN, "first_name": "Ben", "last_name": "Client"},
     {"email": "not-an-email", "first_name": "X", "last_name": "Y"},
     {"email": "drglenswartwout@gmail.com", "first_name": "Glen", "last_name": "S"},
     {"email": BOUNCED, "first_name": "Bo", "last_name": "B"},
@@ -79,14 +81,23 @@ def _seed(path):
     les.upsert_series(cx, "free-masterclass", "Free Wellness Whispering MasterClass",
                       SERIES, "")
     mc.init_masterclass_tables(cx)
-    for i in range(1, 21):
+    for i in range(1, 20):
         cx.execute("INSERT INTO masterclass_events (id, topic) VALUES (?, 'filler')", (i,))
+    cx.execute("INSERT INTO masterclass_events (id, topic, start_ts, zoom_meeting_id, "
+               "zoom_occurrence_id, registration_required) VALUES (20, "
+               "'Wellness Whispering MasterClass', '2026-12-29T14:00:00', ?, ?, 1)",
+               (SERIES, MISSED))
     cx.execute("INSERT INTO masterclass_events (id, topic, start_ts, zoom_meeting_id, "
                "zoom_occurrence_id, registration_required) VALUES (21, "
                "'Wellness Whispering MasterClass', '2027-01-05T14:00:00', ?, ?, 1)",
                (SERIES, NEXT))
     client_portal.init_client_portal_table(cx)
     client_portal.ensure_token(cx, ANA, "Ana Client")
+    for email in EVENT20:   # the portal's own RSVPs for the 29 Dec row (event 20)
+        cx.execute("INSERT INTO masterclass_registrations (event_id, email, name) "
+                   "VALUES (20, ?, 'Portal Name')", (email,))
+    cx.execute("INSERT INTO masterclass_registrations (event_id, email) VALUES (21, ?)",
+               ("other.event@mailhost.org",))
     cx.commit()
     cx.close()
 
@@ -119,10 +130,11 @@ def rig(monkeypatch, tmp_path):
     monkeypatch.setattr(zoom, "get_token", lambda *a, **k: "tok")
     monkeypatch.setattr(zoom, "get_meeting",
                         lambda token, mid, **k: zoom_calls.append(("meeting", mid)) or meeting)
+    registrants = [dict(r) for r in REGISTRANTS]
     monkeypatch.setattr(zoom, "list_registrants",
                         lambda token, mid, **k: zoom_calls.append(
                             ("registrants", mid, k.get("occurrence_id")))
-                        or [dict(r) for r in REGISTRANTS])
+                        or [dict(r) for r in registrants])
 
     def no_ghl(*a, **k):
         raise AssertionError("this mode must not call GoHighLevel")
@@ -139,11 +151,13 @@ def rig(monkeypatch, tmp_path):
         return weekly.run_masterclass_missed(_args(**kw), send_one=send_one or fake_send,
                                              sleep=lambda s: None, clock=lambda: clock.now)
     return SimpleNamespace(weekly=weekly, path=path, sent=sent, go=go, meeting=meeting,
-                           zoom_calls=zoom_calls, clock=clock, fake_send=fake_send)
+                           zoom_calls=zoom_calls, clock=clock, fake_send=fake_send,
+                           registrants=registrants)
 
 
 def _args(**kw):
     base = dict(date="2026-12-29", dry_run=True, send=False, test_run=False, resume=False,
+                audience="zoom", check_hashes=None,
                 steps=None, step_wait_minutes=0, complaint_max=None)
     base.update(kw)
     return SimpleNamespace(**base)
@@ -213,13 +227,21 @@ def test_empty_first_name_greets_plain_aloha(rig, name):
 
 # ── audience, suppression, dedupe ───────────────────────────────────────────
 
+def _portal_state(path):
+    return (_q(path, "SELECT * FROM client_portals ORDER BY email"),
+            _q(path, "SELECT * FROM portal_notify_state ORDER BY email"))
+
+
 def test_dry_run_prints_counts_only_and_writes_nothing(rig, capsys):
+    portals = _portal_state(rig.path)
+    assert portals[0] and portals[1]          # ANA's portal and stored token are seeded
     assert rig.go() == 0
+    assert _portal_state(rig.path) == portals
     out = capsys.readouterr().out
     report = _last_json(out)
     c = report["counts"]
     assert report["status"] == "DRY_RUN" and report["date_gate_ok"] is True
-    assert c["zoom_registrants"] == len(REGISTRANTS)
+    assert c["listed"] == len(REGISTRANTS)
     assert c["matched_to_contacts"] == 6
     assert c["dropped_duplicate"] == 1 and c["dropped_no_valid_email"] == 1
     assert c["dropped_host"] == 1 and c["dropped_suppressed"] == 4
@@ -227,7 +249,7 @@ def test_dry_run_prints_counts_only_and_writes_nothing(rig, capsys):
                                                  "hard": 1, "optout": 1}
     assert c["dropped_paid_sha256_12"] == [_h12(OPTED)]
     assert c["would_send"] == 3 and c["no_first_name"] == 1
-    assert ("registrants", SERIES, MISSED) in rig.zoom_calls
+    assert ("registrants", SERIES, None) in rig.zoom_calls
     assert rig.sent == [] and _ledger(rig.path) == {}
     assert "@" not in out and "/portal/" not in out
 
@@ -480,3 +502,103 @@ def test_resume_never_retries_a_suppressed_or_cutoff_row(rig):
     rig.sent.clear()
     rig.go(dry_run=False, send=True, resume=True)
     assert rig.sent == []
+
+
+# ── round 3 ─────────────────────────────────────────────────────────────────
+
+def test_a_zoom_first_name_is_never_used(rig):
+    """Not in the hub: Zoom's first name, even a real-looking one, and even one that is
+    the address's own local part, gives plain "Aloha,"."""
+    rig.registrants.append({"email": "zed.reader77@mailhost.org",
+                            "first_name": "zed.reader77", "last_name": "R"})
+    rig.go(dry_run=False, send=True)
+    by = {m["email"]: m for m in rig.sent}
+    assert by[BEN]["text"].startswith("Aloha,\n\n")
+    assert by["zed.reader77@mailhost.org"]["text"].startswith("Aloha,\n\n")
+    assert by[ANA]["text"].startswith("Aloha Ana,\n\n")
+
+
+def test_test_run_renders_for_the_registrant_and_delivers_to_test_inbox(rig):
+    """The greeting rule is applied against the REGISTRANT's address. A hub first name
+    that is the TEST_INBOX's own local part is a real name for Ana, so it is kept: it
+    would be dropped if the rule were run against the test inbox's address."""
+    cx = sqlite3.connect(rig.path)
+    cx.execute("UPDATE people SET first_name='emaryvanmerlin' WHERE email=?", (ANA,))
+    token = cx.execute("SELECT portal_token FROM portal_notify_state WHERE email=?",
+                       (ANA,)).fetchone()[0]
+    cx.commit()
+    cx.close()
+    assert rig.go(dry_run=False, test_run=True) == 0
+    msg = rig.sent[0]
+    assert msg["email"] == rig.weekly.TEST_INBOX
+    assert msg["text"].startswith("Aloha emaryvanmerlin,\n\n")
+    assert rig.weekly.portal_link(token) in msg["text"]
+
+
+def test_dry_run_reports_both_audiences_and_their_overlap(rig, capsys):
+    rig.go(audience=None)
+    out = capsys.readouterr().out
+    report = _last_json(out)
+    assert report["counts"] is None
+    assert report["audience_overlap"] == {"zoom_series": 8, "event20": 5,
+                                          "event20_and_zoom": 3, "event20_not_on_zoom": 2}
+    z, e = report["audiences"]["zoom"], report["audiences"]["event20"]
+    assert z["listed"] == len(REGISTRANTS) and z["would_send"] == 3
+    assert e["listed"] == 5 and e["would_send"] == 4      # ANA, BEN, two RSVPs
+    assert e["dropped_suppressed"] == 1 and e["dropped_suppressed_by_reason"] == {"optout": 1}
+    assert e["dropped_paid_sha256_12"] == [_h12(OPTED)]
+    assert report["event20_issues"] == []
+    assert "@" not in out and "/portal/" not in out
+
+
+def test_event20_audience_sends_to_the_rsvps(rig):
+    rig.go(dry_run=False, send=True, audience="event20")
+    assert sorted(m["email"] for m in rig.sent) == sorted([ANA, BEN, RSVP1, RSVP2])
+    by = {m["email"]: m for m in rig.sent}
+    assert by[RSVP1]["text"].startswith("Aloha,\n\n")     # portal name never used
+
+
+@pytest.mark.parametrize("mode", [dict(send=True), dict(test_run=True)])
+def test_send_and_test_run_refuse_without_an_audience(rig, mode):
+    with pytest.raises(RuntimeError, match="--audience"):
+        rig.go(dry_run=False, audience=None, **mode)
+    assert rig.sent == [] and _ledger(rig.path) == {}
+
+
+def test_event20_send_refuses_if_row_20_is_not_29_december(rig):
+    cx = sqlite3.connect(rig.path)
+    cx.execute("UPDATE masterclass_events SET start_ts='2026-12-30T14:00:00' WHERE id=20")
+    cx.commit()
+    cx.close()
+    with pytest.raises(RuntimeError, match="row 20"):
+        rig.go(dry_run=False, send=True, audience="event20")
+    assert rig.sent == []
+
+
+def test_check_hashes_says_yes_or_no_for_event20_only(rig, capsys, tmp_path):
+    f = tmp_path / "hashes.txt"
+    f.write_text(f"# two in E, one only on Zoom, one nowhere\n{_h12(RSVP1)}\n"
+                 f"{_h12('ben.client@mailhost.org')}\n{_h12(HUBPAID)}\n"
+                 f"{_h12('nobody@mailhost.org')}\n")
+    rig.go(check_hashes=str(f))
+    out = capsys.readouterr().out
+    line = [json.loads(l) for l in out.splitlines() if '"HASH_CHECK"' in l][0]
+    assert line["in_event20"] == {_h12(RSVP1): "yes", _h12(BEN): "yes",
+                                  _h12(HUBPAID): "no", _h12("nobody@mailhost.org"): "no"}
+    assert "@" not in out
+    bad = tmp_path / "bad.txt"
+    bad.write_text("not-a-hash\n")
+    with pytest.raises(RuntimeError, match="12-character"):
+        rig.go(check_hashes=str(bad))
+    with pytest.raises(RuntimeError, match="dry run only"):
+        rig.go(dry_run=False, send=True, check_hashes=str(f))
+
+
+@pytest.mark.parametrize("argv", [
+    ["--dry-run", "--audience", "zoom", "--date", "2026-12-29"],
+    ["--dry-run", "--check-hashes", "x.txt", "--date", "2026-12-29"],
+])
+def test_main_refuses_audience_flags_outside_the_mode(rig, monkeypatch, argv):
+    monkeypatch.setattr("sys.argv", ["weekly_live_invitation.py", *argv])
+    with pytest.raises(RuntimeError):
+        rig.weekly.main()
