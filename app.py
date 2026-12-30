@@ -36447,6 +36447,11 @@ def api_client_portal(token):
                 payload["current_scan_date"] = dates[0]
             else:
                 payload["current_scan_date"] = None
+            # newest_scan_date is the newest reading across stored reports AND reveals.
+            # The "Current" badge follows this (card 1780): the pointer above can pin
+            # an older report, and it never names a reveal, so a newer reveal-only
+            # reading was shown as not current. The reading on screen is scan_date.
+            payload["newest_scan_date"] = _pbr.newest_reading_date(dates, list(_rev_by_date))
         except Exception:
             pass
     # Task 5: portal reorder module (real order history + repertoire pricing +

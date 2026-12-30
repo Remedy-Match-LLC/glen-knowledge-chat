@@ -203,6 +203,17 @@ def pick_current_report(dates, reveal_dates, cur_ptr, req_date=""):
     return "legacy", None
 
 
+def newest_reading_date(dates, reveal_dates):
+    """The member's newest reading: the latest scan_date across stored reports and
+    reveals. This is what the portal calls "Current" (Glen, card 1780, 2026-12-30).
+
+    It is deliberately NOT pick_current_report: that chooses which reading the page
+    shows by default, and a pointer can pin an older one there. None when there are
+    no readings. Dates are ISO yyyy-mm-dd, so the string maximum is the newest."""
+    every = [str(d) for d in list(dates or []) + list(reveal_dates or []) if d]
+    return max(every) if every else None
+
+
 def kinds_by_date(cx, email):
     """{scan_date: 'remedy_match' | 'biofield'} for every report row of one email."""
     email = (email or "").strip().lower()
