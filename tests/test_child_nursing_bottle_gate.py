@@ -115,8 +115,9 @@ def test_the_newest_run_is_chosen_by_date_then_highest_id(gate):
     gate.run(9, "2025-01-15", *CLEAN)
     gate.run(2, "2026-06-01", *CLEAN, "Bioavailability Blend")
     assert gate.allowed() == set()
-    gate.run(3, "2026-06-01", *CLEAN)                         # same day, higher id: this one
-    assert gate.allowed() == {"b17-max"}
+    gate.run(3, "2026-06-01", *CLEAN)
+    # Round 2: same day, different ingredients. The higher id is not trusted.
+    assert gate.allowed() == set()
 
 
 def test_a_run_with_no_date_leaves_the_newest_unknown(gate):

@@ -216,9 +216,9 @@ def test_clearing_ingredients_is_a_data_change_only(chat, monkeypatch, tmp_path)
     rows = [{"ingredient": n, "audience": "child", "decision": "confirmed"} for n in ("Magnesium Glycinate", "Capsule")]
     monkeypatch.setattr(al, "_FILE", _file(tmp_path, rows))
     monkeypatch.setitem(al._CACHE, "cleared", None)
-    monkeypatch.setitem(al._CACHE, "recipes", {"neuro-magnesium": _both("Magnesium Glycinate", "capsule"),
-                                               "brain-cleanse": _both("Magnesium Glycinate", "Lemon Balm")})
-    monkeypatch.setitem(al._CACHE, "recipes_at", al.time.monotonic())
+    bottles = {"neuro-magnesium": _both("Magnesium Glycinate", "capsule"),
+               "brain-cleanse": _both("Magnesium Glycinate", "Lemon Balm")}
+    monkeypatch.setattr(al, "recipes", lambda connect, products_path=None: bottles)
     barred = chat._not_for_children(CHILD, [])
     assert "neuro-magnesium" not in barred and "brain-cleanse" in barred
     text, _ = _sent(chat, "chat", CHILD)
@@ -234,11 +234,16 @@ def test_recipes_are_read_from_the_formulations_tables_through_fmp_id():
         CREATE TABLE ingredients (id INTEGER PRIMARY KEY, name TEXT);
         CREATE TABLE formulations (id INTEGER PRIMARY KEY, fmp_id TEXT, name TEXT, product_slug TEXT);
         CREATE TABLE formulation_items (id INTEGER PRIMARY KEY, formulation_id INTEGER, ingredient_id INTEGER, ingredient_name TEXT);
+        CREATE TABLE production_runs (id INTEGER PRIMARY KEY, formulation_id INTEGER, run_date TEXT);
+        CREATE TABLE production_run_items (id INTEGER PRIMARY KEY, production_run_id INTEGER, item_type TEXT,
+                                           ingredient_id INTEGER, item_label TEXT);
         INSERT INTO ingredients VALUES (7, 'Lemon Balm');
         INSERT INTO formulations VALUES (1, '501', 'Brain Cleanse', NULL), (2, NULL, 'Draft', 'draft');
         INSERT INTO formulation_items VALUES (1, 1, NULL, 'Magnesium Glycinate'), (2, 1, 7, NULL), (3, 2, NULL, 'Maca');
     """)
-    assert al.read_recipes(cx, {"501": ["brain-cleanse"]}) == {"brain-cleanse": ["Magnesium Glycinate", "Lemon Balm"]}
+    assert al.read_recipes(cx, {1}) == {1: ["Magnesium Glycinate", "Lemon Balm"]}
+    got = al.read_bottles(cx, {"brain-cleanse": {"fmp_id": "501"}, "draft": {}})
+    assert got == {"brain-cleanse": {"recipe": ["Magnesium Glycinate", "Lemon Balm"], "run": []}}
 
 
 def test_only_a_caution_that_bars_the_visitor_is_quoted(appmod, monkeypatch):
