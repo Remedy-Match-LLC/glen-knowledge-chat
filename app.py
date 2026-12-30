@@ -17609,13 +17609,13 @@ def begin_product_page_data(slug):
                 _ing["info"] = _er.ingredient_ref(_icx, _ing.get("name", ""), _ing.get("slug", "")).get("info", "")
     except Exception:
         pass
-    # A row text Glen approved for this product alone outranks the shared ingredient-page
-    # text (Bioavailability Blend, cards 1781, 1782 and 1795; dashboard/approved_rows.py).
-    from dashboard.approved_rows import approved_info as _approved_info
+    # A line Glen approved for this product's row, printed under it (Bioavailability Blend,
+    # cards 1781, 1782 and 1795; dashboard/approved_rows.py). `info` is left as it is.
+    from dashboard.approved_rows import approved_note as _approved_note
     for _ing in ingredients:
-        _own_info = _approved_info(p, _ing.get("name"), _ing.get("dose"))
-        if _own_info:
-            _ing["info"] = _own_info
+        _own_note = _approved_note(p, _ing.get("name"), _ing.get("dose"))
+        if _own_note:
+            _ing["note"] = _own_note
     # Only an approved intro (copy_pinned) keeps its line breaks; the page shows them with
     # white-space:pre-line. Every other intro is flattened: 10 written intros and 170
     # description fallbacks carry scraped breaks nobody reviewed.

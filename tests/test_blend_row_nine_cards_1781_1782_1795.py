@@ -21,11 +21,10 @@ import shutil
 import pytest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-TEXT = ("This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), "
-        "8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract "
-        "(100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and "
-        "0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), "
-        "humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.")
+# The printed line. One string, approved_rows[].note: Glen's ruling on card 1828 replaces it.
+TEXT = "Bioavailability Blend, 34.5 mg"
+# The card 1782 sentence, held off the page until card 1828 is ruled.
+OLD_SENTENCE = "sunflower phosphatide extract"
 BLEND = {"name": "Bioavailability Blend", "dose": "34.5 mg"}
 NINE = ["vital-energy-be", "nous-energy", "perfect-skin", "macular-wellness-safranal",
         "spike-shield", "rise--shine", "spleen-support", "macular-wellness-crocin"]
@@ -117,14 +116,16 @@ def test_the_page_serves_the_exact_text_on_each_of_the_nine(appmod, slug):
     rows = [r for r in _rows(_page(appmod, slug)) if r["name"] == "Bioavailability Blend"]
     assert len(rows) == 1, slug
     assert rows[0]["dose"] == "34.5 mg"
-    assert rows[0]["info"] == TEXT
+    assert rows[0]["note"] == TEXT
+    # The hover text is the shared one, untouched.
+    assert rows[0].get("info", "") != TEXT
 
 
 @pytest.mark.parametrize("slug", EXCLUDED)
 def test_stress_release_and_immune_intelligence_get_no_row_and_no_text(appmod, slug):
     page = _page(appmod, slug)
     assert not [r for r in _rows(page) if "bioavailability" in r["name"].lower()], slug
-    assert TEXT not in json.dumps(page, ensure_ascii=False)
+    assert not [r for r in _rows(page) if r.get("note")]
     p = _products()[slug]
     assert "approved_rows" not in p
     assert not [i for i in p["ingredients"] if "bioavailability" in json.dumps(i).lower()]
@@ -133,19 +134,25 @@ def test_stress_release_and_immune_intelligence_get_no_row_and_no_text(appmod, s
 def test_a_product_outside_the_nine_keeps_its_row_without_the_text(appmod):
     rows = [r for r in _rows(_page(appmod, OUTSIDE)) if r["name"] == "Bioavailability Blend"]
     assert rows and rows[0]["dose"] == "34.5 mg"
-    assert rows[0].get("info") != TEXT
+    assert "note" not in rows[0]
 
 
 def test_only_the_nine_carry_the_text_anywhere_in_the_catalogue():
-    holders = sorted(s for s, p in _products().items() if TEXT in json.dumps(p, ensure_ascii=False))
+    holders = sorted(s for s, p in _products().items()
+                     if any(r.get("note") == TEXT for r in p.get("approved_rows") or []))
     assert holders == sorted(NINE)
 
 
+def test_the_card_1782_sentence_is_not_published_yet():
+    raw = open(os.path.join(ROOT, "data", "products.json"), encoding="utf-8").read()
+    assert OLD_SENTENCE not in raw
+
+
 def test_the_text_is_shown_only_at_the_approved_dose():
-    from dashboard.approved_rows import approved_info
+    from dashboard.approved_rows import approved_note
     p = _products()["nous-energy"]
-    assert approved_info(p, "Bioavailability Blend", "34.5 mg") == TEXT
-    assert approved_info(p, "Bioavailability Blend", "17 mg") is None
+    assert approved_note(p, "Bioavailability Blend", "34.5 mg") == TEXT
+    assert approved_note(p, "Bioavailability Blend", "17 mg") is None
 
 
 # Perfect Skin's caution
@@ -166,7 +173,7 @@ def test_perfect_skin_opens_with_nous_energys_sentence_byte_for_byte():
 def _undo(slug, p):
     p = copy.deepcopy(p)
     rows = p.pop("approved_rows")
-    assert rows == [dict(BLEND, info=TEXT, approved="Glen, cards 1781, 1782 and 1795, 2026-12-30")]
+    assert rows == [dict(BLEND, note=TEXT, approved="Glen, cards 1781, 1782 and 1795, 2026-12-30")]
     if slug in ADDED:
         assert p["ingredients"][-1] == BLEND, slug
         p["ingredients"].pop()
@@ -262,7 +269,7 @@ def test_the_filemaker_panel_rebuild_keeps_the_rows(tmp_path, monkeypatch):
         assert out[s]["ingredients_source"].startswith("db-formulations-"), s
     for s in NINE:
         assert [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"] == [BLEND], s
-        assert out[s]["approved_rows"][0]["info"] == TEXT
+        assert out[s]["approved_rows"][0]["note"] == TEXT
     for s in EXCLUDED:
         assert not [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"]
 
@@ -314,11 +321,11 @@ def test_removing_one_products_entry_takes_its_row_and_text_off_and_keeps_the_ot
     monkeypatch.setitem(appmod._PRODUCTS, "products", doc["products"])
     page = _page(appmod, GONE)
     assert not [r for r in _rows(page) if r["name"] == "Bioavailability Blend"]
-    assert TEXT not in json.dumps(page, ensure_ascii=False)
+    assert not [r for r in _rows(page) if r.get("note")]
     for s in NINE:
         if s != GONE:
             rows = [r for r in _rows(_page(appmod, s)) if r["name"] == "Bioavailability Blend"]
-            assert len(rows) == 1 and rows[0]["info"] == TEXT, s
+            assert len(rows) == 1 and rows[0]["note"] == TEXT, s
     # The enrichment rebuild, then the FileMaker rebuild, on the same files
     from scripts import apply_enrichment as ae
     for name, attr in (("products.json", "PRODUCTS"), ("products-enrich-clean.json", "CLEAN"),
@@ -341,4 +348,4 @@ def test_removing_one_products_entry_takes_its_row_and_text_off_and_keeps_the_ot
     for s in NINE:
         if s != GONE:
             assert [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"] == [BLEND], s
-            assert out[s]["approved_rows"][0]["info"] == TEXT, s
+            assert out[s]["approved_rows"][0]["note"] == TEXT, s

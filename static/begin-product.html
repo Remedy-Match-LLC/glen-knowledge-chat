@@ -99,6 +99,7 @@
     .sp-ing-label{ font-weight:600; }
     .sp-ing-name{ font-weight:600; }
     .sp-ing-dose{ color:var(--muted); font-size:12.5px; margin-left:6px; }
+    .sp-ing-row-note{ display:block; color:var(--muted); font-size:12.5px; margin-top:2px; }
     .sp-how{ font-size:14px; color:var(--cream); opacity:0.93; line-height:1.68; white-space:pre-wrap; margin-bottom:14px; }
     .learn-more{ display:inline-flex; align-items:center; gap:7px; font-family:var(--heading);
       font-weight:600; font-size:13.5px; color:var(--gold); border:1px solid rgba(212,168,67,0.4);
@@ -538,6 +539,14 @@
             ds.className = 'sp-ing-dose';
             ds.textContent = ing.dose;
             li.appendChild(ds);
+          }
+          // A line approved for this product's row, printed under it (Glen, 2026-12-30:
+          // "printed under the row where everyone sees it"). Only approved rows carry it.
+          if (ing.note){
+            var rn = document.createElement('span');
+            rn.className = 'sp-ing-row-note';
+            rn.textContent = ing.note;
+            li.appendChild(rn);
           }
         } else {
           li.textContent = String(ing);
