@@ -132,7 +132,7 @@ def test_no_other_product_or_key_changes(name):
         assert added <= seven | dhea | mats | trimmed | {"macular-wellness-astaxanthin", "seaaminos",
                                                          "lycopene"}, added
         for s in trimmed & added:
-            assert set(new[s]) == {"description", "ingredients_source"}, s
+            assert set(new[s]) == {"description"}, s
         if "lycopene" in added:
             assert set(new["lycopene"]) == {"warning", "ingredients_source", "note_card_1655",
                                             "description"}

@@ -384,3 +384,127 @@ def test_propose_meaning_sends_clean_ingredient_names():
                         "ingredients": ["Herb [internal note]", {"name": "Root [y]"}]}, _Client())
     line = next(l for l in sent["user"].splitlines() if l.startswith("Key ingredients:"))
     assert line == "Key ingredients: Herb, Root"
+
+
+# ---- deletion-only, checked against origin/main (outside review, 2026-12-30) ---------
+# Each entry is a literal string removed from origin/main's text, or a literal swap. The
+# expected text is built from this list and origin/main, never from the edited file.
+_DELETIONS = {
+    "quercetin-dihydrate": [
+        (" Its discovery dates back to 1815 when Vogel and Pelletier isolated a \"yellow "
+         "colouring-matter\" from plant sources.", ""),
+        (" The chemical structure of quercetin was identified in 1910 by Milobedzka and Lampe "
+         "as diferuloylmethane.", ""),
+        (" Since its discovery, quercetin has been the subject of extensive research, revealing "
+         "its potential in treating approximately 80 diseases.", "")],
+    "dmannose-syntropy": [
+        (" UTI Treatment: It is also used as a natural remedy to treat UTIs by helping to "
+         "eliminate...", "")],
+    "alcar": [
+        (" Over the years, extensive research has uncovered ALCAR's potential in treating "
+         "various neurological and metabolic disorders, making it a...", "")],
+    "fulvic-acid": [
+        (" Fulvic acid was first isolated in 1919 and its chemical constitution was established "
+         "through laboratory syntheses in 1882 and 1894.", "")],
+    "lutein": [
+        (" It was first identified in 1936 by George Wald, who analyzed the macular pigment in "
+         "the human retina and recognized lutein and zeaxanthin as key components .", "")],
+    "lycopene": [
+        (" Its discovery dates back to 1910 when it was first isolated from tomatoes, but its "
+         "importance in human health wasn't fully recognized until the late 20th century.", "")],
+    "silymarin": [
+        (" First discovered in 1959, silybin was identified", " Silybin was identified")],
+}
+
+
+def _origin_main(name):
+    import subprocess
+    try:
+        out = subprocess.run(["git", "show", f"origin/main:data/{name}"], cwd=ROOT,
+                             capture_output=True, text=True, check=True).stdout
+    except Exception:
+        pytest.skip("origin/main not available")
+    d = json.loads(out)
+    return d.get("products", d)
+
+
+def _footnoted(text):
+    """origin/main's products.json already had its footnote markers removed on this
+    branch; strip them the same way so the oracle compares like with like."""
+    return strip_footnote_markers(text)
+
+
+def _expected(slug):
+    text = _footnoted(_origin_main("products.json")[slug]["description"])
+    for old, new in _DELETIONS[slug]:
+        assert text.count(old) == 1, (slug, old)
+        text = text.replace(old, new)
+    return text
+
+
+@pytest.mark.parametrize("slug", sorted(_DELETIONS))
+def test_each_description_is_origin_main_minus_the_listed_sentences(slug):
+    want = _expected(slug)
+    assert _products()[slug]["description"] == want
+    with open(os.path.join(ROOT, "data", "products-manual-corrections.json"),
+              encoding="utf-8") as f:
+        assert json.load(f)[slug]["description"] == want
+
+
+@pytest.mark.parametrize("slug", sorted(_DELETIONS))
+def test_a_pin_holds_the_description_and_nothing_new(slug):
+    with open(os.path.join(ROOT, "data", "products-manual-corrections.json"),
+              encoding="utf-8") as f:
+        pin = json.load(f)[slug]
+    base = _origin_main("products-manual-corrections.json").get(slug) or {}
+    # Only the description is new; anything else in the entry is origin/main's, unchanged.
+    assert {k: v for k, v in pin.items() if k != "description"} == \
+        {k: v for k, v in base.items() if k != "description"}
+
+
+@pytest.mark.parametrize("slug", sorted(_DELETIONS))
+def test_every_other_field_is_origin_mains(slug):
+    now, base = _products()[slug], _origin_main("products.json")[slug]
+    assert {k: v for k, v in now.items() if k != "description"} == \
+        {k: v for k, v in base.items() if k != "description"}
+
+
+def _reapply(tmp_path, monkeypatch, files):
+    import shutil
+    import sys
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import apply_enrichment as ae
+    for name, attr in (("products.json", "PRODUCTS"), ("products-enrich-clean.json", "CLEAN"),
+                       ("products-manual-corrections.json", "CORRECTIONS")):
+        dst = tmp_path / name
+        if name in files:
+            dst.write_text(files[name], encoding="utf-8")
+        else:
+            shutil.copy(os.path.join(ROOT, "data", name), dst)
+        monkeypatch.setattr(ae, attr, str(dst))
+    ae.main()
+    with open(tmp_path / "products.json", encoding="utf-8") as f:
+        return json.load(f)["products"]
+
+
+def test_a_reapply_changes_only_the_description_against_origin_main(tmp_path, monkeypatch):
+    """A re-apply rewrites some of these fields on origin/main too (D-Mannose's ingredients
+    and source tag come from the enrichment file). So the oracle is origin/main's own
+    re-apply: with the pins, every other field of the seven must come out the same."""
+    import subprocess
+    mains = {}
+    for name in ("products.json", "products-enrich-clean.json",
+                 "products-manual-corrections.json"):
+        try:
+            mains[name] = subprocess.run(["git", "show", f"origin/main:data/{name}"], cwd=ROOT,
+                                         capture_output=True, text=True, check=True).stdout
+        except Exception:
+            pytest.skip("origin/main not available")
+    (tmp_path / "main").mkdir()
+    (tmp_path / "branch").mkdir()
+    base = _reapply(tmp_path / "main", monkeypatch, mains)
+    ours = _reapply(tmp_path / "branch", monkeypatch, {})
+    for slug in _DELETIONS:
+        assert {k: v for k, v in ours[slug].items() if k != "description"} == \
+            {k: v for k, v in base[slug].items() if k != "description"}, slug
+        assert ours[slug]["description"] == _expected(slug), slug

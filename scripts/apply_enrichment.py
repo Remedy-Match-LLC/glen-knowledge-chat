@@ -75,7 +75,11 @@ def apply_corrections(products, corr):
             if len(_hits) != 1:
                 raise ValueError(f"{slug}: ingredient_doses names {_name!r}, found {len(_hits)}")
             _hits[0]["dose"] = _dose
-        if not dose_only:
+        # A description-only entry pins the approved text and nothing else: it leaves the
+        # source tag, and so the stale-page flag, to the upstream import (sentence
+        # deletions, 2026-12-30). Only note_* keys may sit beside it.
+        desc_only = {k for k in c if not k.startswith("note")} == {"description"}
+        if not dose_only and not desc_only:
             p["ingredients_source"] = c.get("ingredients_source", "manual")
         # description/bottle_type are corrected here too, or the GK-scraped
         # description above wins on the next run and silently reverts the fix.
@@ -130,7 +134,7 @@ def apply_corrections(products, corr):
         # Only a MANUAL correction clears the flag: a record that pins one label name but
         # keeps its original source (the nine garlic products, 2026-09-14) must not
         # silently mark its GrooveKart page as current.
-        if p.get("ingredients_source") == "manual":
+        if p.get("ingredients_source") == "manual" and not desc_only:
             p.pop("gk_stale", None)
             p.pop("gk_stale_reason", None)
         corrected.append(slug)
