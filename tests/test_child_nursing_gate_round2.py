@@ -180,14 +180,15 @@ def test_the_cache_is_stamped_when_the_read_began(fake_read, monkeypatch):
     assert al._CACHE["recipes_at"] == 1000.0
 
 
-def test_a_different_products_file_is_not_served_another_files_result(fake_read, tmp_path):
-    connect = (lambda got: (lambda: _Cx(got)))({"a": 1})
+def test_a_different_products_file_is_not_served_another_files_result(fake_read, tmp_path, monkeypatch):
+    """Round 3: the SAME connect for both calls, so only the products path differs."""
+    monkeypatch.setattr(al, "read_bottles", lambda cx, products: dict(products))
+    fake_read.write_text(json.dumps({"products": {"a": 1}}))
     other = tmp_path / "other.json"
-    other.write_text(json.dumps({"products": {}}))
+    other.write_text(json.dumps({"products": {"b": 1}}))
+    connect = (lambda got: (lambda: _Cx(got)))(None)
     assert al.recipes(connect, fake_read) == {"a": 1}
-    al._CACHE  # noqa: B018
-    connect2 = (lambda got: (lambda: _Cx(got)))({"b": 1})
-    assert al.recipes(connect2, other) == {"b": 1}
+    assert al.recipes(connect, other) == {"b": 1}
 
 
 def test_a_different_connection_is_not_served_another_connections_result(fake_read):
@@ -207,3 +208,57 @@ def test_the_same_source_rebuilt_each_call_still_hits_the_cache(fake_read):
     assert al.recipes(make(), fake_read) == {"a": 1}
     assert al.recipes(make(), fake_read) == {"a": 1}
     assert len(calls) == 1
+
+
+# ── round 3 ──────────────────────────────────────────────────────────────────
+def test_a_line_typed_material_that_carries_an_ingredient_id_counts(gate):  # noqa: F811
+    """Only material_id set AND ingredient_id null is a material. An ingredient_id wins."""
+    gate.recipe(*CLEAN)
+    gate.run(1, "2026-06-01", *CLEAN)
+    gate.db.execute("INSERT INTO production_run_items (production_run_id, item_type, ingredient_id, material_id) "
+                    "VALUES (1, 'material', 3, 7)")
+    assert gate.allowed() == set()
+
+
+def test_a_line_typed_material_with_no_material_id_counts(gate):  # noqa: F811
+    gate.recipe(*CLEAN)
+    gate.run(1, "2026-06-01", *CLEAN)
+    gate.db.execute("INSERT INTO production_run_items (production_run_id, item_type, item_label) "
+                    "VALUES (1, 'material', 'Bioavailability Blend')")
+    assert gate.allowed() == set()
+
+
+def test_a_material_id_line_with_no_ingredient_id_is_a_material_whatever_its_type(gate):  # noqa: F811
+    gate.recipe(*CLEAN)
+    gate.run(1, "2026-06-01", *CLEAN)
+    gate.db.execute("INSERT INTO production_run_items (production_run_id, item_type, material_id, item_label) "
+                    "VALUES (1, NULL, 7, 'Plantcaps')")
+    assert gate.allowed() == {"b17-max"}
+
+
+def test_a_run_dated_in_the_future_leaves_the_newest_unknown(gate, monkeypatch):  # noqa: F811
+    from datetime import datetime, timezone
+    monkeypatch.setattr(al, "_utcnow", lambda: datetime(2026, 12, 30, 20, 0, tzinfo=timezone.utc))
+    gate.recipe(*CLEAN)
+    gate.run(1, "2026-06-01", *CLEAN)
+    gate.run(2, "2027-01-01", *CLEAN)               # beyond today plus one day
+    assert gate.allowed() == set()
+
+
+def test_a_run_dated_within_the_one_day_margin_is_accepted(gate, monkeypatch):  # noqa: F811
+    from datetime import datetime, timezone
+    monkeypatch.setattr(al, "_utcnow", lambda: datetime(2026, 12, 30, 20, 0, tzinfo=timezone.utc))
+    gate.recipe(*CLEAN)
+    gate.run(1, "2026-12-31", *CLEAN)
+    gate.run(2, "2026-12-31T10:00:00+00:00", *CLEAN)
+    assert gate.allowed() == set()                  # a naive and an aware date cannot be compared
+    gate.db.execute("DELETE FROM production_runs WHERE id=2")
+    assert gate.allowed() == {"b17-max"}
+
+
+def test_a_future_timestamp_with_a_timezone_is_rejected(gate, monkeypatch):  # noqa: F811
+    from datetime import datetime, timezone
+    monkeypatch.setattr(al, "_utcnow", lambda: datetime(2026, 12, 30, 20, 0, tzinfo=timezone.utc))
+    gate.recipe(*CLEAN)
+    gate.run(1, "2027-01-02T00:00:00+00:00", *CLEAN)
+    assert gate.allowed() == set()

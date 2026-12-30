@@ -236,7 +236,7 @@ def test_recipes_are_read_from_the_formulations_tables_through_fmp_id():
         CREATE TABLE formulation_items (id INTEGER PRIMARY KEY, formulation_id INTEGER, ingredient_id INTEGER, ingredient_name TEXT);
         CREATE TABLE production_runs (id INTEGER PRIMARY KEY, formulation_id INTEGER, run_date TEXT);
         CREATE TABLE production_run_items (id INTEGER PRIMARY KEY, production_run_id INTEGER, item_type TEXT,
-                                           ingredient_id INTEGER, item_label TEXT);
+                                           ingredient_id INTEGER, material_id INTEGER, item_label TEXT);
         INSERT INTO ingredients VALUES (7, 'Lemon Balm');
         INSERT INTO formulations VALUES (1, '501', 'Brain Cleanse', NULL), (2, NULL, 'Draft', 'draft');
         INSERT INTO formulation_items VALUES (1, 1, NULL, 'Magnesium Glycinate'), (2, 1, 7, NULL), (3, 2, NULL, 'Maca');

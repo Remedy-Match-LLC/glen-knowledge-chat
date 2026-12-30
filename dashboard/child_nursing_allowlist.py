@@ -26,9 +26,12 @@ A product is allowed for an audience only when ALL of these hold:
      never reached past it (Immune Modulation's run 198 has no lines). If any run of the
      formula has a run_date that does not parse (blank, 2025-02-30, "2025-01-01garbage"),
      or two runs share the newest date with different ingredients, the newest cannot be
-     told and the product is not cleared. An item_type of "material" (capsule shell,
-     bottle, label) is left out. Every other item_type, blank and unknown included, counts
-     as an ingredient.
+     told and the product is not cleared. So does a run dated more than a day past now
+     (UTC). A line is a material (capsule shell, bottle, label), and left out, only when
+     it has a material_id and no ingredient_id. item_type is not trusted: every other
+     line, blank and unknown types included, counts as an ingredient.
+     A run whose formulation_id is NULL is not seen. The importer keeps id_fk_product out
+     of production_runs.extras, so such a run cannot be traced to its formula here.
   3. Every ingredient in the recipe and every ingredient in that run is cleared for every
      audience asked about. A line with no name clears nothing. A line whose typed name and
      linked ingredient differ counts both names, so either one uncleared blocks.
@@ -51,7 +54,7 @@ import os
 import re
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 AUDIENCES = ("child", "nursing")
@@ -237,6 +240,15 @@ def _run_when(value):
         return None
 
 
+def _utcnow():
+    return datetime.now(timezone.utc)
+
+
+# A run may be dated at most this far past now (UTC). Anything later is a typo, and would
+# hide every real run behind it.
+_FUTURE_MARGIN = timedelta(days=1)
+
+
 def read_runs(cx, form_ids) -> dict:
     """{formulation id: [ingredient names]} of each formula's newest production run, for
     `form_ids`. The runs and their items come from ONE statement, so nothing can land
@@ -246,31 +258,38 @@ def read_runs(cx, form_ids) -> dict:
     compared in full (a timestamp is not cut to its day). An empty newest run is never
     passed over for an older one with data. A formula is left out, so it clears nothing,
     when any of its runs has a date that does not parse, when its dates cannot be compared,
-    or when two runs share the newest date and hold different ingredients.
+    or when two runs share the newest date and hold different ingredients. A run dated more
+    than a day past now (UTC) also makes the newest unknown.
 
-    An item of item_type "material" (capsule shell, bottle, label) is not an ingredient.
-    Every other item_type, blank and unknown included, counts as one. An item counts its
-    ingredient's name and its item_label, both when they differ."""
+    A line is a material (capsule shell, bottle, label), and left out, only when it has a
+    material_id AND no ingredient_id. item_type is not trusted: a line with an
+    ingredient_id is an ingredient whatever its type, and a line with neither id counts as
+    an ingredient by its label. An item counts its ingredient's name and its item_label,
+    both when they differ."""
     ids = [f for f in form_ids]
     if not ids:
         return {}
     marks = ",".join("?" * len(ids))
     runs = {}
-    for rid, form_id, day, item_id, kind, gname, label in cx.execute(
-            "SELECT r.id, r.formulation_id, r.run_date, it.id, it.item_type, g.name, it.item_label "
+    for rid, form_id, day, item_id, ing_id, mat_id, gname, label in cx.execute(
+            "SELECT r.id, r.formulation_id, r.run_date, it.id, it.ingredient_id, it.material_id, g.name, "
+            "it.item_label "
             "FROM production_runs r "
             "LEFT JOIN production_run_items it ON it.production_run_id = r.id "
             "LEFT JOIN ingredients g ON g.id = it.ingredient_id "
             f"WHERE r.formulation_id IN ({marks})", tuple(ids)).fetchall():
         run = runs.setdefault(form_id, {}).setdefault(int(rid), {"day": day, "names": []})
-        if item_id is None or str(kind or "").strip().lower() == "material":
+        if item_id is None or (mat_id is not None and ing_id is None):
             continue
         run["names"].extend(_line_names(gname, label))
+    limit = _utcnow() + _FUTURE_MARGIN
     out = {}
     for form_id, by_id in runs.items():
         when = {rid: _run_when(r["day"]) for rid, r in by_id.items()}
         if any(w is None for w in when.values()):
             continue
+        if any(w > (limit if w.tzinfo else limit.replace(tzinfo=None)) for w in when.values()):
+            continue                            # dated in the future: the newest is unknown
         try:
             top = max(when.values())
             tied = sorted(rid for rid, w in when.items() if w == top)

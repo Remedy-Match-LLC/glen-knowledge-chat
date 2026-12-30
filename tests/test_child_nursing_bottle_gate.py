@@ -56,8 +56,11 @@ def gate(tmp_path, monkeypatch):
             for it in items:
                 kind, name = it if isinstance(it, tuple) else ("ingredient", it)
                 ing = cx.execute("SELECT id FROM ingredients WHERE name=?", (name,)).fetchone()
-                cx.execute("INSERT INTO production_run_items (production_run_id, item_type, ingredient_id, item_label) "
-                           "VALUES (?, ?, ?, ?)", (run_id, kind, ing[0] if ing else None, None if ing else name))
+                # A material line is what the importer writes: material_id set, no ingredient_id.
+                mat = 1 if kind == "material" else None
+                ing_id = None if mat else (ing[0] if ing else None)
+                cx.execute("INSERT INTO production_run_items (production_run_id, item_type, ingredient_id, material_id, "
+                           "item_label) VALUES (?, ?, ?, ?, ?)", (run_id, kind, ing_id, mat, name if mat or not ing else None))
 
         def allowed(self, audiences=("child",), prods=None):
             pfile.write_text(json.dumps({"products": prods if prods is not None else products}))
@@ -109,8 +112,9 @@ def test_an_older_run_with_the_blend_does_not_block_a_clean_newest_run(gate):
     assert gate.allowed() == {"b17-max"}
 
 
-def test_the_newest_run_is_chosen_by_date_then_highest_id(gate):
-    """A clean run with a higher id but an older date is not the newest."""
+def test_the_newest_date_beats_a_higher_id_and_a_differing_same_day_tie_is_uncleared(gate):
+    """A clean run with a higher id but an older date is not the newest. Two runs on the
+    newest date with different ingredients leave the product uncleared."""
     gate.recipe(*CLEAN)
     gate.run(9, "2025-01-15", *CLEAN)
     gate.run(2, "2026-06-01", *CLEAN, "Bioavailability Blend")
