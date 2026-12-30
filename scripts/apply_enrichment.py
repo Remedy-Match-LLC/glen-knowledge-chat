@@ -10,6 +10,10 @@ matches) so nothing uncertain lands in the canonical catalog."""
 import json
 import os
 import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from dashboard.bracket_notes import strip_footnote_markers  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLEAN = os.path.join(ROOT, "data", "products-enrich-clean.json")
@@ -36,6 +40,8 @@ def _clean_desc(text):
         return ""
     t = re.sub(r"\([^)]*remedies[^)]*\)", " ", text, flags=re.I)   # breadcrumb
     t = re.sub(r"(Retail|Your Price)\s*\$[\d.,]+", " ", t, flags=re.I)  # prices
+    # Bare footnote markers, "[1]" or "[1][4]", are database notes (Glen, 2026-12-28).
+    t = strip_footnote_markers(t)
     t = re.sub(r"\s+", " ", t).strip()
     if len(t) > 600:
         t = t[:600].rsplit(" ", 1)[0] + "..."

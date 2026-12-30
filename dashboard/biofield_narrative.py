@@ -518,7 +518,10 @@ def _trusted_ingredients(product, with_blend=False):
     src = str((product or {}).get("ingredients_source") or "").strip().lower()
     if src in _UNTRUSTED_SOURCES:
         return []
-    items = list((product or {}).get("ingredients") or [])
+    # Bracketed database notes never reach the writer, so never a report (Glen, 2026-12-28).
+    from dashboard.bracket_notes import strip_bracket_notes
+    items = [dict(i, name=strip_bracket_notes(i.get("name"))) if isinstance(i, dict) else i
+             for i in ((product or {}).get("ingredients") or [])]
     note = str((product or {}).get("panel_note") or "").strip()
     has_blend = any("blend" in str((i or {}).get("name") or "").lower()
                     for i in items if isinstance(i, dict))

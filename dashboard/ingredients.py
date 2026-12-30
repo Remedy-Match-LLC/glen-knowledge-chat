@@ -72,7 +72,10 @@ def resolve(slug):
     name = _name_index().get(slug)
     if not name:
         return None
-    return {"slug": slug, "name": name, "fmp": _fmp_for(name)}
+    # The record is found by its stored name; the reader sees it without its bracketed
+    # database notes (Glen, 2026-12-28).
+    from dashboard.bracket_notes import strip_bracket_notes
+    return {"slug": slug, "name": strip_bracket_notes(name), "fmp": _fmp_for(name)}
 
 
 _ALIAS_CACHE = {}

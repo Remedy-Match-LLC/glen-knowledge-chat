@@ -1,0 +1,170 @@
+"""Bracketed text is a database note and never reaches a reader.
+
+Glen, 2026-12-28: "anything in brackets is strictly removed from a document." FileMaker
+ingredient names carry such notes ("Amygdalin, [Laetrile: drug name], B17") and wiki
+footnote markers. The FileMaker export is re-imported, so the guard sits where a name is
+read (dashboard/products.shown_ingredients, used by the product page, the chat's label
+block and the copy prompts) as well as in the source data.
+
+Also: B17 Max and B17 Syntropy opt in to the chat's caution handling (chat_caution).
+"""
+import json
+import os
+import re
+
+import pytest
+
+import app
+from dashboard import ingredient_content, ingredients
+from dashboard.bracket_notes import strip_bracket_notes, strip_footnote_markers
+from dashboard.products import shown_ingredients
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_LINK = re.compile(r"\[[^\[\]]*\]\([^)]*\)")
+
+
+def _products():
+    with open(os.path.join(ROOT, "data", "products.json")) as f:
+        return json.load(f)["products"]
+
+
+def _names(rows):
+    return [r["name"] if isinstance(r, dict) else r for r in rows or []]
+
+
+# ---- the helpers -------------------------------------------------------------------
+
+@pytest.mark.parametrize("raw, shown", [
+    ("Amygdalin, [Laetrile: drug name], B17", "Amygdalin, B17"),
+    ("Roman coriander,[3][6] black onion seed[8] and kalonji.[5]",
+     "Roman coriander, black onion seed and kalonji."),
+    ("cancer bush,[2] balloon pea", "cancer bush, balloon pea"),
+    ("common comfrey[2] or true comfrey", "common comfrey or true comfrey"),
+    ("ALCAR (Acetyl L-Carnitine) [HYGROSCOPIC]", "ALCAR (Acetyl L-Carnitine)"),
+    ("Vitamin D3 5,000 IU", "Vitamin D3 5,000 IU"),          # no bracket: untouched
+])
+def test_a_bracketed_note_leaves_an_ingredient_name(raw, shown):
+    assert strip_bracket_notes(raw) == shown
+
+
+def test_a_footnote_marker_leaves_prose_and_a_link_stays():
+    text = "a herb [1][4]. The matter[1]. See the [Bluetooth version](/begin/product/x)."
+    assert strip_footnote_markers(text) == (
+        "a herb. The matter. See the [Bluetooth version](/begin/product/x).")
+
+
+# ---- every product, as a reader sees its ingredients -------------------------------
+
+def test_no_reader_facing_ingredient_name_holds_a_bracket():
+    bad = [(slug, n) for slug, p in _products().items()
+           for n in _names(shown_ingredients(p.get("ingredients") or []))
+           if "[" in str(n) or "]" in str(n)]
+    assert bad == []
+
+
+@pytest.fixture
+def page(monkeypatch):
+    app.app.config["TESTING"] = True
+    monkeypatch.setattr(app, "_product_card",
+                        lambda p: {"description": "", "ingredients": [], "benefits": []})
+    monkeypatch.setattr(app, "_product_how", lambda p: "")
+    return lambda slug: app.app.test_client().get(
+        f"/begin/product-page-data/{slug}").get_json()
+
+
+def _page_ingredients(page, slug):
+    secs = {s["id"]: s for s in page(slug)["sections"]}
+    return secs["ingredients"]["body"]["ingredients"]
+
+
+# The five active products whose names held brackets on origin/main, 2026-12-30.
+_EXPECTED = {
+    "rise--shine": ("Amygdalin, B17", "amygdalin-laetrile-drug-name-b17"),
+    "vital-energy-be": ("Amygdalin, B17", "amygdalin-laetrile-drug-name-b17"),
+    "immune-modulation": (
+        "Black Cumin Seed, black caraway, black seed, black cumin, fennel flower, nigella, "
+        "nutmeg flower, Roman coriander, black onion seed and kalonji.",
+        "black-cumin-seed-black-caraway-black-see"),
+    "candida-cleanse": (
+        'Sutherlandia, cancer bush, balloon pea, sutherlandia, phetola ("it changes") in '
+        'seTswana, and insiswa ("the one that drives away the darkness") in isiZulu',
+        "sutherlandia-cancer-bush-2-balloon-pea-s"),
+    "dental-regen-powder": (
+        "Comfrey, common comfrey or true comfrey. Other English names include boneset, "
+        "knitbone, consound, and slippery-root",
+        "comfrey-common-comfrey-2-or-true-comfrey"),
+}
+
+
+@pytest.mark.parametrize("slug", sorted(_EXPECTED))
+def test_the_product_page_shows_the_clean_name_and_keeps_its_ingredient_page(page, slug):
+    name, ing_slug = _EXPECTED[slug]
+    rows = [r for r in _page_ingredients(page, slug) if r["name"] == name]
+    assert len(rows) == 1, _names(_page_ingredients(page, slug))
+    # The link still reaches the ingredient page built under the stored name.
+    assert rows[0]["slug"] == ing_slug
+    assert ingredients.resolve(ing_slug)["name"] == name
+    assert not any("[" in n or "]" in n for n in _names(_page_ingredients(page, slug)))
+
+
+def test_the_amygdalin_record_is_found_by_its_clean_name():
+    want = "Vitamin B17: Amygdalin 98% (Prunus amygdalus)"
+    assert ingredient_content.get("Amygdalin, B17")["label_form"] == want
+    assert ingredient_content.get("Amygdalin, [Laetrile: drug name], B17")["label_form"] == want
+
+
+def test_b17_max_and_breast_support_amygdalin_lines_are_unchanged():
+    p = _products()
+    assert {"name": "Amygdalin 98% (Prunus armeniaca) (semen)", "dose": "450 mg"} in \
+        p["b17-max"]["ingredients"]
+    assert {"name": "Vitamin B17: Amygdalin", "dose": "100 mg"} in \
+        p["breast-support"]["ingredients"]
+
+
+# ---- descriptions and learn pages ---------------------------------------------------
+
+def test_no_active_description_holds_a_bracket_that_is_not_a_link():
+    bad = []
+    for slug, p in _products().items():
+        if p.get("inactive"):
+            continue
+        rest = _LINK.sub("", p.get("description") or "")
+        if "[" in rest or "]" in rest:
+            bad.append(slug)
+    assert bad == []
+
+
+def test_the_scanner_description_keeps_its_link():
+    d = _products()["bioenergetic-wellness-scanner-usb"]["description"]
+    assert "[Bluetooth version](/begin/product/" in d
+
+
+def test_learn_markdown_links_still_reach_the_learn_page():
+    app.app.config["TESTING"] = True
+    client = app.app.test_client()
+    checked = 0
+    for slug, p in _products().items():
+        md = p.get("learn_markdown") or ""
+        if (p.get("inactive") or not _LINK.search(md)
+                or "research" not in (p.get("copy_pinned") or [])
+                or "learn" in (p.get("page_text") or {})):
+            continue
+        got = client.get(f"/begin/learn-data/{slug}").get_json()
+        assert got["markdown"] == md, slug
+        checked += 1
+    assert checked >= 1
+
+
+# ---- chat caution opt-in ------------------------------------------------------------
+
+@pytest.mark.parametrize("slug", ["b17-max", "b17-syntropy"])
+def test_the_b17_products_opt_in_to_the_chat_caution(slug):
+    assert _products()[slug].get("chat_caution") is True
+
+
+def test_the_biofield_writer_gets_no_bracketed_ingredient_name():
+    from dashboard import biofield_narrative as bn
+    bad = [(slug, n) for slug, p in _products().items()
+           for n in _names(bn._trusted_ingredients(p))
+           if "[" in str(n) or "]" in str(n)]
+    assert bad == []
