@@ -470,3 +470,52 @@ def test_panel_opened_during_a_return_refresh_is_not_rebuilt(page):
     assert page.evaluate(
         "document.querySelector('[data-panel=\"account\"]').dataset.probe") == "original"
     assert page.evaluate("document.querySelector('[data-panel=\"account\"]').hidden") is False
+
+
+# Round 4.
+
+def _count_chat_posts(pg):
+    pg.evaluate("""() => {
+        window.__chatPosts = 0;
+        const real = window.fetch;
+        window.fetch = function(url){
+            if(String(url).endsWith('/chat')) window.__chatPosts++;
+            return real.apply(this, arguments);
+        };
+    }""")
+
+
+def test_empty_send_posts_nothing(page):
+    _count_chat_posts(page)
+    page.locator("#chatInput").click()
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    assert page.evaluate("window.__chatPosts") == 0
+    assert page.evaluate("!!window.__portalChatInFlight") is False
+
+
+def test_home_exchange_shows_once_after_opening_the_ask_door(page):
+    _send_and_finish(page, "What does terrain mean?")
+    page.evaluate("showDoor('learn')")
+    page.wait_for_timeout(200)
+    thread = page.locator("#shellChatThread")
+    assert thread.is_hidden()
+    assert page.evaluate("document.getElementById('shellChatThread').children.length") == 0
+    visible_copies = page.evaluate("""() => Array.from(document.querySelectorAll('.chat-bubble'))
+        .filter(b => b.getClientRects().length > 0 && b.innerText.includes('What does terrain mean?'))
+        .length""")
+    assert visible_copies == 1
+    assert "Aloha." in page.locator("#chatMsgs").inner_text()
+
+
+def test_a_second_send_does_not_release_the_first_sends_hold(page):
+    _State.chat_delay = 1.5
+    _type_in_chat(page, "first question")
+    page.keyboard.press("Enter")
+    page.wait_for_function("window.__portalChatInFlight === true")
+    # The Messages card box reaches sendChatMessage with nothing to send.
+    page.evaluate("sendChatMessage()")
+    assert page.evaluate("window.__portalChatInFlight") is True
+    aged = _return_after_thirty_seconds(page)
+    assert _loaded_at(page) == aged
+    page.wait_for_function("window.__portalChatInFlight === false")

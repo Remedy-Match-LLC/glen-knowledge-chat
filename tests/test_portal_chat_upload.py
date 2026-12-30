@@ -485,4 +485,11 @@ def test_the_page_keeps_its_client_side_checks():
     assert "} else if (file.size > limit) {" in js
     assert "var MAX_IN_CONVERSATION = 5;" in js
     assert "earlier = earlier.concat(fresh).slice(-MAX_IN_CONVERSATION);" in js
-    assert "if(!query && !(_att && _att.ready().length)) return;" in page
+    # The empty-send guard must sit inside sendChatMessage and run before the
+    # box is cleared and the message is posted. Behaviour: an empty Enter posts
+    # nothing (test_portal_return_refresh_behavior.py::test_empty_send_posts_nothing).
+    send = page[page.index("async function sendChatMessage(){"):]
+    send = send[:send.index("\n}\n")]
+    guard = send.index("if(!query && !(_att && _att.ready().length)) return;")
+    assert guard < send.index('input.value = "";')
+    assert guard < send.index('"/api/portal/" + encodeURIComponent(token) + "/chat"')

@@ -1514,6 +1514,7 @@ function showDoor(key, options){
   }
   if(typeof window.mentorPageChanged === "function") window.mentorPageChanged(key);
   if(typeof _foldDoorShown === "function") _foldDoorShown();
+  if(typeof _foldShellThreadIntoAsk === "function") _foldShellThreadIntoAsk();
 }
 window.showDoor = showDoor;
 window.panelShown = panelShown;
@@ -9978,6 +9979,20 @@ window.chatThreadHost = chatThreadHost;
 // hidden is set on the SECTION, not on #chatMsgs, so check the ancestors. offsetParent is
 // not usable here: it is null for a display:none ancestor but also for position:fixed, and
 // the composer is inside a fixed shell mount on phones.
+// The shell composer outlives render(), so its inline thread is never reset by a
+// redraw. Once the Ask door shows #chatMsgs, that card is the thread: draw the
+// conversation there and clear the inline copy, or the exchange shows twice.
+// A reply still streaming into the inline thread is left alone until it ends.
+function _foldShellThreadIntoAsk(){
+  var msgs = document.getElementById("chatMsgs");
+  var inline = document.getElementById("shellChatThread");
+  if(!msgs || !inline || _isChatHostHidden(msgs) || window.__portalChatInFlight) return;
+  if(!inline.children.length && inline.hidden) return;
+  repopulateChatHistory();
+  inline.innerHTML = "";
+  inline.hidden = true;
+}
+
 function _isChatHostHidden(el){
   for(var n = el; n; n = n.parentElement){
     if(n.hidden) return true;
@@ -10027,6 +10042,22 @@ function appendChatDoorLink(doorKey, queryText){
 }
 
 async function sendChatMessage(){
+  // __portalChatInFlight tells the refresh guard a reply is on its way. Two sends
+  // can overlap (the Messages card box sends through here too), so count them and
+  // let each call release only the hold it took itself.
+  var holdsFlight = false;
+  function takeFlight(){
+    if(holdsFlight) return;
+    holdsFlight = true;
+    window.__portalChatFlights = (window.__portalChatFlights || 0) + 1;
+    window.__portalChatInFlight = true;
+  }
+  function dropFlight(){
+    if(!holdsFlight) return;
+    holdsFlight = false;
+    window.__portalChatFlights = Math.max(0, (window.__portalChatFlights || 0) - 1);
+    window.__portalChatInFlight = window.__portalChatFlights > 0;
+  }
   var input = document.getElementById("chatInput");
   var sendBtn = document.getElementById("chatSend");
   if(!input || !sendBtn) return;
@@ -10039,7 +10070,7 @@ async function sendChatMessage(){
   if(_att && _att.busy()){
     // In flight from here: the wait disables the box, which the editing guard
     // skips, so without this a redraw could land during the up-to-60s wait.
-    window.__portalChatInFlight = true;
+    takeFlight();
     window.__chatSendWaiting = true;
     input.disabled = true; sendBtn.disabled = true;
     try{
@@ -10051,7 +10082,8 @@ async function sendChatMessage(){
       input.disabled = false; sendBtn.disabled = false;
     }
   }
-  if(!query && !(_att && _att.ready().length)){ window.__portalChatInFlight = false; return; }
+  if(!query && !(_att && _att.ready().length)) dropFlight();
+  if(!query && !(_att && _att.ready().length)) return;
   var sentFiles = _att ? _att.take() : {new_files: [], files: [], names: []};
   if(!query) query = sentFiles.names.length > 1 ? "I have attached some files." : "I have attached a file.";
   // Task 9 (portal-shell-ia), redesigned at final review I4. This used to open the
@@ -10072,7 +10104,7 @@ async function sendChatMessage(){
     ? window.PortalShell.routeIntent(query) : null;
   input.value = "";
   portalForgetTypedText(input);
-  window.__portalChatInFlight = true;
+  takeFlight();
   input.disabled = true;
   sendBtn.disabled = true;
   var completed = false;
@@ -10207,7 +10239,7 @@ async function sendChatMessage(){
     try{ showChatRetry("The connection was interrupted. Your message is ready to retry."); }
     catch(innerErr){ /* never break the portal */ }
   } finally {
-    window.__portalChatInFlight = false;
+    dropFlight();
     if(input) input.disabled = false;
     if(sendBtn) sendBtn.disabled = false;
     if(input) input.focus();
