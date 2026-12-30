@@ -2495,20 +2495,12 @@
      "dose": "100 mg"
     },
     {
-     "name": "Salvianolic Acid B 20%",
-     "dose": ""
-    },
-    {
      "name": "5-MTHF",
      "dose": "400 mcg"
     },
     {
      "name": "Adenosyl 90% & Methyl 10% Cobalamin",
      "dose": "1 mg"
-    },
-    {
-     "name": "Salvianolic Acid B",
-     "dose": ""
     },
     {
      "name": "Pterostilbene; Trans Pterostilbene",
@@ -5912,10 +5904,6 @@
      "dose": "12 mg"
     },
     {
-     "name": "Bilberry 25% Anthocyanin Organic Extract",
-     "dose": ""
-    },
-    {
      "name": "Black pepper extract in Trikatu",
      "dose": "5 mg"
     },
@@ -5942,10 +5930,6 @@
     {
      "name": "Black Currant Anthocyanin",
      "dose": "70 mg"
-    },
-    {
-     "name": "Grape Seed PCO Procyanidolic oligomers Vitis vinifera",
-     "dose": ""
     }
    ],
    "ingredients_source": "db-formulations-2026-06-25",
@@ -10662,14 +10646,6 @@
     {
      "name": "Trans-Resveratrol",
      "dose": "50 mg"
-    },
-    {
-     "name": "Salvianolic Acid B 20%",
-     "dose": ""
-    },
-    {
-     "name": "Salvianolic Acid B",
-     "dose": ""
     },
     {
      "name": "Pterostilbene; Trans Pterostilbene",

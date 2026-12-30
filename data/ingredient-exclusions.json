@@ -1,0 +1,24 @@
+{
+  "_comment": "Ingredient rows a product no longer contains, by exact name. Every rebuild of data/products.json applies this list last: scripts/generate_panels_from_db.py --write strips them, and scripts/apply_enrichment.py leaves these products' lists alone and then strips them. Read by dashboard/ingredient_exclusions.py. Removing a name here lets the next rebuild put it back.",
+  "ocuflow-bedtime": {
+    "remove": [
+      "Bilberry 25% Anthocyanin Organic Extract",
+      "Grape Seed PCO Procyanidolic oligomers Vitis vinifera"
+    ],
+    "ruled": "Glen, 2026-12-30: \"If the run leaves it blank, it is not in the production. OcuFlow Bedtime no longer includes bilberry and grape OPCs.\""
+  },
+  "macular-wellness-lutein": {
+    "remove": [
+      "Salvianolic Acid B 20%",
+      "Salvianolic Acid B"
+    ],
+    "ruled": "Glen, 2026-12-30: \"Macular Wellness Lutein and Macular Wellness Zeaxanthin no longer include Salvianolic Acid B.\""
+  },
+  "macular-wellness-zeaxanthin": {
+    "remove": [
+      "Salvianolic Acid B 20%",
+      "Salvianolic Acid B"
+    ],
+    "ruled": "Glen, 2026-12-30: \"Macular Wellness Lutein and Macular Wellness Zeaxanthin no longer include Salvianolic Acid B.\""
+  }
+}

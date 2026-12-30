@@ -118,6 +118,18 @@ def main(argv=None):
             products[slug]["ingredients_source"] = f"db-formulations-{args.source_date}"
             # A row Glen approved for this product survives a recipe that lacks it.
             ensure_approved_rows(products[slug])
+        # Rows Glen ruled out of a product. The recipe can still carry them with a blank
+        # amount, so the panel just written would put them back (2026-12-30).
+        from dashboard.ingredient_exclusions import (apply_exclusions, exclusions_path,
+                                                     load_exclusions)
+        removed, not_found = apply_exclusions(products, load_exclusions(exclusions_path(path)))
+        for slug, name in removed:
+            print(f"  EXCLUDED {slug}: {name!r}")
+        # Only a list rebuilt just now can tell us anything: a ruled-out row missing from a
+        # fresh panel may have been renamed upstream, and would then be back under a new name.
+        for slug, name in not_found:
+            if slug in m["panels"] and slug not in manual:
+                print(f"  EXCLUSION NOT FOUND {slug}: {name!r} (renamed upstream? check it)")
         with open(path, "w") as f:
             json.dump(doc, f, indent=2, ensure_ascii=False)
         print(f"wrote {len(set(m['panels']) - manual)} panels")
