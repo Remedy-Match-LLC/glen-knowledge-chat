@@ -109,6 +109,12 @@ def _open_portal(status="ready"):
     playwright = sync_playwright().start()
     browser = playwright.chromium.launch()
     pg = browser.new_page(viewport={"width": 900, "height": 500})
+    # A stand-in for the browser's speech recogniser, so dictation can be driven.
+    pg.add_init_script("""
+        window.SpeechRecognition = function(){ window.__fakeRecognition = this; };
+        window.SpeechRecognition.prototype.start = function(){};
+        window.SpeechRecognition.prototype.stop = function(){};
+    """)
     pg.goto(f"{base}/portal/test-token")
     pg.wait_for_function("window.__portalLastLoadedAt > 0")
     pg.wait_for_selector("#chatInput")
@@ -335,3 +341,132 @@ def test_pending_poll_with_focused_empty_chat_reaches_the_analysis(pending_page)
         page.evaluate("pollPending()")
     page.evaluate("document.activeElement.blur()")
     page.wait_for_function(f"!{PREPARING_CARD}")
+
+
+# Round 3 (final review of fa331dd8).
+
+def _count_chat_blurs(pg):
+    pg.evaluate("""() => {
+        window.__chatBlurs = 0;
+        document.getElementById('chatInput').addEventListener('blur', () => window.__chatBlurs++);
+    }""")
+
+
+def test_background_refresh_keeps_the_composer_node_and_never_blurs_it(page):
+    # A phone keyboard closes when the focused box is replaced or blurred, and
+    # focus() from code does not reopen it on iOS. Keep the node itself.
+    page.locator("#chatInput").focus()
+    _mark_composer(page)
+    _count_chat_blurs(page)
+
+    aged = _return_after_thirty_seconds(page)
+    _wait_for_refresh_after(page, aged)
+
+    assert _composer_is_original(page)
+    assert page.evaluate("window.__chatBlurs") == 0
+    assert page.evaluate("document.activeElement && document.activeElement.id") == "chatInput"
+    # The rail around it was still rebuilt, and there is still one composer.
+    assert page.evaluate("document.querySelectorAll('#chatInput').length") == 1
+    assert page.evaluate("document.querySelectorAll('#shellComposer').length") == 1
+
+
+def test_tap_into_box_while_a_refresh_fetch_is_out_keeps_keyboard(page):
+    _State.view_delay = 1.5
+    page.evaluate("""() => {
+        window.__bgLoad = load({preserveActiveIntake:true, background:true});
+    }""")
+    page.locator("#chatInput").click()
+    _mark_composer(page)
+    _count_chat_blurs(page)
+    assert page.evaluate("window.__bgLoad") is True
+    assert _composer_is_original(page)
+    assert page.evaluate("window.__chatBlurs") == 0
+
+
+def test_a_kept_composer_sends_each_message_once(page):
+    # The composer outlives render(), so its Enter handler must be wired once.
+    # A second handler is masked today only because the first empties the box.
+    aged = _return_after_thirty_seconds(page)
+    _wait_for_refresh_after(page, aged)
+    page.evaluate("""() => {
+        window.__sendCalls = 0;
+        const real = window.sendChatMessage;
+        window.sendChatMessage = function(){ window.__sendCalls++; return real.apply(this, arguments); };
+    }""")
+    _type_in_chat(page, "one message")
+    page.keyboard.press("Enter")
+    page.wait_for_function("!window.__portalChatInFlight && window.__sendCalls > 0")
+    page.wait_for_timeout(200)
+    assert page.evaluate("window.__sendCalls") == 1
+
+
+def _send_and_finish(pg, text):
+    _type_in_chat(pg, text)
+    pg.keyboard.press("Enter")
+    pg.wait_for_function("""() => !window.__portalChatInFlight &&
+        document.getElementById('shellChatThread').innerText.includes('Aloha.')""")
+
+
+def test_finished_answer_survives_a_return_refresh(page):
+    _send_and_finish(page, "What should I take first?")
+    aged = _return_after_thirty_seconds(page)
+    _wait_for_refresh_after(page, aged)
+    thread = page.locator("#shellChatThread")
+    assert thread.is_visible()
+    assert "Aloha." in thread.inner_text()
+    assert "What should I take first?" in thread.inner_text()
+
+
+def test_finished_answer_survives_the_pending_poll(pending_page):
+    page = pending_page
+    _send_and_finish(page, "Is my report ready?")
+    loaded = _loaded_at(page)
+    page.evaluate("pollPending()")
+    page.wait_for_function(f"window.__portalLastLoadedAt > {loaded}")
+    thread = page.locator("#shellChatThread")
+    assert thread.is_visible()
+    assert "Aloha." in thread.inner_text()
+
+
+def test_dictated_words_count_as_her_text(page):
+    page.evaluate("""() => window.__fakeRecognition.onresult(
+        {results: [[{transcript: 'my dictated words'}]]})""")
+    assert page.locator("#chatInput").input_value() == "my dictated words"
+    assert page.evaluate("portalHasActiveEditing()") is True
+    aged = _return_after_thirty_seconds(page)
+    assert _loaded_at(page) == aged
+    assert page.locator("#chatInput").input_value() == "my dictated words"
+
+
+def test_attachment_wait_counts_as_a_send_in_flight(page):
+    # The wait disables the box. Without the flag set first, a redraw could land.
+    page.evaluate("""() => {
+        const until = Date.now() + 1500;
+        window.PortalChatAttach = {
+            busy: () => Date.now() < until,
+            ready: () => [{}],
+            take: () => ({new_files: [], files: [], names: ['notes.txt']}),
+        };
+    }""")
+    _type_in_chat(page, "here is my file")
+    page.keyboard.press("Enter")
+    page.wait_for_function("window.__chatSendWaiting === true")
+    assert page.evaluate("window.__portalChatInFlight") is True
+    aged = _return_after_thirty_seconds(page)
+    assert _loaded_at(page) == aged
+
+
+def test_panel_opened_during_a_return_refresh_is_not_rebuilt(page):
+    _State.view_delay = 1.5
+    page.evaluate("""() => {
+        window.__portalLastLoadedAt = Date.now() - 31000;
+        window.dispatchEvent(new Event('focus'));
+    }""")
+    page.evaluate("""() => {
+        showTab('account');
+        document.querySelector('[data-panel="account"]').dataset.probe = 'original';
+    }""")
+    page.wait_for_timeout(2500)
+    assert page.evaluate(
+        "document.querySelector('[data-panel=\"account\"]').dataset.probe") == "original"
+    assert page.evaluate("document.querySelector('[data-panel=\"account\"]').hidden") is False

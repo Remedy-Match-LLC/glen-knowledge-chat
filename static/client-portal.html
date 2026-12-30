@@ -3551,6 +3551,10 @@ function portalFieldText(el){
 function portalForgetTypedText(el){
   if(el) _portalTypedFields.delete(el);
 }
+// Text a member dictates is hers too, though code writes it (portal-mentor.js).
+window.portalMarkTypedText = function(el){
+  if(portalFieldIsWritable(el)) _portalTypedFields.add(el);
+};
 function portalHasActiveEditing(){
   if(window.__portalChatInFlight) return true;
   // Only fields on screen count: a hidden panel's form is not being typed in.
@@ -3688,7 +3692,8 @@ function refreshPortalWhenReturning(){
   if(Date.now() - lastLoadedAt < 30000) return;
   if(portalDetailPanelIsActive()) return;
   if(portalHasActiveEditing()){ _portalRefreshOwed = true; return; }
-  load({preserveActiveIntake:true, background:true});
+  // preserveActivePanel: a card she opens while the fetch is out is not rebuilt.
+  load({preserveActiveIntake:true, preserveActivePanel:true, background:true});
 }
 document.addEventListener("visibilitychange", refreshPortalWhenReturning);
 window.addEventListener("focus", refreshPortalWhenReturning);
@@ -6401,10 +6406,24 @@ function render(d, v){
         remedies: v && v.cart ? v.cart.count : undefined,
         scans: v && v.health_profile ? v.health_profile.suggestion_count : undefined
       };
-      shellMount.innerHTML =
+      var shellChrome =
         window.PortalShell.renderPhoneHeader() +
         window.PortalShell.renderRail('home', {open:false, badges:railBadges}) +
-        '<div class="shell-scrim"></div>' + window.PortalShell.renderComposer();
+        '<div class="shell-scrim"></div>';
+      // Keep the composer node itself across renders. It is static markup, and
+      // replacing it closes a phone's keyboard (focus() from code does not reopen
+      // it on iOS), drops text and the cursor, and wipes the answer she is reading
+      // in #shellChatThread. Only the rail and header around it are rebuilt. It is
+      // never detached, because detaching a focused node blurs it.
+      var keptComposer = document.getElementById('shellComposer');
+      if (keptComposer && keptComposer.parentNode === shellMount) {
+        Array.from(shellMount.childNodes).forEach(function(n){
+          if (n !== keptComposer) shellMount.removeChild(n);
+        });
+        keptComposer.insertAdjacentHTML('beforebegin', shellChrome);
+      } else {
+        shellMount.innerHTML = shellChrome + window.PortalShell.renderComposer();
+      }
     }
     if (!window.__portalShellClickWired) {
       window.__portalShellClickWired = true;
@@ -6575,10 +6594,18 @@ function render(d, v){
   // so a toggle added once would vanish with the card it was attached to.
   wirePortalFolds();
 
+  // The shell composer survives render(), so wire each node once or a kept
+  // node would send every message twice, then three times.
   var chatSendEl = document.getElementById("chatSend");
-  if(chatSendEl){ chatSendEl.addEventListener("click", sendChatMessage); }
+  if(chatSendEl && !chatSendEl.__portalSendWired){
+    chatSendEl.__portalSendWired = true;
+    chatSendEl.addEventListener("click", sendChatMessage);
+  }
   var chatInputEl = document.getElementById("chatInput");
-  if(chatInputEl){ chatInputEl.addEventListener("keydown", function(e){ if(e.key==="Enter"&&!e.shiftKey){ sendChatMessage(); } }); }
+  if(chatInputEl && !chatInputEl.__portalSendWired){
+    chatInputEl.__portalSendWired = true;
+    chatInputEl.addEventListener("keydown", function(e){ if(e.key==="Enter"&&!e.shiftKey){ sendChatMessage(); } });
+  }
   // Load the persisted thread (client messages, AI answers, and Dr. Glen's replies)
   if(d && Array.isArray(d.messages) && d.messages.length){
     chatHistory = d.messages.map(function(m){
@@ -10010,6 +10037,9 @@ async function sendChatMessage(){
   var _att = window.PortalChatAttach;
   if(window.__chatSendWaiting) return;
   if(_att && _att.busy()){
+    // In flight from here: the wait disables the box, which the editing guard
+    // skips, so without this a redraw could land during the up-to-60s wait.
+    window.__portalChatInFlight = true;
     window.__chatSendWaiting = true;
     input.disabled = true; sendBtn.disabled = true;
     try{
@@ -10021,7 +10051,7 @@ async function sendChatMessage(){
       input.disabled = false; sendBtn.disabled = false;
     }
   }
-  if(!query && !(_att && _att.ready().length)) return;
+  if(!query && !(_att && _att.ready().length)){ window.__portalChatInFlight = false; return; }
   var sentFiles = _att ? _att.take() : {new_files: [], files: [], names: []};
   if(!query) query = sentFiles.names.length > 1 ? "I have attached some files." : "I have attached a file.";
   // Task 9 (portal-shell-ia), redesigned at final review I4. This used to open the

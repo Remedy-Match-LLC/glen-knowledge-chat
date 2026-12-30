@@ -13,7 +13,7 @@ def test_portal_refreshes_stale_data_when_member_returns_to_open_tab():
 
 def test_return_refresh_protects_hidden_tabs_and_active_intake():
     assert 'if(document.visibilityState === "hidden") return;' in HTML
-    assert 'load({preserveActiveIntake:true, background:true});' in HTML
+    assert 'load({preserveActiveIntake:true, preserveActivePanel:true, background:true});' in HTML
 
 
 def test_background_refresh_never_rebuilds_over_a_member_who_is_typing():

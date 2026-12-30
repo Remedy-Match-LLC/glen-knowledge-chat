@@ -235,7 +235,10 @@
         recognitionFatal=true;continuousOn=false;if(h&&h.continuous)h.continuous.checked=false;micActivated=false;paintMicActive(false);syncContinuousControl()
       }else if(continuousOn){scheduleListening(true)}
     };
-    recognition.onresult=e=>{if(!h||!h.input)return;h.input.value=Array.from(e.results).map(r=>r[0].transcript).join(" ");h.input.focus();if(continuousOn)submit()}}
+    recognition.onresult=e=>{if(!h||!h.input)return;h.input.value=Array.from(e.results).map(r=>r[0].transcript).join(" ");
+      // Dictated words are hers: protect them from a background redraw like typed text.
+      if(typeof window.portalMarkTypedText==="function")window.portalMarkTypedText(h.input);
+      h.input.focus();if(continuousOn)submit()}}
 
   // ---- sending -------------------------------------------------------------
   // On the card the page already owns a sender (retry UI, product suggestions,
