@@ -1,6 +1,9 @@
-"""The Bioavailability Blend row text on nine products, and on no others.
+"""The Bioavailability Blend row text on eight products, and on no others.
 
-Glen approved the text on cards 1781, 1782 and 1795 (2026-12-30) for exactly nine products.
+Glen approved the text on cards 1781, 1782 and 1795 (2026-12-30) for nine products. B17 Max
+was taken out of this change on 2026-12-30 until its new intro is approved, so its record
+stays byte-identical to origin/main. Nous Energy is in: production found the blend in runs
+22, 81, 119, 173 and 190. Its corrections entry, note included, is untouched.
 Stress Release gets no blend row and no text. Immune Intelligence Powder gets nothing added.
 The shared row text comes from the ingredient page, keyed by slug, so it would reach every
 product that lists the blend (about 25, at four different doses). The text is therefore held
@@ -25,11 +28,12 @@ TEXT = ("This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% 
         "humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.")
 BLEND = {"name": "Bioavailability Blend", "dose": "34.5 mg"}
 NINE = ["vital-energy-be", "nous-energy", "perfect-skin", "macular-wellness-safranal",
-        "spike-shield", "rise--shine", "spleen-support", "macular-wellness-crocin", "b17-max"]
-# The seven that had no blend row. Vital Energy Be and Rise & Shine already listed it.
+        "spike-shield", "rise--shine", "spleen-support", "macular-wellness-crocin"]
+# The six that had no blend row. Vital Energy Be and Rise & Shine already listed it.
 ADDED = ["nous-energy", "perfect-skin", "macular-wellness-safranal", "spike-shield",
-         "spleen-support", "macular-wellness-crocin", "b17-max"]
-EXCLUDED = ["stress-release", "immune-intelligence-powder"]
+         "spleen-support", "macular-wellness-crocin"]
+HELD = ["b17-max"]
+EXCLUDED = ["stress-release", "immune-intelligence-powder"] + HELD
 # Lists the blend at 34.5 mg but is outside the nine: proves the text is per product.
 OUTSIDE = "thermogenesis"
 PREFIX = "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. "
@@ -51,13 +55,20 @@ BEFORE = {
     "breast-support": "2596878d62abdab43db6034dc27a4cd85b4460a1ba7fd05a2fb779a8a1a9138a",
 }
 CORR_BEFORE = {
-    "nous-energy": "431c243b4417ca51dc3c0c95f27251a1b0c20bda9fe5236c8dc3c4cc88f53ac7",
     "perfect-skin": "1fd536fbb096177cbf8ca7ad0c5fe2e2d761958c6362f6268b56b5a5b3651296",
-    "spike-shield": "2451ae0294fb063d870335f798cb6940cbc1474751debcfcd655ed1cdba96f6b",
-    "b17-max": "1276f00abe47641bd24763f142bcafe61ab7aadbd5afb42ec4161990983ccabc",
-    "stress-release": "0b19d69bcd27d6e8903f0d5424c08d145e823f2d1d4f7cc1fcae3fdecf1b6c08",
-    "immune-intelligence-powder": "9de19fa1d2efec102a30a743e94bb92fd567a93e3c0b5a523bd72791c36f19d9",
-    "breast-support": "4ac137652476495e032d2cd74b94d6ceb6fd0cafbe973b5a94c04dc51463cf5d",
+}
+# sha256 of each untouched record's raw text, as on origin/main a3388b35.
+RAW_UNTOUCHED = {
+    ("products.json", "b17-max"): "564ca1056c1b4f182c0a48efaa308f09d8a27f1210eb51db42c270024eb94c84",
+    ("products.json", "breast-support"): "e9a0ce808e1a30013e438ace261079c1708e192726a5e513787dcc6b3ec9aed7",
+    ("products.json", "stress-release"): "0a40b34f0775369095912d6c9f1b856074f41d5564a616c92825ada236c1ec93",
+    ("products.json", "immune-intelligence-powder"): "9cf47abe04b7a1d6cdd1ad4f61e07a78900f7dbc2b883772a52586e82c8b9992",
+    ("products-manual-corrections.json", "nous-energy"): "1ffa6f064f14f1ec4cd9729cc9a382dd62757804b7abb530c5bcdbc5519b4c11",
+    ("products-manual-corrections.json", "b17-max"): "e973d6e475b7491ad17425efc8788c07164c9a6e0b4404e0f52d7fff5dfa25d1",
+    ("products-manual-corrections.json", "breast-support"): "3c78f19dc260ac2a4ed481521ce7bb8b74412602553d900cdb00443f07594da2",
+    ("products-manual-corrections.json", "stress-release"): "05e8e6b930ca59d8b8a52f448adbfa3849913752f131f03958b05a4e351bd884",
+    ("products-manual-corrections.json", "immune-intelligence-powder"): "fad5f04d93d9a33aca0deb582fa5953f78b336a93d7c8837aa4ef01d3aec7cd2",
+    ("products-manual-corrections.json", "spike-shield"): "da8bc6e746f1fff4c232c783fab6dc02f8f9fa072a9d01bcce0501baaf75d075",
 }
 B17_AMYGDALIN_RAW = ('     "name": "Amygdalin 98% (Prunus armeniaca) (semen)",\n'
                      '     "dose": "450 mg"\n')
@@ -177,25 +188,45 @@ def test_stress_release_immune_intelligence_and_breast_support_are_untouched(slu
     assert _h(_products()[slug]) == BEFORE[slug]
 
 
+def _raw_block(text, slug):
+    b = text.index('\n  "%s": {' % slug)
+    i, depth, ins, esc = text.index("{", b + 1), 0, False, False
+    while True:
+        c = text[i]
+        if ins:
+            esc, ins = (False, ins) if esc else (c == "\\", c != '"')
+        elif c == '"':
+            ins = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[b:i + 1]
+        i += 1
+
+
+@pytest.mark.parametrize("fname,slug", sorted(RAW_UNTOUCHED))
+def test_held_and_excluded_records_are_byte_identical_to_main(fname, slug):
+    raw = open(os.path.join(ROOT, "data", fname), encoding="utf-8").read()
+    assert hashlib.sha256(_raw_block(raw, slug).encode()).hexdigest() == RAW_UNTOUCHED[(fname, slug)]
+
+
 def test_b17_max_amygdalin_dose_is_byte_identical():
     raw = open(os.path.join(ROOT, "data", "products.json"), encoding="utf-8").read()
-    start = raw.index('\n  "b17-max": {')
-    assert raw.index(B17_AMYGDALIN_RAW, start) < raw.index('"approved_rows"', start)
+    assert B17_AMYGDALIN_RAW in _raw_block(raw, "b17-max")
     assert _products()["b17-max"]["ingredients"][0] == {
         "name": "Amygdalin 98% (Prunus armeniaca) (semen)", "dose": "450 mg"}
 
 
-@pytest.mark.parametrize("slug", sorted(CORR_BEFORE))
-def test_corrections_differ_only_by_the_row_and_the_perfect_skin_caution(slug):
-    c = copy.deepcopy(_corrections()[slug])
-    if slug in ("nous-energy", "perfect-skin", "spike-shield", "b17-max"):
-        assert c["ingredients"][-1] == BLEND, slug
-        c["ingredients"].pop()
-        # The replayed list is the catalogue's list.
-        assert _corrections()[slug]["ingredients"] == _products()[slug]["ingredients"]
-    if slug == "perfect-skin":
-        c["warning"] = c["warning"][len(PREFIX):]
-    assert _h(c) == CORR_BEFORE[slug]
+def test_corrections_change_only_perfect_skins_caution():
+    c = copy.deepcopy(_corrections()["perfect-skin"])
+    assert c["warning"].startswith(PREFIX)
+    c["warning"] = c["warning"][len(PREFIX):]
+    assert _h(c) == CORR_BEFORE["perfect-skin"]
+    # The row lives in one place, the catalogue record, so the replay list does not carry it.
+    assert not [s for s, v in _corrections().items() if s in NINE and isinstance(v, dict)
+                and "Bioavailability Blend" in json.dumps(v.get("ingredients") or [])]
 
 
 # A rebuild keeps the rows
@@ -262,3 +293,52 @@ def test_the_enrichment_rebuild_keeps_the_rows_and_the_caution(tmp_path, monkeyp
     for s in EXCLUDED:
         assert not [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"]
     assert out["perfect-skin"]["warning"] == _products()["perfect-skin"]["warning"]
+
+
+# Removing one product is one edit to one record
+
+def test_removing_one_products_entry_takes_its_row_and_text_off_and_keeps_the_others(
+        appmod, tmp_path, monkeypatch):
+    """Delete spike-shield's approved_rows entry and its blend row, in its catalogue record
+    only. Its page loses the row and the text, neither rebuild puts them back, and the
+    other products keep theirs. Each row goes wrong once that product is next made
+    without the blend, which is why the removal must be this small."""
+    GONE = "spike-shield"
+    _seed(tmp_path)
+    doc = json.load(open(tmp_path / "products.json", encoding="utf-8"))
+    p = doc["products"][GONE]
+    p.pop("approved_rows")
+    p["ingredients"] = _strip_blend(p["ingredients"])
+    json.dump(doc, open(tmp_path / "products.json", "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    # The page
+    monkeypatch.setitem(appmod._PRODUCTS, "products", doc["products"])
+    page = _page(appmod, GONE)
+    assert not [r for r in _rows(page) if r["name"] == "Bioavailability Blend"]
+    assert TEXT not in json.dumps(page, ensure_ascii=False)
+    for s in NINE:
+        if s != GONE:
+            rows = [r for r in _rows(_page(appmod, s)) if r["name"] == "Bioavailability Blend"]
+            assert len(rows) == 1 and rows[0]["info"] == TEXT, s
+    # The enrichment rebuild, then the FileMaker rebuild, on the same files
+    from scripts import apply_enrichment as ae
+    for name, attr in (("products.json", "PRODUCTS"), ("products-enrich-clean.json", "CLEAN"),
+                       ("products-manual-corrections.json", "CORRECTIONS")):
+        monkeypatch.setattr(ae, attr, str(tmp_path / name))
+    ae.main()
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    P = _products()
+    from dashboard import formulations as fm
+    forms = [{"id": s, "fmp_id": P[s]["fmp_id"], "name": P[s]["name"]} for s in NINE]
+    items = {s: [{"ingredient_canonical": i["name"], "dose": 1, "dose_unit": "mg"}
+                 for i in _strip_blend(P[s]["ingredients"])] for s in NINE}
+    monkeypatch.setattr(fm, "search_formulations", lambda *a, **k: forms)
+    monkeypatch.setattr(fm, "list_items_for_formulation", lambda fid, **k: items[fid])
+    from scripts import generate_panels_from_db as g
+    assert g.main(["--write", "--db", str(tmp_path / "unused.db")]) == 0
+    out = json.load(open(tmp_path / "products.json", encoding="utf-8"))["products"]
+    assert not [i for i in out[GONE]["ingredients"] if i["name"] == "Bioavailability Blend"]
+    assert "approved_rows" not in out[GONE]
+    for s in NINE:
+        if s != GONE:
+            assert [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"] == [BLEND], s
+            assert out[s]["approved_rows"][0]["info"] == TEXT, s

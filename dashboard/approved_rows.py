@@ -8,6 +8,10 @@ A product may carry `approved_rows`: a list of {"name", "dose", "info"}. Two thi
    products, at 34.5, 34, 17 and 5 mg, and Glen approved its text for nine of them (cards
    1781, 1782 and 1795, 2026-12-30). The text names 34.5 mg, so it is shown only when the
    row's dose is still the approved dose.
+
+To take a product off, delete its `approved_rows` entry and its row, both in its own
+products.json record. Nothing else holds them: the corrections replay lists do not carry
+the row. Do that when the product is next made without the blend.
 2. A rebuild of the ingredient list (scripts/generate_panels_from_db.py from the FileMaker
    recipes, scripts/apply_enrichment.py from the enrichment file) puts an approved row
    back at the end if the rebuilt list lacks it. Without this, a rebuild drops the rows
