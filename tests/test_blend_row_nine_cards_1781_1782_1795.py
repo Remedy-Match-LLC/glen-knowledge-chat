@@ -1,0 +1,264 @@
+"""The Bioavailability Blend row text on nine products, and on no others.
+
+Glen approved the text on cards 1781, 1782 and 1795 (2026-12-30) for exactly nine products.
+Stress Release gets no blend row and no text. Immune Intelligence Powder gets nothing added.
+The shared row text comes from the ingredient page, keyed by slug, so it would reach every
+product that lists the blend (about 25, at four different doses). The text is therefore held
+per product in `approved_rows` (dashboard/approved_rows.py).
+
+Perfect Skin's caution opens with Nous Energy's vinpocetine sentence, byte for byte.
+"""
+import copy
+import hashlib
+import importlib
+import json
+import os
+import shutil
+
+import pytest
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+TEXT = ("This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), "
+        "8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract "
+        "(100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and "
+        "0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), "
+        "humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.")
+BLEND = {"name": "Bioavailability Blend", "dose": "34.5 mg"}
+NINE = ["vital-energy-be", "nous-energy", "perfect-skin", "macular-wellness-safranal",
+        "spike-shield", "rise--shine", "spleen-support", "macular-wellness-crocin", "b17-max"]
+# The seven that had no blend row. Vital Energy Be and Rise & Shine already listed it.
+ADDED = ["nous-energy", "perfect-skin", "macular-wellness-safranal", "spike-shield",
+         "spleen-support", "macular-wellness-crocin", "b17-max"]
+EXCLUDED = ["stress-release", "immune-intelligence-powder"]
+# Lists the blend at 34.5 mg but is outside the nine: proves the text is per product.
+OUTSIDE = "thermogenesis"
+PREFIX = "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. "
+
+# sha256 of each record as it stood on origin/main a3388b35, before this change
+# (json.dumps sort_keys=True, ensure_ascii=False).
+BEFORE = {
+    "vital-energy-be": "9495c64092fed605f31bb445c41c0d110418ba37a36e23de35a8e1432183b977",
+    "nous-energy": "219e5023e9f7b73eef93ca2ca6bfcae4445b1ed5711ecb0a15dc0c9c8ae7319a",
+    "perfect-skin": "49148a07a2f4663f4fec124cdccd561df373b775d5209aa33dc708ff037f4832",
+    "macular-wellness-safranal": "2f7ae095d89dd3c852a40413d0b0c5c72b1c3858f2a086a7c299b2545d09acfa",
+    "spike-shield": "adc2d620dae14ebf71a5dac2c0bb7843f2bb664c984699df2886b36b86e79bee",
+    "rise--shine": "43674a98ef7209a148cd6ccc8409d1b25878bc25d879451b5090d4111be92442",
+    "spleen-support": "2ff65f0f9b4c45bb4c1dd6a93ee432e67348dba8a59f59fad2dc0ee1ab3178c5",
+    "macular-wellness-crocin": "329ef7f40d6fd3b783b4eeaf8d2462fb285eb1f4a104b1eb0cfdf33419ed7361",
+    "b17-max": "ab8f92fe7beeb1fe63263f583bcb31e350341b82369566346ad383496822052c",
+    "stress-release": "9e226b4545096ebc28d6f5474a078205281d68368d3607f2825e2a31983f0cf8",
+    "immune-intelligence-powder": "465f94068ea1f9344688549e3842caa9f17e6efe976997daaf88a45d2cbf6197",
+    "breast-support": "2596878d62abdab43db6034dc27a4cd85b4460a1ba7fd05a2fb779a8a1a9138a",
+}
+CORR_BEFORE = {
+    "nous-energy": "431c243b4417ca51dc3c0c95f27251a1b0c20bda9fe5236c8dc3c4cc88f53ac7",
+    "perfect-skin": "1fd536fbb096177cbf8ca7ad0c5fe2e2d761958c6362f6268b56b5a5b3651296",
+    "spike-shield": "2451ae0294fb063d870335f798cb6940cbc1474751debcfcd655ed1cdba96f6b",
+    "b17-max": "1276f00abe47641bd24763f142bcafe61ab7aadbd5afb42ec4161990983ccabc",
+    "stress-release": "0b19d69bcd27d6e8903f0d5424c08d145e823f2d1d4f7cc1fcae3fdecf1b6c08",
+    "immune-intelligence-powder": "9de19fa1d2efec102a30a743e94bb92fd567a93e3c0b5a523bd72791c36f19d9",
+    "breast-support": "4ac137652476495e032d2cd74b94d6ceb6fd0cafbe973b5a94c04dc51463cf5d",
+}
+B17_AMYGDALIN_RAW = ('     "name": "Amygdalin 98% (Prunus armeniaca) (semen)",\n'
+                     '     "dose": "450 mg"\n')
+
+
+def _h(o):
+    return hashlib.sha256(json.dumps(o, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _products():
+    with open(os.path.join(ROOT, "data", "products.json"), encoding="utf-8") as f:
+        return json.load(f)["products"]
+
+
+def _corrections():
+    with open(os.path.join(ROOT, "data", "products-manual-corrections.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+@pytest.fixture
+def appmod(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-fake")
+    monkeypatch.setenv("PINECONE_API_KEY", "pcsk_fake")
+    import app as a
+    importlib.reload(a)
+    a.app.config["TESTING"] = True
+    return a
+
+
+def _page(appmod, slug):
+    r = appmod.app.test_client().get(f"/begin/product-page-data/{slug}")
+    assert r.status_code == 200, slug
+    return r.get_json()
+
+
+def _rows(page):
+    sec = next(s for s in page["sections"] if s["id"] == "ingredients")
+    return sec["body"]["ingredients"]
+
+
+# The text, served
+
+@pytest.mark.parametrize("slug", NINE)
+def test_the_page_serves_the_exact_text_on_each_of_the_nine(appmod, slug):
+    rows = [r for r in _rows(_page(appmod, slug)) if r["name"] == "Bioavailability Blend"]
+    assert len(rows) == 1, slug
+    assert rows[0]["dose"] == "34.5 mg"
+    assert rows[0]["info"] == TEXT
+
+
+@pytest.mark.parametrize("slug", EXCLUDED)
+def test_stress_release_and_immune_intelligence_get_no_row_and_no_text(appmod, slug):
+    page = _page(appmod, slug)
+    assert not [r for r in _rows(page) if "bioavailability" in r["name"].lower()], slug
+    assert TEXT not in json.dumps(page, ensure_ascii=False)
+    p = _products()[slug]
+    assert "approved_rows" not in p
+    assert not [i for i in p["ingredients"] if "bioavailability" in json.dumps(i).lower()]
+
+
+def test_a_product_outside_the_nine_keeps_its_row_without_the_text(appmod):
+    rows = [r for r in _rows(_page(appmod, OUTSIDE)) if r["name"] == "Bioavailability Blend"]
+    assert rows and rows[0]["dose"] == "34.5 mg"
+    assert rows[0].get("info") != TEXT
+
+
+def test_only_the_nine_carry_the_text_anywhere_in_the_catalogue():
+    holders = sorted(s for s, p in _products().items() if TEXT in json.dumps(p, ensure_ascii=False))
+    assert holders == sorted(NINE)
+
+
+def test_the_text_is_shown_only_at_the_approved_dose():
+    from dashboard.approved_rows import approved_info
+    p = _products()["nous-energy"]
+    assert approved_info(p, "Bioavailability Blend", "34.5 mg") == TEXT
+    assert approved_info(p, "Bioavailability Blend", "17 mg") is None
+
+
+# Perfect Skin's caution
+
+def test_perfect_skin_opens_with_nous_energys_sentence_byte_for_byte():
+    P = _products()
+    nous = P["nous-energy"]["warning"]
+    sentence = nous[:nous.index("pregnant.") + len("pregnant.")]
+    ps = P["perfect-skin"]["warning"]
+    assert ps.encode("utf-8")[:len(sentence.encode("utf-8")) + 1] == (sentence + " ").encode("utf-8")
+    assert (sentence + " ") == PREFIX
+    # The corrections replay holds the same caution, or a rebuild would take it back out.
+    assert _corrections()["perfect-skin"]["warning"] == ps
+
+
+# Nothing else changed
+
+def _undo(slug, p):
+    p = copy.deepcopy(p)
+    rows = p.pop("approved_rows")
+    assert rows == [dict(BLEND, info=TEXT, approved="Glen, cards 1781, 1782 and 1795, 2026-12-30")]
+    if slug in ADDED:
+        assert p["ingredients"][-1] == BLEND, slug
+        p["ingredients"].pop()
+    else:
+        assert BLEND in p["ingredients"], slug
+    if slug == "perfect-skin":
+        assert p["warning"].startswith(PREFIX)
+        p["warning"] = p["warning"][len(PREFIX):]
+    return p
+
+
+@pytest.mark.parametrize("slug", NINE)
+def test_each_changed_record_differs_only_by_the_intended_keys(slug):
+    assert _h(_undo(slug, _products()[slug])) == BEFORE[slug]
+
+
+@pytest.mark.parametrize("slug", EXCLUDED + ["breast-support"])
+def test_stress_release_immune_intelligence_and_breast_support_are_untouched(slug):
+    assert _h(_products()[slug]) == BEFORE[slug]
+
+
+def test_b17_max_amygdalin_dose_is_byte_identical():
+    raw = open(os.path.join(ROOT, "data", "products.json"), encoding="utf-8").read()
+    start = raw.index('\n  "b17-max": {')
+    assert raw.index(B17_AMYGDALIN_RAW, start) < raw.index('"approved_rows"', start)
+    assert _products()["b17-max"]["ingredients"][0] == {
+        "name": "Amygdalin 98% (Prunus armeniaca) (semen)", "dose": "450 mg"}
+
+
+@pytest.mark.parametrize("slug", sorted(CORR_BEFORE))
+def test_corrections_differ_only_by_the_row_and_the_perfect_skin_caution(slug):
+    c = copy.deepcopy(_corrections()[slug])
+    if slug in ("nous-energy", "perfect-skin", "spike-shield", "b17-max"):
+        assert c["ingredients"][-1] == BLEND, slug
+        c["ingredients"].pop()
+        # The replayed list is the catalogue's list.
+        assert _corrections()[slug]["ingredients"] == _products()[slug]["ingredients"]
+    if slug == "perfect-skin":
+        c["warning"] = c["warning"][len(PREFIX):]
+    assert _h(c) == CORR_BEFORE[slug]
+
+
+# A rebuild keeps the rows
+
+def _seed(tmp_path):
+    for name in ("products.json", "products-manual-corrections.json", "products-enrich-clean.json"):
+        shutil.copy(os.path.join(ROOT, "data", name), tmp_path / name)
+
+
+def _strip_blend(ings):
+    return [i for i in ings if i.get("name") != "Bioavailability Blend"]
+
+
+def test_the_filemaker_panel_rebuild_keeps_the_rows(tmp_path, monkeypatch):
+    """generate_panels_from_db --write, fed a recipe without the blend for every one of
+    the nine, still leaves the row on each and the text on each."""
+    _seed(tmp_path)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    P = _products()
+    from dashboard import formulations as fm
+    forms = [{"id": s, "fmp_id": P[s]["fmp_id"], "name": P[s]["name"]} for s in NINE]
+    items = {s: [{"ingredient_canonical": i["name"], "dose": 1, "dose_unit": "mg"}
+                 for i in _strip_blend(P[s]["ingredients"])] for s in NINE}
+    monkeypatch.setattr(fm, "search_formulations", lambda *a, **k: forms)
+    monkeypatch.setattr(fm, "list_items_for_formulation", lambda fid, **k: items[fid])
+    from scripts import generate_panels_from_db as g
+    assert g.main(["--write", "--db", str(tmp_path / "unused.db")]) == 0
+    out = json.load(open(tmp_path / "products.json", encoding="utf-8"))["products"]
+    manual = g._manual_slugs(str(tmp_path / "products.json"))
+    rebuilt = [s for s in NINE if s not in manual]
+    assert rebuilt  # the rebuild really replaced some lists
+    for s in rebuilt:
+        assert out[s]["ingredients_source"].startswith("db-formulations-"), s
+    for s in NINE:
+        assert [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"] == [BLEND], s
+        assert out[s]["approved_rows"][0]["info"] == TEXT
+    for s in EXCLUDED:
+        assert not [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"]
+
+
+def test_the_enrichment_rebuild_keeps_the_rows_and_the_caution(tmp_path, monkeypatch):
+    """apply_enrichment.main, with the blend taken out of every list first, puts it back on
+    the nine only, and the corrections replay keeps Perfect Skin's caution."""
+    _seed(tmp_path)
+    from scripts import apply_enrichment as ae
+    for name, attr in (("products.json", "PRODUCTS"), ("products-enrich-clean.json", "CLEAN"),
+                       ("products-manual-corrections.json", "CORRECTIONS")):
+        monkeypatch.setattr(ae, attr, str(tmp_path / name))
+    seed = json.load(open(tmp_path / "products.json", encoding="utf-8"))
+    for s in NINE:
+        seed["products"][s]["ingredients"] = _strip_blend(seed["products"][s]["ingredients"])
+    seed["products"]["perfect-skin"]["warning"] = "old"
+    json.dump(seed, open(tmp_path / "products.json", "w", encoding="utf-8"), indent=1, ensure_ascii=False)
+    corr = json.load(open(tmp_path / "products-manual-corrections.json", encoding="utf-8"))
+    for s in NINE:
+        if s in corr and corr[s].get("ingredients"):
+            corr[s]["ingredients"] = _strip_blend(corr[s]["ingredients"])
+    json.dump(corr, open(tmp_path / "products-manual-corrections.json", "w", encoding="utf-8"),
+              indent=2, ensure_ascii=False)
+    ae.main()
+    out = json.load(open(tmp_path / "products.json", encoding="utf-8"))["products"]
+    for s in NINE:
+        assert [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"] == [BLEND], s
+    for s in EXCLUDED:
+        assert not [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"]
+    assert out["perfect-skin"]["warning"] == _products()["perfect-skin"]["warning"]

@@ -3257,12 +3257,24 @@
     {
      "name": "Astaxanthin 96% (Haematococcus pluvialis)",
      "dose": "2.1 mg"
+    },
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg"
+    }
+   ],
+   "approved_rows": [
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg",
+     "info": "This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), 8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract (100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and 0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.",
+     "approved": "Glen, cards 1781, 1782 and 1795, 2026-12-30"
     }
    ],
    "ingredients_source": "store spec production/05 Formulations/perfect-skin/2026-09-27 (Glen approved 2026-11-20)",
    "bottle_type": "30 Caps",
    "fmp_id": "195",
-   "warning": "Don't use this if you're pregnant or breastfeeding. Consult your health professional before use if you take prescription medications. This matters most with blood thinners, immune-suppressing drugs, sedatives and blood sugar medicines. Also consult first if you have liver disease or a bleeding disorder. Stop 2 weeks before planned surgery. Ask first too if you are allergic to ferns or pine.",
+   "warning": "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. Don't use this if you're pregnant or breastfeeding. Consult your health professional before use if you take prescription medications. This matters most with blood thinners, immune-suppressing drugs, sedatives and blood sugar medicines. Also consult first if you have liver disease or a bleeding disorder. Stop 2 weeks before planned surgery. Ask first too if you are allergic to ferns or pine.",
    "chat_caution": true,
    "enrichment_note": "Glen approved the store-page spec 2026-11-20 in the production tab: 6 actives, batch PS-20260927-40. Source: production/05 Formulations/perfect-skin/2026-09-27/perfect-skin-store-page.md.",
    "content_since": "2026-11-21T08:34:00+00:00",
@@ -3422,6 +3434,14 @@
     {
      "name": "Pyrroloquinoline Quinone PQQ",
      "dose": "5 mg"
+    }
+   ],
+   "approved_rows": [
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg",
+     "info": "This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), 8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract (100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and 0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.",
+     "approved": "Glen, cards 1781, 1782 and 1795, 2026-12-30"
     }
    ],
    "ingredients_source": "db-formulations-2026-06-25",
@@ -5349,6 +5369,18 @@
     {
      "name": "Salvianolic Acid B",
      "dose": ""
+    },
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg"
+    }
+   ],
+   "approved_rows": [
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg",
+     "info": "This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), 8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract (100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and 0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.",
+     "approved": "Glen, cards 1781, 1782 and 1795, 2026-12-30"
     }
    ],
    "ingredients_source": "db-formulations-2026-06-25",
@@ -7312,6 +7344,14 @@
      "dose": "5 mg"
     }
    ],
+   "approved_rows": [
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg",
+     "info": "This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), 8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract (100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and 0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.",
+     "approved": "Glen, cards 1781, 1782 and 1795, 2026-12-30"
+    }
+   ],
    "ingredients_source": "db-formulations-2026-06-25",
    "description": "Rise &amp; Shine . Rise & Shine Rise & Shine Rise & Shine is the cleanest, most targeted, bioavailable and complete Breakfast B-Complex. There are many nutrients that are or have been classified at one time as B Vitamins. Only those that you cannot survive without are now considered in most B Complex supplements. We consider all of them, because of their important functions and benefits beyond stark survival and prevention of consensus deficiency diseases. We also go the extra distance to consider that different nutrients, including the various B Vitamins are processed optimally at different...",
    "gk_stale": true,
@@ -8736,6 +8776,18 @@
     {
      "name": "Pangamic Acid 99%",
      "dose": "50 mg"
+    },
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg"
+    }
+   ],
+   "approved_rows": [
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg",
+     "info": "This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), 8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract (100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and 0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.",
+     "approved": "Glen, cards 1781, 1782 and 1795, 2026-12-30"
     }
    ],
    "ingredients_source": "label-2026-09-27",
@@ -9147,6 +9199,18 @@
     {
      "name": "Pterostilbene; Trans Pterostilbene",
      "dose": "50 mg"
+    },
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg"
+    }
+   ],
+   "approved_rows": [
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg",
+     "info": "This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), 8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract (100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and 0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.",
+     "approved": "Glen, cards 1781, 1782 and 1795, 2026-12-30"
     }
    ],
    "ingredients_source": "db-formulations-2026-06-25",
@@ -9715,6 +9779,18 @@
     {
      "name": "Monatomic Rose Gold ORMUS",
      "dose": "5 mg"
+    },
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg"
+    }
+   ],
+   "approved_rows": [
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg",
+     "info": "This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), 8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract (100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and 0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.",
+     "approved": "Glen, cards 1781, 1782 and 1795, 2026-12-30"
     }
    ],
    "ingredients_source": "manual",
@@ -9771,6 +9847,18 @@
     {
      "name": "Piperine 95% (Piper nigrum)",
      "dose": "2 mg"
+    },
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg"
+    }
+   ],
+   "approved_rows": [
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg",
+     "info": "This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), 8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract (100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and 0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.",
+     "approved": "Glen, cards 1781, 1782 and 1795, 2026-12-30"
     }
    ],
    "ingredients_source": "fmp-2026-10-03",
@@ -13164,6 +13252,18 @@
      "dose": "5 mg",
      "grade": "USP",
      "compound_mg": 5.0
+    },
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg"
+    }
+   ],
+   "approved_rows": [
+    {
+     "name": "Bioavailability Blend",
+     "dose": "34.5 mg",
+     "info": "This blend's 34.5 mg contains 13 mg sunflower phosphatide extract (30% phosphatides), 8 mg ginkgo extract (10:1), 5 mg niacin (vitamin B3), 3 mg moringa leaf extract (100:1), 2 mg DGL licorice (under 3% glycyrrhizic acid), 1 mg vinpocetine (99%), and 0.5 mg each of black pepper extract (95% piperine), ginger extract (10% gingerols), humic acid (99%), fulvic acid (95%), and ORMUS monoatomic rose gold.",
+     "approved": "Glen, cards 1781, 1782 and 1795, 2026-12-30"
     }
    ],
    "ingredients_source": "production-sheet-2026-07-24",

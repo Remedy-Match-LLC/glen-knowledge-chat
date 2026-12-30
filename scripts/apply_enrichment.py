@@ -10,8 +10,11 @@ matches) so nothing uncertain lands in the canonical catalog."""
 import json
 import os
 import re
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)  # dashboard/, when run as `python3 scripts/apply_enrichment.py`
 CLEAN = os.path.join(ROOT, "data", "products-enrich-clean.json")
 PRODUCTS = os.path.join(ROOT, "data", "products.json")
 CORRECTIONS = os.path.join(ROOT, "data", "products-manual-corrections.json")
@@ -164,6 +167,13 @@ def main():
     corrected = []
     if os.path.exists(CORRECTIONS):
         corrected = apply_corrections(products, json.load(open(CORRECTIONS)))
+
+    # A row Glen approved for one product survives a rebuilt list that lacks it
+    # (Bioavailability Blend, cards 1781, 1782 and 1795; dashboard/approved_rows.py).
+    from dashboard.approved_rows import ensure_approved_rows
+    for p in products.values():
+        if isinstance(p, dict):
+            ensure_approved_rows(p)
 
     doc["_enriched"] = "ingredients (FMP/Formulations/GK) + descriptions applied 2026-06-05; see products-stale-gk-clean.md"
     json.dump(doc, open(PRODUCTS, "w"), indent=2, ensure_ascii=False)
