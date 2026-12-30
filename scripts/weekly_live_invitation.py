@@ -696,11 +696,13 @@ def _suppressed_for_invitation(cx, email, eligible):
 
     A paying member or certified coach is still invited to the sessions they pay
     for, even after an unsubscribe recorded only as the People hub tag (Glen,
-    2026-09-13). The same waiver covers the free MasterClass invitation (Glen,
+    2026-09-13). The same day he confirmed that a certification student carrying
+    the GoHighLevel consent:unsubscribed tag is invited to those sessions. The
+    waiver also covers the free MasterClass invitation for paying members (Glen,
     card 1739, 2026-12-30): "Should paying members who have unsubscribed still
-    get the invitation to the free MasterClass? yes". That ruling names paying
-    members only; a certified coach who is not a paying member is not decided
-    by it. Every suppression-table row still blocks: a hard bounce, a GHL
+    get the invitation to the free MasterClass? yes". Neither ruling decides a
+    certification student or coach who is not a paying member, for the free
+    MasterClass. Every suppression-table row still blocks: a hard bounce, a GHL
     do-not-disturb, and any opt-out row, including an unsubscribe clicked on this
     invitation itself (source unsubscribe-link:weekly-live)."""
     reason = email_suppression.suppression_reason(cx, email)
