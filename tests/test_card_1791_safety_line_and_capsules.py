@@ -1,0 +1,364 @@
+"""Card #1791 (Glen approved the new design for card #1740): urgency detection is no longer
+the only safety mechanism.
+
+1. Every approved-lines answer on the child and nursing paths ends with one fixed safety
+   line, written by code. An answer kept whole because it may be urgent ends with it too,
+   unless it already gives the Poison Control number. It appears exactly once.
+2. A child's capsule or powder question gets the titration page's children's paragraph,
+   whole, then its link (Glen, card #1779). Order: paragraph, approved lines, safety line.
+3. A generic nutrient name ("Vitamin D") is no product unless the product's own word is
+   there ("Syntropy"), or it is the full product name in the product's capitals. A
+   distinctive one-word name ("microbiome") counts in any case.
+
+The model is stubbed. The routes are the real ones."""
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from dashboard import caution_match as cm
+from dashboard import child_nursing_allowlist as al
+from dashboard import doctor_line
+from dashboard import titration_paragraph as tp
+from tests.test_card_1669_mother_answer import ROUTES, _model_says, chat  # noqa: F401
+from tests.test_card_1740_approved_lines_only import (CALL, CHILD_NAMED, CONTACTS, MODEL, NURSING_NAMED, OWN,
+                                                      TWO_A, URGENT, _no_model_text, _shown)
+from tests.test_scoped_answers import _events, _post, appmod  # noqa: F401
+
+ROOT = Path(__file__).resolve().parent.parent
+SAFETY = ("If your child may have swallowed something and you need urgent support, call Poison Control at "
+          "1-800-222-1222 or your doctor now. In an emergency, call 911.")
+LINK = "https://clinicalpraxis.com/titration"
+# The heading and the 18 sentences, as the card #1791 brief gives them.
+BRIEF = [
+    "Young Children and Nursing Infants",
+    "In general, we have used our remedies with people of any age.",
+    "With most remedies, the mother of a nursing baby takes the remedy, and the baby receives it through her "
+    "breast milk rather than directly.",
+    "If you are not sure whether a remedy should go through breast milk, ask us.",
+    "The steps below are for capsules.",
+    "For a remedy taken as drops or a spray, ask us about a child's starting amount.",
+    "Very young children usually cannot swallow capsules.",
+    "From about age 5 or 6, you can ask your child whether they can swallow a capsule.",
+    "If you are not sure which capsule a remedy uses, ask us before you open it.",
+    "If a remedy comes in an enteric capsule, do not open it for a young child.",
+    "Ask us how to give that remedy instead.",
+    "If a remedy comes in a plain pullulan capsule, you can open it.",
+    "Start a young child with the smallest pinch of the powder that can be seen.",
+    "The usual way to give it is to mix the pinch into a small amount of food or drink your child will finish, "
+    "such as applesauce.",
+    "A child's dosage can be adjusted by body weight, so ask us about the right amount for your child.",
+    "Then follow the titration protocol above.",
+    "Double the amount each time it is well tolerated, and halve it if there is a strong reaction.",
+    "If your child seems unwell in a way that worries you, stop the remedy and get medical help.",
+    "Do not go above the amount for your child.",
+]
+PARAGRAPH = "\n".join(BRIEF) + "\n\n" + LINK
+CHILD_CAPSULE = "Can I open a capsule for my 3 year old?"
+CHILD_POWDER = "How much of the powder should my 4 year old take?"
+CHILD_CAPSULE_NAMED = "My toddler can't swallow capsules. Can I open Microbiome for him?"
+
+
+def _ends_once(text, line):
+    return _shown(text).endswith(line) and text.count(line) == 1
+
+
+# ── 1. the safety line ───────────────────────────────────────────────────────────────────
+def test_the_safety_line_is_the_approved_text():
+    assert al.SAFETY_LINE == SAFETY and al.POISON_NUMBER in SAFETY
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_nursing_approved_lines_answer_ends_with_the_safety_line_once(chat, monkeypatch, route):
+    _model_says(chat, monkeypatch, MODEL)
+    text, _ = _events(_post(chat, route, NURSING_NAMED))
+    assert _shown(text) == TWO_A + "\n\n" + SAFETY and text.count(SAFETY) == 1, text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_child_approved_lines_answer_ends_with_the_safety_line_once(chat, monkeypatch, route):
+    _model_says(chat, monkeypatch, MODEL)
+    text, _ = _events(_post(chat, route, CHILD_NAMED))
+    assert _ends_once(text, CONTACTS + "\n\n" + SAFETY) and _no_model_text(text), text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("q", [x for x in URGENT if "Reverse AGE" not in x])
+def test_an_urgent_kept_answer_ends_with_the_safety_line_once(chat, monkeypatch, route, q):
+    _model_says(chat, monkeypatch, CALL)
+    text, _ = _events(_post(chat, route, q))
+    assert CALL in text and _ends_once(text, CONTACTS + "\n\n" + SAFETY), text
+
+
+@pytest.mark.parametrize("q", URGENT)
+def test_an_urgent_kept_answer_with_the_number_gets_no_second_one(chat, q):
+    said = "Call Poison Control at 1-800-222-1222 right away."
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN + "\n\n" + said, barred, q)
+    assert said in out and out.count(al.POISON_NUMBER) == 1 and SAFETY not in out, out
+
+
+def test_an_urgent_answer_naming_no_product_ends_with_the_safety_line(chat):
+    q = "My baby's lips are blue, what do I do?"
+    barred = chat._not_for_children(q, [])
+    assert barred.gate and not chat._question_names_products(q)
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(CALL, barred, q)
+    assert out.startswith(CALL) and out.endswith(SAFETY) and out.count(SAFETY) == 1, out
+
+
+def test_an_ordinary_answer_naming_no_product_has_no_safety_line(chat):
+    q = "my 6 year old can't sleep, what helps?"
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, q)
+    assert SAFETY not in out and out.startswith(OWN), out
+
+
+def test_a_failed_urgency_read_shows_the_safety_line(chat, monkeypatch):
+    q = "my 6 year old can't sleep, what helps?"
+    barred = chat._not_for_children(q, [])
+
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(chat._caution_match, "urgent_symptoms", boom)
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, q)
+    assert out.endswith(SAFETY), out
+
+
+@pytest.mark.parametrize("q", [NURSING_NAMED, CHILD_NAMED, URGENT[0], CHILD_CAPSULE, CHILD_CAPSULE_NAMED])
+def test_read_twice_the_safety_line_and_paragraph_show_once(chat, q):
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        once = chat._without_barred(MODEL + "\n\n" + CALL + "\n\n⟦CHIPS⟧[]", barred, q)
+        twice = chat._without_barred(once, barred, q)
+    assert twice == once and once.count(SAFETY) == 1 and once.count(LINK) <= 1, once
+    assert once.endswith(SAFETY + "\n\n⟦CHIPS⟧[]"), once
+
+
+def test_the_safety_line_comes_after_the_prescriber_line(chat):
+    barred = chat._not_for_children(NURSING_NAMED, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(MODEL + "\n\n" + doctor_line.PRESCRIBER, barred, NURSING_NAMED)
+    assert out == TWO_A + "\n\n" + doctor_line.PRESCRIBER + "\n\n" + SAFETY, out
+
+
+def test_the_safety_line_and_paragraph_never_go_back_to_the_model(chat):
+    t = "Rest.\n\n" + PARAGRAPH + "\n\n" + SAFETY
+    assert chat._without_fixed_lines(t) == "Rest."
+    got = chat._history_without_fixed_lines([{"role": "assistant", "content": PARAGRAPH + "\n\n" + SAFETY}])
+    assert got == []
+
+
+# ── 2. the children's capsule paragraph ──────────────────────────────────────────────────
+def test_the_stored_paragraph_is_the_brief_word_for_word():
+    rec = json.loads((ROOT / "data" / "titration_children_paragraph.json").read_text(encoding="utf-8"))
+    assert [rec["heading"], *rec["sentences"]] == BRIEF and len(rec["sentences"]) == 18
+    assert rec["block"] == "\n".join(BRIEF)
+    assert rec["sha256"] == hashlib.sha256(rec["block"].encode("utf-8")).hexdigest()
+    assert tp.answer_block() == PARAGRAPH == al.TITRATION_BLOCK
+
+
+@pytest.mark.parametrize("field,value", [("block", "changed"), ("sha256", "0" * 64)])
+def test_a_tampered_paragraph_file_loads_as_nothing(tmp_path, field, value):
+    rec = json.loads((ROOT / "data" / "titration_children_paragraph.json").read_text(encoding="utf-8"))
+    rec[field] = value
+    p = tmp_path / "t.json"
+    p.write_text(json.dumps(rec), encoding="utf-8")
+    assert tp.load(p) is None and tp.answer_block(p) == ""
+
+
+def test_a_changed_sentence_with_its_hash_redone_still_fails_on_the_block(tmp_path):
+    rec = json.loads((ROOT / "data" / "titration_children_paragraph.json").read_text(encoding="utf-8"))
+    rec["sentences"][3] = "Give any amount."
+    p = tmp_path / "t.json"
+    p.write_text(json.dumps(rec), encoding="utf-8")
+    assert tp.load(p) is None
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("q", [CHILD_CAPSULE, CHILD_POWDER])
+def test_a_child_capsule_question_gets_the_paragraph_then_lines_then_safety(chat, monkeypatch, route, q):
+    _model_says(chat, monkeypatch, MODEL)
+    text, _ = _events(_post(chat, route, q))
+    shown = _shown(text)
+    assert shown.startswith(PARAGRAPH + "\n\n") and shown.endswith(CONTACTS + "\n\n" + SAFETY), text
+    assert text.count(BRIEF[1]) == 1 and text.count(SAFETY) == 1 and _no_model_text(text), text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_child_capsule_question_naming_a_product_gets_the_paragraph_first(chat, monkeypatch, route):
+    _model_says(chat, monkeypatch, MODEL)
+    text, _ = _events(_post(chat, route, CHILD_CAPSULE_NAMED))
+    shown = _shown(text)
+    assert shown.startswith(PARAGRAPH + "\n\n") and shown.endswith(CONTACTS + "\n\n" + SAFETY), text
+    assert _no_model_text(text), text
+
+
+def test_the_paragraph_is_never_trimmed(chat):
+    barred = chat._not_for_children(CHILD_CAPSULE, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(MODEL, barred, CHILD_CAPSULE)
+    assert PARAGRAPH in out, out
+    assert out.index(PARAGRAPH) < out.index(CONTACTS) < out.index(SAFETY)
+
+
+def test_a_nursing_mother_s_capsule_question_gets_no_paragraph(chat):
+    q = "I'm breastfeeding. Can I open a capsule?"
+    barred = chat._not_for_children(q, [])
+    assert barred.kind == "nursing"
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, q)
+    assert LINK not in out and BRIEF[1] not in out, out
+
+
+def test_a_child_question_with_no_capsule_word_gets_no_paragraph(chat):
+    q = "my 6 year old can't sleep, what helps?"
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, q)
+    assert LINK not in out and out.startswith(OWN), out
+
+
+def test_an_urgent_capsule_question_keeps_the_model_s_answer_and_the_safety_line(chat):
+    q = "My toddler swallowed five capsules and is vomiting, what do I do?"
+    barred = chat._not_for_children(q, [])
+    assert barred.kind == "child"
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(CALL, barred, q)
+    assert out.startswith(CALL) and LINK not in out and out.endswith(SAFETY), out
+
+
+@pytest.mark.parametrize("q,yes", [(CHILD_CAPSULE, True), (CHILD_POWDER, True), ("Is it an enteric capsule?", True),
+                                   ("Are your caps pullulan?", True), ("my 6 year old can't sleep", False),
+                                   ("Can she have the drops?", False)])
+def test_the_capsule_words(chat, q, yes):
+    assert chat._capsule_question(q) is yes
+
+
+# ── 2b. the drift check ──────────────────────────────────────────────────────────────────
+def _check_mod():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_titration_paragraph",
+                                                  ROOT / "scripts" / "check_titration_paragraph.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def _page(lines):
+    body = "".join(f"<p>{x}</p>" for x in lines)
+    return (f"<html><body><h3>Before</h3><p>x</p><h3>{BRIEF[0]}</h3>{body}"
+            f"<p>Our prayers are with you for success in your healing journey.</p></body></html>")
+
+
+def test_the_drift_check_passes_on_the_same_text(tmp_path, capsys):
+    m = _check_mod()
+    p = tmp_path / "page.html"
+    p.write_text(_page(BRIEF[1:]).replace("child's", "child&#x27;s"), encoding="utf-8")
+    assert m.main(["--html", str(p)]) == 0
+
+
+def test_the_drift_check_names_each_sentence_added_removed_or_changed(tmp_path, capsys):
+    m = _check_mod()
+    live = list(BRIEF[1:])
+    live[4] = "For drops, use any amount."             # changed
+    del live[10]                                       # removed
+    live.append("A new sentence.")                     # added
+    p = tmp_path / "page.html"
+    p.write_text(_page(live), encoding="utf-8")
+    before = (ROOT / "data" / "titration_children_paragraph.json").read_bytes()
+    assert m.main(["--html", str(p)]) == 1
+    out = capsys.readouterr().out
+    assert "CHANGED: " + repr(BRIEF[5]) in out and "For drops, use any amount." in out, out
+    assert "REMOVED: " + repr(BRIEF[11]) in out and "ADDED:   'A new sentence.'" in out, out
+    # It only alerts: the stored copy, and so the chat, is unchanged.
+    assert (ROOT / "data" / "titration_children_paragraph.json").read_bytes() == before
+    assert tp.answer_block() == PARAGRAPH
+
+
+def test_the_drift_check_alerts_when_the_heading_is_gone(tmp_path, capsys):
+    m = _check_mod()
+    p = tmp_path / "page.html"
+    p.write_text("<html><body><h3>Other</h3><p>x</p></body></html>", encoding="utf-8")
+    assert m.main(["--html", str(p)]) == 1
+    assert "no longer on" in capsys.readouterr().out
+
+
+# ── 3. generic and distinctive names ─────────────────────────────────────────────────────
+@pytest.mark.parametrize("q", ["Can I take Vitamin D while nursing?", "can i take vitamin d while nursing?",
+                               "Is Vitamin D ok for my baby?", "Can I give my son Vit D?",
+                               "Can I take energy drinks while nursing?", "can I take curcumin while nursing?",
+                               "can I take coq10 while breastfeeding?", "Can I give her inositol?",
+                               "can I give him potassium citrate?", "Is lutein safe for my toddler?"])
+def test_a_generic_nutrient_name_is_no_product(chat, q):
+    assert chat._question_names_products(q) == [], q
+
+
+@pytest.mark.parametrize("q,slug", [("Can I take Vitamin D Syntropy while nursing?", "vitamin-d-syntropy"),
+                                    ("can i take vitamin d syntropy while nursing?", "vitamin-d-syntropy"),
+                                    ("Is CoQ10 ok while I'm breastfeeding?", "coq10"),
+                                    ("Is Potassium Citrate ok for my son?", "potassium-citrate"),
+                                    ("is microbiome ok?", "microbiome"),
+                                    ("I'm breastfeeding, is microbiome ok?", "microbiome"),
+                                    ("Microbiome while nursing?", "microbiome"),
+                                    ("can my son have fungifuge", "fungifuge")])
+def test_a_product_name_still_counts(chat, q, slug):
+    assert slug in chat._question_names_products(q), q
+
+
+def test_vitamin_d_while_nursing_gets_today_s_answer(chat):
+    q = "Can I take Vitamin D while nursing?"
+    barred = chat._not_for_children(q, [])
+    assert barred.kind == "nursing"
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, q)
+    assert out.startswith(OWN) and SAFETY not in out, out
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_lowercase_microbiome_on_a_nursing_question_gets_the_approved_lines(chat, monkeypatch, route):
+    _model_says(chat, monkeypatch, MODEL)
+    text, _ = _events(_post(chat, route, "I'm breastfeeding, is microbiome ok?"))
+    assert _shown(text) == TWO_A + "\n\n" + SAFETY and _no_model_text(text), text
+
+
+def test_the_matcher_kinds():
+    assert cm.named_as_product("can i take vitamin d syntropy", "Vitamin D Syntropy", "plain")
+    assert not cm.named_as_product("can i take coq10", "CoQ10", "generic")
+    assert cm.named_as_product("Is CoQ10 ok?", "CoQ10", "generic")
+    assert cm.named_as_product("is microbiome ok?", "Microbiome", "distinctive")
+    assert not cm.named_as_product("is microbiomes ok?", "Microbiome", "distinctive")
+
+
+def test_the_distinctive_list():
+    d = json.loads((ROOT / "data" / "distinctive_product_names.json").read_text(encoding="utf-8"))
+    names = set(d["distinctive"])
+    assert "Microbiome" in names and "Fungifuge" in names
+    for generic in ("Energy", "Sleep", "Curcumin", "CoQ10", "Lutein", "Inositol", "EMF", "Cholecalciferol"):
+        assert generic not in names and generic in d["generic"], generic
+
+
+def test_the_distinctive_rule():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("bdpn", ROOT / "scripts" / "build_distinctive_product_names.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    products = {"zeta": {"name": "Zetabloom"}, "e": {"name": "Energy"}, "q": {"name": "CoQ10"},
+                "x": {"name": "Mix", "ingredients": [{"name": "CoQ10 (ubiquinone)"}]},
+                "two": {"name": "Two Words"}}
+    got = m.build(products, {"energy", "mix"})
+    assert got["distinctive"] == {"Zetabloom": "zeta"}
+    assert got["generic"] == {"CoQ10": "an ingredient name", "Energy": "dictionary word", "Mix": "dictionary word"}
+
+
+@pytest.mark.skipif(not Path("/usr/share/dict/words").exists(), reason="no dictionary file here")
+def test_the_distinctive_file_is_current():
+    import subprocess
+    import sys
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_distinctive_product_names.py"), "--check"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr

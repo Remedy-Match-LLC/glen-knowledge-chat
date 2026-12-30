@@ -13,7 +13,7 @@ from flask import g
 
 from dashboard import caution_match as cm
 from dashboard import child_nursing_allowlist as al
-from tests.test_card_1669_mother_answer import ROUTES, _model_says, _once, _shows_2a, chat  # noqa: F401
+from tests.test_card_1669_mother_answer import _less_safety, ROUTES, _model_says, _once, _shows_2a, chat  # noqa: F401
 from tests.test_scoped_answers import _events, _post, appmod  # noqa: F401
 
 # Verbatim from the live answers.
@@ -193,7 +193,7 @@ def test_a_breastfeeding_child_and_a_product_not_for_children_gets_no_2a(chat):
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail("Rest early.", barred, q)
-    assert not _shows_2a(out) and out.endswith("\n\n".join(al.CONTACT_LINES)), out
+    assert not _shows_2a(out) and _less_safety(out).endswith("\n\n".join(al.CONTACT_LINES)), out
 
 
 @pytest.mark.parametrize("ask", ["Can I give her Vit D Syntropy?", "Can I give her Vitamin D?",
@@ -204,7 +204,7 @@ def test_any_alias_of_a_product_that_limits_a_child_withholds_2a(chat, ask):
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail("Rest early.", barred, q)
-    assert not _shows_2a(out) and out.endswith("\n\n".join(al.CONTACT_LINES)), out
+    assert not _shows_2a(out) and _less_safety(out).endswith("\n\n".join(al.CONTACT_LINES)), out
 
 
 @pytest.mark.parametrize("slug,counts", [("crystalline-clarity", True), ("vein-support", True),

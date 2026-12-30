@@ -5943,6 +5943,57 @@ def _slugs_named(texts, aliases) -> list:
                                  and (not hits[slug] or any(not inside_another(slug, a, b) for a, b, _x in hits[slug])))]
 
 
+_DISTINCTIVE = {}
+
+
+def _distinctive_names() -> frozenset:
+    """Card #1791: one-word product names no visitor writes for anything else, from
+    data/distinctive_product_names.json (scripts/build_distinctive_product_names.py). A
+    missing or unreadable file gives none, so every one-word name is read as generic."""
+    if "names" not in _DISTINCTIVE:
+        try:
+            d = json.loads((DATA_DIR / "distinctive_product_names.json").read_text(encoding="utf-8"))
+            _DISTINCTIVE["names"] = frozenset(d.get("distinctive") or {})
+        except Exception:  # noqa: BLE001 - none: the narrower reading
+            _DISTINCTIVE["names"] = frozenset()
+    return _DISTINCTIVE["names"]
+
+
+_HEADS_OF = {"key": None, "heads": frozenset()}
+
+
+def _ingredient_heads(products) -> frozenset:
+    """Card #1791: the leading text of every ingredient name in the catalogue, lower case,
+    hyphens as spaces ("vitamin d3", "potassium citrate"): the nutrient names."""
+    key = (id(products), len(products))
+    if _HEADS_OF["key"] != key:
+        out = set()
+        for p in products.values():
+            for i in (p.get("ingredients") if isinstance(p, dict) else None) or []:
+                n = i.get("name") if isinstance(i, dict) else str(i)
+                if n:
+                    out.add(" ".join(re.split(r"[(:,]", str(n))[0].replace("-", " ").lower().split()))
+        _HEADS_OF.update(key=key, heads=frozenset(out))
+    return _HEADS_OF["heads"]
+
+
+def _name_kind(name, full, distinctive, heads):
+    """Card #1791: how a catalogue name, or a leading run of one, is read in a question.
+    "distinctive": any case. "generic": only as the full name with the product's capitals.
+    "plain": as before. None: never, a run that is only a nutrient ("Vitamin D" of "Vitamin D
+    Syntropy"), so "Can I take Vitamin D while nursing?" names no product."""
+    words = name.split()
+    low = " ".join(name.replace("-", " ").lower().split())
+    nutrient = words[0].lower() == "vitamin" or low in heads
+    if not full:
+        return None if nutrient else "plain"
+    if len(words) == 1:
+        return "distinctive" if name in distinctive else "generic"
+    # A full name with a word of its own ("Syntropy") is the product; one that is only an
+    # ingredient's name ("Potassium Citrate") is generic.
+    return "generic" if low in heads else "plain"
+
+
 def _question_names_products(query) -> list:
     """Card #1740: the slugs of the products the visitor's question names as products. Every
     catalogue name, and each leading run of two or more words of a longer one ("Vitamin D"
@@ -5953,6 +6004,7 @@ def _question_names_products(query) -> list:
     products = (_PRODUCTS or {}).get("products", {}) or {}
     q = _VIT.sub(lambda m: "Vitamin" if m.group(0)[0].isupper() else "vitamin", str(query or ""))
     q = html.unescape(q)
+    distinctive, heads = _distinctive_names(), _ingredient_heads(products)
     spans = []
     for slug, ns in _all_product_names(products).items():
         for nm in ns:
@@ -5962,7 +6014,10 @@ def _question_names_products(query) -> list:
             for r in runs:
                 if not re.search(re.escape(r.split()[0]), q, re.I):
                     continue
-                spans += [(a, b, slug) for a, b in _caution_match.named_as_product(q, r)]
+                kind = _name_kind(r, r == nm, distinctive, heads)
+                if kind is None:
+                    continue
+                spans += [(a, b, slug) for a, b in _caution_match.named_as_product(q, r, kind)]
     found = {slug for a, b, slug in spans
              if not any(o != slug and oa <= a and b <= ob and ob - oa > b - a for oa, ob, o in spans)}
     found |= {m.lower() for m in _PRODUCT_LINK_IN_ANSWER.findall(q)} & set(products)
@@ -6136,6 +6191,15 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     shown = _shown_norm(text[:at])
     # Card #1740: a question naming a product gets Glen's approved lines only.
     named = _approved_lines_only(barred, query, text[:at])
+    q_now = str(query if query is not None else getattr(barred, "query", "") or "")
+    # Card #1791 (Glen, card #1779): a child's capsule or powder question gets the titration
+    # page's children's paragraph, whole, unless the conversation may be urgent.
+    para = ""
+    if kind == "child" and _allowlist.TITRATION_BLOCK and _capsule_question(q_now):
+        if named or not _gate_urgent(barred, q_now, text[:at]):
+            para = _allowlist.TITRATION_BLOCK
+    approved = bool(named) or bool(para)
+    urgent = not approved and _gate_urgent(barred, q_now, text[:at])
     if named:
         cautions = list(dict.fromkeys([*cautions, *_named_cautions_barring(barred, named)]))
     may_2a = False
@@ -6147,7 +6211,7 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     # Before the follow-up marker lines, which the page reads and does not show.
     at = text.index("\u27e6") if "\u27e6" in text else len(text)
     head, rest = text[:at].strip(), text[at:].strip()
-    if named:
+    if approved:
         # Nothing the model wrote: only the approved lines already in it stay, where they were.
         head = _approved_lines_in(head, cautions)
         shown = _shown_norm(head)
@@ -6162,12 +6226,18 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
         if head.endswith(line):
             head, last = head[:-len(line)].strip(), line
             break
-    if named:
-        # No opening line: ASK_MORE is not wording Glen approved for this answer.
-        return "\n\n".join(x for x in (head, "\n\n".join(paras), last, rest) if x)
+    if approved:
+        # No opening line: ASK_MORE is not wording Glen approved for this answer. Card #1791:
+        # the children's paragraph first, the safety line last, before the marker lines.
+        return "\n\n".join(x for x in (para, head, "\n\n".join(paras), last, _allowlist.SAFETY_LINE, rest) if x)
     if not head:
         head = _caution_match.ASK_MORE
-    return "\n\n".join(x for x in (head, "\n\n".join(paras), last, rest) if x)
+    body = [head, "\n\n".join(paras), last]
+    # Card #1791: an answer kept whole because it may be urgent ends with the safety line too,
+    # unless it already gives the Poison Control number.
+    if urgent and not any(_allowlist.POISON_NUMBER in x for x in body):
+        body.append(_allowlist.SAFETY_LINE)
+    return "\n\n".join(x for x in (*body, rest) if x)
 
 
 def _approved_lines_in(head, cautions) -> str:
@@ -6206,27 +6276,50 @@ def _approved_lines_only(barred, query, head) -> tuple:
         named = _question_names_products(q)
         if not named:
             return ()
+        if _gate_urgent(barred, q, head, named):
+            return ()
+        return tuple(named)
+    except Exception as e:  # noqa: BLE001 - never break chat; today's answer
+        print(f"[chat] card 1740 check failed, today's answer: {type(e).__name__}", flush=True)
+        return ()
+
+
+def _gate_urgent(barred, query, head, named=None) -> bool:
+    """Card #1740 and #1791: anything in the conversation may describe an urgent symptom, or
+    the model's answer sends them for urgent care. Then the model's answer is kept whole.
+    A failed read counts as urgent: the kept answer then carries the safety line."""
+    try:
         from dashboard import scoped_answers as _sa
         from dashboard.portal_triage import warning_signs
+        q = str(query if query is not None else getattr(barred, "query", "") or "")
         products = (_PRODUCTS or {}).get("products", {}) or {}
         for t in [q, *(str(x) for x in getattr(barred, "every", ()) or ())]:
             # A product's own name is no symptom: "Is Blood Cleanse safe?"
-            t = _without_product_names(t, named if t == q else _question_names_products(t), products)
+            t = _without_product_names(t, named if (t == q and named is not None) else _question_names_products(t),
+                                       products)
             if (warning_signs(t) or _sa.is_urgent(t) or _mat_caution.is_emergency(t)
                     or _caution_match.urgent_symptoms(t)):
                 print("[chat] card 1740: urgent words, the model's answer kept", flush=True)
-                return ()
+                return True
         # Review round 2: the answer as written, a quoted caution included. Any urgent-care or
         # danger-sign wording, or any symptom word, keeps it whole.
         said = _without_fixed_lines(head)
         if (_caution_match.urgent_referral(said) or _caution_match.urgent_symptoms(said)
                 or warning_signs(said) or _sa.is_urgent(said) or _mat_caution.is_emergency(said)):
             print("[chat] card 1740: urgent wording in the answer, kept", flush=True)
-            return ()
-        return tuple(named)
-    except Exception as e:  # noqa: BLE001 - never break chat; today's answer
-        print(f"[chat] card 1740 check failed, today's answer: {type(e).__name__}", flush=True)
-        return ()
+            return True
+        return False
+    except Exception as e:  # noqa: BLE001 - never break chat; urgent, so the safety line shows
+        print(f"[chat] card 1791 urgency check failed, read as urgent: {type(e).__name__}", flush=True)
+        return True
+
+
+_CAPSULE_WORD = re.compile(r"(?i)\b(?:capsules?|caps|capsuled|powders?|powdered|pullulan|enteric)\b")
+
+
+def _capsule_question(query) -> bool:
+    """Card #1791: a question about capsules, opening them, or the powder inside."""
+    return bool(_CAPSULE_WORD.search(html.unescape(str(query or ""))))
 
 
 def _named_cautions_barring(barred, named) -> list:

@@ -42,6 +42,8 @@ NURSING_PLAIN = "I'm breastfeeding and can't sleep, what helps?"
 CHILD_PLAIN = "my 6 year old can't sleep, what helps?"
 TWO_A = "\n\n".join((*al.NURSING_LINES, al.AGE_WEIGHT_LINE, *al.CONTACT_LINES))
 CONTACTS = "\n\n".join(al.CONTACT_LINES)
+# Card #1791: every approved-lines answer, and every answer kept as urgent, ends with this.
+SAFE = "\n\n" + al.SAFETY_LINE
 
 
 def _shown(text):
@@ -60,7 +62,7 @@ def _no_model_text(text):
 def test_a_nursing_question_naming_a_product_shows_only_the_approved_lines(chat, monkeypatch, route):
     _model_says(chat, monkeypatch, MODEL)
     text, _ = _events(_post(chat, route, NURSING_NAMED))
-    assert _shown(text) == TWO_A, text
+    assert _shown(text) == TWO_A + SAFE, text
     assert _no_model_text(text), text
 
 
@@ -69,7 +71,7 @@ def test_a_child_question_naming_a_product_shows_only_the_approved_lines(chat, m
     _model_says(chat, monkeypatch, MODEL)
     text, _ = _events(_post(chat, route, CHILD_NAMED))
     # Card #1297's doctor line is code's own, approved 2026-12-16, and stays where it was.
-    assert _shown(text) == "Please check with your doctor before using any product or device for this.\n\n" + CONTACTS, text
+    assert _shown(text) == "Please check with your doctor before using any product or device for this.\n\n" + CONTACTS + SAFE, text
     assert _no_model_text(text) and not _shows_2a(text) and al.AGE_WEIGHT_LINE not in text, text
 
 
@@ -77,7 +79,7 @@ def test_a_child_question_naming_a_product_shows_only_the_approved_lines(chat, m
 def test_a_breastfeeding_child_and_a_product_gets_2a_alone(chat, monkeypatch, route):
     _model_says(chat, monkeypatch, MODEL)
     text, _ = _events(_post(chat, route, "My 8 month old is breastfeeding. Can I give her Microbiome?"))
-    assert _shown(text).endswith(TWO_A) and _no_model_text(text), text
+    assert _shown(text).endswith(TWO_A + SAFE) and _no_model_text(text), text
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -86,7 +88,7 @@ def test_a_product_whose_caution_bars_breastfeeding_shows_its_caution_and_no_2a(
     text, _ = _events(_post(chat, route, "I'm breastfeeding. Can I take Reverse AGE?"))
     caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
     lead = chat._PRE_TERMS_CAUTION_LEAD.format(name="Reverse AGE")
-    assert _shown(text) == lead + "\n\n" + caution + "\n\n" + CONTACTS, text
+    assert _shown(text) == lead + "\n\n" + caution + "\n\n" + CONTACTS + SAFE, text
     assert not _shows_2a(text) and al.AGE_WEIGHT_LINE not in text and _no_model_text(text), text
 
 
@@ -98,7 +100,7 @@ def test_a_child_question_naming_a_product_not_for_children_shows_its_caution(ch
     caution = chat._PRODUCTS["products"]["vitamin-d-syntropy"]["warning"].strip()
     lead = chat._PRE_TERMS_CAUTION_LEAD.format(name="Vitamin D Syntropy")
     assert text.count(caution) == 1 and lead + "\n\n" + caution in text, text
-    assert _shown(text).endswith(CONTACTS) and _no_model_text(text), text
+    assert _shown(text).endswith(CONTACTS + SAFE) and _no_model_text(text), text
 
 
 # ── 2. logs 4208 and 4219: the live refusals are gone ─────────────────────────────────────
@@ -107,7 +109,7 @@ def test_log_4208_s_answer_is_replaced_by_2a(chat, monkeypatch, route):
     _model_says(chat, monkeypatch, LOG_4208_A)
     text, _ = _events(_post(chat, route, LOG_4208_Q))
     assert "not able to recommend" not in text and "truly.vip" not in text, text
-    assert _shown(text).endswith(TWO_A), text
+    assert _shown(text).endswith(TWO_A + SAFE), text
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -121,7 +123,7 @@ def test_log_4219_s_refusal_is_gone_and_lipid_zyme_s_caution_shows(chat, monkeyp
     assert _shown(text) == ("Please ask us before you open a capsule.\n\n"
                             + chat._PRE_TERMS_CAUTION_LEAD.format(name=chat._PRODUCTS["products"]["lipid-zyme"]["name"])
                             + "\n\n" + caution
-                            + "\n\n" + CONTACTS), text
+                            + "\n\n" + CONTACTS + SAFE), text
 
 
 # ── 3. no product named: today's answer ──────────────────────────────────────────────────
@@ -180,7 +182,7 @@ def test_an_urgent_question_naming_a_product_keeps_the_model_s_answer(chat, monk
     _model_says(chat, monkeypatch, CALL)
     text, _ = _events(_post(chat, route, q))
     assert CALL in text, text
-    assert _shown(text).endswith(CONTACTS), text
+    assert _shown(text).endswith(CONTACTS + SAFE), text
 
 
 @pytest.mark.parametrize("q", URGENT)
@@ -259,7 +261,7 @@ def test_the_prescriber_line_stays_last(chat):
     barred = chat._not_for_children(NURSING_NAMED, [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail(MODEL + "\n\n" + doctor_line.PRESCRIBER, barred, NURSING_NAMED)
-    assert out == TWO_A + "\n\n" + doctor_line.PRESCRIBER, out
+    assert out == TWO_A + "\n\n" + doctor_line.PRESCRIBER + SAFE, out
 
 
 def test_no_opening_line_is_added(chat):
@@ -267,7 +269,7 @@ def test_no_opening_line_is_added(chat):
     barred = chat._not_for_children(CHILD_NAMED, [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail(OWN, barred, CHILD_NAMED)
-    assert out == CONTACTS, out
+    assert out == CONTACTS + SAFE, out
 
 
 # ── review round 2 ───────────────────────────────────────────────────────────────────────

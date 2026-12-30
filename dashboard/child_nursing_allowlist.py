@@ -89,7 +89,28 @@ CONTACT_LINES = (
     "If you would rather talk, or get no reply, call our office at (808) 217-9647 (Hawai'i time).",
 )
 
-FIXED_LINES = (*NURSING_LINES, AGE_WEIGHT_LINE, *CONTACT_LINES)
+# Card #1791 (Glen approved the new design for card #1740). Every approved-lines answer on the
+# child and nursing paths ends with this line, written by code whatever the question says.
+SAFETY_LINE = ("If your child may have swallowed something and you need urgent support, call Poison "
+               "Control at 1-800-222-1222 or your doctor now. In an emergency, call 911.")
+POISON_NUMBER = "1-800-222-1222"
+
+
+def _titration_block() -> str:
+    try:
+        from dashboard import titration_paragraph
+        return titration_paragraph.answer_block()
+    except Exception:  # noqa: BLE001 - no paragraph, never a broken import
+        return ""
+
+
+# Card #1791 (Glen, card #1779): the titration page's children's paragraph, whole, then its
+# link. Empty when the stored copy fails its hash.
+TITRATION_BLOCK = _titration_block()
+# Lines code writes that never go back to the model and are taken out before a re-pass.
+CODE_LINES = tuple(x for x in (TITRATION_BLOCK, SAFETY_LINE) if x)
+
+FIXED_LINES = (*NURSING_LINES, AGE_WEIGHT_LINE, *CONTACT_LINES, *CODE_LINES)
 
 
 def gate_tail(kind, allowed=(), cautions=(), may_2a=True) -> list:

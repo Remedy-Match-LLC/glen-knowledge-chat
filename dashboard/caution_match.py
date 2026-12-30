@@ -730,24 +730,35 @@ _TAKEN = (r"(?:take|taking|took|give|giving|gave|use|using|try|trying|tried|buy|
 _OBJECT = r"(?:(?:him|her|them|the|your|some|my|our|his|their)(?: \w+)? )?"
 
 
-def named_as_product(text, name) -> list:
+def named_as_product(text, name, kind="plain") -> list:
     """Card #1740, review round 2: [(start, end)] of each place the text names this product as
     a product, never as an everyday phrase. Written with the name's own capitals ("Heart
     Health", "Vitamin D Syntropy"), a one-word name inside a sentence and not at its start,
     or after a word for taking it ("take reverse age", "give her vitamin d syntropy").
     "improve my heart health", "can vitamin D help" and "sleep deprivation" name nothing.
-    The gate's own test (asked_about) must agree as well."""
+    The gate's own test (asked_about) must agree as well.
+
+    Card #1791: `kind` "generic" is a nutrient or everyday name ("Vitamin D", "CoQ10",
+    "Sleep"): only its own capitals count, never after a taking word, so "Can I take vitamin
+    d" names nothing. `kind` "distinctive" is a one-word name no visitor writes for anything
+    else ("Microbiome"): any case counts, anywhere, as a whole word, with no asked_about."""
     raw = str(text or "").replace("\u2122", "")
     words = [w for w in re.split(r"[\s-]+", str(name or "").replace("\u2122", "").strip()) if w]
-    if not words or not asked_about(raw, " ".join(words)):
+    if not words:
         return []
     body = r"[\s-]*".join(map(re.escape, words))
+    if kind == "distinctive":
+        # No everyday phrase to tell apart, so no asked_about: "Microbiome while nursing?"
+        return sorted({m.span() for m in re.finditer(r"(?i)(?<![\w-])" + body + r"(?![\w-])", raw)})
+    if not asked_about(raw, " ".join(words)):
+        return []
     end = _WORD_ONLY if len(words) == 1 else r"(?!\w)"
     spans = []
     if any(c.isupper() for c in "".join(words)):
         lead = r"(?<=[\w,\"'\u2019] )[\"'\u201c]?" if len(words) == 1 else r"(?<!\w)"
         spans += [m.span() for m in re.finditer(lead + "(" + body + ")" + end, raw)]
-    spans += [m.span(1) for m in re.finditer(r"(?i)\b" + _TAKEN + " " + _OBJECT + "(" + body + ")" + end, raw)]
+    if kind != "generic":
+        spans += [m.span(1) for m in re.finditer(r"(?i)\b" + _TAKEN + " " + _OBJECT + "(" + body + ")" + end, raw)]
     return sorted(set(spans))
 
 
