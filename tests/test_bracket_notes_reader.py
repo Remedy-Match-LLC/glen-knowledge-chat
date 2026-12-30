@@ -219,7 +219,19 @@ def test_the_biofield_writer_cleans_a_string_row_too():
 _QUERCETIN_GONE = (
     "The chemical structure of quercetin was identified in 1910 by Milobedzka and Lampe",
     "revealing its potential in treating approximately 80 diseases",
+    # Third sentence, and the batch below (2026-12-30): dates, cut-off sentences and a
+    # treatment claim, deleted whole. Silymarin loses only its date clause.
+    "Its discovery dates back to 1815 when Vogel and Pelletier",
+    "UTI Treatment:",
+    "making it a subject of significant scientific interest",
+    "potential in treating various neurological and metabolic disorders",
+    "Fulvic acid was first isolated in 1919",
+    "It was first identified in 1936 by George Wald",
+    "Its discovery dates back to 1910 when it was first isolated from tomatoes",
+    "First discovered in 1959",
 )
+_TRIMMED = ("quercetin-dihydrate", "dmannose-syntropy", "alcar", "fulvic-acid", "lutein",
+            "lycopene", "silymarin")
 
 
 def test_the_two_quercetin_sentences_reach_no_reader():
@@ -247,9 +259,17 @@ def test_a_reapply_of_the_enrichment_does_not_restore_them(tmp_path, monkeypatch
     for _ in range(2):
         ae.main()
         with open(tmp_path / "products.json", encoding="utf-8") as f:
-            runs.append(json.load(f)["products"]["quercetin-dihydrate"]["description"])
-    assert runs[0] == runs[1] == _products()["quercetin-dihydrate"]["description"]
-    assert not any(s in runs[0] for s in _QUERCETIN_GONE)
+            runs.append(json.load(f)["products"])
+    for slug in _TRIMMED:
+        want = _products()[slug]["description"]
+        assert runs[0][slug]["description"] == runs[1][slug]["description"] == want, slug
+        assert not any(s in want for s in _QUERCETIN_GONE), slug
+
+
+def test_silymarin_keeps_its_sentence_without_the_date():
+    d = _products()["silymarin"]["description"]
+    assert ("Silybin was identified as the first member of a new family of natural compounds "
+            "called flavonolignans") in d
 
 
 # ---- round 3 (blind review of c87b60fc, 2026-12-30) ---------------------------------
