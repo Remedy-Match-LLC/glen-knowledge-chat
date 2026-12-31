@@ -17,7 +17,8 @@ from tests.test_dose_above_order import KEY, _fn, _node, _page, _src, _DOM
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # origin/main when this change was made: #2512 merged, wording still empty.
 PINNED = "fb841b40bae14aa0d5d1e90be313fe6e1abf9c49"
-HEADING = "Sacramental Healing"
+# With its colon, as on the labels (coordinator relaying Glen, card 1832).
+HEADING = "Sacramental Healing:"
 # Glen's approved text, card 1832. Word for word: do not edit without his yes.
 APPROVED = {
     "sustain": "1 capsule a day with dinner, or as guided.",
@@ -26,6 +27,14 @@ APPROVED = {
                     "Synergistic with Microbiome."),
 }
 CHANGED = {"directions", "directions_label"}
+# The whole line as the page prints it, written out in full.
+RENDERED = {
+    "sustain": "Sacramental Healing: 1 capsule a day with dinner, or as guided.",
+    "vital-energy-be": ("Sacramental Healing: 1 capsule daily with lunch, or as guided. "
+                        "Synergistic with Microbiome."),
+    "rise--shine": ("Sacramental Healing: 1 capsule daily in the morning with food, or as "
+                    "guided. Synergistic with Microbiome."),
+}
 
 
 @pytest.fixture
@@ -147,6 +156,7 @@ def test_rendered_dose_line_is_exact(appmod, slug):
     assert out["label"] == HEADING
     assert out["n"] == 1
     assert out["text"] == HEADING + " " + APPROVED[slug]
+    assert out["text"] == RENDERED[slug]
     assert "Suggested use" not in out["text"]
 
 
@@ -159,4 +169,4 @@ def test_whats_inside_shows_the_same_line(appmod, slug):
     console.log(JSON.stringify(w.kids.filter(function(k){
       return k.className==='sp-ing-directions'}).map(flat)));
     """
-    assert _node(js, json.dumps(body)) == [HEADING + " " + APPROVED[slug]]
+    assert _node(js, json.dumps(body)) == [RENDERED[slug]]
