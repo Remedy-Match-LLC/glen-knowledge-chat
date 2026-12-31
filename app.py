@@ -7417,11 +7417,25 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
         if barred or picks:
             print("[verbatim] gated visitor, ordinary path", flush=True)
             return ""
+        # As _fixed_answer (card 1740): a child or a nursing mother is left to the gate's own
+        # path even when no product is barred, so a wider allow-list never opens this one.
+        # A failed read raises, and the except below keeps the ordinary path.
+        child, nursing = _gate_audience(query_text, prior_user)
+        if child or nursing:
+            print("[verbatim] child or nursing, left to the gate", flush=True)
+            return ""
         products = (_PRODUCTS or {}).get("products", {}) or {}
         answer = _va.compose(meta, products, _catalog_page_url, linked=not gated)
         if not answer:
             return ""
+        # A product's approved caution is pointed to, never written out, as _scoped_reply
+        # does. Only products in the record's own map: no catalogue lookup.
+        mapped = dict.fromkeys(_va.product_map(meta, products).values())
+        links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in mapped
+                 if products[s].get("chat_caution") and products[s].get("warning")]
         tail = _closing_lines(query_text, answer, prior_user, _last_reply(turns))
+        if links and _PRE_TERMS_CAUTION_LEAD.split("{")[0] not in tail:
+            answer += "\n\nPlease read the caution before you use it: " + " or ".join(links) + "."
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[verbatim] skipped: {e!r}", flush=True)
         return ""

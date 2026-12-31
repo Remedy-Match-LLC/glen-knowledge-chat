@@ -250,6 +250,14 @@ def _link(name, slug):
     return f"[{name}]({app._catalog_page_url(slug)})"
 
 
+POINTER = "\n\nPlease read the caution before you use it: "
+
+
+def _body(got):
+    """The served text before code's caution pointer."""
+    return got.split(POINTER)[0]
+
+
 def test_apoptosis_is_never_guessed_and_angiostasis_links_to_its_own_page(index, no_tail):
     # The live answers linked Apoptosis to Apoptogenesis every time and Angiostasis once to
     # AngiogenX. Only the record's map decides; Apoptosis has no entry, so it stays plain.
@@ -258,7 +266,7 @@ def test_apoptosis_is_never_guessed_and_angiostasis_links_to_its_own_page(index,
     assert _link("Angiostasis", "angiostasis") in got
     assert "apoptogenesis" not in got and "angiogenx" not in got.lower()
     assert "[Apoptosis]" not in got and "Apoptosis," in got
-    assert got.replace(_link("Angiostasis", "angiostasis"), "Angiostasis") == BODY
+    assert _body(got).replace(_link("Angiostasis", "angiostasis"), "Angiostasis") == BODY
 
 
 def test_a_name_with_no_entry_prints_unlinked_even_when_the_catalogue_has_it(index, no_tail):
@@ -284,15 +292,82 @@ def test_an_inactive_product_is_printed_unlinked(index, no_tail, monkeypatch):
 def test_each_mapped_name_is_linked_once_on_whole_words(index, no_tail):
     index(_meta(serve_verbatim_products=json.dumps({"B17 Syntropy": "b17-syntropy",
                                                     "Breast Support": "breast-support"})))
-    got = app._verbatim_reply(QUESTION, VEC)
+    got = _body(app._verbatim_reply(QUESTION, VEC))
     assert got.count(_link("B17 Syntropy", "b17-syntropy")) == 1
     assert got.count("B17 Syntropy") == 2           # the second use stays plain
     assert got.count(_link("Breast Support", "breast-support")) == 1
 
 
 def test_a_gated_visitor_gets_no_links(index, no_tail):
+    # The body is unlinked. The caution pointer stays, as _scoped_reply gives it when gated.
     index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis"})))
-    assert app._verbatim_reply(QUESTION, VEC, gated=True) == BODY
+    got = app._verbatim_reply(QUESTION, VEC, gated=True)
+    assert _body(got) == BODY
+    assert got == BODY + POINTER + _link("Angiostasis", "angiostasis") + "."
+
+
+# ── Code's caution pointer, as on a scoped answer ─────────────────────────────
+
+def _caution(monkeypatch, slug, on):
+    products = dict(app._PRODUCTS["products"])
+    products[slug] = {**products[slug], "chat_caution": on, "warning": "Test caution text."}
+    monkeypatch.setitem(app._PRODUCTS, "products", products)
+
+
+def test_a_mapped_caution_product_gets_the_pointer(index, no_tail, monkeypatch):
+    _caution(monkeypatch, "breast-support", True)
+    _caution(monkeypatch, "angiostasis", False)
+    index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis",
+                                                    "Breast Support": "breast-support"})))
+    got = app._verbatim_reply(QUESTION, VEC)
+    name = app._coded_name(app._PRODUCTS["products"]["breast-support"], "breast-support")
+    assert got.endswith(POINTER + _link(name, "breast-support") + ".")
+    assert got.count(POINTER) == 1
+
+
+def test_no_pointer_without_a_mapped_caution_product(index, no_tail, monkeypatch):
+    _caution(monkeypatch, "angiostasis", False)
+    index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis"})))
+    assert POINTER not in app._verbatim_reply(QUESTION, VEC)
+    index(_meta())                                   # no map: no product named by code
+    assert app._verbatim_reply(QUESTION, VEC) == BODY
+
+
+def test_no_pointer_when_the_closing_lines_quote_the_caution(index, monkeypatch):
+    _caution(monkeypatch, "angiostasis", True)
+    tail = "\n\n" + app._PRE_TERMS_CAUTION_LEAD.format(name="Angiostasis") + "\n\nTest caution text."
+    monkeypatch.setattr(app, "_closing_lines", lambda *a, **k: tail)
+    index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis"})))
+    got = app._verbatim_reply(QUESTION, VEC)
+    assert POINTER not in got and got.endswith(tail)
+
+
+# ── The child and nursing gate ────────────────────────────────────────────────
+
+@pytest.mark.parametrize("audience", [(True, False), (False, True)])
+def test_a_child_or_nursing_visitor_is_left_to_the_gate(index, no_tail, monkeypatch, audience):
+    # Even with nothing barred (a future allow-list), as _fixed_answer does (card 1740).
+    monkeypatch.setattr(app, "_gate_barred", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(app, "_gate_audience", lambda *a, **k: audience)
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+def test_an_unread_audience_keeps_the_ordinary_path(index, no_tail, monkeypatch):
+    def _boom(*a, **k):
+        raise RuntimeError("model down")
+    monkeypatch.setattr(app, "_gate_barred", lambda *a, **k: ({}, {}))
+    monkeypatch.setattr(app, "_gate_audience", _boom)
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+def test_barred_products_keep_the_ordinary_path(index, no_tail, monkeypatch):
+    monkeypatch.setattr(app, "_gate_barred", lambda *a, **k: ({"b17-syntropy": ["B17 Syntropy"]}, {}))
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+def test_an_adult_question_passes_the_gate(index, no_tail, monkeypatch):
+    monkeypatch.setattr(app, "_gate_audience", lambda *a, **k: (False, False))
+    assert app._verbatim_reply(QUESTION, VEC) == BODY
 
 
 def test_an_unreadable_map_links_nothing():
@@ -320,3 +395,10 @@ def test_body_and_question_come_from_the_record():
     assert va.question_of(m) == QUESTION and va.body_of(m) == BODY
     assert va.body_of({"text": "QUESTION: only a question"}) == ""
     assert va.body_of({"text": "Plain approved text."}) == "Plain approved text."
+
+
+def test_same_question_is_exact_words_in_order():
+    assert va.same_question(QUESTION.upper().replace("?", ""), QUESTION)
+    assert not va.same_question(QUESTION + " She is 70.", QUESTION)
+    assert not va.same_question(QUESTION[:60], QUESTION)
+    assert not va.same_question("", "")
