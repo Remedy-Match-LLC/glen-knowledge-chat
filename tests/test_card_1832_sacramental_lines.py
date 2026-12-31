@@ -45,17 +45,18 @@ def _load(name):
     return d.get("products", d)
 
 
+def _git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+
+
 def _pinned(name):
-    r = subprocess.run(["git", "show", f"{PINNED}:data/{name}"], cwd=ROOT,
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        # Skipped only in a shallow checkout (CI fetches one commit). Any other git
-        # failure fails the test. The three records are pinned by hash below either way.
-        shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT,
-                                 capture_output=True, text=True).stdout.strip() == "true"
-        if shallow:
-            pytest.skip(f"shallow checkout: {PINNED[:8]} not fetched")
-        pytest.fail(f"cannot read {PINNED[:8]}:data/{name}: {r.stderr.strip()}")
+    """The file at PINNED. A shallow checkout (CI fetches one commit) fetches PINNED
+    first. Any failure to read it fails the test: it never skips."""
+    if _git("cat-file", "-e", f"{PINNED}^{{commit}}").returncode != 0:
+        f = _git("fetch", "--no-tags", "--depth=1", "origin", PINNED)
+        assert f.returncode == 0, f"cannot fetch {PINNED[:8]}: {f.stderr.strip()}"
+    r = _git("show", f"{PINNED}:data/{name}")
+    assert r.returncode == 0, f"cannot read {PINNED[:8]}:data/{name}: {r.stderr.strip()}"
     d = json.loads(r.stdout)
     return d.get("products", d)
 
