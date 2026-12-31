@@ -188,8 +188,15 @@ def test_perfect_skin_opens_with_nous_energys_sentence_byte_for_byte():
 
 # Nothing else changed
 
+# Keys other cards add to these records after this change, each pinned by its own test, so
+# the fingerprint stays about the blend: dose_visible (#2512, the dose line above Order).
+OTHER_CARDS_KEYS = ("dose_visible",)
+
+
 def _undo(slug, p):
     p = copy.deepcopy(p)
+    for k in OTHER_CARDS_KEYS:
+        p.pop(k, None)
     rows = p.pop("approved_rows")
     assert rows == [dict(BLEND, note=TEXT, approved="Glen, cards 1781, 1782 and 1795, 2026-12-30")]
     if slug in ADDED:
