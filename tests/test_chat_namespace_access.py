@@ -181,7 +181,8 @@ def test_hidden_entries_never_crowd_out_the_rest(monkeypatch):
 
 def test_other_stores_are_not_filtered_or_over_fetched(monkeypatch):
     app, asked = _store(monkeypatch, [T, "x:1"])
-    assert [m.id for m in app.query_ns([0.0], "websites", 8)] == [T, "x:1"]
+    # websites holds hidden entries since card 1830, so a store with none is used here.
+    assert [m.id for m in app.query_ns([0.0], "youtube-transcripts", 8)] == [T, "x:1"]
     assert asked[0]["top_k"] == 8
 
 
