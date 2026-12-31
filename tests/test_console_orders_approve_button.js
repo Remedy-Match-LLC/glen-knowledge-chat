@@ -28,7 +28,7 @@ assert.ok(unsure && unsure.includes("may or may not have saved"), "APPROVE_UNSUR
 function build(fetchImpl, document) {
   const env = { loads: 0, alerts: [] };
   const make = new Function("fetch", "load", "alert", "hdr", "document",
-    src + "\nvar APPROVING = {};\n" + unsure
+    src + "\nvar APPROVING = {};\nvar APPROVE_ERR = {};\n" + unsure
     + "\nreturn {approveBtn, approveInvoice, approvedWhen, isButtonApproval};");
   Object.assign(env, make(fetchImpl, () => { env.loads++; }, (m) => env.alerts.push(m),
     () => ({}), document));
@@ -94,6 +94,10 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
   assert.strictEqual(b.err.textContent,
     "This invoice changed after you opened it. Reload and check it again.");
   assert.strictEqual(b.slot.innerHTML, "", "a failure drew the approved state");
+  // A board reload that lands after the error redraws it, not an empty span.
+  const again = bad.approveBtn({ id: 8, needs_rae_approval: true, rae_approved: false,
+    rae_fingerprint: "def" });
+  assert.ok(again.includes("This invoice changed after you opened it."), again);
 
   // A network failure is an error too, never a silent nothing.
   const down = build(async () => { throw new Error("offline"); });

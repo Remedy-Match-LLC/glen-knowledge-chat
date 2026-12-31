@@ -69019,6 +69019,12 @@ def console_order_approve(oid):
                 # approval that stands (who and when).
                 return jsonify({"ok": True, "order_id": oid, "already_approved": not wrote,
                                 **_ia.state(order)})
+            # Retry only when this request wrote nothing because the same content was
+            # just approved another way. Never after a write: an ask-again that cleared
+            # it since must not be undone without a new click.
+            if (written or not _ia.is_approved(order)
+                    or order.get("rae_approved_fp") != _fp):
+                break
         return jsonify({"ok": False, "error": _ia.STALE}), 409
     finally:
         cx.close()

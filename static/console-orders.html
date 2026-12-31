@@ -848,9 +848,11 @@
       // A reload mid-request draws it in flight, wired, so a failure can restore it.
       + '<button onclick="approveInvoice('+id+',\''+fp+'\',this)"'
       + (APPROVING[id] ? ' disabled>Approving\u2026' : '>Approve') + '</button>'
-      + ' <span class="appr-err" style="color:#ff8080"></span></span>';
+      + ' <span class="appr-err" style="color:#ff8080">'+esc(APPROVE_ERR[id] || '')+'</span></span>';
   }
   var APPROVING = {};
+  // The last error per order, kept so a board reload that lands after it redraws it.
+  var APPROVE_ERR = {};
   var APPROVE_UNSURE = 'The connection dropped, so this may or may not have saved. Reload the page to check.';
   // The card on screen now: a board reload while the request ran replaces the card,
   // so the slot is found again by id rather than kept from the click.
@@ -864,6 +866,7 @@
     id = Number(id);
     if (APPROVING[id] || (btn && btn.disabled)) return;   // no double submit
     APPROVING[id] = true;
+    delete APPROVE_ERR[id];
     var clicked = btn && btn.parentNode;
     var err0 = clicked && clicked.querySelector('.appr-err');
     if (btn){ btn.disabled = true; btn.textContent = 'Approving\u2026'; }
@@ -894,6 +897,7 @@
     // The card on screen already shows an approval (a reload drew it): leave it be.
     if (slot && slot.getAttribute('data-state') === 'approved') return;
     var msg = (res && res.error) || 'Could not approve this invoice.';
+    APPROVE_ERR[id] = msg;
     var b = slot && slot.querySelector('button');
     var err = slot && slot.querySelector('.appr-err');
     if (b){ b.disabled = false; b.textContent = 'Approve'; }

@@ -1547,3 +1547,27 @@ def test_a_console_approve_that_loses_to_another_path_retries(env, monkeypatch):
     o = env["order"](oid)
     assert o["rae_approved_via"] == "console-button" and o["rae_approved_by"] == "rae"
     assert calls["n"] == 2
+
+
+def test_an_ask_again_after_the_write_is_never_undone_by_a_retry(env, monkeypatch):
+    # Round 2: the approval commits, an ask-again clears it before the read-back. The
+    # route must not stamp it approved again on its own.
+    oid = env["create"]()
+    seen = _fp(env, oid)
+    real = IA.approve_once
+    calls = {"n": 0}
+
+    def then_cleared(cx, order_id, **kw):
+        calls["n"] += 1
+        out = real(cx, order_id, **kw)
+        with _cx(env["db"]) as c2:
+            c2.execute("UPDATE orders SET rae_approved_fp=NULL, rae_approved_at=NULL, "
+                       "rae_approved_by=NULL, rae_approved_via=NULL WHERE id=?", (oid,))
+            c2.commit()
+        return out
+    monkeypatch.setattr(IA, "approve_once", then_cleared)
+    r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={"fingerprint": seen})
+    monkeypatch.undo()
+    assert r.status_code == 409, r.get_data(as_text=True)
+    assert calls["n"] == 1
+    assert not IA.is_approved(env["order"](oid))
