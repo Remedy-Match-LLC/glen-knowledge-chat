@@ -6195,5 +6195,13 @@
   },
   "silymarin": {
     "description": "Silymarin . Silymarin Silymarin Silymarin Background Silymarin is a polyphenolic flavonoid complex extracted from the dried fruits and seeds of Silybum marianum (milk thistle) plant . Silybin was identified as the first member of a new family of natural compounds called flavonolignans . The standardized extract contains approximately 65% to 80% flavonolignans, including silybin A and B, isosilybin A and B, silychristin, and silydianin . Approximately 60-70% of the mixture is silybin, which is primarily responsible for the antioxidant function of silymarin . Silymarin..."
+  },
+  "macular-wellness-lutein": {
+    "warning": "Some ingredients in this formula may affect bleeding. Ask your health professional before use if you take any medicine that thins the blood or prevents clots. Examples are warfarin (Coumadin, Jantoven), aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
+    "note_card_1845": "Card 1845 (Glen, 2026-12-31, \"Go ahead with it.\"): new wording. The \"do not take\" sentence and the two danshen sentences are removed, \"Some ingredients in this formula may affect bleeding.\" is added, and warfarin joins the list of blood thinners by name."
+  },
+  "macular-wellness-zeaxanthin": {
+    "warning": "Some ingredients in this formula may affect bleeding. Ask your health professional before use if you take any medicine that thins the blood or prevents clots. Examples are warfarin (Coumadin, Jantoven), aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
+    "note_card_1845": "Card 1845 (Glen, 2026-12-31, \"Go ahead with it.\"): new wording. The \"do not take\" sentence and the two danshen sentences are removed, \"Some ingredients in this formula may affect bleeding.\" is added, and warfarin joins the list of blood thinners by name."
   }
 }

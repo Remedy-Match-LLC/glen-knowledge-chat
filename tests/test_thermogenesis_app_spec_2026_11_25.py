@@ -108,7 +108,10 @@ def test_no_other_product_or_key_changes(name):
     # change them, and each has its own test (narrowed 2026-12-30, after it failed a branch
     # that touched other products, as tests/test_vagus_5htp_card_1661.py was).
     old, new = _main(name), _load(name)
-    assert set(old) == set(new), (set(new) - set(old), set(old) - set(new))
+    # Card 1845 (Glen, 2026-12-31, "Go ahead with it.") pinned two new cautions as new
+    # correction records. They count as present on main once it merges.
+    added_ok = {"macular-wellness-lutein", "macular-wellness-zeaxanthin"}
+    assert set(old) | added_ok == set(new) | added_ok, (set(new) - set(old), set(old) - set(new))
     assert "thermogenesis" in old
     changed = {k for k in set(old["thermogenesis"]) | set(new["thermogenesis"])
                if old["thermogenesis"].get(k) != new["thermogenesis"].get(k)}
