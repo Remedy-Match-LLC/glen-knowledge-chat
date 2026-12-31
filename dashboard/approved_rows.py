@@ -17,7 +17,12 @@ A product may carry `approved_rows`: a list of {"name", "dose", "note"}. Two thi
 To take a product off, delete its `approved_rows` entry and its row, both in its own
 products.json record. Nothing else holds them: the corrections replay lists do not carry
 the row. Do that when the product is next made without the blend.
+3. The chat keeps a product's panel as the whole formula when its only blend row is an
+   approved one, and names what that row holds from data/approved-row-constituents.json
+   (cards 1824 and 1828). Other blend rows keep the chat's blend rule.
 """
+import json
+import os
 
 
 def approved_rows(p):
@@ -35,6 +40,26 @@ def approved_note(p, name, dose):
         if r["name"] == (name or "") and r["dose"] == (dose or ""):
             return r["note"]
     return None
+
+
+_CONSTITUENTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "data", "approved-row-constituents.json")
+
+
+def constituents(name):
+    """What the row `name` holds, names only, from data/approved-row-constituents.json: the
+    one place that list lives. Empty when the file or the row has none."""
+    try:
+        with open(_CONSTITUENTS, encoding="utf-8") as f:
+            v = json.load(f).get(name)
+    except (OSError, ValueError):
+        return []
+    return [x for x in v if isinstance(x, str) and x.strip()] if isinstance(v, list) else []
+
+
+def known_contents(p, name, dose):
+    """The contents of an approved row of this product at its approved dose, or []."""
+    return constituents(name) if approved_note(p, name, dose) else []
 
 
 def ensure_approved_rows(p):

@@ -3577,7 +3577,18 @@ def _named_product_facts(query_text: str, gated: bool = False, given_out=None,
                 # Curcu Guard contain ginkgo?" would get a false no (review round 1).
                 # Row name and dose only: a Role such as "supports collagen" names no group
                 # (review round 2).
-                if not any(_UMBRELLA_ROW.search(n) for n in names):
+                # A row Glen approved for this product, whose contents are on record
+                # (data/approved-row-constituents.json), is not a blend that hides what it
+                # holds: the panel stays the whole formula, and its contents are named
+                # below (Bioavailability Blend, cards 1781, 1782, 1795, 1824 and 1828).
+                from dashboard.approved_rows import known_contents as _known_contents
+                _held = {}
+                for i in (_shown_ings(product.get("ingredients") or []) or []):
+                    if isinstance(i, dict):
+                        _c = _known_contents(product, i.get("name"), i.get("dose"))
+                        if _c:
+                            _held[f"- {i['name']}" + (f": {i['dose']}" if i.get("dose") else "")] = (i["name"], _c)
+                if not any(_UMBRELLA_ROW.search(n) for n in names if n not in _held):
                     # It never infers absence from the list: rows name sources, not what
                     # they hold (whey can carry lactose, full-spectrum CBD trace THC,
                     # ocean minerals magnesium; review round 1 of the follow-up). It only
@@ -3590,6 +3601,9 @@ def _named_product_facts(query_text: str, gated: bool = False, given_out=None,
                         f"it, that snippet describes an older formula: do not say {name} "
                         f"contains it. This rule is about active ingredients only, never the "
                         f"capsule or other inactive ingredients.")
+                    for _row, _c in _held.values():
+                        parts.append(f"The {_row} row in {name} holds: {', '.join(_c)}. "
+                                     f"Each of these is in {name}.")
                 else:
                     # A blend still states its listed amounts: they outrank an old
                     # formula's (review round 2), but absence is never inferred.

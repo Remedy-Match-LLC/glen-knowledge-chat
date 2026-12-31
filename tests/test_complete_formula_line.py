@@ -72,7 +72,15 @@ def test_every_pinned_panel_carries_it_and_no_other_block_does():
             after = block.split("Ingredients from the label:\n", 1)[1].split("\n")
             n_rows = next(i for i, ln in enumerate(after + [""]) if not ln.startswith("- "))
             panel = after[:n_rows]
-            umbrella = any(app._UMBRELLA_ROW.search(ln.split(". Role: ")[0]) for ln in panel)
+            # A row approved for this product with its contents on record is not a blend
+            # that hides what it holds (cards 1781, 1782, 1795, 1824 and 1828;
+            # dashboard/approved_rows.py known_contents, the code's own resolver).
+            from dashboard.approved_rows import known_contents
+            def _known(ln):
+                nm, _, dose = ln[2:].split(". Role: ")[0].partition(": ")
+                return bool(known_contents(p, nm, dose))
+            umbrella = any(app._UMBRELLA_ROW.search(ln.split(". Role: ")[0]) and not _known(ln)
+                           for ln in panel)
             assert (MARK in block) == (not umbrella), slug
             if not umbrella:
                 assert block.count(LINE.format(n=name)) == 1, slug
