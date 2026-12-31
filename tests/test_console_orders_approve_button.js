@@ -165,7 +165,8 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
   const pe = slow.approveInvoice(17, "abc123", e.btn);
   const redrawn = slow.approveBtn({ id: 17, needs_rae_approval: true, rae_approved: false,
     rae_fingerprint: "abc123" });
-  assert.ok(redrawn.includes("<button disabled>Approving"), redrawn);
+  assert.ok(redrawn.includes(
+    "<button onclick=\"approveInvoice(17,'abc123',this)\" disabled>Approving"), redrawn);
   hold({ json: async () => approved });
   await pe;
   assert.ok(/>Approve<\/button>/.test(slow.approveBtn({ id: 17, needs_rae_approval: true,

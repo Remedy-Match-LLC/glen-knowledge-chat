@@ -845,8 +845,9 @@
     if (isButtonApproval(o)) return '<span class="appr" id="appr-'+id+'" data-fp="'+fp
       +'" data-state="approved">'+approvedHtml(o)+'</span>';
     return '<span class="appr" id="appr-'+id+'" data-fp="'+fp+'" data-state="waiting"><span class="meta">Waiting for Rae</span> '
-      + (APPROVING[id] ? '<button disabled>Approving\u2026</button>'      // a reload mid-request
-         : '<button onclick="approveInvoice('+id+',\''+fp+'\',this)">Approve</button>')
+      // A reload mid-request draws it in flight, wired, so a failure can restore it.
+      + '<button onclick="approveInvoice('+id+',\''+fp+'\',this)"'
+      + (APPROVING[id] ? ' disabled>Approving\u2026' : '>Approve') + '</button>'
       + ' <span class="appr-err" style="color:#ff8080"></span></span>';
   }
   var APPROVING = {};
