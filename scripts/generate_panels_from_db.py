@@ -122,23 +122,27 @@ def main(argv=None):
         # amount, so the panel just written would put them back (2026-12-30).
         from dashboard.ingredient_exclusions import (apply_doses, apply_exclusions,
                                                      exclusions_path, load_doses,
-                                                     load_exclusions)
-        removed, not_found = apply_exclusions(products, load_exclusions(exclusions_path(path)))
+                                                     load_exclusions, near_misses)
+        exclusions = load_exclusions(exclusions_path(path))
+        removed, not_found = apply_exclusions(products, exclusions)
         # Amounts the label and run carry where the recipe leaves the row blank (card 1833).
         _, dose_missing = apply_doses(products, load_doses(exclusions_path(path)))
         for slug, name in removed:
             print(f"  EXCLUDED {slug}: {name!r}")
         # Only a list rebuilt just now can tell us anything: a ruled-out row missing from a
         # fresh panel may have been renamed upstream, and would then be back under a new name.
-        unresolved = [(s, n, "EXCLUSION") for s, n in not_found
+        unresolved = [(s, n, "EXCLUSION NOT FOUND") for s, n in not_found
                       if s in m["panels"] and s not in manual]
-        unresolved += [(s, n, "DOSE ROW") for s, n in dose_missing]
+        unresolved += [(s, n, "DOSE ROW NOT FOUND") for s, n in dose_missing]
+        # A ruled-out row under another spelling, in any list, pinned or rebuilt.
+        unresolved += [(s, n, "RULED-OUT ROW UNDER ANOTHER NAME")
+                       for s, n in near_misses(products, exclusions)]
         if unresolved:
             # Fail closed: nothing is written while a ruled row cannot be found exactly once
             # (review round 2, card 1833). Fix the name in data/ingredient-exclusions.json, or
             # remove the entry once the recipe no longer carries the row.
             for slug, name, what in unresolved:
-                print(f"  {what} NOT FOUND {slug}: {name!r} (renamed upstream? check it)")
+                print(f"  {what} {slug}: {name!r} (renamed upstream? check it)")
             print("NOT WRITTEN: resolve data/ingredient-exclusions.json first")
             return 3
         with open(path, "w") as f:

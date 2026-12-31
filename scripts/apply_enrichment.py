@@ -18,7 +18,7 @@ if ROOT not in sys.path:
 from dashboard.bracket_notes import strip_footnote_markers  # noqa: E402
 from dashboard.ingredient_exclusions import (apply_doses, apply_exclusions,  # noqa: E402
                                              exclusions_path, held_slugs, load_doses,
-                                             load_exclusions)
+                                             load_exclusions, near_misses)
 CLEAN = os.path.join(ROOT, "data", "products-enrich-clean.json")
 PRODUCTS = os.path.join(ROOT, "data", "products.json")
 CORRECTIONS = os.path.join(ROOT, "data", "products-manual-corrections.json")
@@ -188,17 +188,22 @@ def main():
     corrected = []
     if os.path.exists(CORRECTIONS):
         corrected = apply_corrections(products, json.load(open(CORRECTIONS)))
-    # Last, so neither the clean file nor a pinned correction can put a ruled-out row back.
-    excluded, not_found = apply_exclusions(products, exclusions)
-    _, dose_missing = apply_doses(products, doses)
-
     # A row Glen approved for one product survives a rebuilt list that lacks it
     # (Bioavailability Blend, cards 1781, 1782 and 1795; dashboard/approved_rows.py).
     from dashboard.approved_rows import ensure_approved_rows
     for p in products.values():
         if isinstance(p, dict):
             ensure_approved_rows(p)
+    # Last, so neither the clean file nor a pinned correction can put a ruled-out row back.
+    excluded, not_found = apply_exclusions(products, exclusions)
+    _, dose_missing = apply_doses(products, doses)
 
+    misses = near_misses(products, exclusions)
+    if misses:
+        # Fail closed: a ruled-out row under another spelling, e.g. from a correction.
+        for slug, name in misses:
+            print(f"RULED-OUT ROW UNDER ANOTHER NAME {slug}: {name!r}")
+        raise SystemExit("NOT WRITTEN: resolve data/ingredient-exclusions.json first")
     if dose_missing:
         # Fail closed: a set amount whose row is gone, or named twice, would publish the
         # recipe's blank (review round 2, card 1833). Nothing is written.

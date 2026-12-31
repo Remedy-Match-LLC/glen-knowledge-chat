@@ -269,3 +269,56 @@ def test_db_rebuild_writes_nothing_when_a_ruled_row_is_unresolved(tmp_path, monk
     assert gen.main(["--write", "--source-date", "2026-06-25"]) == 3
     assert (tmp_path / "products.json").read_text(encoding="utf-8") == raw
     assert "NOT WRITTEN" in capsys.readouterr().out
+
+
+# ── Review round 2, second pass ──────────────────────────────────────────────
+
+def _ae_on(tmp_path, monkeypatch, doc, corr):
+    from scripts import apply_enrichment as ae
+    raw = json.dumps(doc, ensure_ascii=False)
+    (tmp_path / "clean.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "products.json").write_text(raw, encoding="utf-8")
+    (tmp_path / "corr.json").write_text(json.dumps(corr, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(ae, "CLEAN", str(tmp_path / "clean.json"))
+    monkeypatch.setattr(ae, "PRODUCTS", str(tmp_path / "products.json"))
+    monkeypatch.setattr(ae, "CORRECTIONS", str(tmp_path / "corr.json"))
+    return ae, raw
+
+
+def test_an_approved_row_cannot_put_a_ruled_out_row_back(tmp_path, monkeypatch):
+    doc = _catalog()
+    doc["products"]["macular-wellness-lutein"]["approved_rows"] = [
+        {"name": "Salvianolic Acid B", "dose": "50 mg", "note": "x", "approved": "test"}]
+    ae, _ = _ae_on(tmp_path, monkeypatch, doc, {})
+    ae.main()
+    out = json.loads((tmp_path / "products.json").read_text(encoding="utf-8"))["products"]
+    assert not [i for i in out["macular-wellness-lutein"]["ingredients"]
+                if "salvianolic" in i["name"].lower()]
+
+
+def test_enrichment_writes_nothing_when_a_correction_respells_a_ruled_out_row(tmp_path, monkeypatch):
+    doc = _catalog()
+    lut = doc["products"]["macular-wellness-lutein"]["ingredients"]
+    ae, raw = _ae_on(tmp_path, monkeypatch, doc, {"macular-wellness-lutein": {
+        "ingredients": lut + [{"name": "Salvianolic Acid B (20%)", "dose": ""}]}})
+    with pytest.raises(SystemExit):
+        ae.main()
+    assert (tmp_path / "products.json").read_text(encoding="utf-8") == raw
+
+
+def test_db_rebuild_writes_nothing_when_a_pinned_list_respells_a_ruled_out_row(
+        tmp_path, monkeypatch, capsys):
+    """Manually pinned lists are skipped by the rebuild, but are still checked."""
+    from scripts import generate_panels_from_db as gen
+    raw = _db_rebuild_setup(tmp_path, monkeypatch, lambda r: None)
+    doc = json.loads(raw)
+    doc["products"]["macular-wellness-lutein"]["ingredients"].append(
+        {"name": "salvianolic acid b, 20%", "dose": ""})
+    raw = json.dumps(doc, ensure_ascii=False)
+    (tmp_path / "products.json").write_text(raw, encoding="utf-8")
+    corr = json.loads((tmp_path / "products-manual-corrections.json").read_text(encoding="utf-8"))
+    corr["macular-wellness-lutein"] = {"ingredients": doc["products"]["macular-wellness-lutein"]["ingredients"]}
+    (tmp_path / "products-manual-corrections.json").write_text(json.dumps(corr), encoding="utf-8")
+    assert gen.main(["--write", "--source-date", "2026-06-25"]) == 3
+    assert (tmp_path / "products.json").read_text(encoding="utf-8") == raw
+    assert "RULED-OUT ROW UNDER ANOTHER NAME macular-wellness-lutein" in capsys.readouterr().out

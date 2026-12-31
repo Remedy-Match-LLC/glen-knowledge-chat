@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_PATH = os.path.join(_ROOT, "data", "ingredient-exclusions.json")
@@ -112,3 +113,22 @@ def apply_doses(products, doses):
             hits[0]["dose"] = amount
             done.append((slug, name))
     return done, not_found
+
+
+def _norm(name):
+    return re.sub(r"[^a-z0-9]", "", str(name or "").casefold())
+
+
+def near_misses(products, exclusions):
+    """Rows still listed whose name differs from a ruled-out name only in case, spacing or
+    punctuation, e.g. "Salvianolic Acid B (20%)" for "Salvianolic Acid B 20%". Exact-name
+    removal cannot see them, so a rebuild that finds one must not write (review round 2,
+    card 1833). Returns a list of (slug, row name)."""
+    out = []
+    for slug, names in exclusions.items():
+        p = products.get(slug)
+        keys = {_norm(n) for n in names}
+        for i in (p.get("ingredients") or []) if isinstance(p, dict) else []:
+            if isinstance(i, dict) and _norm(i.get("name")) in keys:
+                out.append((slug, i.get("name")))
+    return out
