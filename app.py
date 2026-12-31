@@ -3578,7 +3578,18 @@ def _named_product_facts(query_text: str, gated: bool = False, given_out=None,
                 # Curcu Guard contain ginkgo?" would get a false no (review round 1).
                 # Row name and dose only: a Role such as "supports collagen" names no group
                 # (review round 2).
-                if not any(_UMBRELLA_ROW.search(n) for n in names):
+                # A row Glen approved for this product, whose contents are on record
+                # (data/approved-row-constituents.json), is not a blend that hides what it
+                # holds: the panel stays the whole formula, and its contents are named
+                # below (Bioavailability Blend, cards 1781, 1782, 1795, 1824 and 1828).
+                from dashboard.approved_rows import known_contents as _known_contents
+                _held = {}
+                for i in (_shown_ings(product.get("ingredients") or []) or []):
+                    if isinstance(i, dict):
+                        _c = _known_contents(product, i.get("name"), i.get("dose"))
+                        if _c:
+                            _held[f"- {i['name']}" + (f": {i['dose']}" if i.get("dose") else "")] = (i["name"], _c)
+                if not any(_UMBRELLA_ROW.search(n) for n in names if n not in _held):
                     # It never infers absence from the list: rows name sources, not what
                     # they hold (whey can carry lactose, full-spectrum CBD trace THC,
                     # ocean minerals magnesium; review round 1 of the follow-up). It only
@@ -3591,6 +3602,16 @@ def _named_product_facts(query_text: str, gated: bool = False, given_out=None,
                         f"it, that snippet describes an older formula: do not say {name} "
                         f"contains it. This rule is about active ingredients only, never the "
                         f"capsule or other inactive ingredients.")
+                    for _row, _c in _held.values():
+                        parts.append(f"The {_row} row in {name} holds: {', '.join(_c)}. "
+                                     f"Each of these is in {name}, and counts as on this "
+                                     f"list for the rule above.")
+                        # Card 1835: no phosphatide percentage ships anywhere. Snippets
+                        # carry old amounts for these names (review round 3).
+                        parts.append(f"None of what the {_row} row holds has an approved "
+                                     f"amount or percentage. Never state one for any of them, "
+                                     f"even when a snippet gives one: say only that it is "
+                                     f"in the {_row} row.")
                 else:
                     # A blend still states its listed amounts: they outrank an old
                     # formula's (review round 2), but absence is never inferred.
@@ -17644,6 +17665,16 @@ def begin_product_page_data(slug):
                 _ing["info"] = _er.ingredient_ref(_icx, _ing.get("name", ""), _ing.get("slug", "")).get("info", "")
     except Exception:
         pass
+    # A line Glen approved for this product's row, printed under it (Bioavailability Blend,
+    # cards 1781, 1782 and 1795; dashboard/approved_rows.py). `info` is left as it is.
+    from dashboard.approved_rows import approved_note as _approved_note
+    for _ing in ingredients:
+        # Only an approved line is printed: any `note` a row carries in the catalogue is
+        # dropped first, so stale or imported row text never shows (review round 2).
+        _ing.pop("note", None)
+        _own_note = _approved_note(p, _ing.get("name"), _ing.get("dose"))
+        if _own_note:
+            _ing["note"] = _own_note
     # Only an approved intro (copy_pinned) keeps its line breaks; the page shows them with
     # white-space:pre-line. Every other intro is flattened: 10 written intros and 170
     # description fallbacks carry scraped breaks nobody reviewed.

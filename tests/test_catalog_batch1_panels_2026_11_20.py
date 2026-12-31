@@ -9,6 +9,13 @@ Specs (vault, production pillar):
 Each spec's "Proposed page text" ingredient list is the panel. Its "Caution section"
 quote is the warning. The old panels held 24, 17 and 9 rows. Heart Health and Perfect
 Skin warned about vinpocetine, which neither formula contains now.
+
+Perfect Skin, cards 1781, 1782 and 1795 (2026-12-30): the bottles on the shelf hold the
+Bioavailability Blend, so its page lists the blend row after the spec's six and its caution
+opens with the vinpocetine sentence. Both live only where those cards put them: the row in
+the catalogue record (the corrections replay list keeps the spec's six, and a rebuild re-adds
+the row from `approved_rows`), the sentence in front of the spec caution in both files. The
+row's words wait on cards 1824 and 1828. Every other assertion about Perfect Skin is unchanged.
 """
 import copy
 import json
@@ -85,6 +92,11 @@ CAUTION_CLAUSES = {
     ],
 }
 
+# Cards 1781, 1782 and 1795 additions, by product.
+CARD_1781_ROWS = {"perfect-skin": [("Bioavailability Blend", "34.5 mg")]}
+CARD_1781_PREFIX = {"perfect-skin": ("This formula contains vinpocetine, so do not use it if you "
+                                     "are pregnant or could become pregnant. ")}
+
 # Ingredients the old panels carried that the approved formulas do not.
 DROPPED = {
     "heart-health": [
@@ -95,8 +107,9 @@ DROPPED = {
         "licorice", "gingerol", "piperine", "taurate", "ultra absorption",
     ],
     "perfect-skin": [
-        "vinpocetine", "biotin", "bamboo", "silica", "polygon", "he shou wu", "fo-ti",
-        "gypenosides", "jiaogulan", "bioavailability", "orgono", "green tea", "egcg",
+        # "vinpocetine" and "bioavailability" left this list with cards 1781 and 1795.
+        "biotin", "bamboo", "silica", "polygon", "he shou wu", "fo-ti",
+        "gypenosides", "jiaogulan", "orgono", "green tea", "egcg",
         "pterostilbene", "pomegranate", "punicalagin", "lychee", "litchi", "konjac",
     ],
     "glucose-tolerance": [
@@ -120,8 +133,8 @@ def _text(entry):
 
 @pytest.mark.parametrize("slug", sorted(PANELS))
 def test_panel_names_and_amounts_match_the_spec_in_live_and_pinned_copies(slug):
-    for entry in (PRODUCTS[slug], CORRECTIONS[slug]):
-        assert _rows(entry) == PANELS[slug]
+    assert _rows(PRODUCTS[slug]) == PANELS[slug] + CARD_1781_ROWS.get(slug, [])
+    assert _rows(CORRECTIONS[slug]) == PANELS[slug]
 
 
 @pytest.mark.parametrize("slug", sorted(PANELS))
@@ -137,7 +150,9 @@ def test_panel_is_pinned_so_a_filemaker_rebuild_skips_it(slug):
 def test_warning_is_the_spec_caution_and_drops_vinpocetine(slug):
     live, pin = PRODUCTS[slug], CORRECTIONS[slug]
     assert live["warning"] == pin["warning"]
-    assert "vinpocetine" not in live["warning"].lower()
+    prefix = CARD_1781_PREFIX.get(slug, "")
+    assert live["warning"].startswith(prefix)
+    assert "vinpocetine" not in live["warning"][len(prefix):].lower()
     for clause in CAUTION_CLAUSES[slug]:
         assert clause in live["warning"], clause
     assert live["chat_caution"] is True and pin["chat_caution"] is True
@@ -147,6 +162,10 @@ def test_warning_is_the_spec_caution_and_drops_vinpocetine(slug):
 def test_dropped_ingredients_are_gone_from_the_entry(slug):
     for entry in (PRODUCTS[slug], CORRECTIONS[slug]):
         text = _text(entry)
+        prefix = CARD_1781_PREFIX.get(slug, "").lower()
+        if prefix:
+            assert prefix in text
+            text = text.replace(prefix, "", 1)
         for name in DROPPED[slug]:
             assert name not in text, (slug, name)
 
@@ -200,7 +219,7 @@ SPEC_DIRECTIONS = {
 @pytest.mark.parametrize("slug", sorted(PANELS))
 def test_the_warning_is_the_whole_spec_caution(slug):
     for entry in (PRODUCTS[slug], CORRECTIONS[slug]):
-        assert entry["warning"] == SPEC_WARNING[slug]
+        assert entry["warning"] == CARD_1781_PREFIX.get(slug, "") + SPEC_WARNING[slug]
 
 
 @pytest.mark.parametrize("slug", sorted(PANELS))
@@ -246,4 +265,7 @@ def test_a_replay_of_the_corrections_restores_the_approved_entry(slug):
         stale["description"] = "old"
     stale.pop("content_since", None)
     apply_corrections(products, copy.deepcopy(CORRECTIONS))
+    # The replay's next step in scripts/apply_enrichment.main re-adds an approved row.
+    from dashboard.approved_rows import ensure_approved_rows
+    ensure_approved_rows(products[slug])
     assert products[slug] == PRODUCTS[slug]

@@ -1,0 +1,4 @@
+{
+ "_comment": "What an approved ingredient row holds, by row name, names only. The chat reads it for a product whose row is in approved_rows (dashboard/approved_rows.py), so the panel still counts as the whole formula. One edit here changes every such product. Bioavailability Blend: Glen, cards 1824 and 1828, 2026-12-30. No amounts or percentages until a further card approves them.",
+ "Bioavailability Blend": ["sunflower phosphatide extract", "EGb 761 (Ginkgo biloba)", "niacin (vitamin B3)", "moringa leaf extract", "Licorice Omnipotent", "vinpocetine", "black pepper extract (piperine)", "ginger extract", "humic acid", "fulvic acid", "ORMUS monoatomic rose gold"]
+}

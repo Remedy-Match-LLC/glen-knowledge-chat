@@ -3,7 +3,10 @@
 Production spec, 2026-10-03 (production/05 Formulations/spike-shield/2026-10-03/
 store-update-spec.md). Glen confirmed the bottle holds it; FileMaker 514 holds it.
 `content_since` drops AI text generated before the change, which named 28 old
-ingredients and "enteric"."""
+ingredients and "enteric".
+
+Cards 1781, 1782 and 1795 (2026-12-30): the page adds a Bioavailability Blend row, 34.5 mg,
+after the six, because the shelf bottles hold it. Its words wait on cards 1824 and 1828."""
 import importlib
 import json
 import os
@@ -27,9 +30,16 @@ def _entry(fname="products.json"):
     return doc.get("products", doc)["spike-shield"]
 
 
+# The Bioavailability Blend row Glen approved on cards 1781, 1782 and 1795 (2026-12-30) sits
+# after the six on the page. It lives only in the catalogue record, so the corrections replay
+# list holds the six alone (dashboard/approved_rows.py). Its words wait on cards 1824 and 1828.
+BLEND_ROW = ("Bioavailability Blend", "34.5 mg")
+LIVE = {"products.json": SIX + [BLEND_ROW], "products-manual-corrections.json": SIX}
+
+
 @pytest.mark.parametrize("fname", ["products.json", "products-manual-corrections.json"])
 def test_the_six_ingredients_in_order(fname):
-    assert [(i["name"], i["dose"]) for i in _entry(fname)["ingredients"]] == SIX
+    assert [(i["name"], i["dose"]) for i in _entry(fname)["ingredients"]] == LIVE[fname]
 
 
 def test_the_description_has_the_new_directions_and_no_old_formula():
@@ -107,7 +117,7 @@ def test_the_page_drops_the_old_ai_intro(appmod):
     assert "OLD enteric" not in json.dumps(d)
     assert secs["intro"].get("ai") == "pending"
     ings = secs["ingredients"]["body"]["ingredients"]
-    assert [(i["name"], i["dose"]) for i in ings] == SIX
+    assert [(i["name"], i["dose"]) for i in ings] == SIX + [BLEND_ROW]
 
 
 def test_overview_starts_without_the_scrape_artefact():

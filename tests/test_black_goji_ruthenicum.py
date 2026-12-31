@@ -40,9 +40,14 @@ def test_the_row_is_renamed_with_its_dose_and_page(fname, slug):
 
 
 def test_the_corrections_rows_equal_the_catalogue():
+    """Every row except a row approved for that product alone (`approved_rows`: the
+    Bioavailability Blend on Nous Energy, cards 1781, 1782 and 1795). That row lives only in
+    the catalogue record, and a rebuild re-adds it (dashboard/approved_rows.py)."""
     p, c = _data("products.json")["products"], _data("products-manual-corrections.json")
     for slug in ROWS:
-        assert c[slug]["ingredients"] == p[slug]["ingredients"], slug
+        approved = {r["name"] for r in p[slug].get("approved_rows") or []}
+        live = [i for i in p[slug]["ingredients"] if i["name"] not in approved]
+        assert c[slug]["ingredients"] == live, slug
 
 
 def test_the_replay_keeps_the_new_rows():

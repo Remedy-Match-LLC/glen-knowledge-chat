@@ -110,11 +110,14 @@ def main(argv=None):
     if kept:
         print(f"  SKIP {len(kept)} with pinned manual ingredients: {', '.join(kept)}")
     if args.write:
+        from dashboard.approved_rows import ensure_approved_rows
         for slug, panel in m["panels"].items():
             if slug in manual:
                 continue
             products[slug]["ingredients"] = panel
             products[slug]["ingredients_source"] = f"db-formulations-{args.source_date}"
+            # A row Glen approved for this product survives a recipe that lacks it.
+            ensure_approved_rows(products[slug])
         with open(path, "w") as f:
             json.dump(doc, f, indent=2, ensure_ascii=False)
         print(f"wrote {len(set(m['panels']) - manual)} panels")
