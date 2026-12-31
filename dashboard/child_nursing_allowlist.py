@@ -3,20 +3,55 @@
 Glen approved it on 2026-12-23: a blank product or ingredient record no longer counts as
 cleared. The chat offers only allow-listed products to a child or a nursing mother.
 
-The list is kept at INGREDIENT level, in data/child_nursing_allowlist.json. A product is
-allowed for an audience only when it has a recipe and every ingredient in it is cleared for
-that audience with decision "confirmed". "proposed" and "rejected" count as not cleared,
-the same distinction ingredient_contraindication makes. A product with no recipe is never
-allowed: nobody can clear what nobody can list.
+The list is kept at INGREDIENT level, in data/child_nursing_allowlist.json. "proposed" and
+"rejected" count as not cleared, the same distinction ingredient_contraindication makes.
+
+A formula on file is not a bottle on the shelf (Glen, card #1766). Twenty-two products had
+Bioavailability Blend, which holds 1 mg vinpocetine, taken out of their recipe, while the
+bottles on sale were built before that and still hold it. B17 Max's last run used 34.5 mg
+of the blend; its recipe lists only amygdalin and pangamic acid. So a recipe alone clears
+nothing. Both sides must be clean, and they must agree.
+
+A product is allowed for an audience only when ALL of these hold:
+  1. It reaches exactly ONE formulation, and that formulation's recipe (formulation_items)
+     is non-empty. The formulation is found through the product's fmp_id in
+     data/products.json, matched to formulations.fmp_id (stripped). That is the key
+     product_sales, reorder and generate_panels_from_db use. formulations.product_slug is
+     not used: the FileMaker import never fills it. Recipe and run are checked per
+     formulation, never merged; a product reached by two formulations is not cleared.
+  2. That formulation's newest production run has a non-empty ingredient list. Newest is
+     the latest run_date, parsed strictly and compared in full, chosen BEFORE its items
+     are read, from one query that returns the runs with their items. An empty newest run,
+     or one with only materials, is missing, never clean, and an older run with data is
+     never reached past it (Immune Modulation's run 198 has no lines). If any run of the
+     formula has a run_date that does not parse (blank, 2025-02-30, "2025-01-01garbage"),
+     or two runs share the newest date with different ingredients, the newest cannot be
+     told and the product is not cleared. So does a run dated more than a day past now
+     (UTC). A line is a material (capsule shell, bottle, label), and left out, only when
+     it has a material_id and no ingredient_id. item_type is not trusted: every other
+     line, blank and unknown types included, counts as an ingredient.
+     If ANY production run has formulation_id NULL, nothing is cleared at all. Such a run
+     failed to link to its formula, and it may be the newest run of any product. The
+     importer keeps id_fk_product out of production_runs.extras, so it cannot be traced
+     here. Prod had one such run on 2026-12-30 (193 runs, 192 linked), so nothing clears
+     until that is fixed. It costs nothing today: the cleared list is empty.
+     Follow-up: the import keeps id_fk_product; then block only the formulas an orphan
+     may belong to.
+  3. Every ingredient in the recipe and every ingredient in that run is cleared for every
+     audience asked about. A line with no name clears nothing. A line whose typed name and
+     linked ingredient differ counts both names, so either one uncleared blocks.
+  4. The recipe and the run name the same ingredients, after norm_name. Any ingredient on
+     one side and not the other leaves the product uncleared, whichever side is newer.
+A product with no fmp_id, no formula, no recipe or no run is never allowed. Dates are not
+reasoned about beyond picking the newest run: a stale run is simply what is compared.
 
 It ships EMPTY. R&D found no table holding a child dose basis or a milk-transfer basis
 (ingredient_contraindication: 30 rows, all eye conditions; ingredient_rda: adult figures
 only). So today no product is allowed for either audience. Adding the first cleared
 ingredient is a data change to the JSON file, never a code change.
 
-Recipes come from the app's formulations and formulation_items tables, joined on
-formulations.product_slug. They are read only once some ingredient is cleared.
-Any failure reads as "nothing cleared": the gate fails closed."""
+Recipes and runs are read only once some ingredient is cleared, and kept five minutes for
+the same sources only. A slow read never overwrites a newer one. Any failure reads as "nothing cleared": the gate fails closed."""
 from __future__ import annotations
 
 import json
@@ -24,6 +59,7 @@ import os
 import re
 import threading
 import time
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 AUDIENCES = ("child", "nursing")
@@ -76,7 +112,10 @@ def gate_tail(kind, allowed=(), cautions=(), may_2a=True) -> list:
     return []
 
 _FILE = Path(__file__).resolve().parent.parent / "data" / "child_nursing_allowlist.json"
-_CACHE = {"at": 0.0, "path": None, "cleared": None, "recipes_at": 0.0, "recipes": None}
+# The same file app.py loads as _PRODUCTS (DATA_DIR / "products.json").
+_PRODUCTS_FILE = Path(__file__).resolve().parent.parent / "data" / "products.json"
+_CACHE = {"at": 0.0, "path": None, "cleared": None, "recipes_at": 0.0, "recipes": None,
+          "recipes_key": None, "gen": 0}
 _LOCK = threading.Lock()
 _TTL = 300
 
@@ -114,54 +153,247 @@ def cleared(path=None) -> dict:
         return _CACHE["cleared"]
 
 
-def allowed_products(audiences, recipes, cleared_names) -> set:
-    """Slugs whose recipe is non-empty and whose every ingredient is cleared for every one
-    of `audiences`. `recipes` is {slug: [ingredient names]}."""
+def allowed_products(audiences, bottles, cleared_names) -> set:
+    """Slugs cleared for every one of `audiences`. `bottles` is
+    {slug: {"recipe": [names], "run": [names]}}: the recipe on file and the newest
+    production run. Both must be non-empty, every name on both cleared, and the two name
+    sets equal (card #1766). Anything else, a bare list included, clears nothing."""
     need = [cleared_names.get(a, set()) for a in audiences]
     if not audiences or not all(need):
         return set()
     out = set()
-    for slug, names in (recipes or {}).items():
-        names = [norm_name(n) for n in names or []]
-        if names and all(n and all(n in c for c in need) for n in names):
-            out.add(slug)
+    for slug, b in (bottles or {}).items():
+        if not isinstance(b, dict):
+            continue
+        recipe = [norm_name(n) for n in b.get("recipe") or []]
+        run = [norm_name(n) for n in b.get("run") or []]
+        if not recipe or not run:
+            continue
+        if not all(n and all(n in c for c in need) for n in recipe + run):
+            continue
+        if set(recipe) != set(run):
+            continue
+        out.add(slug)
     return out
 
 
-def read_recipes(cx) -> dict:
-    """{product slug: [ingredient names]} from formulations and formulation_items. A line
-    whose ingredient has no name makes its product unclearable (an empty name)."""
-    rows = cx.execute(
-        "SELECT f.product_slug, COALESCE(NULLIF(TRIM(i.ingredient_name), ''), g.name) "
-        "FROM formulations f JOIN formulation_items i ON i.formulation_id = f.id "
-        "LEFT JOIN ingredients g ON g.id = i.ingredient_id "
-        "WHERE f.product_slug IS NOT NULL AND f.product_slug <> ''").fetchall()
+def slugs_by_fmp(products) -> dict:
+    """{fmp_id: [slugs]} from products.json's products. The key is products.json's fmp_id,
+    the same one product_sales.slug_map_from_products_json reads, kept as a stripped string.
+    Every slug is kept: an infoceutical twin shares its fmp_id with its pair."""
     out = {}
-    for slug, name in rows:
-        out.setdefault(str(slug).strip().lower(), []).append(name or "")
+    for slug, p in (products or {}).items():
+        fid = str((p or {}).get("fmp_id") or "").strip() if isinstance(p, dict) else ""
+        if fid:
+            out.setdefault(fid, []).append(str(slug).strip().lower())
     return out
 
 
-def recipes(connect) -> dict:
-    """read_recipes through `connect()`, kept five minutes. Unreadable reads as no recipes."""
-    with _LOCK:
-        now = time.monotonic()
-        if _CACHE["recipes"] is not None and now - _CACHE["recipes_at"] <= _TTL:
-            return _CACHE["recipes"]
+def read_products(path=None) -> dict:
+    """products.json's products. Raises when unreadable: the caller fails closed."""
+    with open(path or _PRODUCTS_FILE, encoding="utf-8") as f:
+        return (json.load(f) or {}).get("products") or {}
+
+
+def _formulas(cx, fmp_slugs) -> dict:
+    """{formulation id: [slugs]} for the formulations whose fmp_id a product carries."""
+    out = {}
+    for fid, fmp in cx.execute("SELECT id, fmp_id FROM formulations WHERE fmp_id IS NOT NULL").fetchall():
+        slugs = fmp_slugs.get(str(fmp or "").strip())
+        if slugs:
+            out[fid] = slugs
+    return out
+
+
+def _line_names(*names) -> list:
+    """Every distinct name one line carries. A line whose typed name and linked ingredient
+    differ names both, so either one uncleared blocks. A line with no name is [""]."""
+    out = {}
+    for n in names:
+        n = str(n or "").strip()
+        if n and norm_name(n) not in out:
+            out[norm_name(n)] = n
+    return list(out.values()) or [""]
+
+
+def read_recipes(cx, form_ids) -> dict:
+    """{formulation id: [ingredient names]} from formulation_items, for `form_ids`. A line
+    counts its ingredient_name and its linked ingredient's name, both when they differ."""
+    out = {}
+    for form_id, typed, linked in cx.execute(
+            "SELECT i.formulation_id, i.ingredient_name, g.name "
+            "FROM formulation_items i LEFT JOIN ingredients g ON g.id = i.ingredient_id").fetchall():
+        if form_id in form_ids:
+            out.setdefault(form_id, []).extend(_line_names(typed, linked))
+    return out
+
+
+def _run_when(value):
+    """run_date parsed strictly, or None. A bare YYYY-MM-DD is that day at midnight. Anything
+    longer must be a valid ISO datetime whose 11th character is "T" or a space. 2025-02-30
+    and "2025-01-01garbage" are None."""
+    s = str(value or "").strip()
     try:
+        d = date.fromisoformat(s[:10])
+        if len(s) == 10:
+            return datetime(d.year, d.month, d.day)
+        if s[10] not in "T ":
+            return None
+        when = datetime.fromisoformat(s)
+        return when if when.date() == d else None
+    except (ValueError, IndexError, TypeError):
+        return None
+
+
+class OrphanRun(Exception):
+    """A production run with no formulation_id: it may be any product's newest run."""
+
+
+def _utcnow():
+    return datetime.now(timezone.utc)
+
+
+# A run may be dated at most this far past now (UTC). Anything later is a typo, and would
+# hide every real run behind it.
+_FUTURE_MARGIN = timedelta(days=1)
+
+
+def read_runs(cx, form_ids) -> dict:
+    """{formulation id: [ingredient names]} of each formula's newest production run, for
+    `form_ids`. The runs and their items come from ONE statement, so nothing can land
+    between choosing the run and reading what it holds.
+
+    The newest run is chosen BEFORE its items are looked at: the latest parsed run_date,
+    compared in full (a timestamp is not cut to its day). An empty newest run is never
+    passed over for an older one with data. A formula is left out, so it clears nothing,
+    when any of its runs has a date that does not parse, when its dates cannot be compared,
+    or when two runs share the newest date and hold different ingredients. A run dated more
+    than a day past now (UTC) also makes the newest unknown.
+
+    A line is a material (capsule shell, bottle, label), and left out, only when it has a
+    material_id AND no ingredient_id. item_type is not trusted: a line with an
+    ingredient_id is an ingredient whatever its type, and a line with neither id counts as
+    an ingredient by its label. An item counts its ingredient's name and its item_label,
+    both when they differ."""
+    ids = [f for f in form_ids]
+    if not ids:
+        return {}
+    marks = ",".join("?" * len(ids))
+    runs = {}
+    for rid, form_id, day, item_id, ing_id, mat_id, gname, label in cx.execute(
+            "SELECT r.id, r.formulation_id, r.run_date, it.id, it.ingredient_id, it.material_id, g.name, "
+            "it.item_label "
+            "FROM production_runs r "
+            "LEFT JOIN production_run_items it ON it.production_run_id = r.id "
+            "LEFT JOIN ingredients g ON g.id = it.ingredient_id "
+            f"WHERE r.formulation_id IN ({marks}) OR r.formulation_id IS NULL", tuple(ids)).fetchall():
+        if form_id is None:
+            raise OrphanRun(f"production run {rid} has no formulation_id")
+        run = runs.setdefault(form_id, {}).setdefault(int(rid), {"day": day, "names": []})
+        if item_id is None or (mat_id is not None and ing_id is None):
+            continue
+        run["names"].extend(_line_names(gname, label))
+    limit = _utcnow() + _FUTURE_MARGIN
+    out = {}
+    for form_id, by_id in runs.items():
+        when = {rid: _run_when(r["day"]) for rid, r in by_id.items()}
+        if any(w is None for w in when.values()):
+            continue
+        if any(w > (limit if w.tzinfo else limit.replace(tzinfo=None)) for w in when.values()):
+            continue                            # dated in the future: the newest is unknown
+        try:
+            top = max(when.values())
+            tied = sorted(rid for rid, w in when.items() if w == top)
+        except TypeError:                       # a timezone on some dates and not others
+            continue
+        if len({frozenset(norm_name(n) for n in by_id[rid]["names"]) for rid in tied}) != 1:
+            continue
+        out[form_id] = by_id[tied[-1]]["names"]
+    return out
+
+
+def read_bottles(cx, products) -> dict:
+    """{slug: {"recipe": [names], "run": [names]}} for every product with an fmp_id and a
+    formula. Recipe and run are read PER FORMULATION and never merged: a slug reached by
+    more than one formulation clears nothing. A side with nothing on file is an empty
+    list, which clears nothing."""
+    forms = _formulas(cx, slugs_by_fmp(products))
+    by_slug = {}
+    for form_id, slugs in forms.items():
+        for slug in slugs:
+            by_slug.setdefault(slug, []).append(form_id)
+    try:
+        run = read_runs(cx, set(forms))
+    except OrphanRun as e:
+        print(f"[allowlist] {e}; no product allowed until runs carry id_fk_product", flush=True)
+        return {}
+    recipe = read_recipes(cx, set(forms))
+    out = {}
+    for slug, ids in by_slug.items():
+        if len(ids) != 1:
+            out[slug] = {"recipe": [], "run": [], "why": "several formulations"}
+            continue
+        out[slug] = {"recipe": recipe.get(ids[0], []), "run": run.get(ids[0], [])}
+    return out
+
+
+def _source_key(connect, products_path) -> tuple:
+    """What the bottle map was read from: the products file, and the connect function.
+    app.py builds `lambda: db.connect(LOG_DB)` afresh on every call, so a function is known
+    by its code, its closure and the globals it names, held by reference, not by its own
+    identity. Anything else is known by itself."""
+    code = getattr(connect, "__code__", None)
+    if code is None:
+        parts = (connect,)
+    else:
+        cells = []
+        for c in getattr(connect, "__closure__", None) or ():
+            try:
+                cells.append(c.cell_contents)
+            except ValueError:
+                cells.append(None)
+        g = getattr(connect, "__globals__", {}) or {}
+        parts = (code, getattr(connect, "__self__", None), *cells,
+                 *(g[n] for n in code.co_names if n in g))
+    return (str(products_path), parts)
+
+
+def _same_source(a, b) -> bool:
+    return (a is not None and b is not None and a[0] == b[0] and len(a[1]) == len(b[1])
+            and all(x is y for x, y in zip(a[1], b[1])))
+
+
+def recipes(connect, products_path=None) -> dict:
+    """read_bottles through `connect()`, kept five minutes for the same sources only.
+    Unreadable reads as no products: nothing is cleared.
+
+    The entry is stamped with the time its read BEGAN. Each read takes a generation number
+    under the lock, and publishes only if no later read has started since, so a slow read
+    never overwrites a newer one. Its own caller still gets what it read."""
+    key = _source_key(connect, products_path or _PRODUCTS_FILE)
+    with _LOCK:
+        began = time.monotonic()
+        if (_CACHE["recipes"] is not None and _same_source(_CACHE["recipes_key"], key)
+                and began - _CACHE["recipes_at"] <= _TTL):
+            return _CACHE["recipes"]
+        _CACHE["gen"] += 1
+        gen = _CACHE["gen"]
+    try:
+        products = read_products(products_path)
         with connect() as cx:
-            got = read_recipes(cx)
+            got = read_bottles(cx, products)
     except Exception as e:  # noqa: BLE001 - fails closed
-        print(f"[allowlist] recipes unreadable, no product allowed: {e!r}", flush=True)
+        print(f"[allowlist] recipes or production runs unreadable, no product allowed: {e!r}", flush=True)
         got = {}
     with _LOCK:
-        _CACHE.update(recipes=got, recipes_at=time.monotonic())
+        if _CACHE["gen"] == gen:
+            _CACHE.update(recipes=got, recipes_at=began, recipes_key=key)
     return got
 
 
 def allowed_for(audiences, connect, path=None) -> set:
-    """The slugs the chat may offer to these audiences. Recipes are read only when
-    something is cleared, so the empty list costs no database read."""
+    """The slugs the chat may offer to these audiences. Recipes and runs are read only
+    when something is cleared, so the empty list costs no database read."""
     names = cleared(path)
     if not audiences or not all(names.get(a) for a in audiences):
         return set()
