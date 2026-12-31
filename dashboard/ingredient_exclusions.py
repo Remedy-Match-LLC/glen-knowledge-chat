@@ -26,20 +26,51 @@ def exclusions_path(products_path=None):
     return DEFAULT_PATH
 
 
-def load_exclusions(path=None):
-    """{slug: [exact names]}. A missing or unreadable file raises: no file is not the
-    same as nothing excluded."""
+def _entries(path):
     with open(path or DEFAULT_PATH, encoding="utf-8") as f:
         raw = json.load(f)
-    out = {}
     for slug, entry in raw.items():
         if slug.startswith("_"):
             continue
-        names = (entry or {}).get("remove") if isinstance(entry, dict) else None
+        if not isinstance(entry, dict) or not ("remove" in entry or "dose" in entry):
+            raise ValueError(f"ingredient-exclusions: {slug} needs 'remove' or 'dose'")
+        yield slug, entry
+
+
+def load_exclusions(path=None):
+    """{slug: [exact names]}. A missing or unreadable file raises: no file is not the
+    same as nothing excluded."""
+    out = {}
+    for slug, entry in _entries(path):
+        if "remove" not in entry:
+            continue
+        names = entry["remove"]
         if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
             raise ValueError(f"ingredient-exclusions: {slug} needs a list of names under 'remove'")
         out[slug] = list(names)
     return out
+
+
+def load_doses(path=None):
+    """{slug: {exact name: amount}}: rows whose amount is set from the label and run (card
+    1833: Salvianolic Acid B at 20 mg on Macular Wellness Safranal and Crocin, where the
+    FileMaker recipe leaves it blank)."""
+    out = {}
+    for slug, entry in _entries(path):
+        if "dose" not in entry:
+            continue
+        d = entry["dose"]
+        if not isinstance(d, dict) or not d or not all(
+                isinstance(k, str) and k and isinstance(v, str) and v.strip() for k, v in d.items()):
+            raise ValueError(f"ingredient-exclusions: {slug} needs {{name: amount}} under 'dose'")
+        out[slug] = dict(d)
+    return out
+
+
+def held_slugs(path=None):
+    """Every product this file names, for either reason. The enrichment rebuild keeps their
+    current lists."""
+    return {slug for slug, _ in _entries(path)}
 
 
 def apply_exclusions(products, exclusions):
@@ -64,3 +95,20 @@ def apply_exclusions(products, exclusions):
         if "ingredients" in p:
             p["ingredients"] = ings
     return removed, not_found
+
+
+def apply_doses(products, doses):
+    """Set each named row's amount in `products` in place. Returns (set, not_found): lists of
+    (slug, name). A name must match exactly one row; only that row's `dose` changes."""
+    done, not_found = [], []
+    for slug, rows in doses.items():
+        p = products.get(slug)
+        ings = (p.get("ingredients") or []) if isinstance(p, dict) else []
+        for name, amount in rows.items():
+            hits = [i for i in ings if isinstance(i, dict) and i.get("name") == name]
+            if len(hits) != 1:
+                not_found.append((slug, name))
+                continue
+            hits[0]["dose"] = amount
+            done.append((slug, name))
+    return done, not_found

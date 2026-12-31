@@ -5363,7 +5363,7 @@
     },
     {
      "name": "Salvianolic Acid B",
-     "dose": ""
+     "dose": "20 mg"
     },
     {
      "name": "Bioavailability Blend",
@@ -5403,10 +5403,6 @@
    "qty_pricing": true,
    "ingredients": [
     {
-     "name": "Salvianolic Acid B",
-     "dose": ""
-    },
-    {
      "name": "NAC",
      "dose": "100 mg"
     },
@@ -5441,10 +5437,6 @@
     {
      "name": "Adenosyl 90% & Methyl 10% Cobalamin",
      "dose": "1 mg"
-    },
-    {
-     "name": "Salvianolic Acid B 20%",
-     "dose": "100 mg"
     },
     {
      "name": "Curcumin 95% HPLC",
@@ -5918,10 +5910,6 @@
     {
      "name": "Ginkgo 24% Flavone 6% Lactone Ginkgolic Acid ＜1ppm",
      "dose": "30 mg"
-    },
-    {
-     "name": "Hesperidin Methyl Chalcone HMC 5, 7, 3'-trihydroxy-4'-methoxyflavanone hesperitin-7-O-rutinoside Hesperitin glycoside glucosyl hesperidin Vitamin P hesperitin G-hesperidin Diosmin",
-     "dose": ""
     },
     {
      "name": "Kudzu root",
@@ -9172,7 +9160,7 @@
     },
     {
      "name": "Salvianolic Acid B",
-     "dose": ""
+     "dose": "20 mg"
     },
     {
      "name": "Pterostilbene; Trans Pterostilbene",

@@ -16,7 +16,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 from dashboard.bracket_notes import strip_footnote_markers  # noqa: E402
-from dashboard.ingredient_exclusions import (apply_exclusions, exclusions_path,  # noqa: E402
+from dashboard.ingredient_exclusions import (apply_doses, apply_exclusions,  # noqa: E402
+                                             exclusions_path, held_slugs, load_doses,
                                              load_exclusions)
 CLEAN = os.path.join(ROOT, "data", "products-enrich-clean.json")
 PRODUCTS = os.path.join(ROOT, "data", "products.json")
@@ -157,10 +158,12 @@ def main():
     # differently ("Anthocyanin" is both the bilberry and the black currant in OcuFlow
     # Bedtime), so an exact-name exclusion could not find them there (2026-12-30).
     exclusions = load_exclusions(exclusions_path(PRODUCTS))
+    doses = load_doses(exclusions_path(PRODUCTS))
+    kept = held_slugs(exclusions_path(PRODUCTS))
 
     applied, held, missing = [], [], []
     for slug, e in clean.items():
-        if slug in HOLD or slug in exclusions:
+        if slug in HOLD or slug in kept:
             held.append(slug)
             continue
         if slug not in products:
@@ -187,6 +190,7 @@ def main():
         corrected = apply_corrections(products, json.load(open(CORRECTIONS)))
     # Last, so neither the clean file nor a pinned correction can put a ruled-out row back.
     excluded, not_found = apply_exclusions(products, exclusions)
+    _, dose_missing = apply_doses(products, doses)
 
     # A row Glen approved for one product survives a rebuilt list that lacks it
     # (Bioavailability Blend, cards 1781, 1782 and 1795; dashboard/approved_rows.py).
@@ -207,6 +211,8 @@ def main():
     # These lists were kept, not rebuilt, so a name already gone is the expected state.
     if not_found:
         print(f"EXCLUSIONS already absent: {len(not_found)}")
+    for slug, name in dose_missing:
+        print(f"DOSE ROW NOT FOUND {slug}: {name!r} (renamed upstream? check it)")
     if missing:
         print("MISSING (in clean candidate but not products.json):", ", ".join(sorted(missing)))
 

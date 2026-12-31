@@ -120,9 +120,14 @@ def main(argv=None):
             ensure_approved_rows(products[slug])
         # Rows Glen ruled out of a product. The recipe can still carry them with a blank
         # amount, so the panel just written would put them back (2026-12-30).
-        from dashboard.ingredient_exclusions import (apply_exclusions, exclusions_path,
+        from dashboard.ingredient_exclusions import (apply_doses, apply_exclusions,
+                                                     exclusions_path, load_doses,
                                                      load_exclusions)
         removed, not_found = apply_exclusions(products, load_exclusions(exclusions_path(path)))
+        # Amounts the label and run carry where the recipe leaves the row blank (card 1833).
+        _, dose_missing = apply_doses(products, load_doses(exclusions_path(path)))
+        for slug, name in dose_missing:
+            print(f"  DOSE ROW NOT FOUND {slug}: {name!r} (renamed upstream? check it)")
         for slug, name in removed:
             print(f"  EXCLUDED {slug}: {name!r}")
         # Only a list rebuilt just now can tell us anything: a ruled-out row missing from a

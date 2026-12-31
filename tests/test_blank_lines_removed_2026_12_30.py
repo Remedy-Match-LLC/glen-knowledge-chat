@@ -2,6 +2,11 @@
 Bedtime no longer includes bilberry and grape OPCs. Macular Wellness Lutein and Macular
 Wellness Zeaxanthin no longer include Salvianolic Acid B."
 
+Card 1833 (approved by Glen, 2026-12-30) adds three: hesperidin methyl chalcone (HMC) out
+of OcuFlow Bedtime, both Salvianolic Acid B rows out of Macular Wellness Mesozeaxanthin,
+and Salvianolic Acid B at 20 mg on Macular Wellness Safranal and Crocin, the amount their
+October 2025 label and run carry. The card's own tests are in tests/test_card_1833_blank_rows.py.
+
 Six rows came out of data/products.json, all of them blank-amount lines. They are listed
 in data/ingredient-exclusions.json so neither rebuild puts them back. Every other product
 keeps what it had, including the same ingredients on OcuFlow Bedtime, OcuFlow Daytime and
@@ -13,16 +18,25 @@ import sqlite3
 
 import pytest
 
-from dashboard.ingredient_exclusions import apply_exclusions, load_exclusions
+from dashboard.ingredient_exclusions import apply_exclusions, load_doses, load_exclusions
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 
+HMC = ("Hesperidin Methyl Chalcone HMC 5, 7, 3'-trihydroxy-4'-methoxyflavanone "
+       "hesperitin-7-O-rutinoside Hesperitin glycoside glucosyl hesperidin Vitamin P "
+       "hesperitin G-hesperidin Diosmin")
 REMOVED = {
     "ocuflow-bedtime": ["Bilberry 25% Anthocyanin Organic Extract",
-                        "Grape Seed PCO Procyanidolic oligomers Vitis vinifera"],
+                        "Grape Seed PCO Procyanidolic oligomers Vitis vinifera", HMC],
     "macular-wellness-lutein": ["Salvianolic Acid B 20%", "Salvianolic Acid B"],
     "macular-wellness-zeaxanthin": ["Salvianolic Acid B 20%", "Salvianolic Acid B"],
+    "macular-wellness-mesozeaxanthin": ["Salvianolic Acid B", "Salvianolic Acid B 20%"],
+}
+# Card 1833: the amount the label and run carry, where the recipe leaves the row blank.
+DOSES = {
+    "macular-wellness-safranal": {"Salvianolic Acid B": "20 mg"},
+    "macular-wellness-crocin": {"Salvianolic Acid B": "20 mg"},
 }
 
 # The same ingredients on the products Glen did not name: (name, dose) as they stand.
@@ -30,11 +44,9 @@ KEPT = {
     "ocuflow-bedtime": [("Salvianolic Acid B 20%", "12 mg")],
     "ocuflow-daytime": [("Bilberry 25% Anthocyanin Organic Extract", "30 mg"),
                         ("Salvianolic Acid B 20%", "12 mg")],
-    "macular-wellness-safranal": [("Salvianolic Acid B", "")],
-    "macular-wellness-mesozeaxanthin": [("Salvianolic Acid B", ""),
-                                        ("Salvianolic Acid B 20%", "100 mg")],
+    "macular-wellness-safranal": [("Salvianolic Acid B", "20 mg")],
     "macular-wellness-lycopene": [("Salvianolic Acid B 20%", "50 mg")],
-    "macular-wellness-crocin": [("Salvianolic Acid B", "")],
+    "macular-wellness-crocin": [("Salvianolic Acid B", "20 mg")],
 }
 
 
@@ -65,6 +77,7 @@ def test_same_ingredients_kept_elsewhere(slug):
 
 def test_exclusion_file_names_exactly_the_ruled_rows():
     assert load_exclusions(os.path.join(DATA, "ingredient-exclusions.json")) == REMOVED
+    assert load_doses(os.path.join(DATA, "ingredient-exclusions.json")) == DOSES
 
 
 def test_exclusions_touch_no_other_product():
@@ -103,7 +116,8 @@ def _fake_formulations_db(path, products, slugs):
         p = products[slug]
         fid = cx.execute("INSERT INTO formulations(fmp_id, name) VALUES (?, ?)",
                          (p["fmp_id"], p["name"])).lastrowid
-        rows = [(i["name"], i["dose"]) for i in p["ingredients"]]
+        rows = [(i["name"], "" if i["name"] in DOSES.get(slug, {}) else i["dose"])
+                for i in p["ingredients"]]
         rows += [(n, "") for n in REMOVED.get(slug, [])]
         for name, dose in rows:
             iid = cx.execute("INSERT INTO ingredients(name) VALUES (?)", (name,)).lastrowid
@@ -118,7 +132,7 @@ def _fake_formulations_db(path, products, slugs):
 def test_db_rebuild_keeps_the_rows_out(tmp_path, monkeypatch, capsys):
     from scripts import generate_panels_from_db as gen
     doc = _catalog()
-    slugs = [s for s in REMOVED] + ["macular-wellness-mesozeaxanthin", "macular-wellness-crocin"]
+    slugs = [s for s in REMOVED] + sorted(DOSES)
     for name in ("products-manual-corrections.json", "ingredient-exclusions.json"):
         with open(os.path.join(DATA, name), encoding="utf-8") as f:
             (tmp_path / name).write_text(f.read(), encoding="utf-8")
@@ -134,7 +148,9 @@ def test_db_rebuild_keeps_the_rows_out(tmp_path, monkeypatch, capsys):
         out = json.loads((tmp_path / "products.json").read_text(encoding="utf-8"))
         for slug, p in doc["products"].items():
             assert out["products"][slug] == p, slug
-    assert "EXCLUDED ocuflow-bedtime: 'Bilberry 25% Anthocyanin Organic Extract'" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "EXCLUDED ocuflow-bedtime: 'Bilberry 25% Anthocyanin Organic Extract'" in out
+    assert "DOSE ROW NOT FOUND" not in out
 
 
 def test_enrichment_rebuild_keeps_the_rows_out(tmp_path, monkeypatch):
@@ -148,6 +164,10 @@ def test_enrichment_rebuild_keeps_the_rows_out(tmp_path, monkeypatch):
              "macular-wellness-lutein": {"ingredients": [{"name": "Salvianolic Acid B (20%)",
                                                           "dose": ""}],
                                          "ingredients_source": "fmp_new"}}
+    # The clean file's own lists for these three, as it holds them (Salvianolic Acid B at 50 mg).
+    real = json.load(open(os.path.join(DATA, "products-enrich-clean.json"), encoding="utf-8"))
+    for slug in ["macular-wellness-mesozeaxanthin"] + sorted(DOSES):
+        clean[slug] = real[slug]
     (tmp_path / "clean.json").write_text(json.dumps(clean), encoding="utf-8")
     (tmp_path / "products.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     (tmp_path / "corr.json").write_text("{}", encoding="utf-8")
@@ -157,5 +177,5 @@ def test_enrichment_rebuild_keeps_the_rows_out(tmp_path, monkeypatch):
     for _ in range(2):
         ae.main()
         out = json.loads((tmp_path / "products.json").read_text(encoding="utf-8"))["products"]
-        for slug in REMOVED:
+        for slug in list(REMOVED) + sorted(DOSES):
             assert out[slug] == doc["products"][slug], slug
