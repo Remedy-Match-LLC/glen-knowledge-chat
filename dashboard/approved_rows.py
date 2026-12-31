@@ -25,14 +25,24 @@ back (review round 2). Do that when the product is next made without the blend.
 """
 import json
 import os
+import re
+
+
+def row_key(name):
+    """A row name compared without case, spacing or a trailing parenthetical, so
+    "Bioavailability Blend (proprietary formula)" is the same row as "Bioavailability
+    Blend" (review round 3)."""
+    s = re.sub(r"\s*\([^()]*\)\s*$", "", name if isinstance(name, str) else "")
+    return " ".join(s.split()).casefold()
 
 
 def approved_rows(p):
-    """The product's approved rows that carry a name, a dose and a note."""
+    """The product's approved rows that carry a name, a dose and a note. An entry marked
+    "withdrawn" is never one, whatever else it still carries (review round 3)."""
     rows = (p or {}).get("approved_rows")
     if not isinstance(rows, list):
         return []
-    return [r for r in rows if isinstance(r, dict)
+    return [r for r in rows if isinstance(r, dict) and "withdrawn" not in r
             and all(isinstance(r.get(k), str) and r.get(k).strip() for k in ("name", "dose", "note"))]
 
 
@@ -67,8 +77,8 @@ def known_contents(p, name, dose):
 def withdrawn_names(p):
     """Row names this product's approval was withdrawn for."""
     rows = (p or {}).get("approved_rows")
-    return {r["name"] for r in rows if isinstance(r, dict) and isinstance(r.get("name"), str)
-            and isinstance(r.get("withdrawn"), str) and r["withdrawn"].strip()} \
+    return {row_key(r["name"]) for r in rows if isinstance(r, dict)
+            and isinstance(r.get("name"), str) and "withdrawn" in r} \
         if isinstance(rows, list) else set()
 
 
@@ -81,12 +91,13 @@ def ensure_approved_rows(p):
         return []
     gone = withdrawn_names(p)
     if gone:
-        ings[:] = [i for i in ings if not (isinstance(i, dict) and i.get("name") in gone)]
-    have = {i.get("name") for i in ings if isinstance(i, dict)}
+        ings[:] = [i for i in ings
+                   if not (isinstance(i, dict) and row_key(i.get("name")) in gone)]
+    have = {row_key(i.get("name")) for i in ings if isinstance(i, dict)}
     added = []
     for r in approved_rows(p):
-        if r["name"] not in have:
+        if row_key(r["name"]) not in have:
             ings.append({"name": r["name"], "dose": r["dose"]})
-            have.add(r["name"])
+            have.add(row_key(r["name"]))
             added.append(r["name"])
     return added

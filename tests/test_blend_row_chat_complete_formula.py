@@ -26,6 +26,14 @@ CONTENTS = ("The Bioavailability Blend row in Perfect Skin holds: sunflower phos
             "Omnipotent, vinpocetine, black pepper extract (piperine), ginger extract, humic "
             "acid, fulvic acid, ORMUS monoatomic rose gold. Each of these is in Perfect Skin, and "
             "counts as on this list for the rule above.")
+NO_AMOUNTS = ("None of what the Bioavailability Blend row holds has an approved amount or "
+              "percentage. Never state one for any of them, even when a snippet gives one: say "
+              "only that it is in the Bioavailability Blend row.")
+# An amount for a constituent: "Phosphatides 30%", "Vitamin B3 5 mg", "niacin: 5mg".
+AMOUNT = re.compile(r"(phosphatides?|niacin|vitamin\s*B3|ginkgo|vinpocetine|piperine)"
+                    r"[^.\n]{0,40}?\b\d+(\.\d+)?\s*(%|mg|mcg)", re.I)
+APPROVED = {"vital-energy-be", "nous-energy", "perfect-skin", "macular-wellness-safranal",
+            "spike-shield", "rise--shine", "spleen-support", "macular-wellness-crocin"}
 OTHERS = ["Vital Energy Be", "Nous Energy", "Macular Wellness Safranal", "Spike Shield",
           "Rise & Shine", "Spleen Support", "Macular Wellness Crocin"]
 
@@ -39,15 +47,16 @@ def test_perfect_skin_keeps_the_whole_formula_rule_and_names_the_contents():
     assert WHOLE in b
     assert BLEND_RULE not in b
     assert b.count(CONTENTS) == 1
+    assert b.count(NO_AMOUNTS) == 1
 
 
 def test_the_contents_line_has_no_amounts_or_percentages():
     line = next(l for l in _block().splitlines() if l.startswith("The Bioavailability Blend row"))
     assert line == CONTENTS
-    # "EGb 761" and "vitamin B3" are names, not amounts.
-    assert not re.search(r"\d|%|\bmg\b|mcg", line.replace("EGb 761", "EGb").replace("vitamin B3", "vitamin B")), line
-    assert not re.search(r"phosphatide.{0,60}\b(30|50)\b|\b(30|50)\b.{0,60}phosphatide",
-                         _block(), re.I | re.S)
+    for text in (CONTENTS, NO_AMOUNTS):
+        # "EGb 761" and "vitamin B3" are names, not amounts.
+        assert not re.search(r"\d|%|\bmg\b|mcg",
+                             text.replace("EGb 761", "EGb").replace("vitamin B3", "vitamin B")), text
 
 
 @pytest.mark.parametrize("gone", ["green tea", "egcg", "biotin", "pterostilbene"])
@@ -55,15 +64,41 @@ def test_removed_ingredients_appear_nowhere(gone):
     assert gone not in _block().lower()
 
 
-@pytest.mark.parametrize("name", OTHERS)
+def _pinned_with_the_blend_outside_the_eight():
+    """Products outside the eight whose panel is pinned (so a panel rule is written) and
+    that list a Bioavailability Blend row: where a leak of the contents line would show."""
+    from dashboard.approved_rows import row_key
+    out = []
+    for slug, p in app._PRODUCTS["products"].items():
+        name = (p.get("name") or "").strip()
+        if slug in APPROVED or not name:
+            continue
+        if not any(row_key(i.get("name")) == "bioavailability blend"
+                   for i in p.get("ingredients") or [] if isinstance(i, dict)):
+            continue
+        if "These are the current label" in (_block(name)):
+            out.append(name)
+    return sorted(out)
+
+
+PINNED_OUTSIDE = _pinned_with_the_blend_outside_the_eight()
+
+
+def test_a_pinned_product_outside_the_eight_is_covered():
+    assert PINNED_OUTSIDE, "no pinned product outside the eight lists the blend"
+
+
+@pytest.mark.parametrize("name", OTHERS + PINNED_OUTSIDE)
 def test_the_other_seven_are_unchanged_by_this(name, monkeypatch):
     """Their block is the same with the contents list emptied: this change does not reach
-    them. None has a pinned panel, so none gets either panel rule."""
+    them. The seven have no pinned panel. The pinned products outside the eight are where
+    a leak would show (review round 3)."""
     with_list = _block(name)
     from dashboard import approved_rows as ar
     monkeypatch.setattr(ar, "constituents", lambda n: [])
     assert _block(name) == with_list
     assert "row in" not in with_list and "holds:" not in with_list
+    assert "approved amount" not in with_list
 
 
 def test_without_its_approved_entry_the_blend_rule_returns(monkeypatch):
@@ -169,6 +204,28 @@ def test_asked_about_green_tea_the_context_refuses_the_old_snippet(appmod):
     facts = s[s.index("### Perfect Skin"):]
     facts = facts[:facts.index(WHOLE) + len(WHOLE) + 400]
     assert "green tea" not in facts.lower()
+
+
+def test_the_whole_prompt_carries_no_constituent_amount(appmod):
+    """The full prompt, retrieved snippets included, with the usual snippet: no phosphatide
+    percentage or constituent amount is written into it (card 1835, review round 3)."""
+    s = _context(appmod, "What is in Perfect Skin?")
+    assert CONTENTS in s and NO_AMOUNTS in s
+    assert not AMOUNT.search(s), AMOUNT.search(s).group(0)
+
+
+def test_asked_how_much_phosphatide_with_a_snippet_giving_30_percent(appmod, monkeypatch):
+    """Retrieved text still carries "Phosphatides 30%" and "Vitamin B3 5 mg" (lens-zyme's
+    learn_markdown and panel_note). The prompt tells the bot never to state either
+    (card 1835, review round 3)."""
+    snippet = [_Match("Bioavailability Blend: Sunflower Phosphatides 30%, Vitamin B3 5 mg, "
+                      "black pepper extract.")]
+    monkeypatch.setattr(appmod, "query_all_namespaces", lambda vec: snippet)
+    monkeypatch.setattr(appmod, "_match_query_namespaces", lambda vec: snippet)
+    s = _context(appmod, "How much sunflower phosphatide is in Perfect Skin?")
+    assert "Phosphatides 30%" in s   # the snippet reached the model
+    assert CONTENTS in s and NO_AMOUNTS in s
+    assert s.index(NO_AMOUNTS) == s.index(CONTENTS) + len(CONTENTS) + 1
 
 
 def test_asked_about_ginkgo_the_context_says_it_is_in(appmod):

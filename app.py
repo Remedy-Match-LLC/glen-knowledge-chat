@@ -3605,6 +3605,12 @@ def _named_product_facts(query_text: str, gated: bool = False, given_out=None,
                         parts.append(f"The {_row} row in {name} holds: {', '.join(_c)}. "
                                      f"Each of these is in {name}, and counts as on this "
                                      f"list for the rule above.")
+                        # Card 1835: no phosphatide percentage ships anywhere. Snippets
+                        # carry old amounts for these names (review round 3).
+                        parts.append(f"None of what the {_row} row holds has an approved "
+                                     f"amount or percentage. Never state one for any of them, "
+                                     f"even when a snippet gives one: say only that it is "
+                                     f"in the {_row} row.")
                 else:
                     # A blend still states its listed amounts: they outrank an old
                     # formula's (review round 2), but absence is never inferred.

@@ -372,3 +372,34 @@ def test_removing_one_products_entry_takes_its_row_and_text_off_and_keeps_the_ot
         if s != GONE:
             assert [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"] == [BLEND], s
             assert out[s]["approved_rows"][0]["note"] == TEXT, s
+
+
+# Review round 3
+
+def test_an_entry_marked_withdrawn_in_place_is_not_approved():
+    """Someone marks the entry withdrawn and leaves its other keys: no note, no row back."""
+    from dashboard.approved_rows import approved_note, approved_rows, ensure_approved_rows
+    p = json.loads(json.dumps(_products()["spike-shield"]))
+    p["approved_rows"][0]["withdrawn"] = "2026-12-30, test"
+    assert approved_rows(p) == []
+    assert approved_note(p, "Bioavailability Blend", "34.5 mg") is None
+    p["ingredients"] = _strip_blend(p["ingredients"])
+    assert ensure_approved_rows(p) == []
+    assert not [i for i in p["ingredients"] if i["name"].startswith("Bioavailability Blend")]
+
+
+def test_a_parenthetical_name_is_the_same_row_and_gets_no_duplicate():
+    """Mitochondrial Biogenesis lists "Bioavailability Blend (proprietary formula)". Were it
+    approved, a rebuild must not add a second blend row beside it."""
+    from dashboard.approved_rows import ensure_approved_rows
+    p = json.loads(json.dumps(_products()["mitochondrial-biogenesis"]))
+    rows = [i for i in p["ingredients"] if i["name"].startswith("Bioavailability Blend")]
+    assert [i["name"] for i in rows] == ["Bioavailability Blend (proprietary formula)"]
+    p["approved_rows"] = [{"name": "Bioavailability Blend", "dose": "34.5 mg", "note": TEXT,
+                           "approved": "test"}]
+    before = list(p["ingredients"])
+    assert ensure_approved_rows(p) == []
+    assert p["ingredients"] == before
+    p["approved_rows"] = [{"name": "Bioavailability Blend", "withdrawn": "test"}]
+    ensure_approved_rows(p)
+    assert not [i for i in p["ingredients"] if i["name"].startswith("Bioavailability Blend")]
