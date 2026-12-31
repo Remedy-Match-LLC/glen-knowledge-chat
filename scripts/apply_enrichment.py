@@ -179,6 +179,13 @@ def main():
     if os.path.exists(CORRECTIONS):
         corrected = apply_corrections(products, json.load(open(CORRECTIONS)))
 
+    # A row Glen approved for one product survives a rebuilt list that lacks it
+    # (Bioavailability Blend, cards 1781, 1782 and 1795; dashboard/approved_rows.py).
+    from dashboard.approved_rows import ensure_approved_rows
+    for p in products.values():
+        if isinstance(p, dict):
+            ensure_approved_rows(p)
+
     doc["_enriched"] = "ingredients (FMP/Formulations/GK) + descriptions applied 2026-06-05; see products-stale-gk-clean.md"
     json.dump(doc, open(PRODUCTS, "w"), indent=2, ensure_ascii=False)
 

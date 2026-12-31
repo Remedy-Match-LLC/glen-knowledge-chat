@@ -60,10 +60,15 @@ def test_vascular_integrity_shows_the_approved_label(catalog):
 
 
 def test_nous_energy_shows_the_approved_label(catalog):
+    """The label-day rows, then the Bioavailability Blend row Glen approved on cards 1781,
+    1782 and 1795 (2026-12-30): production found the blend in runs 22, 81, 119, 173 and
+    190. The row's printed line is held by tests/test_blend_row_nine_cards_1781_1782_1795.py,
+    and its words wait on cards 1824 and 1828."""
     p = catalog[NE]
-    assert _names(p) == NE_INGREDIENTS
+    assert _names(p) == NE_INGREDIENTS + ["Bioavailability Blend"]
+    assert p["ingredients"][-1] == {"name": "Bioavailability Blend", "dose": "34.5 mg"}
     assert p["directions"] == "Take 1 capsule up to 3 times a day with food, or as guided."
-    old = ("vancouver", "unnamed fmp ingredient", "bioavailability", "pacific ocean")
+    old = ("vancouver", "unnamed fmp ingredient", "pacific ocean")
     assert not any(o in n.lower() for n in _names(p) for o in old)
 
 
