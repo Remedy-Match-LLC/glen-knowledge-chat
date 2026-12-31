@@ -53,6 +53,11 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
 (async () => {
   const { approveBtn, approvedWhen, isButtonApproval } = build(null);
   assert.strictEqual(approvedWhen(AT), "31 Dec 4:04 pm HST");
+  // Between 00:00 and 10:00 UTC the HST date is the day before the UTC date. Order 406
+  // was approved at 2026-12-31T02:04:25 UTC, which is 30 Dec in Hawaii.
+  assert.strictEqual(approvedWhen("2026-12-31T02:04:25+00:00"), "30 Dec 4:04 pm HST");
+  assert.strictEqual(approvedWhen("2026-12-31T09:59:00Z"), "30 Dec 11:59 pm HST");
+  assert.strictEqual(approvedWhen("2026-12-31T10:00:00Z"), "31 Dec 12:00 am HST");
 
   // Page load: waiting shows the button; approved by the button shows the approval.
   const waiting = approveBtn({ id: 7, needs_rae_approval: true, rae_approved: false,
