@@ -48,13 +48,24 @@ def question_of(meta) -> str:
 
 
 def body_of(meta) -> str:
-    """The text the visitor is given: after "ANSWER:" when the text is in question and answer
-    form, else the whole text. A text that opens with QUESTION: and has no ANSWER: gives ""."""
+    """The text the visitor is given: after "ANSWER:" when the text opens with QUESTION:,
+    else the whole text, so an "ANSWER:" line inside plain text never cuts its opening off.
+    A text that opens with QUESTION: and has no ANSWER: gives ""."""
     text = str((meta or {}).get("text") or "")
+    if not text.lstrip().startswith("QUESTION:"):
+        return text.strip()
     parts = _ANSWER.split(text, maxsplit=1)
-    if len(parts) == 2:
-        return parts[1].strip()
-    return "" if text.lstrip().startswith("QUESTION:") else text.strip()
+    return parts[1].strip() if len(parts) == 2 else ""
+
+
+# A body that already carries a link or a Sources line is not served: links and Sources come
+# only from the record's own metadata (round 2).
+_OWN_LINK = re.compile(r"\]\(|https?://|www\.", re.I)
+_OWN_SOURCES = re.compile(r"(?im)^\W*sources?\W*:")
+
+
+def servable(body) -> bool:
+    return bool(body) and not _OWN_LINK.search(body) and not _OWN_SOURCES.search(body)
 
 
 def same_question(query, question) -> bool:
@@ -62,6 +73,22 @@ def same_question(query, question) -> bool:
     Case, punctuation, apostrophes and spacing are ignored. Nothing else is."""
     a, b = norm(query).strip(), norm(question).strip()
     return bool(a) and a == b
+
+
+def map_readable(meta) -> bool:
+    """The record's product map is absent, or a {name: slug} object of strings. Anything else
+    is damage, and the record is not served (round 2: a damaged map dropped links and their
+    caution pointers in silence)."""
+    raw = (meta or {}).get(PRODUCTS)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return True
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return False
+    return isinstance(raw, dict) and all(
+        isinstance(n, str) and n.strip() and isinstance(v, str) and v.strip() for n, v in raw.items())
 
 
 def product_map(meta, products) -> dict:
@@ -113,9 +140,10 @@ def sources_line(meta) -> str:
 
 
 def compose(meta, products, url_for, linked=True) -> str:
-    """The whole served text, or "" when the record has no body."""
+    """The whole served text, or "" when the record has no body, a body carrying its own link
+    or Sources line, or a damaged product map."""
     body = body_of(meta)
-    if not body:
+    if not servable(body) or not map_readable(meta):
         return ""
     text = with_links(body, product_map(meta, products) if linked else {}, url_for)
     src = sources_line(meta)

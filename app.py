@@ -7345,6 +7345,7 @@ _VERBATIM_CACHE = {"at": 0.0, "questions": {}}
 # against it, and "What helps with breast tenderness?" scored 0.772 with it on top. The
 # score alone would serve it to that question, so the question itself must match too.
 _VERBATIM_MIN_SCORE = 0.80
+_VERBATIM_LIST_MAX = 1000       # Pinecone's largest top_k
 
 
 def _verbatim_questions(q_vec):
@@ -7356,8 +7357,12 @@ def _verbatim_questions(q_vec):
     from dashboard import verbatim_answers as _va
     from dashboard.scoped_answers import norm
     try:
-        res = _idx.query(vector=q_vec or [0.1] * 1536, top_k=50, namespace="clinical-qa",
+        # A fixed vector and a full page, so the list never depends on one visitor's
+        # question (round 2). The filter alone decides which records come back.
+        res = _idx.query(vector=[0.1] * 1536, top_k=_VERBATIM_LIST_MAX, namespace="clinical-qa",
                          include_metadata=True, filter={_va.FLAG: {"$eq": "true"}})
+        if len(getattr(res, "matches", None) or []) >= _VERBATIM_LIST_MAX:
+            print("[verbatim] the opted-in list fills a page and may be cut short", flush=True)
         got = {}
         for m in getattr(res, "matches", None) or []:
             meta = getattr(m, "metadata", None) or {}
@@ -7409,7 +7414,8 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
         # The question is the record's own, so its subjects are the ones Glen answered: "chemo"
         # is one of the app's medicine words. Earlier turns can add a child, a medicine or an
         # emergency the record does not answer.
-        for t in [query_text, *prior_user[-6:]]:
+        # Every earlier turn: a medicine said long ago still counts (round 2).
+        for t in [query_text, *prior_user]:
             if warning_signs(t) or _sa.is_urgent(t) or (t is not query_text and _scoped_safety(t)):
                 print("[verbatim] safety words, ordinary path", flush=True)
                 return ""
@@ -7430,11 +7436,15 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
             return ""
         # A product's approved caution is pointed to, never written out, as _scoped_reply
         # does. Only products in the record's own map: no catalogue lookup.
-        mapped = dict.fromkeys(_va.product_map(meta, products).values())
-        links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in mapped
-                 if products[s].get("chat_caution") and products[s].get("warning")]
+        # A product whose caution the closing lines already quote is not pointed to again;
+        # each product is checked by its own name (round 2).
+        mapped = [s for s in dict.fromkeys(_va.product_map(meta, products).values())
+                  if products[s].get("chat_caution") and products[s].get("warning")]
         tail = _closing_lines(query_text, answer, prior_user, _last_reply(turns))
-        if links and _PRE_TERMS_CAUTION_LEAD.split("{")[0] not in tail:
+        links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in mapped
+                 if _PRE_TERMS_CAUTION_LEAD.format(
+                     name=html.unescape(str(products[s].get("name") or s)).strip()) not in tail]
+        if links:
             answer += "\n\nPlease read the caution before you use it: " + " or ".join(links) + "."
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[verbatim] skipped: {e!r}", flush=True)

@@ -402,3 +402,59 @@ def test_same_question_is_exact_words_in_order():
     assert not va.same_question(QUESTION + " She is 70.", QUESTION)
     assert not va.same_question(QUESTION[:60], QUESTION)
     assert not va.same_question("", "")
+
+
+# ── Round 2 ───────────────────────────────────────────────────────────────────
+
+def test_a_medicine_said_many_turns_ago_still_keeps_the_ordinary_path(index, no_tail):
+    turns = [("user", "She is on warfarin.")] + [("user", f"Thanks, point {i}.") for i in range(10)]
+    assert app._verbatim_reply(QUESTION, VEC, turns) == ""
+
+
+def test_the_opted_in_list_does_not_depend_on_the_question(index, no_tail, monkeypatch):
+    seen = []
+
+    class _Spy(_Index):
+        def query(self, vector=None, top_k=1, filter=None, **kw):
+            if filter is not None:
+                seen.append((list(vector), top_k))
+            return super().query(vector=vector, top_k=top_k, filter=filter, **kw)
+    monkeypatch.setattr(app, "_idx", _Spy(_meta()))
+    app._VERBATIM_CACHE.update(at=0.0, questions={})
+    assert app._verbatim_reply(QUESTION, [0.5] * 1536) == BODY
+    assert seen == [([0.1] * 1536, app._VERBATIM_LIST_MAX)]
+
+
+@pytest.mark.parametrize("extra", [
+    " See [Angiostasis](https://example.com/angiogenx).", " Visit https://example.com.",
+    "\n\nSources: Alternative Medicine, the definitive guide."])
+def test_a_body_with_its_own_link_or_sources_is_not_served(index, no_tail, extra):
+    index(_meta(text=f"QUESTION: {QUESTION}\n\nANSWER: {BODY}{extra}"))
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+def test_an_answer_line_inside_plain_text_keeps_the_opening():
+    m = {"text": "Opening guidance.\nANSWER: Further guidance."}
+    assert va.body_of(m) == "Opening guidance.\nANSWER: Further guidance."
+
+
+@pytest.mark.parametrize("raw", ["{not json", json.dumps(["Angiostasis"]),
+                                 json.dumps({"Angiostasis": 7}), {"Angiostasis": None}])
+def test_a_damaged_map_keeps_the_ordinary_path(index, no_tail, raw):
+    index(_meta(serve_verbatim_products=raw))
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+def test_one_quoted_caution_does_not_drop_another_products_pointer(index, monkeypatch):
+    _caution(monkeypatch, "angiostasis", True)
+    _caution(monkeypatch, "breast-support", True)
+    a_name = app.html.unescape(app._PRODUCTS["products"]["angiostasis"]["name"]).strip()
+    tail = "\n\n" + app._PRE_TERMS_CAUTION_LEAD.format(name=a_name) + "\n\nTest caution text."
+    monkeypatch.setattr(app, "_closing_lines", lambda *a, **k: tail)
+    index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis",
+                                                    "Breast Support": "breast-support"})))
+    got = app._verbatim_reply(QUESTION, VEC)
+    bs = app._coded_name(app._PRODUCTS["products"]["breast-support"], "breast-support")
+    assert POINTER + _link(bs, "breast-support") + "." in got
+    pointer = got.split(POINTER)[1].split(".\n\n")[0]
+    assert "angiostasis" not in pointer
