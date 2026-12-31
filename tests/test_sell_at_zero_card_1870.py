@@ -21,7 +21,7 @@ CATALOG = app._PRODUCTS.get("products") or {}
 INFOCEUTICALS = sorted(s for s, p in CATALOG.items()
                        if "infoceutical" in str(p.get("name") or "").lower()
                        and not p.get("inactive"))
-ON_SALE_AT_ZERO = ("zinc-taste-test", "clear-lens-eye-drops")
+ON_SALE_AT_ZERO = ("zinc-taste-test", "zinc-taste-test-drops", "clear-lens-eye-drops")
 REFUSED_AT_ZERO = ("bloodroot-cream", "holy-grail-ormus", "hydrolyzed-pea-protein-powder",
                    "myopia-eye-drops", "pterygium-eye-drops", "nir-brain-frequency-helmet")
 WAITLIST_LINE = "Cinnamon Blue is not ready to order yet. Join the waiting list on its page."
@@ -120,3 +120,12 @@ def test_the_name_rule_reads_the_name_not_the_slug():
     assert SC.always_on_sale("anything", {"name": "NIGHT  INFOCEUTICAL"})
     assert not SC.always_on_sale("night-infoceutical", {"name": "Night"})
     assert not SC.always_on_sale("bloodroot-cream", CATALOG["bloodroot-cream"])
+
+
+def test_cinnamon_blue_drops_twin_is_waitlist_only_too():
+    # Same bottle as cinnamon-blue (production, 2026-12-31: FileMaker record 575). Before
+    # this it had no count row, so it stayed on sale at $70 while cinnamon-blue was refused.
+    p = CATALOG["cinnamon-blue-drops"]
+    assert p.get("waitlist_only") is True
+    assert not pp.is_orderable("cinnamon-blue-drops", CATALOG)
+    assert not app._is_orderable("cinnamon-blue-drops")

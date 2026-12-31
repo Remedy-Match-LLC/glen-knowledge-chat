@@ -265,10 +265,12 @@ DROP_SHIPPED = frozenset({"water-ionizer-15plate", "water-ionizer-9plate"})
 # units ... always keep it showing available for sale."
 #
 # Card 1870, 2026-12-31. Glen: "Zinc Taste test is orderable, as I can make it the same
-# day." So zinc-taste-test.
+# day." So zinc-taste-test, and zinc-taste-test-drops, which is the same bottle: production
+# confirmed 2026-12-31 that FileMaker holds one record (155) and both slugs live only here.
 # clear-lens-eye-drops is NOT in his words. It follows card 1870's approved baseline:
 # a product that sold in the last two months stays on sale at 0. It sold on 22 Nov 2026.
-ALWAYS_ON_SALE = frozenset({"water-ionizer-5plate", "zinc-taste-test", "clear-lens-eye-drops"})
+ALWAYS_ON_SALE = frozenset({"water-ionizer-5plate", "zinc-taste-test", "zinc-taste-test-drops",
+                            "clear-lens-eye-drops"})
 # Counted, and alerted on, but never taken off sale by a count at 0: any product whose
 # name holds one of these. The catalog has no range field, so the name is the selector.
 # Card 1870, 2026-12-31. Glen: "Infoceuticals are always buyable. If we are back-ordered,
