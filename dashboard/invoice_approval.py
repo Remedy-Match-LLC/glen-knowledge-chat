@@ -221,20 +221,74 @@ def state(order):
 def approve(cx, order_id, *, by, via, now=None, seen_fp=None):
     """Stamp the order's current content as approved. Returns the fingerprint.
     With seen_fp, refuses (StaleApproval) unless it is the content now held: Rae
-    approves only what she was shown."""
+    approves only what she was shown. Approving content already approved the same
+    way is a no-op (already_approved): the original time and approver are kept."""
+    return approve_once(cx, order_id, by=by, via=via, now=now, seen_fp=seen_fp)[0]
+
+
+def approve_once(cx, order_id, *, by, via, now=None, seen_fp=None):
+    """approve(), returning (fingerprint, written). written is False when nothing was
+    stored: the content already carried this approval, or the approval on the order
+    changed after it was read here (another click or path got there first)."""
     from dashboard import orders as _orders
+    # Read before the order: an ask-again after this point changes the mark, and the
+    # UPDATE below then writes nothing, even if the approval columns look as they did.
+    asked = _ask_again_mark(cx, order_id)
     order = _orders.get_order(cx, int(order_id))
     if not order:
         raise ValueError(f"order #{order_id} not found")
     fp = fingerprint(order)
     if seen_fp is not None and seen_fp != fp:
         raise StaleApproval(STALE)
-    cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, rae_approved_by=?, "
-               f"rae_approved_via=?, {BASE_COL}=? WHERE id=?",
-               (fp, now or _now(), str(by or ""), str(via or ""), snapshot(order),
-                int(order_id)))
+    if already_approved(order, via):
+        return fp, False    # a second click: the first approval stands, nothing written
+    # Conditional on the approval read above (fingerprint, time and path: a
+    # compare-and-set): a request that read
+    # the order before another click or a newer approval landed writes nothing, so an
+    # older request never replaces a newer approval. The second clause keeps a racing
+    # duplicate of the same approval from rewriting it even if the read was fresh.
+    cur = cx.execute(
+        "UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, rae_approved_by=?, "
+        f"rae_approved_via=?, {BASE_COL}=? WHERE id=? "
+        "AND COALESCE(rae_approved_fp,'')=? AND COALESCE(rae_approved_at,'')=? "
+        "AND COALESCE(rae_approved_via,'')=? AND NOT ("
+        "COALESCE(rae_approved_fp,'')=? AND COALESCE(rae_approved_via,'')=? "
+        "AND COALESCE(rae_approved_at,'')<>'') "
+        "AND COALESCE((SELECT done_at FROM invoice_approval_marks WHERE name=?),'')=?",
+        (fp, now or _now(), str(by or ""), str(via or ""), snapshot(order),
+         int(order_id), str(order.get("rae_approved_fp") or ""),
+         str(order.get("rae_approved_at") or ""), str(order.get("rae_approved_via") or ""),
+         fp, str(via or ""), _ask_mark_name(order_id), asked))
+    written = cur.rowcount == 1
     cx.commit()
-    return fp
+    return fp, written
+
+
+def _ask_mark_name(order_id):
+    return f"ask-again:{int(order_id)}"
+
+
+def _ask_again_mark(cx, order_id):
+    """When ask_again last cleared this order's approval, or '' if never. An approve
+    that read the order before that moment writes nothing (approve_once), so a click
+    in flight cannot restore an approval Rae was asked to give again."""
+    _init_marks(cx)
+    row = cx.execute("SELECT done_at FROM invoice_approval_marks WHERE name=?",
+                     (_ask_mark_name(order_id),)).fetchone()
+    return str(row[0] or "") if row else ""
+
+
+def already_approved(order, via):
+    """True when the order's current content already carries an approval made the
+    same way (Glen, 2026-12-31: Rae clicked Approve and saw nothing change, so she
+    may click again). approve() then writes nothing: the first time, approver and
+    baseline stand. A content change alters the fingerprint, so a changed invoice
+    is approvable again. An approval made another way (before-rule, client-edit) is
+    replaced by an explicit one."""
+    o = order or {}
+    return (bool(o.get("rae_approved_at")) and bool(o.get("rae_approved_fp"))
+            and o.get("rae_approved_fp") == fingerprint(o)
+            and str(o.get("rae_approved_via") or "") == str(via or ""))
 
 
 NO_APPROVAL_NEEDED = ("This order does not need Rae's approval: it was placed and paid "
@@ -316,6 +370,9 @@ def ask_again(cx, order_id, *, by, seen_at):
         raise ApprovedSince(APPROVED_SINCE)
     cx.execute("DELETE FROM rae_invoice_notices WHERE order_id=? AND spell='never'",
                (int(order_id),))
+    # Moves an approve that read the order before this clear onto a refused write.
+    dbwrite.insert_or_replace(cx, "invoice_approval_marks", ("name", "done_at"),
+                              (_ask_mark_name(order_id), _now()), conflict_cols=("name",))
     cx.commit()
     print(f"[rae-approval] ask-again order #{int(order_id)} by {by!s}: approval "
           f"cleared (was via={order.get('rae_approved_via')!s} "

@@ -172,7 +172,9 @@ def test_nothing_else_on_the_order_changes(env):
         cx.execute("UPDATE orders SET pay_status='paid', portal_published=1 WHERE id=?",
                    (oid,))
         cx.commit()
-        IA.approve(cx, oid, by="before-rule-test", via="before-rule")
+        # A different path from the grandfather stamp, so it writes and sets a name:
+        # approving again the same way is a no-op since 2026-12-31.
+        IA.approve(cx, oid, by="before-rule-test", via="before-rule-test")
     before = dict(env["order"](oid))
     sent_before = list(env["sent"])
     assert _ask(env, oid).status_code == 200
