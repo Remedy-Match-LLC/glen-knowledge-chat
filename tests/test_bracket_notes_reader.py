@@ -434,6 +434,16 @@ def _origin_main(name):
     return d.get("products", d)
 
 
+# Fields a later approved card changed on one of these seven, so they leave the comparison.
+# Card 1845 (Glen, 2026-12-31, "Go ahead with it."): the second Lutein takes Lycopene's
+# caution; pinned in test_bleeding_caution_card_1845.py.
+_LATER = {"lutein": {"warning", "note_card_1845"}}
+
+
+def _rest(slug, d):
+    return {k: v for k, v in d.items() if k != "description" and k not in _LATER.get(slug, ())}
+
+
 def _footnoted(text):
     """origin/main's products.json already had its footnote markers removed on this
     branch; strip them the same way so the oracle compares like with like."""
@@ -464,15 +474,13 @@ def test_a_pin_holds_the_description_and_nothing_new(slug):
         pin = json.load(f)[slug]
     base = _origin_main("products-manual-corrections.json").get(slug) or {}
     # Only the description is new; anything else in the entry is origin/main's, unchanged.
-    assert {k: v for k, v in pin.items() if k != "description"} == \
-        {k: v for k, v in base.items() if k != "description"}
+    assert _rest(slug, pin) == _rest(slug, base)
 
 
 @pytest.mark.parametrize("slug", sorted(_DELETIONS))
 def test_every_other_field_is_origin_mains(slug):
     now, base = _products()[slug], _origin_main("products.json")[slug]
-    assert {k: v for k, v in now.items() if k != "description"} == \
-        {k: v for k, v in base.items() if k != "description"}
+    assert _rest(slug, now) == _rest(slug, base)
 
 
 def _reapply(tmp_path, monkeypatch, files):
@@ -511,6 +519,5 @@ def test_a_reapply_changes_only_the_description_against_origin_main(tmp_path, mo
     base = _reapply(tmp_path / "main", monkeypatch, mains)
     ours = _reapply(tmp_path / "branch", monkeypatch, {})
     for slug in _DELETIONS:
-        assert {k: v for k, v in ours[slug].items() if k != "description"} == \
-            {k: v for k, v in base[slug].items() if k != "description"}, slug
+        assert _rest(slug, ours[slug]) == _rest(slug, base[slug]), slug
         assert ours[slug]["description"] == _expected(slug), slug

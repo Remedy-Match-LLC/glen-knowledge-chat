@@ -79,9 +79,9 @@ _NONE = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 UNCHANGED = {
     # Not in the set (Glen 24 Oct for Astaxanthin; the rest unplaced, with Glen).
     "macular-wellness-astaxanthin": "c591f889bc7834ea946c88a601f70c9599457065d5cb10cc485ed8ae74990642",
-    "macular-wellness-lutein": "a0063a6f9b4b6ddad023e234619872b9872ffe6f724203e1e6c00f4beac52e57",
-    "macular-wellness-zeaxanthin": "a0063a6f9b4b6ddad023e234619872b9872ffe6f724203e1e6c00f4beac52e57",
-    "lutein": _NONE,
+    # macular-wellness-lutein, macular-wellness-zeaxanthin and lutein left this list on
+    # card 1845 (Glen, 2026-12-31, "Go ahead with it."), which approved new caution text
+    # on exactly those three. Their text is pinned in test_bleeding_caution_card_1845.py.
     "salvianolic-acid": _NONE,
 }
 

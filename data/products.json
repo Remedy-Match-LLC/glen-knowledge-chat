@@ -2463,7 +2463,7 @@
   },
   "macular-wellness-lutein": {
    "name": "Macular Wellness Lutein",
-   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
+   "warning": "Some ingredients in this formula may affect bleeding. Ask your health professional before use if you take any medicine that thins the blood or prevents clots. Examples are warfarin (Coumadin, Jantoven), aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "price_cents": 7000,
    "pinecone_title": "Macular Wellness Lutein",
    "url": "https://myhealingoasis.com/begin/product/macular-wellness-lutein",
@@ -10624,7 +10624,7 @@
   },
   "macular-wellness-zeaxanthin": {
    "name": "Macular Wellness Zeaxanthin",
-   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
+   "warning": "Some ingredients in this formula may affect bleeding. Ask your health professional before use if you take any medicine that thins the blood or prevents clots. Examples are warfarin (Coumadin, Jantoven), aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "price_cents": 7000,
    "pinecone_title": "Macular Wellness Zeaxanthin",
    "url": "https://myhealingoasis.com/begin/product/macular-wellness-zeaxanthin",
@@ -13508,7 +13508,8 @@
     }
    ],
    "ingredients_source": "fmp_new",
-   "description": "Lutein . Lutein Lutein Lutein Background Lutein is a carotenoid belonging to the xanthophyll family, primarily found in green leafy vegetables, such as spinach and kale, as well as in yellow and orange fruits . Lutein is synthesized only by plants and cannot be produced by the human body, making dietary intake essential for maintaining adequate levels . Over the years, extensive research has highlighted lutein's role as a potent..."
+   "description": "Lutein . Lutein Lutein Lutein Background Lutein is a carotenoid belonging to the xanthophyll family, primarily found in green leafy vegetables, such as spinach and kale, as well as in yellow and orange fruits . Lutein is synthesized only by plants and cannot be produced by the human body, making dietary intake essential for maintaining adequate levels . Over the years, extensive research has highlighted lutein's role as a potent...",
+   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula."
   },
   "magnesium-acetyltaurate": {
    "name": "Magnesium Acetyl-Taurate",
