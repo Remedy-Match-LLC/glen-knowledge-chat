@@ -6224,8 +6224,22 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     the model. Every gated path calls _without_barred, some twice on the same answer, so every
     copy of a fixed line already there is taken out first, hidden markers too, and the block
     is added once, in order, at the end of what the page shows. A product caution the answer
-    already quotes stays where it is, under its own lead line, and is not added again."""
+    already quotes stays where it is, under its own lead line, and is not added again.
+
+    Card #1791: the safety line ends every answer this function composes under the gate. On a
+    question that may be urgent it comes first instead, before any text the model wrote (blind
+    review round 3 on #2521). Without the allow-list gate (every product cleared) only an
+    urgent child or nursing question gets it, first; any other answer is returned as it was."""
     if not getattr(barred, "gate", False):
+        # Blind review round 3 on #2521: the gate is off only when the allow-list clears every
+        # product. An urgent child or nursing question still gets the safety line, first.
+        if getattr(barred, "kind", None) in ("child", "nursing"):
+            try:
+                urgent = _gate_urgent(barred, str(query if query is not None else getattr(barred, "query", "") or ""))
+            except Exception:  # noqa: BLE001 - unread: the line costs nothing
+                urgent = True
+            if urgent:
+                return _with_safety_line(_without_fixed_lines(str(text or "")), urgent=True)
         return text
     kind, allowed = getattr(barred, "kind", "child"), getattr(barred, "allowed", ())
     # A nursing visitor's own refusals and "ask your doctor" go too (logs 4191-4195): the
@@ -6245,6 +6259,7 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     # Card #1740: a question naming a product gets Glen's approved lines only. Card #1791,
     # round 2: a failed check fails closed, to the contact lines and the safety line.
     try:
+        urgent = _gate_urgent(barred, q_now)
         named = _approved_lines_only(barred, query, text[:at])
         # Card #1740, blind review of e738ca3e: a product named anywhere else in the exchange,
         # an earlier turn or the model's own draft, also drops the model's prose. The draft is
@@ -6258,8 +6273,10 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
         # powder" too, and a failed urgency read fails closed here like the rest.
         para = ""
         context = named or elsewhere
+        # Blind review round 3 on #2521: never when the question is urgent or says a child
+        # swallowed or ate something; Poison Control comes first then, not a dose.
         if kind == "child" and _capsule_question(q_now, context):
-            if context or not _gate_urgent(barred, q_now):
+            if not urgent and not _caution_match.ingested(q_now):
                 para = _allowlist.titration_block()
                 if not para:
                     _titration_load_alert()
@@ -6272,7 +6289,7 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     # has still run. Only an answer it leaves to the model keeps the model's text.
     tail_lines = _allowlist.gate_tail(kind, allowed, cautions, may_2a=True)
     if not tail_lines and not approved:
-        return _with_safety_line(text)
+        return _with_safety_line(text, urgent=urgent)
     if named:
         cautions = list(dict.fromkeys([*cautions, *_named_cautions_barring(barred, named)]))
     may_2a = False
@@ -6311,18 +6328,24 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     if not approved and not head:
         head = _caution_match.ASK_MORE
     # No opening line on an approved answer: ASK_MORE is not wording Glen approved for it.
-    # Card #1791: the children's paragraph first, and on every gated answer the safety line
-    # last, before the marker lines.
+    # Card #1791: the children's paragraph first, and the safety line last, before the marker
+    # lines. On an urgent question the safety line leads instead (blind review round 3, #2521).
+    if urgent:
+        # Blind review round 3 on #2521: Poison Control and 911 before anything the model wrote.
+        return "\n\n".join(x for x in (_allowlist.SAFETY_LINE, para, head, "\n\n".join(paras), last,
+                                        _gated_markers(rest)) if x)
     return "\n\n".join(x for x in (para, head, "\n\n".join(paras), last, _allowlist.SAFETY_LINE,
                                     _gated_markers(rest)) if x)
 
 
-def _with_safety_line(text) -> str:
-    """Card #1791, round 2: the answer with the safety line once, last before the markers."""
+def _with_safety_line(text, urgent=False) -> str:
+    """Card #1791, round 2: the answer with the safety line once, last before the markers. On
+    an urgent question it comes first, before the model's text (blind review round 3 on #2521)."""
     t = str(text or "")             # the fixed lines, this one too, are already out
     at = t.index("\u27e6") if "\u27e6" in t else len(t)
     head, rest = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", t[:at]).strip(), t[at:].strip()
-    return "\n\n".join(x for x in (head, _allowlist.SAFETY_LINE, _gated_markers(rest)) if x)
+    order = (_allowlist.SAFETY_LINE, head) if urgent else (head, _allowlist.SAFETY_LINE)
+    return "\n\n".join(x for x in (*order, _gated_markers(rest)) if x)
 
 
 _TITRATION_ALERTED = {"at": 0.0}
@@ -6437,8 +6460,8 @@ def _gate_urgent(barred, query, named=None) -> bool:
     """Card #1740 and #1791: the visitor's own words in this question may describe an
     emergency. Blind review round 3: an earlier turn is not read, so an old "is it urgent"
     does not keep the model's answer for every question after it. Product names are taken out first ("Is Blood Cleanse safe?").
-    The model's answer is never read for this. A failed read counts as not urgent: the
-    approved lines are then shown, and the safety line ends every gated answer anyway."""
+    The model's answer is never read for this. A failed read raises, and the caller shows the
+    fallback lines with the safety line."""
     try:
         q = str(query if query is not None else getattr(barred, "query", "") or "")
         products = (_PRODUCTS or {}).get("products", {}) or {}

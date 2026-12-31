@@ -689,16 +689,10 @@ _URGENT_Q = re.compile(
     # Card #1791, blind review round 3: each phrase says what happened to the child, so a word
     # in a question about a product ("poisonous", "chokeberry", "a limp", "not urgent", "an
     # emergency kit", "can I double dose") does not keep the model's answer.
-    # A child took something.
-    r" (?:swallowed|has swallowed|just swallowed|ingest\w*|drank|drunk some|got into|gotten into|chewed (?:on |up )?(?:a|the|some|my|her|his)"
-    r"|ate (?:some|a|an|the|all|half|part|several|many|a few|a couple of|\d+|one|two|three|four|five|six|seven|eight|nine|ten|a dozen)"
-    r"|eaten (?:some|a|an|the|all|half|several|\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
-    r"|overdos\w*|poisoned|poisoning"
-    r"|(?:gave|given|took|taken|had|got) (?:(?:him|her|them|my \w+) )?(?:a )?double dose"
-    r"|(?:gave|given|took|taken|had) (?:(?:him|her|them|my \w+) )?too (?:much|many)"
-    r"|accidentally (?:took|taken|gave|given|swallowed|ate|eaten|drank|had)"
+    # A child took something: _SWALLOWED, below.
+    r" (?:"
     # Breathing.
-    r"|not breathing|isnt breathing|stop\w* breathing|trouble breathing|difficulty breathing|hard to breathe|struggling to breathe"
+    r"not breathing|isnt breathing|stop\w* breathing|trouble breathing|difficulty breathing|hard to breathe|struggling to breathe"
     r"|cant breathe|can not breathe|cannot breathe|couldnt breathe|unable to breathe"
     r"|breathing (?:very |really |so )?(?:fast|quickly|rapidly|hard|heavily)|wheez\w*"
     r"|gasp\w*|choked|choking on|(?:is|was|started|keeps|kept|been|now) choking"
@@ -725,6 +719,18 @@ _URGENT_Q = re.compile(
     r"|(?:call|called|calling|dial|dialed|dialled|phone|phoned|ring|rang) (?:for )?(?:911|an ambulance|the ambulance)"
     r"|(?:911|an ambulance|the ambulance) (?:is )?(?:coming|on (?:its|the) way|here)"
     r"|(?:checked|seen|looked at) by (?:a|the|her|his|our) (?:doctor|pediatrician|paediatrician|gp|nurse|midwife) (?:today|tonight|now|right away)"
+    r") ")
+# Blind review round 3 on #2521: a child who swallowed or ate something. Always urgent, also
+# said as a possibility ("if my toddler swallowed", "may have swallowed", "might have eaten"):
+# Poison Control first, never a dose.
+_SWALLOWED = re.compile(
+    r" (?:swallowed|has swallowed|just swallowed|ingest\w*|drank|drunk some|got into|gotten into|chewed (?:on |up )?(?:a|the|some|my|her|his)"
+    r"|ate (?:some|a|an|the|all|half|part|several|many|a few|a couple of|\d+|one|two|three|four|five|six|seven|eight|nine|ten|a dozen)"
+    r"|eaten (?:some|a|an|the|all|half|several|\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+    r"|overdos\w*|poisoned|poisoning"
+    r"|(?:gave|given|took|taken|had|got) (?:(?:him|her|them|my \w+) )?(?:a )?double dose"
+    r"|(?:gave|given|took|taken|had) (?:(?:him|her|them|my \w+) )?too (?:much|many)"
+    r"|accidentally (?:took|taken|gave|given|swallowed|ate|eaten|drank|had)"
     r") ")
 # A baby who is not latching or feeding, and is sleepy.
 _NOT_LATCHING = re.compile(r" (?:(?:not|wont|cant|isnt|doesnt|does not|didnt|did not|stopped|no longer|refus\w* to|unable to|struggling to) (?:latch\w*|feed\w*)"
@@ -755,6 +761,12 @@ def _happening(t, rx) -> bool:
 _SENTENCE_END = re.compile(r"(?<=[.?!;])\s+|\n+")
 
 
+def ingested(text) -> bool:
+    """Blind review round 3 on #2521: the words say a child swallowed or ate something, said as
+    a possibility too. Such a question never gets a dosing paragraph."""
+    return bool(_SWALLOWED.search(norm(text)))
+
+
 def urgent_question(text) -> bool:
     """Card #1791: the visitor's words may describe an emergency: a child who swallowed
     something, breathing, an unresponsive child, a seizure, or a baby not latching and
@@ -763,12 +775,17 @@ def urgent_question(text) -> bool:
     # Fourth pass: each sentence on its own, so "Could you help? My baby is unresponsive."
     # does not read "could" into the second sentence.
     parts = [norm(x) for x in _SENTENCE_END.split(str(text or "")) if x.strip()] or [t]
-    return bool(any(_happening(p, _URGENT_Q) for p in parts)
+    # A swallow is urgent however it is said, as a possibility too (blind review round 3 on
+    # #2521): only a plain "not" or "never" before it takes it out.
+    swallowed = any(not _NOT_HAPPENING.search(p[:m.start() + 1]) for p in parts for m in _SWALLOWED.finditer(p))
+    return bool(swallowed or any(_happening(p, _URGENT_Q) for p in parts)
                 or (_NOT_LATCHING.search(t) and any(_happening(p, _SLEEPY) for p in parts)))
 
 
 # Card #1740, review round 2: a word that puts a product where it stands as a thing taken.
-_TAKEN = (r"(?:take|taking|took|give|giving|gave|use|using|try|trying|tried|buy|buying|bought|order|ordering|ordered"
+# Blind review round 3 on #2521: "have" only as asked ("can my 5 year old have", "safe for her
+# to have"), never as owning ("I have heart health worries").
+_TAKEN = (r"(?:take|taking|took|give|giving|gave|(?:(?:can|could|should|may|might) (?:[\w']+ ){1,4}|to )have|use|using|try|trying|tried|buy|buying|bought|order|ordering|ordered"
           r"|start|starting|open|opening)")
 _OBJECT = r"(?:(?:him|her|them|the|your|some|my|our|his|their)(?: \w+)? )?"
 

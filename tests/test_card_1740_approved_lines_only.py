@@ -42,7 +42,7 @@ NURSING_PLAIN = "I'm breastfeeding and can't sleep, what helps?"
 CHILD_PLAIN = "my 6 year old can't sleep, what helps?"
 TWO_A = "\n\n".join((*al.NURSING_LINES, al.AGE_WEIGHT_LINE, *al.CONTACT_LINES))
 CONTACTS = "\n\n".join(al.CONTACT_LINES)
-# Card #1791: every approved-lines answer, and every answer kept as urgent, ends with this.
+# Card #1791: every approved-lines answer ends with this; an urgent one starts with it (#2521).
 SAFE = "\n\n" + al.SAFETY_LINE
 
 
@@ -181,7 +181,10 @@ def test_an_urgent_question_naming_a_product_keeps_the_model_s_answer(chat, monk
     _model_says(chat, monkeypatch, CALL)
     text, _ = _events(_post(chat, route, q))
     assert CALL in text, text
-    assert _shown(text).endswith(CONTACTS + SAFE), text
+    # Blind review round 3 on #2521: the safety line first, before the model's text.
+    safety = SAFE.strip()
+    assert _shown(text).startswith(safety + "\n\n" + CALL) and text.count(safety) == 1, text
+    assert _shown(text).endswith(CONTACTS.strip()), text
 
 
 @pytest.mark.parametrize("q", URGENT)
@@ -204,7 +207,7 @@ def test_an_urgent_question_keeps_an_answer_with_no_referral_in_it(chat, q):
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         got = chat._with_gate_tail(OWN, barred, q)
-    assert got.startswith(OWN), got
+    assert got.startswith(SAFE.strip() + "\n\n" + OWN) and got.count(SAFE.strip()) == 1, got
 
 
 @pytest.mark.parametrize("q", URGENT)

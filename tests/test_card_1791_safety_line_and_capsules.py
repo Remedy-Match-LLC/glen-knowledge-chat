@@ -68,6 +68,18 @@ def _ends_once(text, line):
     return _shown(text).endswith(line) and text.count(line) == 1
 
 
+def _starts_once(text, line):
+    return _shown(text).startswith(line) and text.count(line) == 1
+
+
+def _safety_placed(text, q):
+    """Blind review round 3 on #2521: on an urgent question the safety line comes first, before
+    anything the model wrote; on any other gated answer it comes last. Either way, once."""
+    if cm.urgent_question(q):
+        return _starts_once(text, SAFETY)
+    return _ends_once(text, SAFETY)
+
+
 # ── 1. the safety line ───────────────────────────────────────────────────────────────────
 def test_the_safety_line_is_the_approved_text():
     assert al.SAFETY_LINE == SAFETY
@@ -89,10 +101,10 @@ def test_a_child_approved_lines_answer_ends_with_the_safety_line_once(chat, monk
 
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("q", [x for x in URGENT if "Reverse AGE" not in x])
-def test_an_urgent_kept_answer_ends_with_the_safety_line_once(chat, monkeypatch, route, q):
+def test_an_urgent_kept_answer_starts_with_the_safety_line_once(chat, monkeypatch, route, q):
     _model_says(chat, monkeypatch, CALL)
     text, _ = _events(_post(chat, route, q))
-    assert CALL in text and _ends_once(text, CONTACTS + "\n\n" + SAFETY), text
+    assert _starts_once(text, SAFETY + "\n\n" + CALL) and _ends_once(text, CONTACTS), text
 
 
 EVERY_KIND = [NURSING_PLAIN, CHILD_PLAIN, NURSING_NAMED, CHILD_NAMED, URGENT[0], "I'm breastfeeding. Can I take Reverse AGE?",
@@ -101,10 +113,10 @@ EVERY_KIND = [NURSING_PLAIN, CHILD_PLAIN, NURSING_NAMED, CHILD_NAMED, URGENT[0],
 
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("q", EVERY_KIND)
-def test_every_gated_answer_ends_with_the_safety_line_once(chat, monkeypatch, route, q):
+def test_every_gated_answer_shows_the_safety_line_once_in_its_place(chat, monkeypatch, route, q):
     _model_says(chat, monkeypatch, MODEL + "\n\n" + CALL)
     text, _ = _events(_post(chat, route, q))
-    assert _ends_once(text, SAFETY), text
+    assert _safety_placed(text, q), text
 
 
 @pytest.mark.parametrize("q", EVERY_KIND)
@@ -113,15 +125,15 @@ def test_the_number_alone_is_not_the_line(chat, q):
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail(OWN + "\n\n" + said, barred, q)
-    assert out.endswith("\n\n" + SAFETY) and out.count(SAFETY) == 1, out
+    assert _safety_placed(out, q), out
 
 
 @pytest.mark.parametrize("q", EVERY_KIND)
-def test_the_exact_line_already_there_shows_once_at_the_end(chat, q):
+def test_the_exact_line_already_there_shows_once_in_its_place(chat, q):
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail(SAFETY + "\n\n" + OWN + "\n\n" + SAFETY, barred, q)
-    assert out.endswith("\n\n" + SAFETY) and out.count(SAFETY) == 1, out
+    assert _safety_placed(out, q), out
 
 
 def test_an_ordinary_answer_naming_no_product_ends_with_the_safety_line(chat):
@@ -229,7 +241,7 @@ def test_these_questions_are_urgent(chat, q):
     assert chat._gate_urgent(barred, q), q
     with chat.app.test_request_context():
         out = chat._with_gate_tail(OWN, barred, q)
-    assert out.startswith(OWN) and out.endswith(SAFETY) and out.count(SAFETY) == 1, out
+    assert out.startswith(SAFETY + "\n\n" + OWN) and out.count(SAFETY) == 1, out
 
 
 @pytest.mark.parametrize("q", [NURSING_NAMED, CHILD_NAMED, URGENT[0], CHILD_CAPSULE, CHILD_CAPSULE_NAMED])
@@ -239,7 +251,7 @@ def test_read_twice_the_safety_line_and_paragraph_show_once(chat, q):
         once = chat._without_barred(MODEL + "\n\n" + CALL + "\n\n⟦CHIPS⟧[]", barred, q)
         twice = chat._without_barred(once, barred, q)
     assert twice == once and once.count(SAFETY) == 1 and once.count(LINK) <= 1, once
-    assert once.endswith(SAFETY) and "⟦" not in once, once
+    assert _safety_placed(once, q) and "⟦" not in once, once
 
 
 def test_the_safety_line_comes_after_the_prescriber_line(chat):
@@ -354,13 +366,13 @@ def test_a_failed_load_is_retried_on_the_next_request(monkeypatch):
     assert al.titration_block() == PARAGRAPH and len(calls) == 2      # a good load is kept
 
 
-def test_an_urgent_capsule_question_keeps_the_model_s_answer_and_the_safety_line(chat):
+def test_an_urgent_capsule_question_keeps_the_model_s_answer_after_the_safety_line(chat):
     q = "My toddler swallowed five capsules and is vomiting, what do I do?"
     barred = chat._not_for_children(q, [])
     assert barred.kind == "child"
     with chat.app.test_request_context():
         out = chat._with_gate_tail(CALL, barred, q)
-    assert out.startswith(CALL) and LINK not in out and out.endswith(SAFETY), out
+    assert out.startswith(SAFETY + "\n\n" + CALL) and out.count(SAFETY) == 1 and LINK not in out, out
 
 
 @pytest.mark.parametrize("q,yes", [(CHILD_CAPSULE, True), (CHILD_POWDER, True), ("Is it an enteric capsule?", True),
@@ -629,7 +641,7 @@ def test_an_urgent_question_keeps_a_draft_that_names_a_product(chat):
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail(said, barred, q, raw=said)
-    assert out.startswith(said) and out.endswith(SAFETY), out
+    assert out.startswith(SAFETY + "\n\n" + said) and out.count(SAFETY) == 1, out
 
 
 # ── 5. blind review round 3 ───────────────────────────────────────────────────────────────
@@ -936,8 +948,7 @@ def test_a_changed_names_file_is_read_again(chat, monkeypatch, tmp_path):
 
 
 # ── 7. round 2 (outside model), second pass ───────────────────────────────────────────────
-@pytest.mark.parametrize("q", ["What if my toddler swallowed Microbiome?",
-                               "Could Microbiome make my child unresponsive?",
+@pytest.mark.parametrize("q", ["Could Microbiome make my child unresponsive?",
                                "I'm worried my baby might choke on the powder"])
 def test_a_question_about_what_might_happen_is_not_urgent(q):
     assert not cm.urgent_question(q), q
@@ -1060,7 +1071,7 @@ def test_a_child_s_very_high_fever_is_urgent_and_keeps_the_model_s_answer(chat, 
     barred = chat._not_for_children(q, [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail(said, barred, q, raw=said)
-    assert out.startswith(said) and out.endswith(SAFETY) and out.count(SAFETY) == 1, out
+    assert out.startswith(SAFETY + "\n\n" + said) and out.count(SAFETY) == 1, out
     assert "105 degrees" not in out and "head cool" not in out, out        # no new sentence
 
 
@@ -1143,3 +1154,100 @@ def test_an_added_caution_gets_its_lead_when_named_earlier(chat):
     assert out.count(caution) == 1, out
     assert chat._PRE_TERMS_CAUTION_LEAD.format(name="Reverse AGE") + "\n\n" + caution in out, out
     assert "Rest early" not in out and out.endswith(SAFETY), out
+
+
+# ── 11. blind review round 3 on #2521 ─────────────────────────────────────────────────────
+# HIGH: a swallow said as a possibility is urgent, and gets no dosing paragraph.
+MAY_HAVE_SWALLOWED = ["If my toddler swallowed a capsule, can I open the capsules for him instead?",
+                      "My 3 year old may have swallowed a capsule. How do I open a capsule for her?",
+                      "My daughter might have eaten a few capsules. Can I open a capsule for her?"]
+
+
+@pytest.mark.parametrize("q", ["If my toddler swallowed a capsule", "My son may have swallowed",
+                               "She might have eaten a few capsules", *MAY_HAVE_SWALLOWED,
+                               "What if my toddler swallowed Microbiome?"])
+def test_a_swallow_said_as_a_possibility_is_urgent(q):
+    assert cm.urgent_question(q), q
+
+
+@pytest.mark.parametrize("q", MAY_HAVE_SWALLOWED)
+def test_a_possible_swallow_gets_the_safety_line_first_and_no_dosing_paragraph(chat, q):
+    barred = chat._not_for_children(q, [])
+    assert barred.kind == "child" and chat._capsule_question(q, []), q
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, q)
+    assert out.startswith(SAFETY + "\n\n" + OWN) and out.count(SAFETY) == 1, out
+    assert LINK not in out and BRIEF[1] not in out, out
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("q", MAY_HAVE_SWALLOWED)
+def test_a_possible_swallow_on_each_route_starts_with_the_safety_line(chat, monkeypatch, route, q):
+    _model_says(chat, monkeypatch, "A few capsules are generally safe.")
+    text, _ = _events(_post(chat, route, q))
+    assert _starts_once(text, SAFETY + "\n\n"), text
+    assert LINK not in text and BRIEF[1] not in text, text
+
+
+@pytest.mark.parametrize("q", ["My 3 year old never swallowed a capsule. Can I open a capsule for her?",
+                               "My 4 year old has not eaten a capsule yet, can I open the capsules for him?"])
+def test_a_swallow_word_alone_keeps_the_dosing_paragraph_out(chat, q):
+    """(b) holds without (a): the swallow is denied, so the question is not urgent, and the
+    paragraph still stays out because the question carries a swallow word."""
+    assert not cm.urgent_question(q) and cm.ingested(q), q
+    barred = chat._not_for_children(q, [])
+    assert barred.kind == "child" and chat._capsule_question(q, []), q
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, q)
+    assert LINK not in out and BRIEF[1] not in out, out
+
+
+def test_a_capsule_question_with_no_swallow_word_still_gets_the_paragraph(chat):
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, chat._not_for_children(CHILD_CAPSULE, []), CHILD_CAPSULE)
+    assert LINK in out and BRIEF[1] in out, out
+
+
+# MEDIUM: on an urgent question the safety line leads, ahead of a reassuring model line.
+@pytest.mark.parametrize("q", ["My toddler swallowed a bottle of Microbiome, what do I do?",
+                               "My baby is not breathing well. What do I do?"])
+def test_the_safety_line_comes_before_a_reassuring_model_line(chat, q):
+    said = "A few capsules are generally safe."
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(said, barred, q, raw=said)
+    assert out.index(SAFETY) < out.index(said) and out.count(SAFETY) == 1, out
+
+
+def test_with_safety_line_puts_the_line_first_only_when_urgent(chat):
+    assert chat._with_safety_line("Rest.", urgent=True) == SAFETY + "\n\nRest."
+    assert chat._with_safety_line("Rest.") == "Rest.\n\n" + SAFETY
+
+
+# LOW: "have" as asked names the product; "have" as owning does not.
+def test_can_my_child_have_names_the_product(chat):
+    names = chat._question_names_products("can my 5 year old have neuro magnesium?")
+    assert any("neuro-magnesium" in n for n in names), names
+
+
+def test_lower_case_serenity_stays_an_everyday_word(chat):
+    """The _EVERYDAY_GENERIC policy is unchanged: listed in the PR for Glen to rule on."""
+    assert chat._question_names_products("can my 5 year old have serenity?") == []
+
+
+# LATENT: with the allow-list gate off, an urgent child question still gets the line, first.
+@pytest.mark.parametrize("q", ["My toddler swallowed a bottle of Microbiome, what do I do?",
+                               MAY_HAVE_SWALLOWED[1]])
+def test_an_urgent_child_question_gets_the_safety_line_with_the_gate_off(chat, q):
+    barred = chat._not_for_children(q, [])
+    barred.gate = False
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, q)
+    assert out.startswith(SAFETY + "\n\n" + OWN) and out.count(SAFETY) == 1, out
+
+
+def test_an_ordinary_question_with_the_gate_off_is_left_as_it_was(chat):
+    barred = chat._not_for_children(CHILD_CAPSULE, [])
+    barred.gate = False
+    with chat.app.test_request_context():
+        assert chat._with_gate_tail(OWN, barred, CHILD_CAPSULE) == OWN
