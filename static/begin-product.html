@@ -1567,7 +1567,8 @@
                                           : 'Tell others how it worked for you'); break;
           case 'images':      teaser.textContent = 'A closer look'; break;
           case 'related':     teaser.textContent = 'Explore what pairs well'; break;
-          default:            teaser.textContent = ''; break;
+          // The Caution row previews its subjects (card #1842); it stays collapsed.
+          default:            teaser.textContent = (typeof sec.teaser === 'string') ? sec.teaser : ''; break;
         }
         btn.appendChild(teaser);
       }

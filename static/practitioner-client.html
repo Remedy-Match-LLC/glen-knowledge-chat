@@ -1136,7 +1136,8 @@
       'display:flex;flex-direction:column;gap:10px;}',
       '.sc-msg{font-size:13px;line-height:1.5;}',
       '.sc-msg.user{color:var(--glen);align-self:flex-end;text-align:right;max-width:85%;}',
-      '.sc-msg.bot{color:var(--ink);max-width:90%;}',
+      // A reply's line breaks show: the caution pointer is one line per subject (card #1842).
+      '.sc-msg.bot{color:var(--ink);max-width:90%;white-space:pre-line;}',
       '.sc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}',
       '.sc-chip{background:var(--glen);color:#fff;border:0;border-radius:20px;',
       'padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;}',

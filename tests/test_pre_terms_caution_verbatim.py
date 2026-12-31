@@ -94,15 +94,22 @@ def test_anonymous_blood_cleanse_breastfeeding_gets_the_caution_verbatim(post):
     assert done["cta"] is None
 
 
+def _with_pointer_1842(text, slug):
+    """Card #1842: code adds the caution pointer after the model's answer."""
+    from dashboard import caution_subjects
+    p = app._PRODUCTS["products"][slug]
+    return text + "\n\n" + caution_subjects.pointer(p["name"], p["warning"])
+
+
 def test_an_anonymous_non_safety_question_is_unchanged(post):
     answer, done, streamed, _ = post("What is Blood Cleanse?")
-    assert streamed and answer == MODEL_TEXT
+    assert streamed and answer == _with_pointer_1842(MODEL_TEXT, "blood-cleanse")
 
 
 def test_after_the_terms_the_answer_is_unchanged(post):
     # Caution v2 says "consult" on aspirin, not "do not use", so the model answers.
     answer, done, streamed, _ = post("Is Blood Cleanse safe with aspirin?", member=True)
-    assert streamed and answer == MODEL_TEXT
+    assert streamed and answer == _with_pointer_1842(MODEL_TEXT, "blood-cleanse")
 
 
 def test_after_the_terms_breastfeeding_gets_the_caution_and_no_dose(post):

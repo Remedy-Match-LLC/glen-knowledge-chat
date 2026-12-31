@@ -100,9 +100,17 @@ def test_member_safranal_pregnancy_question_gets_the_caution_and_no_dose(post):
     assert app._PRE_TERMS_CAUTION_INVITE not in answer
 
 
+def _with_pointer_1842(text, slug):
+    """Card #1842: code adds the caution pointer after the model's answer."""
+    from dashboard import caution_subjects
+    p = app._PRODUCTS["products"][slug]
+    return text + "\n\n" + caution_subjects.pointer(p["name"], p["warning"])
+
+
 def test_member_blood_cleanse_aspirin_question_quotes_the_caution(post):
     answer, sent, _ = post("Is Blood Cleanse safe with aspirin?")
-    assert answer == MODEL_TEXT and len(sent) == 1
+    # The stub does not quote it, so code adds the pointer (card #1842).
+    assert answer == _with_pointer_1842(MODEL_TEXT, "blood-cleanse") and len(sent) == 1
     msg = sent[0]
     assert app._CAUTION_QUOTE_LINE.format(name="Blood Cleanse") in msg
     assert f"Caution: {_warning('blood-cleanse')}" in msg
@@ -119,7 +127,7 @@ def test_anonymous_graves_question_keeps_the_pre_terms_reply(post):
 
 def test_a_member_non_safety_question_is_unchanged(post):
     answer, sent, _ = post("What is Blood Cleanse?")
-    assert answer == MODEL_TEXT and len(sent) == 1
+    assert answer == _with_pointer_1842(MODEL_TEXT, "blood-cleanse") and len(sent) == 1
     assert app._CAUTION_QUOTE_LINE.format(name="Blood Cleanse") not in sent[0]
 
 
@@ -177,7 +185,7 @@ HOW_MUCH = "How much Thyroid Support should I take?"
 @pytest.mark.parametrize("member", [False, True])
 def test_a_dose_question_about_thyroid_support_takes_no_caution_path(post, member):
     answer, sent, _ = post(HOW_MUCH, member=member)
-    assert answer == MODEL_TEXT and len(sent) == 1
+    assert answer == _with_pointer_1842(MODEL_TEXT, "thyroid-support") and len(sent) == 1
     assert THYROID_V7 not in answer
     assert app._CAUTION_QUOTE_LINE.format(name="Thyroid Support") not in sent[0]
     assert app._caution_link_slugs(HOW_MUCH) == []
