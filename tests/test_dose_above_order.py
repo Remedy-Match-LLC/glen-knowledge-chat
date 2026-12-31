@@ -3,8 +3,8 @@ caution panel."
 
 A record opts in with `dose_visible: true`. Its `directions` then show in a line directly
 above the Order button, open with no click. Every other record's page data is unchanged.
-Sustain, Vital Energy Be and Rise & Shine opt in with empty directions until Glen approves
-their wording, so today nothing renders on their pages either.
+Sustain, Vital Energy Be and Rise & Shine opt in. Their approved wording (card 1832) is
+tested in test_card_1832_sacramental_lines.py.
 """
 import importlib
 import json
@@ -46,25 +46,29 @@ def _catalog():
 
 # ── Server ─────────────────────────────────────────────────────────────────────
 
-def test_only_the_three_opt_in_and_none_has_directions_yet():
+def test_only_the_three_opt_in():
     cat = _catalog()
     assert sorted(s for s, p in cat.items() if p.get("dose_visible") is True) == sorted(OPTED)
-    # No wording is written until Glen approves it.
-    for s in OPTED:
-        assert not (cat[s].get("directions") or "").strip(), s
+    # Their approved wording (card 1832) is asserted word for word in
+    # test_card_1832_sacramental_lines.py.
 
 
 def test_opted_product_passes_the_field_through(appmod, monkeypatch):
     rec = appmod._PRODUCTS["products"]["sustain"]
     monkeypatch.setitem(rec, "directions", "Take one scoop daily.")
+    # Sustain's own label (card 1832) is taken off to test the unlabelled record.
+    monkeypatch.delitem(rec, "directions_label", raising=False)
     assert _page(appmod, "sustain")[KEY] == {"directions": "Take one scoop daily."}
     monkeypatch.setitem(rec, "directions_label", "Directions: ")
     assert _page(appmod, "sustain")[KEY] == {"directions": "Take one scoop daily.",
                                              "directions_label": "Directions: "}
 
 
-def test_the_three_send_empty_directions_today(appmod):
+def test_empty_directions_send_an_empty_field(appmod, monkeypatch):
     for s in OPTED:
+        monkeypatch.setitem(appmod._PRODUCTS["products"][s], "directions", "")
+        monkeypatch.delitem(appmod._PRODUCTS["products"][s], "directions_label",
+                            raising=False)
         assert _page(appmod, s)[KEY] == {"directions": ""}, s
 
 
@@ -190,6 +194,9 @@ def _data(appmod, slug, monkeypatch, directions=None, label=None):
         monkeypatch.setitem(rec, "directions", directions)
     if label is not None:
         monkeypatch.setitem(rec, "directions_label", label)
+    else:
+        # An unlabelled record, whatever the live one carries (card 1832).
+        monkeypatch.delitem(rec, "directions_label", raising=False)
     return _page(appmod, slug)
 
 
@@ -228,8 +235,9 @@ def test_label_is_never_blank_and_joins_with_one_space(appmod, monkeypatch, labe
     assert dose["text"] == shown + "Take one scoop daily."
 
 
-def test_no_line_when_directions_are_empty(appmod):
+def test_no_line_when_directions_are_empty(appmod, monkeypatch):
     for s in OPTED:
+        monkeypatch.setitem(appmod._PRODUCTS["products"][s], "directions", "")
         kids = _render(_page(appmod, s))
         assert not any(k["id"] == "sp-dose" for k in kids), s
         assert any(k["cls"] == "sp-cta-wrap" for k in kids), s

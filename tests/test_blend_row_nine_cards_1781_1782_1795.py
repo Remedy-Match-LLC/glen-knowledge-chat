@@ -190,6 +190,11 @@ def test_perfect_skin_opens_with_nous_energys_sentence_byte_for_byte():
 
 def _undo(slug, p):
     p = copy.deepcopy(p)
+    # Keys added later on purpose: the dose line's opt-in (#2512) and its approved
+    # wording (card 1832). Both are tested in their own files.
+    if slug in ("vital-energy-be", "rise--shine", "sustain"):
+        for k in ("dose_visible", "directions", "directions_label"):
+            p.pop(k, None)
     rows = p.pop("approved_rows")
     assert rows == [dict(BLEND, note=TEXT, approved="Glen, cards 1781, 1782 and 1795, 2026-12-30")]
     if slug in ADDED:
