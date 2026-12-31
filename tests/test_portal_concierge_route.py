@@ -103,5 +103,7 @@ def test_portal_chat_hides_provider_error_and_allows_retry(app_client, monkeypat
     )
     body = resp.data.decode("utf-8")
     assert resp.status_code == 200
-    assert '"error": "assistant temporarily unavailable"' in body
+    # 2026-12-30: the approved visitor text replaced "assistant temporarily unavailable".
+    from dashboard import visitor_error
+    assert json.dumps(visitor_error.APPROVED)[1:-1] in body and '"error": ' in body
     assert "secret provider detail" not in body

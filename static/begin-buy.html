@@ -168,7 +168,7 @@
   .cg-allset:hover{ border-color:var(--gold); color:var(--gold); }
   .cg-chat{ background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:20px; }
   .cg-thread{ display:flex; flex-direction:column; gap:12px; max-height:340px; overflow-y:auto; padding-right:4px; }
-  .cg-msg{ font-size:14px; line-height:1.6; padding:11px 14px; border-radius:12px; max-width:88%; }
+  .cg-msg{ font-size:14px; line-height:1.6; padding:11px 14px; border-radius:12px; max-width:88%; white-space:pre-wrap; }
   .cg-msg.bot{ background:var(--surface-2); border:1px solid var(--border); color:var(--cream); align-self:flex-start; border-bottom-left-radius:4px; }
   .cg-msg.me{ background:#3d8a5218; border:1px solid rgba(61,138,82,.4); color:var(--cream); align-self:flex-end; border-bottom-right-radius:4px; }
   .cg-typing{ font-size:12.5px; color:var(--muted); margin-top:8px; font-style:italic; }
@@ -1144,7 +1144,7 @@
               if (ev.gate && window.OptinGate){ hide('cg-typing'); cg.busy = false; OptinGate.show({ base: BASE, onAgree: function(){ streamConcierge(query, firstTurn); } }); return; }
               else if (ev.token){ hide('cg-typing'); if(!bubble) bubble = cgAppend('bot',''); assistant += ev.token; bubble.textContent = assistant; document.getElementById('cg-thread').scrollTop = 1e9; }
               else if (ev.suggestion){ renderSuggestion(ev.suggestion); }
-              else if (ev.error){ hide('cg-typing'); if(!bubble) cgAppend('bot', 'Sorry, I had a hiccup. Tell me what else you are working on and I will suggest something.'); }
+              else if (ev.error){ hide('cg-typing'); if(!bubble) cgAppend('bot', (typeof ev.error === 'string' && ev.error) || 'Sorry, I had a hiccup. Tell me what else you are working on and I will suggest something.'); }
             });
             return pump();
           });

@@ -1317,7 +1317,7 @@
       if (!resp.ok || !resp.body) {
         const errData = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
         removeElement(thinkingId);
-        appendMessage('assistant', `**Error:** ${errData.error || resp.statusText}`);
+        appendMessage('assistant', `${errData.error || resp.statusText}`);
       } else {
         // Streaming SSE response
         const reader = resp.body.getReader();
@@ -1346,7 +1346,7 @@
             if (evt.error) {
               removeElement(thinkingId);
               if (streamDiv) streamDiv.remove();
-              appendMessage('assistant', `**Error:** ${evt.error}`);
+              appendMessage('assistant', `${evt.error}`);
               break;
             }
 
@@ -1699,7 +1699,7 @@
           btn.disabled = false;
           btn.textContent = '✉️ Email full';
         }
-        alert('Error: ' + (d && d.error ? d.error : r.status));
+        alert(d && d.error ? d.error : r.status);
       }
     } catch (e) {
       if (btn) {

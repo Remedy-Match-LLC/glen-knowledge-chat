@@ -1008,7 +1008,7 @@
       if (!r.ok || !r.body) {
         const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
         removeEl(tid);
-        appendMessage('assistant', `**Error:** ${data.error || r.statusText}`, null, null);
+        appendMessage('assistant', `${data.error || r.statusText}`, null, null);
       } else {
         // Streaming SSE response
         const reader = r.body.getReader();
@@ -1048,7 +1048,7 @@
 
             if (evt.error) {
               removeEl(tid);
-              appendMessage('assistant', `**Error:** ${evt.error}`, null, null);
+              appendMessage('assistant', `${evt.error}`, null, null);
               break;
             }
 
@@ -1362,7 +1362,7 @@
         else { alert('Sent to ' + email); }
       } else {
         if (btn) { btn.disabled = false; btn.textContent = '✉️ Email full'; }
-        alert('Error: ' + (d && d.error ? d.error : r.status));
+        alert(d && d.error ? d.error : r.status);
       }
     } catch (e) {
       if (btn) { btn.disabled = false; btn.textContent = '✉️ Email full'; }
@@ -1404,7 +1404,7 @@
         try { appendMessage('assistant', '✓ I\'ll email your full report to ' + email, null, null); } catch (_) {}
         return true;
       } else {
-        appendMessage('assistant', '**Error:** ' + (d && d.error ? d.error : r.status), null, null);
+        appendMessage('assistant', '' + (d && d.error ? d.error : r.status), null, null);
       }
     } catch (e) {
       appendMessage('assistant', '**Connection error:** ' + e.message, null, null);
@@ -1972,7 +1972,7 @@
           return r.json().catch(function() { return { error: 'HTTP ' + r.status }; })
             .then(function(data) {
               removeEl(tid);
-              appendMessage('assistant', '**Error:** ' + (data.error || r.statusText), null, null);
+              appendMessage('assistant', '' + (data.error || r.statusText), null, null);
               isLoading = false;
               if (sb) sb.disabled = false;
               if (inp) inp.focus();
@@ -2014,7 +2014,7 @@
 
               if (evt.error) {
                 removeEl(tid);
-                appendMessage('assistant', '**Error:** ' + evt.error, null, null);
+                appendMessage('assistant', '' + evt.error, null, null);
                 isLoading = false;
                 if (sb) sb.disabled = false;
                 inp.focus();

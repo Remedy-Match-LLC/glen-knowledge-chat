@@ -18,6 +18,9 @@ RULE = pcz.SOURCED_PRODUCT_CLAIMS.strip()
 NOTE = pcz.SOURCED_PRODUCT_NOTE
 
 
+_APPROVED = "I can't answer questions right now."
+
+
 class _Stop(Exception):
     pass
 
@@ -74,7 +77,8 @@ def _post_chat(app, mode):
     })
     body = r.get_data(as_text=True)
     assert r.status_code == 200, body
-    assert "stub: request captured" in body, body[:500]
+    # The stub raised after capturing; the visitor sees the approved text, never the stub's.
+    assert "stub: request captured" not in body and _APPROVED in body, body[:500]
     assert len(app._captured) == 1
     return app._captured[0]
 
@@ -108,7 +112,8 @@ def test_begin_match_sends_the_rule_in_system(appmod):
     r = appmod.app.test_client().post("/begin/match/chat", json={
         "query": "Something for my eyes", "for_whom": "me"})
     body = r.get_data(as_text=True)
-    assert r.status_code == 200 and "stub: request captured" in body, body[:500]
+    assert r.status_code == 200 and "stub: request captured" not in body, body[:500]
+    assert _APPROVED in body, body[:500]
     req = appmod._captured[0]
     assert req["system"].count(RULE) == 1
 

@@ -86,7 +86,11 @@ def env(monkeypatch, tmp_path):
     import app as appmod
     monkeypatch.setattr(appmod, "LOG_DB", str(tmp_path / "chat_log.db"))
     monkeypatch.setattr(appmod, "_PORTAL_HEALTH_PROFILE_ENABLED", False)
-    monkeypatch.setattr(appmod, "embed", lambda q: (_ for _ in ()).throw(RuntimeError("no rag")))
+    # No retrieval: an empty search, not a failed one. Since 2026-12-30 a failed embedding
+    # stops the portal chat with the approved text, so "embed raises" no longer means "no rag".
+    monkeypatch.setattr(appmod, "_test_real_match", appmod._match_query_namespaces, raising=False)
+    monkeypatch.setattr(appmod, "embed", lambda q: [0.0] * 1536)
+    monkeypatch.setattr(appmod, "_match_query_namespaces", lambda vec: [])
     monkeypatch.setattr(appmod.ash_ally, "record_turn", lambda *a, **k: None)
     monkeypatch.setattr(appmod.ash_ally, "ally_overlay", lambda *a, **k: "")
     monkeypatch.setattr(appmod, "_active_membership_for_email", lambda em: None)
@@ -405,3 +409,94 @@ def test_a_flag_that_fails_to_start_never_breaks_the_chat(env, monkeypatch):
     monkeypatch.setattr(appmod, "_flag_biofield_request", boom)
     text = chat("My lips are swelling.")
     assert LINE in text and len(sent) == 1
+
+
+# --- retrieval down, warning sign raised (review of #2526) -----------------------------
+# The portal stops when embedding or every Pinecone query fails. A warning sign still gets
+# its line first, unchanged, then the approved text. That text is the triage answer and the
+# stored thread reply, as on the ordinary path, and Glen is emailed once.
+
+def _retrieval_down(appmod, monkeypatch, step):
+    from types import SimpleNamespace
+
+    def down(*a, **k):
+        raise RuntimeError("You have no credits remaining boom-internal-xyz")
+    if step == "embedding":
+        monkeypatch.setattr(appmod, "embed", down)
+    else:
+        monkeypatch.setattr(appmod, "_idx", SimpleNamespace(query=down))
+        monkeypatch.setattr(appmod, "_match_query_namespaces", appmod._test_real_match)
+
+
+@pytest.mark.parametrize("step", ["embedding", "pinecone"])
+def test_warning_sign_with_retrieval_down_keeps_the_line_first(env, monkeypatch, step):
+    from dashboard import visitor_error
+    appmod, chat, sent = env
+    appmod._init_chat_errors()                      # this fixture swaps LOG_DB after import
+    _retrieval_down(appmod, monkeypatch, step)
+    # The triage model says needs-attention, so a second triage run would email Glen again.
+    high = json.dumps({"needs_attention": True, "category": "health-concern",
+                       "urgency": "high", "summary": "swelling", "recommendation": "call"})
+    triage_runs = []
+    real_triage = appmod._triage_portal_message
+
+    def counted(*a, **k):
+        triage_runs.append(a)
+        return real_triage(*a, **k)
+    monkeypatch.setattr(appmod, "_triage_portal_message", counted)
+    text = chat("My lips are swelling after the drops.", triage_json=high)
+    shown = LINE + "\n\n" + visitor_error.text()
+    assert text == shown
+    assert "credits" not in text and "boom-internal-xyz" not in text
+    rows = _triage_rows(appmod)
+    assert len(rows) == 1 and rows[0]["urgency"] == "high"
+    assert rows[0]["answer"] == shown              # the triage answer is what was shown
+    bodies = [m.get("content") or m.get("body") or m.get("text") or ""
+              for m in _stored_answer(appmod)]
+    assert shown in bodies                          # stored in the client's thread
+    assert len(sent) == 1                           # Glen is emailed exactly once
+    # The warning delivery already handed it off, so the after-reply triage does not run
+    # again, exactly as on the ordinary path.
+    assert triage_runs == []
+    assert EVENTS[0] == "send"                      # handed off before any model call
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        assert cx.execute("SELECT route, step FROM chat_errors").fetchall() == [
+            ("/api/portal/<token>/chat", step)]
+
+
+@pytest.mark.parametrize("step", ["embedding", "pinecone"])
+def test_routine_message_with_retrieval_down_stops_with_no_line(env, monkeypatch, step):
+    appmod, chat, sent = env
+    _retrieval_down(appmod, monkeypatch, step)
+    text = chat("When should I reorder my Terrain Restore?")
+    assert text == ""                               # no answer tokens: the error event only
+    assert LINE not in text and _triage_rows(appmod) == [] and sent == []
+
+
+@pytest.mark.parametrize("step", ["embedding", "pinecone"])
+def test_concierge_has_no_warning_line_and_stops_with_the_approved_text(env, monkeypatch, step):
+    """The concierge has no warning-sign path, so a warning message there stops like any
+    other: the approved text, no line, nothing passed on."""
+    from dashboard import visitor_error
+    appmod, chat, sent = env
+    _retrieval_down(appmod, monkeypatch, step)
+    monkeypatch.setattr(appmod, "_cl", _FakeClient('{"needs_attention": false}'))
+    monkeypatch.setattr(appmod, "is_member", lambda *a, **k: True)
+    r = appmod.app.test_client().post("/begin/concierge/chat",
+                                      json={"query": "My lips are swelling after the drops."})
+    body = r.get_data(as_text=True)
+    assert json.dumps(visitor_error.APPROVED)[1:-1] in body
+    assert json.dumps(LINE)[1:-1] not in body and "boom-internal-xyz" not in body
+
+
+@pytest.mark.parametrize("step", ["embedding", "pinecone"])
+def test_child_warning_with_retrieval_down_stores_what_was_shown(env, monkeypatch, step):
+    """The stored thread reply passes the same product gate as the stream, so the client's
+    thread holds exactly the text the client saw."""
+    appmod, chat, sent = env
+    _retrieval_down(appmod, monkeypatch, step)
+    text = chat("My 3-year-old's lips are swelling after the drops.")
+    assert LINE in text
+    bodies = [m.get("content") or m.get("body") or m.get("text") or ""
+              for m in _stored_answer(appmod)]
+    assert text in bodies, (text, bodies)

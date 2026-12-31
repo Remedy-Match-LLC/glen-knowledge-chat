@@ -413,7 +413,7 @@ async function botTurn(first){
     const r=await fetch("/api/intake/public/chat?token="+encodeURIComponent(S.token),
       {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:S.chat})});
     const d=await r.json().catch(()=>({}));
-    if(d.error){ addMsg("bot","(Our guide is unavailable right now — you can fill the form yourself below.)"); }
+    if(d.error){ addMsg("bot",d.say||"(Our guide is unavailable right now — you can fill the form yourself below.)"); }
     else {
       if(d.say){ S.chat.push({role:"assistant",content:d.say}); const reply=addMsg("bot",d.say); if(window.TTS) window.TTS.attachReply(reply,d.say); }
       applyUpdates(d.updates||{});

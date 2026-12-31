@@ -397,7 +397,7 @@
             if (!line) return;
             var msg; try { msg = JSON.parse(line); } catch (e) { return; }
             if (msg.token) { full += msg.token; sub.textContent = full; }
-            else if (msg.error) { finishReply(full || 'My thoughts wandered. Say that again?', false); }
+            else if (msg.error) { finishReply(full || (typeof msg.detail === 'string' && msg.detail) || 'My thoughts wandered. Say that again?', false); }
             else if (msg.done) {
               if (msg.user_name) window.__firesideName = String(msg.user_name);  // for personalized hobbit-call
               finishReply(full, !!msg.hook);

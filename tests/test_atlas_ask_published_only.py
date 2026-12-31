@@ -27,4 +27,8 @@ def test_a_failed_search_still_answers(monkeypatch):
         raise RuntimeError("down")
     monkeypatch.setattr(app, "embed", broken)
     got = app.app.test_client().post("/atlas/ask", json={"question": "what is magnesium?"})
-    assert got.status_code == 200 and "map" in got.get_json()["answer"]
+    # 2026-12-30: a failed search answers with the approved text, never the error's.
+    from dashboard import visitor_error
+    assert got.status_code == 200
+    assert got.get_json()["answer"].startswith(visitor_error.APPROVED)
+    assert "down" not in got.get_json()["answer"]

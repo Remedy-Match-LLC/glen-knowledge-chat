@@ -321,7 +321,9 @@ def test_a_no_goes_the_ordinary_way(appmod, question):
     appmod._says["capsule"] = "no"
     # The word filter may stop it before the small model; either way, today's path answers.
     assert appmod._fixed_answer(question, ["I take Fibrosolve capsules."]) == "", question
-    text = _chat(appmod, question).get_data(as_text=True)
+    # The answer's own tokens. The stubbed model raises, and since 2026-12-30 the error event
+    # carries the contact lines with the approved text; that event is not an answer.
+    text = _sse_text(_chat(appmod, question))
     for line in (GUARD, *FIXTURE["contact"], *FIXTURE["microbiome"]):
         assert line not in text
 
@@ -523,7 +525,7 @@ def test_pregnant_and_microbiome_gets_the_guard_answer(appmod):
 def test_the_child_question_is_not_intercepted(appmod):
     appmod._says["whom"] = "CHILD"
     r = _chat(appmod, CHILD_LOG[1])
-    text = r.get_data(as_text=True)
+    text = _sse_text(r)          # tokens only: the error event carries the contact lines
     assert len(appmod._streamed) == 1          # the ordinary path, through the gate
     for line in (GUARD, *FIXTURE["contact"], *FIXTURE["microbiome"]):
         assert line not in text
@@ -536,7 +538,7 @@ def test_the_nursing_question_is_not_intercepted(appmod):
     appmod._says["nursing"] = "YES"
     q = "I'm breastfeeding my baby. Can I open Microbiome capsules?"
     r = _chat(appmod, q)
-    text = r.get_data(as_text=True)
+    text = _sse_text(r)          # tokens only: the error event carries the contact lines
     assert len(appmod._streamed) == 1
     for line in (*FIXTURE["contact"], *FIXTURE["microbiome"]):
         assert line not in text

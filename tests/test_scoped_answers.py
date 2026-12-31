@@ -706,12 +706,18 @@ def test_a_pause_is_sorted_once_however_many_entries_carry_it(appmod):
 
 
 @pytest.mark.parametrize("route", ["concierge", "portal"])
-def test_a_pause_holds_when_the_question_cannot_be_embedded(appmod, monkeypatch, route):
+def test_a_failed_embedding_stops_before_any_answer(appmod, monkeypatch, route):
+    # Reversed on the coordinator's instruction, 2026-12-30. This test held that a paused
+    # subject was still answered when the question could not be embedded. These two chats now
+    # stop at a failed embedding with the approved text: the model must not talk about
+    # products with no knowledge-base grounding. Resuming that is Glen's call.
+    from dashboard import visitor_error
     _paused(appmod)
     def down(text):
         raise RuntimeError("down")
     monkeypatch.setattr(appmod, "embed", down)
-    assert FALLBACK in json.dumps(_events(_post(appmod, route, "Would the Kloud help my son?")))
+    body = json.dumps(_events(_post(appmod, route, "Would the Kloud help my son?")))
+    assert json.dumps(visitor_error.APPROVED)[1:-1] in body and "down" not in body
 
 
 def test_a_pause_survives_one_failed_read_and_a_lost_history(appmod, monkeypatch):

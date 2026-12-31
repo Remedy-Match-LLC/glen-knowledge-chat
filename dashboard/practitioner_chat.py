@@ -75,8 +75,19 @@ def scoped_reply(message, history, catalog, overlay=""):
         # 28 Dec 2026, log 4153: the capsule rule reaches these chats too, without the size 4
         # answer, whose link this module forbids.
         out = _llm_json(_SYSTEM + (overlay + "\n\n" if overlay else "") + cat_txt + capsule_rule.SCOPED_RULE, msgs)
-    except Exception:
-        return {"reply": "Sorry, I had trouble — please pick from the list.", "suggested_slugs": []}
+    except Exception as e:
+        # 2026-12-30: the approved text, without the contact lines (this chat names no
+        # Remedy Match address). The error goes to the server log and chat_errors only.
+        import app as _app
+        route = "scoped-chat"
+        try:
+            from flask import has_request_context, request
+            if has_request_context() and request.url_rule is not None:
+                route = request.url_rule.rule
+        except Exception:  # noqa: BLE001
+            pass
+        return {"reply": _app._visitor_fail(route, "model", e, scoped=True),
+                "suggested_slugs": []}
     suggested = out.get("suggested_slugs") or []
     slugs = [s for s in suggested if s in valid]
     for slug in suggested:
