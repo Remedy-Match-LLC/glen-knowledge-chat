@@ -12,9 +12,10 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from dashboard.bracket_notes import strip_footnote_markers  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)  # dashboard/, when run as `python3 scripts/apply_enrichment.py`
 CLEAN = os.path.join(ROOT, "data", "products-enrich-clean.json")
 PRODUCTS = os.path.join(ROOT, "data", "products.json")
 CORRECTIONS = os.path.join(ROOT, "data", "products-manual-corrections.json")
@@ -39,6 +40,8 @@ def _clean_desc(text):
         return ""
     t = re.sub(r"\([^)]*remedies[^)]*\)", " ", text, flags=re.I)   # breadcrumb
     t = re.sub(r"(Retail|Your Price)\s*\$[\d.,]+", " ", t, flags=re.I)  # prices
+    # Bare footnote markers, "[1]" or "[1][4]", are database notes (Glen, 2026-12-28).
+    t = strip_footnote_markers(t)
     t = re.sub(r"\s+", " ", t).strip()
     if len(t) > 600:
         t = t[:600].rsplit(" ", 1)[0] + "..."
@@ -72,7 +75,11 @@ def apply_corrections(products, corr):
             if len(_hits) != 1:
                 raise ValueError(f"{slug}: ingredient_doses names {_name!r}, found {len(_hits)}")
             _hits[0]["dose"] = _dose
-        if not dose_only:
+        # A description-only entry pins the approved text and nothing else: it leaves the
+        # source tag, and so the stale-page flag, to the upstream import (sentence
+        # deletions, 2026-12-30). Only note_* keys may sit beside it.
+        desc_only = {k for k in c if not k.startswith("note_")} == {"description"}
+        if not dose_only and not desc_only:
             p["ingredients_source"] = c.get("ingredients_source", "manual")
         # description/bottle_type are corrected here too, or the GK-scraped
         # description above wins on the next run and silently reverts the fix.
@@ -127,7 +134,7 @@ def apply_corrections(products, corr):
         # Only a MANUAL correction clears the flag: a record that pins one label name but
         # keeps its original source (the nine garlic products, 2026-09-14) must not
         # silently mark its GrooveKart page as current.
-        if p.get("ingredients_source") == "manual":
+        if p.get("ingredients_source") == "manual" and not desc_only:
             p.pop("gk_stale", None)
             p.pop("gk_stale_reason", None)
         corrected.append(slug)

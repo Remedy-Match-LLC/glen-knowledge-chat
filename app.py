@@ -18208,6 +18208,7 @@ def begin_ingredient_page(slug):
 @app.route("/begin/ingredient-page-data/<slug>")
 def begin_ingredient_page_data(slug):
     from dashboard import ingredients as _ing, ingredient_pages as _ip
+    from dashboard.bracket_notes import strip_bracket_notes as _strip_bracket_notes
     info = _ing.resolve(slug)
     if not info:
         moved = _ingredient_moved("/begin/ingredient-page-data/", slug)
@@ -18225,7 +18226,7 @@ def begin_ingredient_page_data(slug):
             sections = [{"id": s, "text": (page.get("content") or {}).get(s, "")}
                         for s in ("what_it_is", "research")]
             _related_forms = page.get("related_forms") or []
-            _formulations = _ing.formulations_with(name)
+            _formulations = _ing.formulations_with(name, slug=slug)
             # Short 'basic info' per related link for the hover pop-up: related forms
             # are ingredients; formulations are products (meaning looked up by slug).
             try:
@@ -18246,7 +18247,10 @@ def begin_ingredient_page_data(slug):
                 "traditional_use": page.get("traditional_use") or [],
                 "related_forms": _related_forms,
                 "research_studies": _ing.research_studies(name),
-                "fmp": info.get("fmp") or {},
+                # The Details panel: bracketed notes and footnote markers are database
+                # text, never shown (Glen, 2026-12-28).
+                "fmp": {k: (_strip_bracket_notes(v) if isinstance(v, str) else v)
+                        for k, v in (info.get("fmp") or {}).items()},
                 "formulations": _formulations,
             })
         # paid, not approved -> record request + kick off build, show preparing

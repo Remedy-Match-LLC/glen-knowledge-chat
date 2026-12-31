@@ -64,6 +64,13 @@ def get(name):
     alt = k.replace("bisglycinate", "glycinate")
     if alt != k and alt in d:
         return d[alt]
+    # A record is found by its name without bracketed database notes too: "Amygdalin, B17"
+    # finds the record keyed "amygdalin laetrile drug name b17", before or after a re-import.
+    from dashboard.bracket_notes import strip_bracket_notes
+    for v in d.values():
+        nm = v.get("name") if isinstance(v, dict) else None
+        if nm and _norm(strip_bracket_notes(nm)) == k:
+            return v
     for kk, v in d.items():
         if kk and (kk in k or k in kk) and len(kk) > 4:
             return v

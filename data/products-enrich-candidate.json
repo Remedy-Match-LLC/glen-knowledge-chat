@@ -4627,7 +4627,7 @@
         "raw": "1mg - DMG"
       },
       {
-        "name": "Amygdalin, [Laetrile: drug name], B17",
+        "name": "Amygdalin, B17",
         "qty": 30.0,
         "unit": "mg",
         "raw": "30mg - Amygdalin"
@@ -9763,7 +9763,7 @@
         "raw": "1mg - DMG"
       },
       {
-        "name": "Amygdalin, [Laetrile: drug name], B17",
+        "name": "Amygdalin, B17",
         "qty": 15.0,
         "unit": "mg",
         "raw": "15mg - Amygdalin"
@@ -11951,7 +11951,7 @@
         "raw": "1ea. - Plantcaps®"
       },
       {
-        "name": "Amygdalin, [Laetrile: drug name], B17",
+        "name": "Amygdalin, B17",
         "qty": 400.0,
         "unit": "mg",
         "raw": "400mg - Amygdalin"
