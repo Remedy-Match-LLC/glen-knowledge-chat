@@ -1,7 +1,7 @@
 {
   "_about": "Amygdalin in ONE dose of each product, for the cart notice (card 1728, Glen approved 2026-12-29T03:15:04Z). Read by dashboard/amygdalin_notice.py. The notice shows when a cart holds two or more distinct products below and the sum of one dose of each is over threshold_mg. Quantity never changes the sum. Lifting an exclusion is a data-only change: delete it from exclude_products or exclude_sets.",
-  "threshold_mg": 25,
-  "threshold_source": "The published one-day limit for cyanide in an adult, as presented to Glen and approved as the threshold (card 1728 intent). The notice names no multiple of it.",
+  "threshold_mg": 23,
+  "threshold_source": "EFSA CONTAM Panel, scientific opinion on acute health risks related to cyanogenic glycosides in raw apricot kernels, adopted 1 March 2016: acute reference dose 20 micrograms cyanide per kg body weight. For a 70 kg adult that is 1.40 mg cyanide; amygdalin is 5.9 per cent cyanide by weight, so 23.7 mg amygdalin, rounded DOWN to 23 because it is a ceiling (card 1864, Glen approved 2026-12-31). No body publishes a milligram figure for amygdalin: this figure is our arithmetic. It is a one-day limit; EFSA (2019) could set no chronic value (card 1865).",
   "per_dose_mg": {
     "rise--shine": {"mg": 15, "source": "Live caution in data/products.json: \"One dose gives about 15 mg of amygdalin\"."},
     "vital-energy-be": {"mg": 30, "source": "Live caution in data/products.json: \"One dose gives about 30 mg of amygdalin\"."},

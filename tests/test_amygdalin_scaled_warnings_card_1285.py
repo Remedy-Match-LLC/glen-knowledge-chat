@@ -16,6 +16,15 @@ amygdalin products. The approved text is marketing/04 Copy/amygdalin-caution-202
 change.md, lines 13, 23 and 33 without the "> " quote mark. A byte copy is committed at
 tests/fixtures/amygdalin-caution-card-1725-change.md and pinned by its md5. Breast Support
 keeps its card 1285 caution unchanged.
+
+Card 1871, 31 Dec 2026 (Approved, 23:11:29Z): Glen approved new cautions for all four. They
+name the European Food Safety Authority's one-day cyanide limit, convert it to about 23 mg of
+amygdalin (card 1864), and say no daily limit exists (card 1865). They supersede the card 1725
+text for the three and the card 1285 text for Breast Support. The approved page is
+YouCloned/Reports/what-each-page-will-say-about-the-limit-2026-12-31.md, copied byte for byte
+to tests/fixtures/amygdalin-caution-card-1871-2026-12-31.md and pinned by its md5. Each caution
+is the "> " quote on the lines named in APPROVED_1871_LINES, joined with single spaces.
+The card 1725 fixture is left as it was, as the record of what card 1725 approved.
 """
 import hashlib
 import importlib
@@ -107,10 +116,57 @@ def _approved_1725():
 
 CARD_1725 = _approved_1725()
 
+# Card 1871: the approved page, its md5, and where each caution sits in it:
+# (the "### " heading line, the first quoted line, the last quoted line), counted from 1.
+APPROVED_1871 = os.path.join(ROOT, "tests", "fixtures", "amygdalin-caution-card-1871-2026-12-31.md")
+APPROVED_1871_MD5 = "2a465a5f0ef15044862936bfe76ef36b"
+APPROVED_1871_LINES = {
+    "rise--shine": ("Rise & Shine", 81, 83, 97),
+    "vital-energy-be": ("Vital Energy Be", 99, 101, 115),
+    "sustain": ("Sustain", 117, 119, 133),
+    "breast-support": ("Breast Support", 135, 137, 148),
+    "_cart_notice": ("The cart notice", 150, 154, 160),
+}
+
+
+def quote_at(lines, heading, h, first, last):
+    """The "> " quote on lines first..last, under the heading on line h. A layout drift fails:
+    the heading must be on line h, every line in the range quoted, and the lines either side
+    not."""
+    assert lines[h - 1] == "### " + heading, (heading, h)
+    block = lines[first - 1:last]
+    assert block and all(x.startswith("> ") for x in block), heading
+    assert not lines[first - 2].startswith(">") and not lines[last].startswith(">"), heading
+    assert not [x for x in lines[h:first - 1] if x.startswith(">")], heading
+    return " ".join(x[2:] for x in block)
+
+
+def _approved_1871():
+    raw = open(APPROVED_1871, "rb").read()
+    assert hashlib.md5(raw).hexdigest() == APPROVED_1871_MD5
+    lines = raw.decode("utf-8").split("\n")
+    return {slug: quote_at(lines, *where) for slug, where in APPROVED_1871_LINES.items()}
+
+
+_CARD_1871_ALL = _approved_1871()
+# The cart notice is held by tests/test_amygdalin_cart_notice_card_1728.py.
+CARD_1871_CART_NOTICE = _CARD_1871_ALL.pop("_cart_notice")
+CARD_1871 = _CARD_1871_ALL
+
+
+# Card 1871's 100 mg paragraph (Breast Support's whole caution). sha256, so one changed
+# character fails. P100_SHA above still pins the card 1285 paragraph it replaced.
+P100_1871_SHA = "3be25f5155ea6154f12fcdbf77bf89affceea03c1cbea95133ddae0fe9b9d8d0"
+# What card 1871 replaced on each page: card 1725's text on the three, card 1285's on
+# Breast Support. Other tests that pin whole records swap this back to prove nothing else moved.
+SUPERSEDED_BY_1871 = {**CARD_1725, "breast-support": paragraph("100")}
+
 
 def current(slug):
-    """The caution each product carries now: card 1725's text, else card 1285's."""
-    return CARD_1725.get(slug) or expected(slug)
+    """The caution each product carries now: card 1871's text. Card 1871 superseded card
+    1725's text (the three) and card 1285's (Breast Support); those stay pinned above as the
+    record of what was replaced."""
+    return CARD_1871[slug]
 
 
 def _amygdalin_part(slug):
@@ -135,7 +191,41 @@ def test_the_card_1725_text_keeps_the_earlier_line_and_drops_the_forbidding_sent
         assert "One more amygdalin product the same day" not in text, slug
         assert "give about 145 mg of amygdalin a day." in text, slug
         assert "—" not in text, slug
-    assert current("breast-support") == paragraph("100") and FORBIDS in current("breast-support")
+    # Card 1871 superseded card 1285's text for Breast Support. It keeps the forbidding line.
+    assert current("breast-support") != paragraph("100") and FORBIDS in current("breast-support")
+
+
+# Each slug's dose sentence and ratio sentence in the card 1871 text, checked by hand against
+# 23 mg: 15/23 = 0.65, 30/23 = 1.30, 100/23 = 4.35, 145/23 = 6.30.
+RATIO_1871 = {
+    "rise--shine": ("One dose gives about 15 mg of amygdalin.", "One dose is about two thirds of that."),
+    "vital-energy-be": ("One dose gives about 30 mg of amygdalin.", "One dose is about a third over that."),
+    "sustain": ("One dose gives about 100 mg of amygdalin.", "One dose is more than four times that."),
+    "breast-support": ("One dose gives about 100 mg of amygdalin.", "One dose is more than four times that."),
+}
+LIMIT_1871 = ("The European Food Safety Authority sets a one-day cyanide limit of 20 micrograms "
+              "per kilogram of body weight. That is about 23 mg of amygdalin for a 70 kg adult, "
+              "and less for a lighter one.")
+NO_DAILY_1871 = ("That limit covers one day only. The same authority found the evidence too "
+                 "limited to set a limit for daily use, so there is none to compare against.")
+COMBINED_1871 = "That is more than six times the one-day limit above."
+
+
+@pytest.mark.parametrize("slug", sorted(PRODUCTS))
+def test_the_card_1871_text_names_the_limit_and_the_ratio(slug):
+    text = CARD_1871[slug]
+    amount, ratio = RATIO_1871[slug]
+    assert text.count(amount) == 1 and text.count(ratio) == 1, slug
+    assert text.index(amount) < text.index(LIMIT_1871) < text.index(ratio) < text.index(NO_DAILY_1871)
+    assert "published" not in text and "—" not in text, slug
+    assert text.count("amygdalin, also called vitamin B17") == 1, slug
+    before = PRODUCTS[slug][1]
+    assert not before or text.startswith(before + " "), slug
+    if slug == "breast-support":
+        assert FORBIDS in text and "145 mg" not in text
+    else:
+        assert FORBIDS not in text
+        assert "give about 145 mg of amygdalin a day. " + COMBINED_1871 in text, slug
 
 
 def _load(name):
@@ -145,6 +235,9 @@ def _load(name):
 
 def test_the_100_mg_paragraph_is_the_reports_text():
     assert hashlib.sha256(P100.encode()).hexdigest() == P100_SHA
+    # Re-pinned for card 1871: the live 100 mg paragraph is the approved page's.
+    assert hashlib.sha256(CARD_1871["breast-support"].encode()).hexdigest() == P100_1871_SHA
+    assert current("breast-support") == CARD_1871["breast-support"]
     assert "—" not in "".join(paragraph(v) for v in VERSIONS)
     assert len(_sentences(P100)) == 12
 
@@ -197,15 +290,21 @@ def _canon(entry):
 def test_breast_support_is_unchanged_in_both_files(name):
     pinned = json.load(open(BREAST_SUPPORT_FIXTURE, encoding="utf-8"))[name]
     assert hashlib.sha256(_canon(pinned)).hexdigest() == BREAST_SUPPORT_SHA[name]
-    assert _canon(_load(name)["breast-support"]) == _canon(pinned)
+    # Card 1871 (2026-12-31) replaced Breast Support's warning, and only that field. Every
+    # other field must still match the 2026-12-28 copy byte for byte.
+    assert pinned["warning"] == paragraph("100")
+    expected_entry = dict(pinned, warning=CARD_1871["breast-support"])
+    assert _canon(_load(name)["breast-support"]) == _canon(expected_entry)
 
 
-@pytest.mark.parametrize("slug", sorted(CARD_1725))
-def test_the_record_and_its_correction_agree_on_the_card_1725_text(slug):
+# Was "agree on the card 1725 text" for the three; card 1871 superseded that text and adds
+# Breast Support.
+@pytest.mark.parametrize("slug", sorted(CARD_1871))
+def test_the_record_and_its_correction_agree_on_the_card_1871_text(slug):
     # apply_enrichment.main() replays the corrections over products.json, and the app serves
     # products.json. Both must hold the approved text, or the next run changes the page.
-    assert _load("products.json")[slug]["warning"] == CARD_1725[slug]
-    assert _load("products-manual-corrections.json")[slug]["warning"] == CARD_1725[slug]
+    assert _load("products.json")[slug]["warning"] == CARD_1871[slug]
+    assert _load("products-manual-corrections.json")[slug]["warning"] == CARD_1871[slug]
 
 
 def test_b17_products_are_untouched():
@@ -230,7 +329,7 @@ def test_a_rebuild_keeps_it(tmp_path, monkeypatch):
     rebuilt = json.load(open(tmp_path / "products.json"))["products"]
     for slug in PRODUCTS:
         assert rebuilt[slug]["warning"] == current(slug), slug
-    for slug, text in CARD_1725.items():   # the approved file's exact text, card 1725
+    for slug, text in CARD_1871.items():   # the approved page's exact text, card 1871
         assert rebuilt[slug]["warning"] == text, slug
         assert rebuilt[slug]["chat_caution"] is True, slug
     # A second run on its own output changes nothing: the paragraph is set, never appended,
@@ -243,8 +342,7 @@ def test_a_rebuild_keeps_it(tmp_path, monkeypatch):
         got = {k: again[slug].get(k) for k in ("warning", "chat_caution", "note_card_1285")}
         assert got == first[slug], slug
         assert got["warning"].count("This formula contains amygdalin") == 1, slug
-        if slug in CARD_1725:
-            assert got["warning"] == CARD_1725[slug], slug
+        assert got["warning"] == CARD_1871[slug], slug
         assert got["warning"].count("This formula contains vinpocetine") == (
             1 if PRODUCTS[slug][1] else 0), slug
 

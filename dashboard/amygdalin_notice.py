@@ -2,8 +2,10 @@
 
 Shown, as plain text near the cart lines, when a cart holds two or more distinct
 amygdalin products and one dose of each adds up to more than the threshold. The
-wording is Glen's, byte for byte from marketing/04 Copy/amygdalin-cart-line-2026-12-29/
-change.md line 11 (a copy is tests/fixtures/amygdalin_cart_line_change_2026_12_29.md).
+wording is Glen's. Card 1871 (approved 2026-12-31T23:11:29Z) replaced the card 1728 text.
+The approved page is YouCloned/Reports/what-each-page-will-say-about-the-limit-2026-12-31.md,
+copied byte for byte to tests/fixtures/amygdalin-caution-card-1871-2026-12-31.md. That page shows the
+two slots as "these" and "so-many" and says the names and total are filled from the cart.
 
 Every amount, the threshold and every exclusion live in data/amygdalin_per_dose.json.
 Lifting an exclusion is a data-only change; this module has no product names in it.
@@ -18,8 +20,12 @@ from functools import lru_cache
 from pathlib import Path
 
 TEMPLATE = ("Together, {names} give about {total} mg of amygdalin a day, at one dose of "
-            "each. That is over a published one-day limit for cyanide in an adult. Please "
-            "read each product's caution.")
+            "each. The European Food Safety Authority sets a one-day cyanide limit of 20 "
+            "micrograms per kilogram of body weight. That is about 23 mg of amygdalin for a "
+            "70 kg adult, and less for a lighter one. One day's doses add up to more than "
+            "that. That limit covers one day only. The same authority found the evidence too "
+            "limited to set a limit for daily use, so there is none to compare against. "
+            "Please read each product's caution.")
 
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "amygdalin_per_dose.json"
 
