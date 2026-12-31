@@ -3603,7 +3603,8 @@ def _named_product_facts(query_text: str, gated: bool = False, given_out=None,
                         f"capsule or other inactive ingredients.")
                     for _row, _c in _held.values():
                         parts.append(f"The {_row} row in {name} holds: {', '.join(_c)}. "
-                                     f"Each of these is in {name}.")
+                                     f"Each of these is in {name}, and counts as on this "
+                                     f"list for the rule above.")
                 else:
                     # A blend still states its listed amounts: they outrank an old
                     # formula's (review round 2), but absence is never inferred.
@@ -17627,6 +17628,9 @@ def begin_product_page_data(slug):
     # cards 1781, 1782 and 1795; dashboard/approved_rows.py). `info` is left as it is.
     from dashboard.approved_rows import approved_note as _approved_note
     for _ing in ingredients:
+        # Only an approved line is printed: any `note` a row carries in the catalogue is
+        # dropped first, so stale or imported row text never shows (review round 2).
+        _ing.pop("note", None)
         _own_note = _approved_note(p, _ing.get("name"), _ing.get("dose"))
         if _own_note:
             _ing["note"] = _own_note

@@ -37,18 +37,18 @@ EXCLUDED = ["stress-release", "immune-intelligence-powder"] + HELD
 OUTSIDE = "thermogenesis"
 PREFIX = "This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant. "
 
-# sha256 of each record as it stood on origin/main a3388b35, before this change
+# sha256 of each record as it stands on origin/main e4675278, before this change
 # (json.dumps sort_keys=True, ensure_ascii=False).
 BEFORE = {
-    "vital-energy-be": "9495c64092fed605f31bb445c41c0d110418ba37a36e23de35a8e1432183b977",
+    "vital-energy-be": "b9ade411c749efb3a187d4c5366e9362312e50eb1bffb5d7dd43a5789ec60f55",
     "nous-energy": "219e5023e9f7b73eef93ca2ca6bfcae4445b1ed5711ecb0a15dc0c9c8ae7319a",
     "perfect-skin": "49148a07a2f4663f4fec124cdccd561df373b775d5209aa33dc708ff037f4832",
     "macular-wellness-safranal": "2f7ae095d89dd3c852a40413d0b0c5c72b1c3858f2a086a7c299b2545d09acfa",
     "spike-shield": "adc2d620dae14ebf71a5dac2c0bb7843f2bb664c984699df2886b36b86e79bee",
-    "rise--shine": "43674a98ef7209a148cd6ccc8409d1b25878bc25d879451b5090d4111be92442",
+    "rise--shine": "b81eadac38a4dcd4d0de474de797358a6fe5e638a2cafce6d1ae3655571fe35e",
     "spleen-support": "2ff65f0f9b4c45bb4c1dd6a93ee432e67348dba8a59f59fad2dc0ee1ab3178c5",
     "macular-wellness-crocin": "329ef7f40d6fd3b783b4eeaf8d2462fb285eb1f4a104b1eb0cfdf33419ed7361",
-    "b17-max": "ab8f92fe7beeb1fe63263f583bcb31e350341b82369566346ad383496822052c",
+    "b17-max": "b071e65d197aa31123298e6efddd05bfddc62c339a01d748c3c679d84cf1f6c6",
     "stress-release": "9e226b4545096ebc28d6f5474a078205281d68368d3607f2825e2a31983f0cf8",
     "immune-intelligence-powder": "465f94068ea1f9344688549e3842caa9f17e6efe976997daaf88a45d2cbf6197",
     "breast-support": "2596878d62abdab43db6034dc27a4cd85b4460a1ba7fd05a2fb779a8a1a9138a",
@@ -56,9 +56,9 @@ BEFORE = {
 CORR_BEFORE = {
     "perfect-skin": "1fd536fbb096177cbf8ca7ad0c5fe2e2d761958c6362f6268b56b5a5b3651296",
 }
-# sha256 of each untouched record's raw text, as on origin/main a3388b35.
+# sha256 of each untouched record's raw text, as on origin/main e4675278.
 RAW_UNTOUCHED = {
-    ("products.json", "b17-max"): "564ca1056c1b4f182c0a48efaa308f09d8a27f1210eb51db42c270024eb94c84",
+    ("products.json", "b17-max"): "31420efc7e324e1252bd754a4f901ab1f0545cb561b446f2e9ac971b5eebe7ef",
     ("products.json", "breast-support"): "e9a0ce808e1a30013e438ace261079c1708e192726a5e513787dcc6b3ec9aed7",
     ("products.json", "stress-release"): "0a40b34f0775369095912d6c9f1b856074f41d5564a616c92825ada236c1ec93",
     ("products.json", "immune-intelligence-powder"): "9cf47abe04b7a1d6cdd1ad4f61e07a78900f7dbc2b883772a52586e82c8b9992",
@@ -117,7 +117,10 @@ def test_the_page_serves_the_exact_text_on_each_of_the_nine(appmod, slug):
     assert len(rows) == 1, slug
     assert rows[0]["dose"] == "34.5 mg"
     assert rows[0]["note"] == TEXT
-    # The hover text is the shared one, untouched.
+    # The hover text is the shared one, untouched: the same as the same row's on a
+    # product outside approved_rows (review round 2).
+    other = [r for r in _rows(_page(appmod, OUTSIDE)) if r["name"] == "Bioavailability Blend"]
+    assert rows[0].get("info", "") == other[0].get("info", "")
     assert rows[0].get("info", "") != TEXT
 
 
@@ -135,6 +138,21 @@ def test_a_product_outside_the_nine_keeps_its_row_without_the_text(appmod):
     rows = [r for r in _rows(_page(appmod, OUTSIDE)) if r["name"] == "Bioavailability Blend"]
     assert rows and rows[0]["dose"] == "34.5 mg"
     assert "note" not in rows[0]
+
+
+def test_a_note_a_row_carries_in_the_catalogue_is_never_printed(appmod, monkeypatch):
+    """Only an approved line prints (review round 2): a stale note on a row at another
+    dose, or any note on a product outside approved_rows, is dropped."""
+    P = appmod._PRODUCTS["products"]
+    ps = dict(P["perfect-skin"])
+    ps["ingredients"] = [dict(i, dose="17 mg", note=TEXT) if i["name"] == "Bioavailability Blend"
+                         else i for i in ps["ingredients"]]
+    th = dict(P[OUTSIDE])
+    th["ingredients"] = [dict(i, note="stray") for i in th["ingredients"]]
+    monkeypatch.setitem(P, "perfect-skin", ps)
+    monkeypatch.setitem(P, OUTSIDE, th)
+    for slug in ("perfect-skin", OUTSIDE):
+        assert not [r for r in _rows(_page(appmod, slug)) if "note" in r], slug
 
 
 def test_only_the_nine_carry_the_text_anywhere_in_the_catalogue():
@@ -306,15 +324,16 @@ def test_the_enrichment_rebuild_keeps_the_rows_and_the_caution(tmp_path, monkeyp
 
 def test_removing_one_products_entry_takes_its_row_and_text_off_and_keeps_the_others(
         appmod, tmp_path, monkeypatch):
-    """Delete spike-shield's approved_rows entry and its blend row, in its catalogue record
-    only. Its page loses the row and the text, neither rebuild puts them back, and the
-    other products keep theirs. Each row goes wrong once that product is next made
-    without the blend, which is why the removal must be this small."""
-    GONE = "spike-shield"
+    """Withdraw Macular Wellness Safranal's approval and delete its blend row, in its
+    catalogue record only. Its page loses the row and the text, neither rebuild puts them
+    back, even from a FileMaker recipe that still names the blend (review round 2), and the
+    other products keep theirs. Each row goes wrong once that product is next made without
+    the blend, which is why the removal must be this small."""
+    GONE = "macular-wellness-safranal"   # not pinned, so the FileMaker rebuild rewrites it
     _seed(tmp_path)
     doc = json.load(open(tmp_path / "products.json", encoding="utf-8"))
     p = doc["products"][GONE]
-    p.pop("approved_rows")
+    p["approved_rows"] = [{"name": "Bioavailability Blend", "withdrawn": "2026-12-30, test"}]
     p["ingredients"] = _strip_blend(p["ingredients"])
     json.dump(doc, open(tmp_path / "products.json", "w", encoding="utf-8"), indent=1, ensure_ascii=False)
     # The page
@@ -338,13 +357,17 @@ def test_removing_one_products_entry_takes_its_row_and_text_off_and_keeps_the_ot
     forms = [{"id": s, "fmp_id": P[s]["fmp_id"], "name": P[s]["name"]} for s in NINE]
     items = {s: [{"ingredient_canonical": i["name"], "dose": 1, "dose_unit": "mg"}
                  for i in _strip_blend(P[s]["ingredients"])] for s in NINE}
+    # Its recipe still names the blend.
+    items[GONE].append({"ingredient_canonical": "Bioavailability Blend", "dose": 34.5,
+                        "dose_unit": "mg"})
     monkeypatch.setattr(fm, "search_formulations", lambda *a, **k: forms)
     monkeypatch.setattr(fm, "list_items_for_formulation", lambda fid, **k: items[fid])
     from scripts import generate_panels_from_db as g
     assert g.main(["--write", "--db", str(tmp_path / "unused.db")]) == 0
     out = json.load(open(tmp_path / "products.json", encoding="utf-8"))["products"]
+    assert out[GONE]["ingredients_source"].startswith("db-formulations-")  # it was rebuilt
     assert not [i for i in out[GONE]["ingredients"] if i["name"] == "Bioavailability Blend"]
-    assert "approved_rows" not in out[GONE]
+    assert not [r for r in out[GONE]["approved_rows"] if r.get("note")]
     for s in NINE:
         if s != GONE:
             assert [i for i in out[s]["ingredients"] if i["name"] == "Bioavailability Blend"] == [BLEND], s

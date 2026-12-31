@@ -14,9 +14,11 @@ A product may carry `approved_rows`: a list of {"name", "dose", "note"}. Two thi
    back at the end if the rebuilt list lacks it. Without this, a rebuild drops the rows
    added for those cards on every product whose recipe does not list the blend.
 
-To take a product off, delete its `approved_rows` entry and its row, both in its own
-products.json record. Nothing else holds them: the corrections replay lists do not carry
-the row. Do that when the product is next made without the blend.
+To take a product off, in its own products.json record, replace its `approved_rows` entry
+with {"name": <row name>, "withdrawn": "<date and reason>"} and delete its row. Nothing else
+holds them: the corrections replay lists do not carry the row. A withdrawn entry also strips
+that row from a rebuilt list, so a FileMaker recipe that still names the blend cannot put it
+back (review round 2). Do that when the product is next made without the blend.
 3. The chat keeps a product's panel as the whole formula when its only blend row is an
    approved one, and names what that row holds from data/approved-row-constituents.json
    (cards 1824 and 1828). Other blend rows keep the chat's blend rule.
@@ -62,12 +64,24 @@ def known_contents(p, name, dose):
     return constituents(name) if approved_note(p, name, dose) else []
 
 
+def withdrawn_names(p):
+    """Row names this product's approval was withdrawn for."""
+    rows = (p or {}).get("approved_rows")
+    return {r["name"] for r in rows if isinstance(r, dict) and isinstance(r.get("name"), str)
+            and isinstance(r.get("withdrawn"), str) and r["withdrawn"].strip()} \
+        if isinstance(rows, list) else set()
+
+
 def ensure_approved_rows(p):
-    """Append each approved row the product's ingredient list lacks, by name. Return the
-    names appended. A row already there is left as it is, whatever its dose."""
+    """Append each approved row the product's ingredient list lacks, by name, and drop each
+    withdrawn one. Return the names appended. A row already there is left as it is,
+    whatever its dose."""
     ings = p.get("ingredients")
     if not isinstance(ings, list):
         return []
+    gone = withdrawn_names(p)
+    if gone:
+        ings[:] = [i for i in ings if not (isinstance(i, dict) and i.get("name") in gone)]
     have = {i.get("name") for i in ings if isinstance(i, dict)}
     added = []
     for r in approved_rows(p):

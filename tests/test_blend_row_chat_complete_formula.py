@@ -24,7 +24,8 @@ BLEND_RULE = "A blend or group on this list holds ingredients it does not name"
 CONTENTS = ("The Bioavailability Blend row in Perfect Skin holds: sunflower phosphatide extract, "
             "EGb 761 (Ginkgo biloba), niacin (vitamin B3), moringa leaf extract, Licorice "
             "Omnipotent, vinpocetine, black pepper extract (piperine), ginger extract, humic "
-            "acid, fulvic acid, ORMUS monoatomic rose gold. Each of these is in Perfect Skin.")
+            "acid, fulvic acid, ORMUS monoatomic rose gold. Each of these is in Perfect Skin, and "
+            "counts as on this list for the rule above.")
 OTHERS = ["Vital Energy Be", "Nous Energy", "Macular Wellness Safranal", "Spike Shield",
           "Rise & Shine", "Spleen Support", "Macular Wellness Crocin"]
 
@@ -100,7 +101,8 @@ def test_the_list_changes_in_one_edit(tmp_path, monkeypatch):
     f = tmp_path / "c.json"
     f.write_text(json.dumps({"Bioavailability Blend": ["alpha", "beta"]}))
     monkeypatch.setattr(ar, "_CONSTITUENTS", str(f))
-    assert "holds: alpha, beta. Each of these is in Perfect Skin." in _block()
+    assert ("holds: alpha, beta. Each of these is in Perfect Skin, and counts as on this list "
+            "for the rule above.") in _block()
 
 
 # The chat route, with the model stubbed (as tests/test_cds_standing_rule_routes.py does)
