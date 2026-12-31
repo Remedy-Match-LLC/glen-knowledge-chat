@@ -845,7 +845,8 @@
     if (isButtonApproval(o)) return '<span class="appr" id="appr-'+id+'" data-fp="'+fp
       +'" data-state="approved">'+approvedHtml(o)+'</span>';
     return '<span class="appr" id="appr-'+id+'" data-fp="'+fp+'" data-state="waiting"><span class="meta">Waiting for Rae</span> '
-      + '<button onclick="approveInvoice('+id+',\''+fp+'\',this)">Approve</button>'
+      + (APPROVING[id] ? '<button disabled>Approving\u2026</button>'      // a reload mid-request
+         : '<button onclick="approveInvoice('+id+',\''+fp+'\',this)">Approve</button>')
       + ' <span class="appr-err" style="color:#ff8080"></span></span>';
   }
   var APPROVING = {};
@@ -876,7 +877,9 @@
     var slot = liveApprSlot(id, clicked);
     if (res && res.ok && res.rae_approved){
       // Only on a card that still shows the content approved; the reload redraws the rest.
-      if (slot && slot.getAttribute('data-fp') === String(res.rae_fingerprint || '')){
+      // A card that already shows an approval keeps it: a late answer is no newer.
+      if (slot && slot.getAttribute('data-state') !== 'approved'
+          && slot.getAttribute('data-fp') === String(res.rae_fingerprint || '')){
         slot.innerHTML = approvedHtml(res);
         slot.setAttribute('data-state', 'approved');
       }

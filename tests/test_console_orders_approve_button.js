@@ -150,5 +150,26 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
   assert.strictEqual(shown.btn.disabled, true);
   assert.deepStrictEqual(late.alerts, []);
 
+  // A late success does not replace an approval the card already shows (say Glen's).
+  const old5 = fakeSlot(false), glens = fakeSlot(true, "abc123", "approved");
+  glens.slot.innerHTML = "Approved by Glen";
+  const late2 = build(async () => ({ json: async () => approved }),
+    { getElementById: (x) => (x === "appr-16" ? glens.slot : null) });
+  await late2.approveInvoice(16, "abc123", old5.btn);
+  assert.strictEqual(glens.slot.innerHTML, "Approved by Glen");
+
+  // A reload while a request runs draws the button as in flight, not a dead "Approve".
+  let hold;
+  const slow = build(() => new Promise((r) => { hold = r; }));
+  const e = fakeSlot();
+  const pe = slow.approveInvoice(17, "abc123", e.btn);
+  const redrawn = slow.approveBtn({ id: 17, needs_rae_approval: true, rae_approved: false,
+    rae_fingerprint: "abc123" });
+  assert.ok(redrawn.includes("<button disabled>Approving"), redrawn);
+  hold({ json: async () => approved });
+  await pe;
+  assert.ok(/>Approve<\/button>/.test(slow.approveBtn({ id: 17, needs_rae_approval: true,
+    rae_approved: false, rae_fingerprint: "abc123" })), "still in flight after the answer");
+
   console.log("test_console_orders_approve_button: ok");
 })().catch((e) => { console.error(e); process.exit(1); });
