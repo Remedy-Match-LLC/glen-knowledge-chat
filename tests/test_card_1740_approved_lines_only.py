@@ -228,11 +228,12 @@ def test_a_fever_question_is_no_longer_urgent(chat):
     assert OWN not in got and got.endswith(SAFE), got
 
 
-def test_an_urgent_symptom_said_earlier_keeps_the_model_s_answer(chat, monkeypatch):
+def test_an_urgent_symptom_said_earlier_does_not_keep_the_model_s_answer(chat, monkeypatch):
+    """Blind review round 3: urgency is read from the current question only."""
     _model_says(chat, monkeypatch, CALL)
     history = [{"role": "user", "content": "My baby's lips look blue."}, {"role": "assistant", "content": "Call 911."}]
     text, _ = _events(_post(chat, "chat", "Can I give her Microbiome?", history))
-    assert CALL in text, text
+    assert CALL not in text and text.endswith(SAFE.strip()), text
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -252,7 +253,7 @@ def test_read_twice_it_is_the_same(chat):
         with chat.app.test_request_context():
             once = chat._without_barred(MODEL + "\n\n⟦CHIPS⟧[]", barred, q)
             assert chat._without_barred(once, barred, q) == once, once
-        assert once.endswith("⟦CHIPS⟧[]") and OWN not in once, once
+        assert "⟦CHIPS⟧" not in once and OWN not in once, once
 
 
 def test_the_prescriber_line_stays_last(chat):

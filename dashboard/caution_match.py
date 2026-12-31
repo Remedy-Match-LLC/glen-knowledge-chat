@@ -682,28 +682,39 @@ def without_refusals(text, keep=None, nursing=False) -> str:
 # own words only, never from the answer, and the list is narrow. "Contact your doctor
 # before use", an allergy, a temperature or a blood word is no emergency.
 _URGENT_Q = re.compile(
+    # Card #1791, blind review round 3: each phrase says what happened to the child, so a word
+    # in a question about a product ("poisonous", "chokeberry", "a limp", "not urgent", "an
+    # emergency kit", "can I double dose") does not keep the model's answer.
     # A child took something.
     r" (?:swallowed|has swallowed|just swallowed|ingest\w*|drank|drunk some|got into|gotten into|chewed (?:on |up )?(?:a|the|some|my|her|his)"
-    r"|ate (?:some|a|an|the|all|half|part|several|many|a few|\d+)|overdos\w*|poison\w*|double dose\w*"
+    r"|ate (?:some|a|an|the|all|half|part|several|many|a few|a couple of|\d+|one|two|three|four|five|six|seven|eight|nine|ten|a dozen)"
+    r"|eaten (?:some|a|an|the|all|half|several|\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+    r"|overdos\w*|poisoned|poisoning"
+    r"|(?:gave|given|took|taken|had|got) (?:(?:him|her|them|my \w+) )?(?:a )?double dose"
     r"|(?:gave|given|took|taken|had) (?:(?:him|her|them|my \w+) )?too (?:much|many)"
     r"|accidentally (?:took|taken|gave|given|swallowed|ate|eaten|drank|had)"
     # Breathing.
-    r"|not breathing|stop\w* breathing|trouble breathing|difficulty breathing|hard to breathe|struggling to breathe"
-    r"|cant breathe|can not breathe|gasp\w*|chok\w*|turn\w* blue|blue lips|lips (?:\w+ ){0,3}blue|bluish"
+    r"|not breathing|isnt breathing|stop\w* breathing|trouble breathing|difficulty breathing|hard to breathe|struggling to breathe"
+    r"|cant breathe|can not breathe|cannot breathe|couldnt breathe|unable to breathe"
+    r"|breathing (?:very |really |so )?(?:fast|quickly|rapidly|hard|heavily)|wheez\w*"
+    r"|gasp\w*|choked|choking on|(?:is|was|started|keeps|kept|been|now) choking"
+    r"|turn\w* blue|blue lips|lips (?:\w+ ){0,3}blue|bluish"
     r"|anaphyla\w*|throat (?:is )?(?:swell\w*|swollen|closing|tight)"
     # Unresponsive.
     r"|unresponsive|unconscious|not responding|wont wake|cant wake|hard to wake|difficult to wake|not waking"
-    r"|limp|floppy|passed out|fainted|collapsed"
+    r"|hard to rouse|cant rouse|wont rouse|difficult to rouse|not rousing"
+    r"|(?:is|went|gone|goes|seems|looks|feels|became|becomes|very|all) limp|floppy|passed out|fainted|collapsed"
     # Seizure.
-    r"|seizur\w*|convuls\w*|having a fit|fitting"
+    r"|seizur\w*|convuls\w*|(?:having|has|had|having a|had a|has a) fits?"
     # Asked outright.
-    r"|emergenc\w*|911|ambulance|urgent\w*"
+    r"|(?:is|was) (?:this|it|that) (?:an )?(?:emergency|urgent)|(?:its|this is|it is) an emergency|emergency room|urgent care"
+    r"|need\w* (?:urgent|emergency) (?:help|care|support)|911|ambulance"
     r"|(?:checked|seen|looked at) by (?:a|the|her|his|our) (?:doctor|pediatrician|paediatrician|gp|nurse|midwife) (?:today|tonight|now|right away)"
     r") ")
-# A baby who is not latching and is sleepy.
-_NOT_LATCHING = re.compile(r" (?:(?:not|wont|cant|isnt|stopped|no longer|refus\w* to|unable to|struggling to) latch\w*"
+# A baby who is not latching or feeding, and is sleepy.
+_NOT_LATCHING = re.compile(r" (?:(?:not|wont|cant|isnt|doesnt|does not|didnt|did not|stopped|no longer|refus\w* to|unable to|struggling to) (?:latch\w*|feed\w*)"
                            r"|latch\w* (?:poorly|badly|weakly)) ")
-_SLEEPY = re.compile(r" (?:sleepy|letharg\w*|drowsy|too tired|hard to wake|wont wake|cant wake|wont stay awake) ")
+_SLEEPY = re.compile(r" (?:sleepy|letharg\w*|drowsy|too tired|hard to wake|wont wake|cant wake|wont stay awake|hard to rouse) ")
 
 
 def urgent_question(text) -> bool:

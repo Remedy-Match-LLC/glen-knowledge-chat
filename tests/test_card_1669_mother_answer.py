@@ -178,7 +178,9 @@ def test_a_nursing_question_gets_2a_the_age_line_and_the_contacts(chat, route):
         assert _once(text, line), text
     tail = "\n\n".join((*two_a, age, *contacts))
     assert tail in text                                      # in order, each its own paragraph
-    assert GENERAL in text and not [n for n in NAMES if n in text]
+    # Card #1740, blind review of e738ca3e: the draft names Microbiome, so none of the
+    # model's prose is shown, its general advice included.
+    assert GENERAL not in text and not [n for n in NAMES if n in text]
     assert not [r for r in REFUSALS if r.lower() in text.lower()]
 
 
@@ -239,8 +241,9 @@ def test_streamed_and_non_streamed_match(chat, q, shows):
 
 def test_the_lines_go_before_the_follow_up_markers(chat):
     barred = chat._not_for_children(LOG_4161, [])
-    out = chat._without_barred("Rest early.\n\n⟦CHIPS⟧[]", barred, LOG_4161)
-    assert out.index(al.CONTACT_LINES[1]) < out.index("⟦")
+    # The fireside hook is the one marker a gated answer keeps (blind review round 3).
+    out = chat._without_barred("Rest early.\n\n⟦HOOK⟧", barred, LOG_4161)
+    assert out.index(al.CONTACT_LINES[1]) < out.index("⟦HOOK⟧")
 
 
 def test_no_line_is_added_outside_the_gate(chat):
@@ -763,6 +766,8 @@ def test_the_catalog_chats_send_no_fixed_line_back(chat, monkeypatch, route):
 
 def test_the_fireside_transcript_sent_back_has_no_fixed_line(chat, calls, monkeypatch):
     monkeypatch.setattr(chat, "FIRESIDE_ENABLED", True)
+    # A reply that names no product, so the model's text is kept and goes back (card #1740).
+    monkeypatch.setitem(globals(), "MODEL", GENERAL)
     c = chat.app.test_client()
     _events(c.post("/begin/fireside/agent", json={"message": NURSING}))
     _events(c.post("/begin/fireside/agent", json={"message": "and what else?"}))

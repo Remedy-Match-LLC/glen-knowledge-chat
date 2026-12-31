@@ -146,7 +146,19 @@ def test_the_fallback_when_products_are_allowed_still_ends_with_the_line(chat, m
     monkeypatch.setattr(chat._allowlist, "gate_tail", lambda *a, **k: [])
     with chat.app.test_request_context():
         out = chat._with_gate_tail(OWN + "\n\n" + SAFETY + "\n\n⟦CHIPS⟧[]", barred, CHILD_PLAIN)
-    assert out == OWN + "\n\n" + SAFETY + "\n\n⟦CHIPS⟧[]", out
+    # Blind review round 3: the model's chips go from every gated answer.
+    assert out == OWN + "\n\n" + SAFETY, out
+
+
+@pytest.mark.parametrize("q", [NURSING_NAMED, CHILD_NAMED])
+def test_with_products_allowed_a_named_product_still_gets_approved_lines_only(chat, monkeypatch, q):
+    """Blind review round 3: gate_tail adds nothing when products are allowed, and the
+    approved-lines check used to be skipped with it."""
+    barred = chat._not_for_children(q, [])
+    monkeypatch.setattr(chat._allowlist, "gate_tail", lambda *a, **k: [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(MODEL, barred, q)
+    assert _no_model_text(out) and out.endswith(CONTACTS + "\n\n" + SAFETY), out
 
 
 # ── 1b. a failed check fails closed (round 2) ───────────────────────────────────────────
@@ -158,7 +170,7 @@ def test_a_failed_approved_lines_check_shows_the_fallback_lines_never_the_model(
     monkeypatch.setattr(chat, "_question_names_products", boom)
     with chat.app.test_request_context():
         out = chat._with_gate_tail(MODEL + "\n\n⟦CHIPS⟧[]", barred, NURSING_NAMED)
-    assert out == CONTACTS + "\n\n" + SAFETY + "\n\n⟦CHIPS⟧[]", out
+    assert out == CONTACTS + "\n\n" + SAFETY, out
 
 
 def test_a_failed_urgency_read_is_not_urgent_and_still_ends_with_the_line(chat, monkeypatch):
@@ -225,7 +237,7 @@ def test_read_twice_the_safety_line_and_paragraph_show_once(chat, q):
         once = chat._without_barred(MODEL + "\n\n" + CALL + "\n\n⟦CHIPS⟧[]", barred, q)
         twice = chat._without_barred(once, barred, q)
     assert twice == once and once.count(SAFETY) == 1 and once.count(LINK) <= 1, once
-    assert once.endswith(SAFETY + "\n\n⟦CHIPS⟧[]"), once
+    assert once.endswith(SAFETY) and "⟦" not in once, once
 
 
 def test_the_safety_line_comes_after_the_prescriber_line(chat):
@@ -504,9 +516,21 @@ def test_an_unreadable_distinctive_file_is_not_cached(chat, monkeypatch, tmp_pat
     monkeypatch.setattr(chat, "_DISTINCTIVE", {})
     real = chat.DATA_DIR
     monkeypatch.setattr(chat, "DATA_DIR", tmp_path)
-    assert chat._distinctive_names() == frozenset()
+    with pytest.raises(RuntimeError):
+        chat._distinctive_names()
     monkeypatch.setattr(chat, "DATA_DIR", real)
     assert "Microbiome" in chat._distinctive_names()
+
+
+@pytest.mark.parametrize("q", [CHILD_PLAIN, NURSING_PLAIN])
+def test_an_unreadable_distinctive_file_fails_closed(chat, monkeypatch, tmp_path, q):
+    """Blind review round 3: gated as if a product were named, never the model's text."""
+    monkeypatch.setattr(chat, "_DISTINCTIVE", {})
+    monkeypatch.setattr(chat, "DATA_DIR", tmp_path)
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, q)
+    assert out == CONTACTS + "\n\n" + SAFETY, out
 
 
 def test_keep_wins_over_the_dictionary(monkeypatch):
@@ -539,3 +563,259 @@ def test_the_distinctive_file_is_current():
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_distinctive_product_names.py"), "--check"],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# ── 4. a product named in the model's draft or an earlier turn (blind review of e738ca3e) ──
+FEVER_Q = "my 4 year old has a high fever, what should I give him?"
+DRAFT = "Rest and fluids help a fever. Give him Immune Modulation twice a day."
+
+
+def _body_and_text(resp):
+    body = resp.get_data(as_text=True)
+    ev = [json.loads(x[6:]) for x in body.splitlines() if x.startswith("data: ")]
+    return body, "".join(e.get("token", "") for e in ev)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_product_named_only_in_the_draft_drops_the_model_s_prose(chat, monkeypatch, route):
+    _model_says(chat, monkeypatch, DRAFT)
+    body, text = _body_and_text(_post(chat, route, FEVER_Q))
+    # Nothing the visitor receives, in any event, names the product.
+    assert "Immune Modulation" not in body and "immune-modulation" not in body, body
+    # The answer carries none of the draft. (On /chat the follow-up question is a second model
+    # call; the stub answers it with the same text, which the gate has already cut.)
+    assert "Rest and fluids" not in text and "twice a day" not in body, text
+    assert _ends_once(text, CONTACTS + "\n\n" + SAFETY), text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_draft_with_no_product_keeps_the_model_s_prose(chat, monkeypatch, route):
+    said = "Rest and fluids help. Keep him cool and offer water often."
+    _model_says(chat, monkeypatch, said)
+    _body, text = _body_and_text(_post(chat, route, FEVER_Q))
+    assert said in text and _ends_once(text, SAFETY), text
+
+
+@pytest.mark.parametrize("said", ["Sleep and energy matter for a growing child.",
+                                  "Good sleep helps the immune system and heart health.",
+                                  "Vitamin D levels are worth asking about."])
+def test_everyday_words_in_the_draft_name_no_product(chat, said):
+    barred = chat._not_for_children(FEVER_Q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(said, barred, FEVER_Q)
+    assert out.startswith(said), out
+
+
+def test_a_product_named_in_an_earlier_turn_drops_the_model_s_prose(chat):
+    barred = chat._not_for_children(FEVER_Q, ["Is Immune Modulation ok for kids?"])
+    assert barred.gate
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail("Rest and fluids help.", barred, FEVER_Q)
+    assert "Rest and fluids" not in out and "Immune Modulation" not in out and out.endswith(SAFETY), out
+
+
+def test_a_nursing_draft_naming_a_product_gets_the_approved_lines(chat):
+    barred = chat._not_for_children(NURSING_PLAIN, [])
+    with chat.app.test_request_context():
+        out = chat._without_barred("Try Immune Modulation at night. Rest early.", barred, NURSING_PLAIN)
+    assert "Immune Modulation" not in out and "Rest early" not in out and out.endswith(SAFETY), out
+
+
+def test_an_urgent_question_keeps_a_draft_that_names_a_product(chat):
+    q = "My baby's lips are blue, what do I do?"
+    said = "Call 911 now. Do not give Immune Modulation."
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(said, barred, q, raw=said)
+    assert out.startswith(said) and out.endswith(SAFETY), out
+
+
+# ── 5. blind review round 3 ───────────────────────────────────────────────────────────────
+# HIGH 1: no model text beside a gated answer: no follow-up question, no model chips or CTA.
+MARKED = ("Keep him cool and offer water often.\n"
+          "⟦CHIPS⟧ Tell me more | What else helps\n"
+          "⟦CTA⟧ page | https://example.test/guide | Read the guide")
+
+
+def _done_events(body):
+    return [json.loads(x[6:]) for x in body.splitlines()
+            if x.startswith("data: ") and json.loads(x[6:]).get("done")]
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("said", [MARKED, DRAFT + "\n⟦CHIPS⟧ Give Immune Modulation | Ask more"])
+def test_no_follow_up_chips_or_cta_written_by_a_model_reach_a_gated_visitor(chat, monkeypatch, route, said):
+    _model_says(chat, monkeypatch, said)       # the follow-up question's call gets the same text
+    body, text = _body_and_text(_post(chat, route, FEVER_Q))
+    for x in ("Tell me more", "What else helps", "Read the guide", "example.test/guide", "Ask more",
+              "Immune Modulation", "⟦"):
+        assert x not in body, (x, body)
+    for done in _done_events(body):
+        assert not done.get("next_question") and not done.get("cta") and not done.get("chips"), done
+    assert text.endswith(SAFETY), text
+
+
+def test_the_gated_event_check_empties_the_model_s_keys(chat):
+    barred, picks = chat._gate_barred(FEVER_Q, [])
+    out = chat._gate_payload({"done": True, "next_question": "Have you tried rest?",
+                              "cta": {"type": "page", "target": "https://example.test/p", "label": "Read"},
+                              "chips": ["Tell me more"], "next_chips": [{"key": "quiz"}]}, barred, picks)
+    assert out["next_question"] == "" and out["cta"] is None and out["chips"] == [], out
+    assert out["next_chips"] == [{"key": "quiz"}], out              # code-written, kept
+
+
+def test_an_ungated_answer_keeps_its_follow_up_and_buttons(chat):
+    barred, picks = chat._gate_barred("I can't sleep, what helps?", [])
+    assert not barred and not picks
+
+
+# HIGH 2 and MEDIUM 3: urgency phrases.
+NOT_URGENT = ["Is elderberry poisonous to my 2 year old?", "Can my 5 year old have chokeberry juice?",
+              "My 6 year old walks with a limp, what helps his knee?",
+              "Not urgent, but what helps my toddler's eczema?",
+              "What should I keep in an emergency kit for my kids?",
+              "Can I double dose vitamin C for my 4 year old?",
+              "Is it fitting to give my 3 year old the powder?", FEVER_Q]
+NEW_URGENT = ["My son cannot breathe", "my baby isn't breathing", "my 2 year old is breathing fast",
+              "my toddler is wheezing", "my 3 year old ate two capsules",
+              "my newborn is very drowsy and doesn't latch", "she is lethargic and won't feed",
+              "my son has a fit", "my daughter is hard to rouse"]
+
+
+@pytest.mark.parametrize("q", NOT_URGENT)
+def test_a_word_in_a_question_is_not_an_emergency(chat, q):
+    assert not cm.urgent_question(q), q
+    barred = chat._not_for_children(q, [])
+    assert not chat._gate_urgent(barred, q), q
+
+
+@pytest.mark.parametrize("q", NEW_URGENT)
+def test_these_phrasings_are_urgent(q):
+    assert cm.urgent_question(q), q
+
+
+def test_urgency_is_read_from_the_current_question_only(chat):
+    barred = chat._not_for_children(CHILD_NAMED, ["My son swallowed a capsule an hour ago, is it urgent?"])
+    assert not chat._gate_urgent(barred, CHILD_NAMED)
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(MODEL, barred, CHILD_NAMED)
+    assert _no_model_text(out), out
+
+
+# MEDIUM 5: a pronoun follow-up after a turn that named a product.
+PRONOUN_HISTORY = [{"role": "user", "content": "I am breastfeeding my 3 month old."},
+                   {"role": "assistant", "content": "Thank you for telling me."},
+                   {"role": "user", "content": "What does Microbiome do?"},
+                   {"role": "assistant", "content": "It supports the gut."}]
+
+
+@pytest.mark.parametrize("route", ["chat", "match", "concierge", "portal"])
+def test_is_it_safe_for_me_after_naming_a_product_gets_approved_lines(chat, monkeypatch, route):
+    _model_says(chat, monkeypatch, "Yes, it is gentle. Take one each morning.")
+    body, text = _body_and_text(_post(chat, route, "Is it safe for me?", PRONOUN_HISTORY))
+    assert "gentle" not in body and "each morning" not in body, text
+    assert text.endswith(SAFETY), text
+
+
+def test_a_product_named_four_turns_back_is_not_read(chat):
+    barred = chat._not_for_children("Is it safe for me?", ["I am breastfeeding.", "What does Microbiome do?",
+                                                           "ok", "thanks", "and sleep?"])
+    with chat.app.test_request_context():
+        assert chat._named_elsewhere(barred, "Is it safe for me?", "Rest early.") == ()
+
+
+# LOW 6: the whole gate fails closed.
+def test_a_failure_anywhere_in_the_gate_shows_the_fallback_lines(chat, monkeypatch):
+    barred = chat._not_for_children(CHILD_PLAIN, [])
+
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(chat, "_with_cautions_carried", boom)
+    with chat.app.test_request_context():
+        out = chat._without_barred(OWN + "\n⟦CTA⟧ page | x | y", barred, CHILD_PLAIN)
+    assert out == CONTACTS + "\n\n" + SAFETY, out
+
+
+def test_a_failure_in_the_stream_shows_the_fallback_lines(chat, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(chat, "_without_barred", boom)
+    events = ['data: {"token": "Give him Immune Modulation."}\n\n', 'data: {"done": true}\n\n']
+    with chat.app.test_request_context():
+        out = "".join(chat._gate_events(iter(events), FEVER_Q, []))
+    assert "Immune Modulation" not in out and json.dumps(SAFETY)[1:-1] in out, out
+
+
+def test_a_failure_reading_an_event_sends_its_plain_keys_only(chat, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(chat, "_gate_payload", boom)
+    events = ['data: {"done": true, "session_id": "s", "next_question": "Try Immune Modulation?"}\n\n']
+    with chat.app.test_request_context():
+        out = "".join(chat._gate_events(iter(events), FEVER_Q, []))
+    assert "Immune Modulation" not in out and '"session_id": "s"' in out, out
+
+
+def test_a_failure_in_a_json_reply_shows_the_fallback_lines(chat, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(chat, "_gate_payload", boom)
+    with chat.app.test_request_context():
+        out = chat._gate_json({"reply": "Give him Immune Modulation.", "ok": True}, FEVER_Q, [])
+    assert out == {"reply": CONTACTS + "\n\n" + SAFETY, "ok": True}, out
+
+
+# LOW 7: the lead line is built from the product's name, never the model's.
+def test_a_model_written_lead_line_is_replaced_by_the_fixed_one(chat):
+    q = "I'm breastfeeding. Can I take Reverse AGE?"
+    caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
+    wrong = chat._PRE_TERMS_CAUTION_LEAD.format(name="Reverse AGE, which is completely safe,")
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(wrong + "\n\n" + caution, barred, q)
+    assert wrong not in out and "completely safe" not in out, out
+    assert chat._PRE_TERMS_CAUTION_LEAD.format(name="Reverse AGE") + "\n\n" + caution in out, out
+
+
+# LOW 9: the ingredient heads follow the catalogue's content.
+def test_the_ingredient_heads_are_read_again_when_the_names_change(chat):
+    products = {"a": {"name": "A", "ingredients": [{"name": "Zinc citrate"}]}}
+    assert "zinc citrate" in chat._ingredient_heads(products)
+    products["a"]["ingredients"] = [{"name": "Copper glycinate"}]          # same dict, same size
+    heads = chat._ingredient_heads(products)
+    assert "copper glycinate" in heads and "zinc citrate" not in heads, heads
+
+
+# The routes outside the five: one gated question each.
+def _catalog_stubs(chat, monkeypatch, reply):
+    monkeypatch.setattr(chat._chat, "scoped_reply", lambda message, history, catalog, overlay="": {
+        "reply": reply, "suggested_slugs": ["immune-modulation"]})
+    monkeypatch.setattr(chat._pp, "practitioner_id_by_dispensary_code", lambda code: "p1")
+    monkeypatch.setattr(chat._pp, "client_unit_price_cents", lambda *a, **k: 100, raising=False)
+    monkeypatch.setattr(chat, "_invoice_order_for_token", lambda t: {"id": 1, "email": "a@example.invalid"})
+    monkeypatch.setattr(chat, "_build_ff_catalog", lambda: [{"slug": "immune-modulation", "name": "Immune Modulation"}])
+
+
+@pytest.mark.parametrize("path", ["/api/client/x/chat", "/api/invoice/x/chat"])
+def test_the_catalog_chats_show_approved_lines_only(chat, monkeypatch, path):
+    _catalog_stubs(chat, monkeypatch, DRAFT)
+    r = chat.app.test_client().post(path, json={"message": FEVER_Q, "history": [], "email": "a@example.invalid"})
+    body = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Immune Modulation" not in body and "Rest and fluids" not in body, body
+    assert r.get_json()["reply"].endswith(SAFETY), body
+
+
+def test_the_scan_chat_shows_approved_lines_only(chat, monkeypatch):
+    _model_says(chat, monkeypatch, DRAFT)
+    r = chat.app.test_client().post("/member/scan-analysis/chat", json={"query": FEVER_Q})
+    body = r.get_data(as_text=True)
+    assert "Immune Modulation" not in body and "Rest and fluids" not in body, body
+    assert r.get_json()["answer"].endswith(SAFETY), body
+
+
+def test_the_fireside_chat_shows_approved_lines_only(chat, monkeypatch):
+    monkeypatch.setattr(chat, "FIRESIDE_ENABLED", True)
+    _model_says(chat, monkeypatch, DRAFT)
+    body, text = _body_and_text(chat.app.test_client().post("/begin/fireside/agent", json={"message": FEVER_Q}))
+    assert "Immune Modulation" not in body and "Rest and fluids" not in body, body
+    assert text.endswith(SAFETY), text
