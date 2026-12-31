@@ -1397,6 +1397,51 @@ def test_two_racing_approves_write_once(monkeypatch):
     assert o["rae_approved_at"] == "2026-12-31T02:04:00+00:00" and o["rae_approved_by"] == "rae"
 
 
+def _read_before(monkeypatch, stale):
+    """approve_once reads `stale`, the order as it was before another request wrote."""
+    real = O.get_order
+    calls = {"n": 0}
+
+    def get(cx, oid):
+        calls["n"] += 1
+        return dict(stale) if calls["n"] == 1 else real(cx, oid)
+    monkeypatch.setattr(O, "get_order", get)
+
+
+def test_a_racing_duplicate_that_read_before_the_first_wrote_writes_nothing(monkeypatch):
+    cx = _mem()
+    oid = _inhouse(cx)
+    stale = O.get_order(cx, oid)                     # both clicks read it unapproved
+    IA.approve(cx, oid, by="rae", via="console-button", now="2026-12-31T02:04:00+00:00")
+    _read_before(monkeypatch, stale)
+    fp, written = IA.approve_once(cx, oid, by="glen", via="console-button",
+                                  now="2026-12-31T02:05:00+00:00")
+    assert written is False
+    monkeypatch.undo()
+    o = O.get_order(cx, oid)
+    assert o["rae_approved_at"] == "2026-12-31T02:04:00+00:00" and o["rae_approved_by"] == "rae"
+
+
+def test_an_older_request_never_replaces_a_newer_approval(monkeypatch):
+    # Round 2: request A reads content F1; the invoice is edited to F2 and F2 is
+    # approved; A then writes. A must not put the F1 approval and baseline back.
+    cx = _mem()
+    oid = _inhouse(cx)
+    stale = O.get_order(cx, oid)
+    _inhouse(cx, total=8000)                         # edited to F2
+    IA.approve(cx, oid, by="glen", via="console-button", now="2026-12-31T03:00:00+00:00")
+    newer = O.get_order(cx, oid)
+    _read_before(monkeypatch, stale)
+    fp, written = IA.approve_once(cx, oid, by="rae", via="console-button",
+                                  seen_fp=IA.fingerprint(stale))
+    assert written is False
+    monkeypatch.undo()
+    o = O.get_order(cx, oid)
+    for col in IA.COLUMNS + (IA.BASE_COL,):
+        assert o[col] == newer[col], col
+    assert IA.is_approved(o)
+
+
 def test_an_approval_made_another_way_is_replaced_by_the_button():
     cx = _mem()
     oid = _inhouse(cx)

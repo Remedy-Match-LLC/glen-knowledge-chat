@@ -90,7 +90,8 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
   const c = fakeSlot();
   await down.approveInvoice(9, "f", c.btn);
   assert.strictEqual(c.btn.textContent, "Approve");
-  assert.ok(c.err.textContent.includes("Nothing was approved"), c.err.textContent);
+  // The POST may have committed before the connection dropped: never claim it did not.
+  assert.ok(c.err.textContent.includes("may or may not have saved"), c.err.textContent);
 
   console.log("test_console_orders_approve_button: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -69000,16 +69000,18 @@ def console_order_approve(oid):
         # Rae approves the content she was shown: the console sends back the
         # fingerprint it displayed. Missing or different -> refused.
         seen = str((request.get_json(silent=True) or {}).get("fingerprint") or "")
-        before_at = order.get("rae_approved_at") if _ia.is_approved(order) else None
         try:
-            _ia.approve(cx, oid, by=who, via="console-button", seen_fp=seen)
+            _fp, written = _ia.approve_once(cx, oid, by=who, via="console-button",
+                                            seen_fp=seen)
         except _ia.StaleApproval:
             return jsonify({"ok": False, "error": _ia.STALE}), 409
         order = _bos_orders.get_order(cx, oid)
         # A second click changes nothing and says so; the console shows the approval
-        # that stands (who and when) either way.
-        already = bool(before_at) and before_at == order.get("rae_approved_at")
-        return jsonify({"ok": True, "order_id": oid, "already_approved": already,
+        # that stands (who and when). If nothing was written and the invoice is still
+        # not approved, the approval changed under this request: reload and check.
+        if not written and not _ia.is_approved(order):
+            return jsonify({"ok": False, "error": _ia.STALE}), 409
+        return jsonify({"ok": True, "order_id": oid, "already_approved": not written,
                         **_ia.state(order)})
     finally:
         cx.close()

@@ -858,7 +858,7 @@
     try {
       var r = await fetch('/api/console/order/'+id+'/approve', {method:'POST', headers:hdr(), body:JSON.stringify({fingerprint: fp})});
       res = await r.json().catch(function(){ return {}; });
-    } catch(e){ res = {ok:false, error:'Could not reach the server. Nothing was approved.'}; }
+    } catch(e){ res = {ok:false, error:'Could not reach the server, so this may or may not have saved. Reload the page to check.'}; }
     APPROVING[id] = false;
     if (res && res.ok && res.rae_approved){
       if (slot) slot.innerHTML = approvedHtml(res);

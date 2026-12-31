@@ -223,6 +223,13 @@ def approve(cx, order_id, *, by, via, now=None, seen_fp=None):
     With seen_fp, refuses (StaleApproval) unless it is the content now held: Rae
     approves only what she was shown. Approving content already approved the same
     way is a no-op (already_approved): the original time and approver are kept."""
+    return approve_once(cx, order_id, by=by, via=via, now=now, seen_fp=seen_fp)[0]
+
+
+def approve_once(cx, order_id, *, by, via, now=None, seen_fp=None):
+    """approve(), returning (fingerprint, written). written is False when nothing was
+    stored: the content already carried this approval, or the approval on the order
+    changed after it was read here (another click or path got there first)."""
     from dashboard import orders as _orders
     order = _orders.get_order(cx, int(order_id))
     if not order:
@@ -231,17 +238,23 @@ def approve(cx, order_id, *, by, via, now=None, seen_fp=None):
     if seen_fp is not None and seen_fp != fp:
         raise StaleApproval(STALE)
     if already_approved(order, via):
-        return fp           # a second click: the first approval stands, nothing written
-    # Conditional, so two clicks racing past the check above still write only once:
-    # the second UPDATE finds the approval the first one made and changes nothing.
-    cx.execute("UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, rae_approved_by=?, "
-               f"rae_approved_via=?, {BASE_COL}=? WHERE id=? AND NOT ("
-               "COALESCE(rae_approved_fp,'')=? AND COALESCE(rae_approved_via,'')=? "
-               "AND COALESCE(rae_approved_at,'')<>'')",
-               (fp, now or _now(), str(by or ""), str(via or ""), snapshot(order),
-                int(order_id), fp, str(via or "")))
+        return fp, False    # a second click: the first approval stands, nothing written
+    # Conditional on the approval read above (compare-and-set): a request that read
+    # the order before another click or a newer approval landed writes nothing, so an
+    # older request never replaces a newer approval. The second clause keeps a racing
+    # duplicate of the same approval from rewriting it even if the read was fresh.
+    cur = cx.execute(
+        "UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, rae_approved_by=?, "
+        f"rae_approved_via=?, {BASE_COL}=? WHERE id=? "
+        "AND COALESCE(rae_approved_fp,'')=? AND COALESCE(rae_approved_at,'')=? AND NOT ("
+        "COALESCE(rae_approved_fp,'')=? AND COALESCE(rae_approved_via,'')=? "
+        "AND COALESCE(rae_approved_at,'')<>'')",
+        (fp, now or _now(), str(by or ""), str(via or ""), snapshot(order),
+         int(order_id), str(order.get("rae_approved_fp") or ""),
+         str(order.get("rae_approved_at") or ""), fp, str(via or "")))
+    written = cur.rowcount == 1
     cx.commit()
-    return fp
+    return fp, written
 
 
 def already_approved(order, via):
