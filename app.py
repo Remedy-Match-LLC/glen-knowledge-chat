@@ -7424,10 +7424,13 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
         # Every earlier turn: a medicine said long ago still counts (round 2). Our own earlier
         # replies too, so "Are you pregnant?" answered "Yes" keeps the ordinary path.
         prior_ours = [str(t or "") for r, t in turns if r != "user"]
-        for t in [query_text, *prior_user, *prior_ours]:
-            if warning_signs(t) or _sa.is_urgent(t) or (t is not query_text and _scoped_safety(t)):
-                print("[verbatim] safety words, ordinary path", flush=True)
-                return ""
+        # The question itself is the record's own, so only urgent or warning words count in
+        # it. Every earlier turn gets the full check, even one repeating the question.
+        if (warning_signs(query_text) or _sa.is_urgent(query_text)
+                or any(warning_signs(t) or _sa.is_urgent(t) or _scoped_safety(t)
+                       for t in [*prior_user, *prior_ours])):
+            print("[verbatim] safety words, ordinary path", flush=True)
+            return ""
         barred, picks = _gate_barred(query_text, prior_user)
         if barred or picks:
             print("[verbatim] gated visitor, ordinary path", flush=True)

@@ -550,3 +550,23 @@ def test_a_non_finite_score_is_not_served(index, no_tail, score):
 def test_html_in_the_body_is_not_served(index, no_tail, extra):
     index(_meta(text=f"QUESTION: {QUESTION}\n\nANSWER: {BODY}{extra}"))
     assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+# ── Round 2, pass 4 ───────────────────────────────────────────────────────────
+
+def test_an_earlier_turn_repeating_the_question_gets_the_full_check(index, no_tail):
+    # The same string object: the earlier turn is still checked for medicine words.
+    assert app._verbatim_reply(QUESTION, VEC, [("user", QUESTION)]) == ""
+
+
+@pytest.mark.parametrize("extra", ["\n\n## Sources\n\nAn unapproved citation",
+                                   "\n\n**References**\nA book", "\n\nCitations\nA paper"])
+def test_a_sources_heading_in_the_body_is_not_served(index, no_tail, extra):
+    index(_meta(text=f"QUESTION: {QUESTION}\n\nANSWER: {BODY}{extra}"))
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+@pytest.mark.parametrize("raw", [{"a": "b"}, ["Dr. Glen", 7], 7])
+def test_damaged_sources_keep_the_ordinary_path(index, no_tail, raw):
+    index(_meta(serve_verbatim_sources=raw))
+    assert app._verbatim_reply(QUESTION, VEC) == ""

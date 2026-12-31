@@ -64,7 +64,8 @@ def body_of(meta) -> str:
 # or any HTML tag or href.
 _OWN_LINK = re.compile(r"\]\s*[(\[]|^\s*\[[^\]]+\]:|https?://|www\.|<\s*/?\s*[a-z]|href\s*=|src\s*=",
                        re.I | re.M)
-_OWN_SOURCES = re.compile(r"(?im)^\W*sources?\W*:")
+# A Sources, References or Citations line or heading, with or without a colon.
+_OWN_SOURCES = re.compile(r"(?im)^\W*(?:sources?|references?|citations?)\W*(?::|$)")
 
 
 def servable(body) -> bool:
@@ -134,6 +135,15 @@ def with_links(body, links, url_for) -> str:
     return pattern.sub(_link, body)
 
 
+def sources_readable(meta) -> bool:
+    """The record's Sources are absent, one string, or a list of strings. Anything else is
+    damage, and the record is not served (round 2)."""
+    raw = (meta or {}).get(SOURCES)
+    if raw is None or isinstance(raw, str):
+        return True
+    return isinstance(raw, (list, tuple)) and all(isinstance(x, str) for x in raw)
+
+
 def sources_line(meta) -> str:
     """The Sources line from the record's own serve_verbatim_sources, or ""."""
     raw = (meta or {}).get(SOURCES)
@@ -146,7 +156,7 @@ def compose(meta, products, url_for, linked=True) -> str:
     """The whole served text, or "" when the record has no body, a body carrying its own link
     or Sources line, or a damaged product map."""
     body = body_of(meta)
-    if not servable(body) or not map_readable(meta):
+    if not servable(body) or not map_readable(meta) or not sources_readable(meta):
         return ""
     text = with_links(body, product_map(meta, products) if linked else {}, url_for)
     src = sources_line(meta)
