@@ -458,3 +458,53 @@ def test_one_quoted_caution_does_not_drop_another_products_pointer(index, monkey
     assert POINTER + _link(bs, "breast-support") + "." in got
     pointer = got.split(POINTER)[1].split(".\n\n")[0]
     assert "angiostasis" not in pointer
+
+
+# ── Round 2, pass 2 ───────────────────────────────────────────────────────────
+
+def test_a_failed_list_refresh_serves_nothing_even_after_a_good_read(index, no_tail, monkeypatch):
+    assert app._verbatim_reply(QUESTION, VEC) == BODY          # the list is warm
+
+    class _ListFails(_Index):
+        def query(self, filter=None, **kw):
+            if filter is not None:
+                raise RuntimeError("index down")
+            return super().query(**kw)
+    monkeypatch.setattr(app, "_idx", _ListFails(_meta()))
+    app._VERBATIM_CACHE["at"] = 0.0                            # due for a refresh
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+def test_a_full_list_page_checks_the_top_match_alone(index, no_tail, monkeypatch):
+    monkeypatch.setattr(app, "_VERBATIM_LIST_MAX", 1)          # one record fills the page
+    app._VERBATIM_CACHE.update(at=0.0, questions={})
+
+    class _Other(_Index):
+        def query(self, filter=None, **kw):
+            if filter is not None:                             # the page holds another record
+                return SimpleNamespace(matches=[SimpleNamespace(
+                    id="qa-other", score=0.1, metadata=_meta(question="Another question?"))])
+            return super().query(**kw)
+    monkeypatch.setattr(app, "_idx", _Other(_meta()))
+    assert app._verbatim_reply(QUESTION, VEC) == BODY
+    assert app._verbatim_reply("What helps with breast tenderness?", VEC) == ""
+
+
+@pytest.mark.parametrize("extra", [" See [Angiostasis][p].\n\n[p]: /products/angiogenx",
+                                   "\n[p]: /begin/product/angiogenx"])
+def test_a_reference_link_is_not_served(index, no_tail, extra):
+    index(_meta(text=f"QUESTION: {QUESTION}\n\nANSWER: {BODY}{extra}"))
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+def test_an_import_failure_keeps_the_ordinary_path(index, no_tail, monkeypatch):
+    import builtins
+    real = builtins.__import__
+
+    def _imp(name, *a, **k):
+        if name == "dashboard.portal_triage" or (name == "dashboard" and a and a[2]
+                                                 and "verbatim_answers" in a[2]):
+            raise ImportError("broken")
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", _imp)
+    assert app._verbatim_reply(QUESTION, VEC) == ""

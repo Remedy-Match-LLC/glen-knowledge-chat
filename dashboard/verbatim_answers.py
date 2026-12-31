@@ -60,7 +60,8 @@ def body_of(meta) -> str:
 
 # A body that already carries a link or a Sources line is not served: links and Sources come
 # only from the record's own metadata (round 2).
-_OWN_LINK = re.compile(r"\]\(|https?://|www\.", re.I)
+# Inline "](", a reference link "][" or "] [", a reference definition "[x]: ...", a URL.
+_OWN_LINK = re.compile(r"\]\s*[(\[]|^\s*\[[^\]]+\]:|https?://|www\.", re.I | re.M)
 _OWN_SOURCES = re.compile(r"(?im)^\W*sources?\W*:")
 
 

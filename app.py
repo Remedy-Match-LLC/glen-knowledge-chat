@@ -7339,7 +7339,7 @@ def _mat_doctor_reply(query_text, turns) -> str:
 
 # Clinical-qa records served as written (dashboard/verbatim_answers.py, card 1830).
 _VERBATIM_TTL = 300
-_VERBATIM_CACHE = {"at": 0.0, "questions": {}}
+_VERBATIM_CACHE = {"at": 0.0, "questions": {}, "complete": True}
 # The chat has no relevance threshold of its own. 0.80 is the one the case-study and clip
 # cards use. Measured 2026-12-30: the chemotherapy record's own question scored 0.927
 # against it, and "What helps with breast tenderness?" scored 0.772 with it on top. The
@@ -7348,33 +7348,37 @@ _VERBATIM_MIN_SCORE = 0.80
 _VERBATIM_LIST_MAX = 1000       # Pinecone's largest top_k
 
 
-def _verbatim_questions(q_vec):
-    """{record id: its question, normalised} for every opted-in record, kept five minutes.
-    A failed read keeps the last good list."""
+def _verbatim_questions():
+    """({record id: its question, normalised} for every opted-in record, whether that list is
+    complete), kept five minutes. A failed read gives an empty list for thirty seconds, so
+    nothing is served while the index cannot be read (round 2). An incomplete list (a full
+    page) is not used to rule a question out: the top match is then checked on its own."""
     now = time.time()
     if now - _VERBATIM_CACHE["at"] < _VERBATIM_TTL:
-        return _VERBATIM_CACHE["questions"]
-    from dashboard import verbatim_answers as _va
-    from dashboard.scoped_answers import norm
+        return _VERBATIM_CACHE["questions"], _VERBATIM_CACHE["complete"]
     try:
+        from dashboard import verbatim_answers as _va
+        from dashboard.scoped_answers import norm
         # A fixed vector and a full page, so the list never depends on one visitor's
         # question (round 2). The filter alone decides which records come back.
         res = _idx.query(vector=[0.1] * 1536, top_k=_VERBATIM_LIST_MAX, namespace="clinical-qa",
                          include_metadata=True, filter={_va.FLAG: {"$eq": "true"}})
-        if len(getattr(res, "matches", None) or []) >= _VERBATIM_LIST_MAX:
-            print("[verbatim] the opted-in list fills a page and may be cut short", flush=True)
+        complete = len(getattr(res, "matches", None) or []) < _VERBATIM_LIST_MAX
+        if not complete:
+            print("[verbatim] the opted-in list fills a page; each top match is checked alone",
+                  flush=True)
         got = {}
         for m in getattr(res, "matches", None) or []:
             meta = getattr(m, "metadata", None) or {}
             q = _va.question_of(meta)
             if _va.opted_in(meta) and q and not _is_hidden("clinical-qa", getattr(m, "id", "")):
                 got[m.id] = norm(q).strip()
-    except Exception as e:  # noqa: BLE001 - the last good list still holds
+    except Exception as e:  # noqa: BLE001 - nothing is served until a read succeeds
         print(f"[verbatim] records read failed: {e!r}", flush=True)
-        _VERBATIM_CACHE["at"] = now - _VERBATIM_TTL + 30
-        return _VERBATIM_CACHE["questions"]
-    _VERBATIM_CACHE.update(at=now, questions=got)
-    return got
+        _VERBATIM_CACHE.update(at=now - _VERBATIM_TTL + 30, questions={}, complete=True)
+        return {}, True
+    _VERBATIM_CACHE.update(at=now, questions=got, complete=complete)
+    return got, complete
 
 
 def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) -> str:
@@ -7387,22 +7391,23 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
     an upload, urgent or warning words in the conversation, a child, pregnancy or
     medicine subject, the child or nursing gate, or any error.
     `turns`: [(role, text)] oldest first, or a function returning (turns, uploaded)."""
-    from dashboard import scoped_answers as _sa
-    from dashboard import verbatim_answers as _va
-    from dashboard.portal_triage import warning_signs
     try:
+        from dashboard import scoped_answers as _sa
+        from dashboard import verbatim_answers as _va
+        from dashboard.portal_triage import warning_signs
         if not query_text or q_vec is None or uploaded:
             return ""
         asked = _sa.norm(query_text).strip()
-        want = {i for i, q in _verbatim_questions(q_vec).items() if q == asked}
-        if not want:
+        listed, complete = _verbatim_questions()
+        want = {i for i, q in listed.items() if q == asked}
+        if complete and not want:
             return ""
         top = query_ns(q_vec, "clinical-qa", 1)
         if not top:
             return ""
         m = top[0]
         meta = m.metadata or {}
-        if (m.id not in want or float(m.score or 0) < _VERBATIM_MIN_SCORE or not _va.opted_in(meta)
+        if ((complete and m.id not in want) or float(m.score or 0) < _VERBATIM_MIN_SCORE or not _va.opted_in(meta)
                 or not _va.same_question(query_text, _va.question_of(meta))):
             return ""
         if callable(turns):
