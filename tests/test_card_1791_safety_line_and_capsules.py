@@ -1072,3 +1072,74 @@ def test_an_ordinary_mention_of_fever_is_not_urgent(chat, q):
     with chat.app.test_request_context():
         out = chat._with_gate_tail(said + " Give him Microbiome.", barred, q, raw=said + " Give him Microbiome.")
     assert said not in out and out.endswith(SAFETY), out
+
+
+# ── 10. round 2 (outside model), fourth pass ──────────────────────────────────────────────
+def test_a_hypothetical_word_in_an_earlier_sentence_does_not_hide_an_emergency():
+    assert cm.urgent_question("Could you help? My baby is unresponsive. Can I give Microbiome?")
+
+
+@pytest.mark.parametrize("q", ["I work on an ambulance. Is Microbiome safe for my toddler?",
+                               "My husband is a 911 dispatcher. Is Microbiome ok for our 3 year old?"])
+def test_a_job_on_an_ambulance_is_not_an_emergency(q):
+    assert not cm.urgent_question(q), q
+
+
+@pytest.mark.parametrize("q", ["Should I call 911?", "We called an ambulance for my son."])
+def test_a_call_for_help_is_urgent(q):
+    assert cm.urgent_question(q), q
+
+
+def test_a_non_everyday_name_counts_at_the_start_of_a_draft_sentence(chat):
+    assert chat._name_kind("Curcumin", True, frozenset(), frozenset()) == "capitals"
+    assert chat._name_kind("Sleep", True, frozenset(), frozenset()) == "generic"
+    barred = chat._not_for_children(FEVER_Q, [])
+    said = "Curcumin may help digestion. Offer water often."
+    if not chat._question_names_products(said):
+        pytest.skip("no catalogue product is named Curcumin in this catalogue")
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(said, barred, FEVER_Q, raw=said)
+    assert "Offer water often" not in out and out.endswith(SAFETY), out
+
+
+def test_an_event_without_a_space_after_data_is_gated(chat):
+    events = ['data:{"token": "Give him Immune Modulation twice a day."}\n\n', 'data:{"done": true}\n\n']
+    with chat.app.test_request_context():
+        out = "".join(chat._gate_events(iter(events), FEVER_Q, []))
+    assert "twice a day" not in out and json.dumps(SAFETY)[1:-1] in out, out
+
+
+@pytest.mark.parametrize("key", ["answer", "reply"])
+def test_answer_text_in_another_key_is_gated_whole(chat, key):
+    events = [f'data: {{"{key}": "Give one capsule daily.", "done": true}}\n\n']
+    with chat.app.test_request_context():
+        out = "".join(chat._gate_events(iter(events), "Can I give my 4 year old Microbiome?", []))
+    assert "capsule daily" not in out and json.dumps(SAFETY)[1:-1] in out, out
+
+
+def test_the_intake_window_does_not_count_the_current_question(client, monkeypatch):
+    import types as _t
+    app = client._appmod
+    monkeypatch.setattr(app, "_about_a_child", app._caution_match.about_a_child)
+    monkeypatch.setattr(app, "_careful", lambda text, *a, **k: text)
+    tok = _start(client).get_json()["token"]
+    fake = _t.SimpleNamespace(content=[_t.SimpleNamespace(type="text", text=json.dumps(
+        {"say": "Keep the room dark.", "updates": {}, "done": False}))])
+    monkeypatch.setattr(app._cl.messages, "create", lambda **k: fake)
+    msgs = [{"role": "user", "content": "My 4 year old can't sleep."},
+            {"role": "assistant", "content": "Some try Microbiome for this."},
+            {"role": "user", "content": "ok"}, {"role": "assistant", "content": "Tell me more."},
+            {"role": "user", "content": "What else helps him sleep?"}]
+    say = client.post(f"/api/intake/public/chat?token={tok}", json={"messages": msgs}).get_json()["say"]
+    assert "Keep the room dark" not in say and say.endswith(SAFETY), say
+
+
+def test_an_added_caution_gets_its_lead_when_named_earlier(chat):
+    q = "Is it safe for me?"
+    caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
+    barred = chat._not_for_children(q, ["I'm breastfeeding.", "Can I take Reverse AGE?"])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail("Rest early.", barred, q)
+    assert out.count(caution) == 1, out
+    assert chat._PRE_TERMS_CAUTION_LEAD.format(name="Reverse AGE") + "\n\n" + caution in out, out
+    assert "Rest early" not in out and out.endswith(SAFETY), out

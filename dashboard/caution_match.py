@@ -720,7 +720,10 @@ _URGENT_Q = re.compile(
     # Third pass: going there, not working there ("I work in urgent care").
     r"|(?:go|going|went|gone|take|taking|took|bring|bringing|brought|rush|rushing|rushed|drive|driving|drove"
     r"|headed|heading|on our way|were at|we are at|now at) (?:\w+ )?(?:to )?(?:the |an )?(?:emergency room|er|urgent care|hospital)"
-    r"|need\w* (?:urgent|emergency) (?:help|care|support)|911|ambulance"
+    r"|need\w* (?:urgent|emergency) (?:help|care|support)"
+    # Fourth pass: a call, not a job ("I work on an ambulance").
+    r"|(?:call|called|calling|dial|dialed|dialled|phone|phoned|ring|rang) (?:for )?(?:911|an ambulance|the ambulance)"
+    r"|(?:911|an ambulance|the ambulance) (?:is )?(?:coming|on (?:its|the) way|here)"
     r"|(?:checked|seen|looked at) by (?:a|the|her|his|our) (?:doctor|pediatrician|paediatrician|gp|nurse|midwife) (?:today|tonight|now|right away)"
     r") ")
 # A baby who is not latching or feeding, and is sleepy.
@@ -749,12 +752,19 @@ def _happening(t, rx) -> bool:
     return False
 
 
+_SENTENCE_END = re.compile(r"(?<=[.?!;])\s+|\n+")
+
+
 def urgent_question(text) -> bool:
     """Card #1791: the visitor's words may describe an emergency: a child who swallowed
     something, breathing, an unresponsive child, a seizure, or a baby not latching and
     sleepy. Product names are taken out by the caller first."""
     t = norm(text)
-    return bool(_happening(t, _URGENT_Q) or (_NOT_LATCHING.search(t) and _happening(t, _SLEEPY)))
+    # Fourth pass: each sentence on its own, so "Could you help? My baby is unresponsive."
+    # does not read "could" into the second sentence.
+    parts = [norm(x) for x in _SENTENCE_END.split(str(text or "")) if x.strip()] or [t]
+    return bool(any(_happening(p, _URGENT_Q) for p in parts)
+                or (_NOT_LATCHING.search(t) and any(_happening(p, _SLEEPY) for p in parts)))
 
 
 # Card #1740, review round 2: a word that puts a product where it stands as a thing taken.
@@ -780,6 +790,10 @@ def named_as_product(text, name, kind="plain") -> list:
     if not words:
         return []
     body = r"[\s-]*".join(map(re.escape, words))
+    if kind == "capitals":
+        # Round 2 on the branch, fourth pass: no everyday word, so its own capitals anywhere,
+        # as a whole word ("Curcumin may help."), with no asked_about.
+        return sorted({m.span() for m in re.finditer(r"(?<![\w-])" + body + r"(?![\w-])", raw)})
     if kind == "distinctive":
         # No everyday phrase to tell apart, so no asked_about: "Microbiome while nursing?"
         return sorted({m.span() for m in re.finditer(r"(?i)(?<![\w-])" + body + r"(?![\w-])", raw)})

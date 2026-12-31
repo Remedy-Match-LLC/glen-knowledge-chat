@@ -5998,6 +5998,14 @@ def _ingredient_heads(products) -> frozenset:
     return _HEADS_OF["heads"]
 
 
+# One-word product names that are everyday English words: only the generic reading's rules
+# (own capitals inside a sentence, bold, or opening a question about it) count for these.
+_EVERYDAY_GENERIC = frozenset({
+    "chelation", "clarity", "comfort", "day", "energy", "longevity", "membership", "moisturize", "night",
+    "rejuvenation", "relax", "rescue", "serenity", "sleep", "soothe", "source", "sustain",
+    "thermogenesis", "transform", "vitality"})
+
+
 def _name_kind(name, full, distinctive, heads):
     """Card #1791: how a catalogue name, or a leading run of one, is read in a question.
     "distinctive": any case. "generic": only as the full name with the product's capitals.
@@ -6009,7 +6017,11 @@ def _name_kind(name, full, distinctive, heads):
     if not full:
         return None if nutrient else "plain"
     if len(words) == 1:
-        return "distinctive" if name in distinctive else "generic"
+        if name in distinctive:
+            return "distinctive"
+        # Round 2 on the branch, fourth pass: a one-word name that is no everyday English word
+        # ("Curcumin", "Lutein") counts in its own capitals anywhere, a sentence's start too.
+        return "generic" if name.lower() in _EVERYDAY_GENERIC else "capitals"
     # A full name with a word of its own ("Syntropy") is the product; one that is only an
     # ingredient's name ("Potassium Citrate") is generic.
     return "generic" if low in heads else "plain"
@@ -6278,8 +6290,13 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
         head = _approved_lines_in(head, cautions, prefer)
         shown = _shown_norm(head)
     there = {c for c in cautions if _shown_norm(c) in shown}
-    if named:
-        cautions = [c if c in there else _with_caution_lead(c, named) for c in cautions]
+    if approved:
+        # Round 2 on the branch, fourth pass: every caution added to an approved answer gets
+        # its product's fixed lead, the named or earlier-named product's first, a bundle's
+        # part too.
+        prefer = [*named, *elsewhere, *(s for s, _w in getattr(barred, "nursing_cautions", ()) or ())]
+        cautions = [c if c in there else (lambda ld: ld + "\n\n" + str(c).strip() if ld else c)(
+            _fixed_caution_lead(c, prefer)) for c in cautions]
     paras = [p for p in _allowlist.gate_tail(tail, allowed, cautions, may_2a=may_2a) if p not in there]
     if approved and not _allowlist.gate_tail(tail, allowed, cautions, may_2a=may_2a):
         # Products allowed: the cautions of what was named, then the contact lines.
@@ -6923,19 +6940,22 @@ def _gate_events(events, query, prior_user_turns, on_sent=None):
             yield sse({"done": True})
             return
         payload = None
-        if isinstance(ev, str) and ev.startswith("data: "):
+        if isinstance(ev, str) and ev.startswith("data:"):
+            # Round 2 on the branch, fourth pass: "data:{...}" is an event too.
             try:
-                payload = json.loads(ev[6:])
+                payload = json.loads(ev[5:])
             except ValueError:
                 payload = None
         if not isinstance(payload, dict):
             yield ev
             continue
-        if "token" in payload:
-            # Round 2 on the branch, third pass: a token that comes with other keys is held
-            # with the rest of the answer too; the other keys go on as their own event.
-            held.append(str(payload["token"] or ""))
-            payload = {k: v for k, v in payload.items() if k != "token"}
+        said = [k for k in ("token", "answer", "reply") if isinstance(payload.get(k), str)]
+        if said:
+            # Round 2 on the branch, third and fourth passes: answer text, in a token or in an
+            # "answer" or "reply" key, alone or with other keys, is held with the rest of the
+            # answer; the other keys go on as their own event.
+            held.extend(str(payload[k] or "") for k in said)
+            payload = {k: v for k, v in payload.items() if k not in said}
             if not payload:
                 continue
         try:
@@ -47084,7 +47104,7 @@ def intake_public_chat():
     # Card #1740 (coordinator, 2026-12-30): the child and nursing gate here too. The model's
     # whole reply is a draft the gate reads, and its last three turns are the exchange.
     _remember_answer_draft(text)
-    _remember_guard_turns(msgs)
+    _remember_guard_turns(msgs[:-1] if msgs and msgs[-1]["role"] == "user" else msgs)
     say = _gate_text(say, _said[-1] if _said else "", _said[:-1])
     merged = _ip.merge_answers(answers, updates)
     with _db_lock, db.connect(LOG_DB) as cx:
