@@ -69,7 +69,14 @@ def test_background_refresh_does_not_replace_an_open_card():
     assert "function portalDetailPanelIsActive()" in HTML
     assert "options.preserveActivePanel && portalDetailPanelIsActive()" in HTML
     assert HTML.count("options.preserveActivePanel && portalDetailPanelIsActive()") == 2
-    assert HTML.count("preserveActiveIntake:true, preserveActivePanel:true") == 2
+    # Both pollPending() loads keep the open card. The owed refresh after a member
+    # stops typing (portalSettleOwedRefresh) uses the same options, so count per function.
+    poll = HTML[HTML.index("function pollPending(){"):]
+    poll = poll[:poll.index("\n}\n")]
+    assert poll.count("preserveActiveIntake:true, preserveActivePanel:true") == 2
+    owed = HTML[HTML.index("function portalSettleOwedRefresh(){"):]
+    owed = owed[:owed.index("\n}\n")]
+    assert "preserveActiveIntake:true, preserveActivePanel:true" in owed
     assert "if(portalDetailPanelIsActive()) return;" in HTML
 
 

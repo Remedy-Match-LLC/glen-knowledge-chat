@@ -97,7 +97,10 @@ async function run(query, opts) {
     token: 'TOK', chatHistory: [], TextDecoder: TextDecoder,
     renderSuggestion: function () { return null; },
     renderRelated: function () { return null; },
-    loadCart: function () {}
+    loadCart: function () {},
+    // The refresh guard's typed-text bookkeeping, which sendChatMessage updates.
+    portalForgetTypedText: function () {},
+    _portalTypedFields: new Set()
   };
   const names = Object.keys(sandbox);
   const body = [
