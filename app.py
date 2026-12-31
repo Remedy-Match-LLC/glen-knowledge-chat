@@ -28780,11 +28780,12 @@ def api_practitioner_assist():
         _fixed = _fixed_answer(query, _history_user_turns(history), scoped=True)
         if not _fixed:
             # Card 1830: an opted-in record's own question gets its text as written.
-            # The portal sends role and content only, and this route takes no files. Any
-            # other field in a turn may be an attachment, and keeps the ordinary path.
+            # The portal sends role and text content only, and this route takes no files.
+            # Any other field, or content that is not text, may be an attachment.
             _fixed = _verbatim_reply(query, q_vec, [(t.get("role"), t.get("content")) for t in history
                                                     if isinstance(t, dict)],
                                      uploaded=any(not isinstance(t, dict) or set(t) - {"role", "content"}
+                                                  or not isinstance(t.get("content"), (str, type(None)))
                                                   for t in history))
         if _fixed:
             yield sse({"token": _fixed})

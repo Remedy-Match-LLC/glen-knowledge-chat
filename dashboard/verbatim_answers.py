@@ -95,6 +95,22 @@ def map_readable(meta) -> bool:
         isinstance(n, str) and n.strip() and isinstance(v, str) and v.strip() for n, v in raw.items())
 
 
+def map_resolves(meta, products) -> bool:
+    """Every slug in the record's map is in the catalogue. A slug that is not, or an empty
+    or unread catalogue, means links and caution pointers cannot be checked, and the record
+    is not served (round 2). An inactive product is still in the catalogue: printed plain."""
+    raw = (meta or {}).get(PRODUCTS)
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            return False
+    if not raw:
+        return True
+    return isinstance(raw, dict) and bool(products) and all(
+        isinstance(v, str) and isinstance(products.get(v.strip()), dict) for v in raw.values())
+
+
 def product_map(meta, products) -> dict:
     """{display name: slug} from the record's own map, keeping only a slug that is in the
     catalogue and not inactive. Any other entry, or a map that cannot be read, gives no link:
@@ -139,9 +155,10 @@ def sources_readable(meta) -> bool:
     """The record's Sources are absent, one string, or a list of strings. Anything else is
     damage, and the record is not served (round 2)."""
     raw = (meta or {}).get(SOURCES)
-    if raw is None or isinstance(raw, str):
-        return True
-    return isinstance(raw, (list, tuple)) and all(isinstance(x, str) for x in raw)
+    items = [raw] if isinstance(raw, str) else raw if raw is not None else []
+    # A source carries no link of its own: links come only from the product map.
+    return isinstance(items, (list, tuple)) and all(
+        isinstance(x, str) and not _OWN_LINK.search(x) for x in items)
 
 
 def sources_line(meta) -> str:
@@ -154,9 +171,11 @@ def sources_line(meta) -> str:
 
 def compose(meta, products, url_for, linked=True) -> str:
     """The whole served text, or "" when the record has no body, a body carrying its own link
-    or Sources line, or a damaged product map."""
+    or Sources line, a damaged product map or Sources, or a map naming a slug the catalogue
+    does not hold."""
     body = body_of(meta)
-    if not servable(body) or not map_readable(meta) or not sources_readable(meta):
+    if (not servable(body) or not map_readable(meta) or not sources_readable(meta)
+            or not map_resolves(meta, products)):
         return ""
     text = with_links(body, product_map(meta, products) if linked else {}, url_for)
     src = sources_line(meta)

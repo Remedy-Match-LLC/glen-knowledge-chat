@@ -276,9 +276,10 @@ def test_a_name_with_no_entry_prints_unlinked_even_when_the_catalogue_has_it(ind
 
 
 @pytest.mark.parametrize("slug", ["zorblax-tonic", "apoptosis"])
-def test_unknown_product_slug_is_printed_unlinked(index, no_tail, slug):
+def test_a_slug_the_catalogue_lacks_keeps_the_ordinary_path(index, no_tail, slug):
+    # Round 2: a wrong map cannot be checked, so nothing is served from it.
     index(_meta(serve_verbatim_products=json.dumps({"Apoptosis": slug})))
-    assert app._verbatim_reply(QUESTION, VEC) == BODY
+    assert app._verbatim_reply(QUESTION, VEC) == ""
 
 
 def test_an_inactive_product_is_printed_unlinked(index, no_tail, monkeypatch):
@@ -568,5 +569,33 @@ def test_a_sources_heading_in_the_body_is_not_served(index, no_tail, extra):
 
 @pytest.mark.parametrize("raw", [{"a": "b"}, ["Dr. Glen", 7], 7])
 def test_damaged_sources_keep_the_ordinary_path(index, no_tail, raw):
+    index(_meta(serve_verbatim_sources=raw))
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+# ── Round 2, pass 5 ───────────────────────────────────────────────────────────
+
+def test_an_empty_catalogue_keeps_the_ordinary_path_when_the_record_maps_products(index, no_tail,
+                                                                                  monkeypatch):
+    monkeypatch.setitem(app._PRODUCTS, "products", {})
+    index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis"})))
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+    index(_meta())                                   # no map: nothing to check
+    assert app._verbatim_reply(QUESTION, VEC) == BODY
+
+
+def test_practitioner_content_that_is_not_text_counts_as_an_upload(index, model, monkeypatch):
+    _stub_retrieval(monkeypatch)
+    monkeypatch.setattr(app, "_practitioner_session_pid", lambda: "p1")
+    seen = []
+    real = app._verbatim_reply
+    monkeypatch.setattr(app, "_verbatim_reply", lambda *a, **k: seen.append(k) or real(*a, **k))
+    _post("/api/practitioner/assist", {"query": QUESTION, "history": [
+        {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:x"}}]}]})
+    assert seen and seen[0]["uploaded"] is True
+
+
+@pytest.mark.parametrize("raw", ["[Angiostasis](/products/angiogenx)", ["ok", "see https://x.y"]])
+def test_a_source_with_a_link_keeps_the_ordinary_path(index, no_tail, raw):
     index(_meta(serve_verbatim_sources=raw))
     assert app._verbatim_reply(QUESTION, VEC) == ""
