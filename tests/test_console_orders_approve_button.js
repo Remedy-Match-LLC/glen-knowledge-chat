@@ -127,12 +127,22 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
     { getElementById: () => null });
   await lost.approveInvoice(12, "f", gone.btn);
   assert.deepStrictEqual(lost.alerts, ["boom"]);
-  // Success after a reload draws the approved state on the live card.
+  // Success after a reload redrew the card (say an ask-again put it back to waiting, same
+  // content): the old answer is not drawn over it. The reload settles the board.
   const old2 = fakeSlot(false), now2 = fakeSlot();
+  now2.btn.disabled = true; now2.btn.textContent = "Approving\u2026";
   const ok2 = build(async () => ({ json: async () => approved }),
     { getElementById: (x) => (x === "appr-13" ? now2.slot : null) });
-  await ok2.approveInvoice(13, "f", old2.btn);
-  assert.ok(now2.slot.innerHTML.includes("Approved by Rae"), now2.slot.innerHTML);
+  await ok2.approveInvoice(13, "abc123", old2.btn);
+  assert.strictEqual(now2.slot.innerHTML, "", "a late success drawn over a newer card");
+  assert.strictEqual(now2.btn.disabled, false);
+  assert.strictEqual(ok2.loads, 1);
+  // The clicked card still on screen: found by id, it shows the approval.
+  const same = fakeSlot();
+  const ok4 = build(async () => ({ json: async () => approved }),
+    { getElementById: (x) => (x === "appr-18" ? same.slot : null) });
+  await ok4.approveInvoice(18, "abc123", same.btn);
+  assert.ok(same.slot.innerHTML.includes("Approved by Rae, 31 Dec 4:04 pm HST"), same.slot.innerHTML);
 
   // The card was edited and redrawn while the request ran: an approval of the old
   // content is not drawn on the new content.

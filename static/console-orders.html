@@ -881,13 +881,14 @@
     var slot = liveApprSlot(id, clicked);
     if (res && res.ok && res.rae_approved){
       // Only on a card that still shows the content approved; the reload redraws the rest.
-      // A card that already shows an approval keeps it: a late answer is no newer.
-      if (slot && slot.getAttribute('data-state') !== 'approved'
-          && slot.getAttribute('data-fp') === String(res.rae_fingerprint || '')){
+      // Drawn only on the card that was clicked. A card a reload drew while the request
+      // ran shows newer facts (an edit, another approval, an ask-again): it is left as
+      // drawn, and the reload below settles the board.
+      if (slot && slot === clicked){
         slot.innerHTML = approvedHtml(res);
         slot.setAttribute('data-state', 'approved');
       } else if (slot && slot.getAttribute('data-state') === 'waiting'){
-        // Different content now (edited mid-request): it waits, and stays clickable.
+        // A waiting card drawn mid-request shows "Approving...": make it clickable again.
         var wb = slot.querySelector('button');
         if (wb){ wb.disabled = false; wb.textContent = 'Approve'; }
       }

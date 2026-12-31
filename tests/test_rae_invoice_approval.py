@@ -1484,7 +1484,7 @@ def test_a_lost_race_never_reports_approval_of_content_rae_did_not_see(env, monk
         return dict(stale) if calls["n"] == 2 else real(cx, i)
     monkeypatch.setattr(O, "get_order", get)
     r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={"fingerprint": seen})
-    monkeypatch.undo()
+    monkeypatch.setattr(O, "get_order", real)
     assert r.status_code == 409, r.get_data(as_text=True)
     o = env["order"](oid)
     for col in IA.COLUMNS + (IA.BASE_COL,):
@@ -1526,9 +1526,10 @@ def test_an_edit_after_the_write_is_not_reported_as_approved(env, monkeypatch):
     assert r.status_code == 409, r.get_data(as_text=True)
 
 
-def test_a_console_approve_that_loses_to_another_path_retries(env, monkeypatch):
-    # Round 2: a same-content approval by another path lands first; the console's
-    # explicit approval still replaces it on the retry.
+def test_a_console_approve_that_loses_to_another_path_is_stale(env, monkeypatch):
+    # A same-content approval by another path lands first: the console request wrote
+    # nothing, so it answers stale and Rae reloads. It never reports that approval
+    # as hers, and it does not retry (a retry could undo an ask-again).
     oid = env["create"]()
     seen = _fp(env, oid)
     real = IA.approve_once
@@ -1536,20 +1537,21 @@ def test_a_console_approve_that_loses_to_another_path_retries(env, monkeypatch):
 
     def other_path_first(cx, order_id, **kw):
         calls["n"] += 1
-        if calls["n"] == 1:
-            with _cx(env["db"]) as c2:
-                real(c2, oid, by="", via="client-edit")
-            return kw["seen_fp"], False
-        return real(cx, order_id, **kw)
+        with _cx(env["db"]) as c2:
+            real(c2, oid, by="", via="client-edit")
+        return kw["seen_fp"], False
     monkeypatch.setattr(IA, "approve_once", other_path_first)
     r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={"fingerprint": seen})
-    assert r.status_code == 200, r.get_data(as_text=True)
+    monkeypatch.setattr(IA, "approve_once", real)
+    assert r.status_code == 409, r.get_data(as_text=True)
+    assert calls["n"] == 1
+    # After a reload her click replaces the other path's stamp.
+    _approve(env, oid)
     o = env["order"](oid)
     assert o["rae_approved_via"] == "console-button" and o["rae_approved_by"] == "rae"
-    assert calls["n"] == 2
 
 
-def test_an_ask_again_after_the_write_is_never_undone_by_a_retry(env, monkeypatch):
+def test_an_ask_again_after_the_write_is_never_undone(env, monkeypatch):
     # Round 2: the approval commits, an ask-again clears it before the read-back. The
     # route must not stamp it approved again on its own.
     oid = env["create"]()
@@ -1567,7 +1569,31 @@ def test_an_ask_again_after_the_write_is_never_undone_by_a_retry(env, monkeypatc
         return out
     monkeypatch.setattr(IA, "approve_once", then_cleared)
     r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={"fingerprint": seen})
-    monkeypatch.undo()
+    monkeypatch.setattr(IA, "approve_once", real)
     assert r.status_code == 409, r.get_data(as_text=True)
     assert calls["n"] == 1
     assert not IA.is_approved(env["order"](oid))
+
+
+def test_an_approve_in_flight_never_undoes_an_ask_again(monkeypatch):
+    # Round 2 (ABA): A reads the order unapproved; B approves; ask-again clears it, so
+    # the approval columns look as A read them. A must still write nothing.
+    cx = _mem()
+    oid = _inhouse(cx)
+    IA._init_marks(cx)
+    cx.execute("INSERT INTO invoice_approval_marks(name, done_at) VALUES (?, 'x')", (IA._MARK,))
+    cx.commit()
+    stale_mark = IA._ask_again_mark(cx, oid)
+    stale = O.get_order(cx, oid)
+    IA.approve(cx, oid, by="glen", via="console-button")
+    seen_at = O.get_order(cx, oid)["rae_approved_at"]
+    assert IA.ask_again(cx, oid, by="ops", seen_at=seen_at) is True
+    _read_before(monkeypatch, stale)
+    monkeypatch.setattr(IA, "_ask_again_mark", lambda c, i: stale_mark)
+    fp, written = IA.approve_once(cx, oid, by="rae", via="console-button")
+    monkeypatch.undo()
+    assert written is False
+    assert not IA.is_approved(O.get_order(cx, oid))
+    # A click after the ask-again approves as usual.
+    fp, written = IA.approve_once(cx, oid, by="rae", via="console-button")
+    assert written is True and IA.is_approved(O.get_order(cx, oid))

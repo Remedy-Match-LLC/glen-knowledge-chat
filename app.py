@@ -69001,30 +69001,21 @@ def console_order_approve(oid):
         # fingerprint it displayed. Missing or different -> refused.
         seen = str((request.get_json(silent=True) or {}).get("fingerprint") or "")
         # Success means the approval standing now is a console approval of the content
-        # this request saw. Another request can get there first (a second click, an
-        # edit, another path); one retry on a fresh read settles it, and anything else
-        # is the stale answer: reload and check.
-        wrote = False
-        for _attempt in range(2):
-            try:
-                _fp, written = _ia.approve_once(cx, oid, by=who, via="console-button",
-                                                seen_fp=seen)
-            except _ia.StaleApproval:
-                return jsonify({"ok": False, "error": _ia.STALE}), 409
-            wrote = wrote or written
-            order = _bos_orders.get_order(cx, oid)
-            if (_ia.is_approved(order) and order.get("rae_approved_fp") == _fp
-                    and order.get("rae_approved_via") == "console-button"):
-                # A second click changes nothing and says so; the console shows the
-                # approval that stands (who and when).
-                return jsonify({"ok": True, "order_id": oid, "already_approved": not wrote,
-                                **_ia.state(order)})
-            # Retry only when this request wrote nothing because the same content was
-            # just approved another way. Never after a write: an ask-again that cleared
-            # it since must not be undone without a new click.
-            if (written or not _ia.is_approved(order)
-                    or order.get("rae_approved_fp") != _fp):
-                break
+        # this request saw. When another request got there first (a second click, an
+        # edit, another path, an ask-again), anything else is the stale answer: reload
+        # and check. No retry: a retry could approve again after an ask-again.
+        try:
+            _fp, written = _ia.approve_once(cx, oid, by=who, via="console-button",
+                                            seen_fp=seen)
+        except _ia.StaleApproval:
+            return jsonify({"ok": False, "error": _ia.STALE}), 409
+        order = _bos_orders.get_order(cx, oid)
+        if (_ia.is_approved(order) and order.get("rae_approved_fp") == _fp
+                and order.get("rae_approved_via") == "console-button"):
+            # A second click changes nothing and says so; the console shows the
+            # approval that stands (who and when).
+            return jsonify({"ok": True, "order_id": oid, "already_approved": not written,
+                            **_ia.state(order)})
         return jsonify({"ok": False, "error": _ia.STALE}), 409
     finally:
         cx.close()
