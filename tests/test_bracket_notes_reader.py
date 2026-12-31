@@ -417,13 +417,19 @@ _DELETIONS = {
 }
 
 
+# The oracle is main as it stood BEFORE #2511 merged. Reading live origin/main made the
+# test compare the merged text with itself and fail on every branch once #2511 landed.
+# CI's shallow checkout lacks this commit, so there it skips, as it did with origin/main.
+_ORACLE_BASE = "a3388b35e019d669eedef6401b91bdacbd8cc64e"
+
+
 def _origin_main(name):
     import subprocess
     try:
-        out = subprocess.run(["git", "show", f"origin/main:data/{name}"], cwd=ROOT,
+        out = subprocess.run(["git", "show", f"{_ORACLE_BASE}:data/{name}"], cwd=ROOT,
                              capture_output=True, text=True, check=True).stdout
     except Exception:
-        pytest.skip("origin/main not available")
+        pytest.skip("oracle base commit not available")
     d = json.loads(out)
     return d.get("products", d)
 
@@ -496,10 +502,10 @@ def test_a_reapply_changes_only_the_description_against_origin_main(tmp_path, mo
     for name in ("products.json", "products-enrich-clean.json",
                  "products-manual-corrections.json"):
         try:
-            mains[name] = subprocess.run(["git", "show", f"origin/main:data/{name}"], cwd=ROOT,
+            mains[name] = subprocess.run(["git", "show", f"{_ORACLE_BASE}:data/{name}"], cwd=ROOT,
                                          capture_output=True, text=True, check=True).stdout
         except Exception:
-            pytest.skip("origin/main not available")
+            pytest.skip("oracle base commit not available")
     (tmp_path / "main").mkdir()
     (tmp_path / "branch").mkdir()
     base = _reapply(tmp_path / "main", monkeypatch, mains)
