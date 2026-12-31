@@ -1,10 +1,12 @@
-"""Card 1845 (Glen, 2026-12-31, "Go ahead with it."): three cautions, nothing else.
+"""Card 1845 (Glen, 2026-12-31, "Go ahead with it."): two cautions, nothing else.
 
 Macular Wellness Lutein and Macular Wellness Zeaxanthin take the new wording below, word
 for word. The "do not take" sentence and the two danshen sentences go.
 
-The second Lutein (slug `lutein`, $40) holds salvianolic acid B and carried no caution. It
-takes the caution `lycopene` carries, byte for byte. Its salvianolic acid B stays.
+The card's third ruling, Lycopene's caution on the second Lutein (slug `lutein`, $40), is
+held for Glen. Production found Macular Wellness Lutein's newest run (152) has a blank
+salvianolic acid B dose, and `lutein` lists the same blank row. Lycopene's caution names
+salvianolic acid B, so it does not go on. `lutein`'s warning stays origin/main's: none.
 
 Every other product's warning stays byte-identical to origin/main at c6a14645.
 
@@ -29,30 +31,18 @@ NEW_WORDING = (
     "dentist that you take this formula."
 )
 
-# lycopene's live warning on origin/main (card 1655), copied byte for byte.
-LYCOPENE = (
-    "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B "
-    "in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to "
-    "strengthen the effect of warfarin. Ask your health professional before use if you take any "
-    "other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel "
-    "(Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban "
-    "(Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning "
-    "surgery. Tell your surgeon or dentist that you take this formula."
-)
-
 EXPECTED = {
     "macular-wellness-lutein": NEW_WORDING,
     "macular-wellness-zeaxanthin": NEW_WORDING,
-    "lutein": LYCOPENE,
 }
 
 # Every other product's warning on origin/main c6a14645 (2026-12-31): count and the sha256
 # of json.dumps({slug: warning}, sort_keys=True, ensure_ascii=False). Change these only
 # with a new approved card.
 OTHERS = {
-    "products.json": (1107, "24b099cdb5317e1c1e87357911b574f6abd538328a876f38681fc6c0bd812bc5"),
+    "products.json": (1108, "bf73092761e9f0cecf1e24e1acee8af08e1486df8ba21f566e8a9bfabeb556bd"),
     "products-manual-corrections.json": (
-        224, "6cc19eb27a13531c993f70696b5aef1600de5500e3ca1c7a83465a57b271ebad"),
+        225, "54fd177b7ede7e5c22ef42186088cb165ebd6b9e7b65250b16eb2a5bfaee0203"),
 }
 
 
@@ -84,7 +74,6 @@ def test_the_slugs_are_the_ones_named_on_the_card():
     p = _load("products.json")
     assert p["macular-wellness-lutein"]["name"] == "Macular Wellness Lutein"
     assert p["macular-wellness-zeaxanthin"]["name"] == "Macular Wellness Zeaxanthin"
-    assert p["lutein"]["name"] == "Lutein" and p["lutein"]["price_cents"] == 4000
 
 
 @pytest.mark.parametrize("slug", sorted(EXPECTED))
@@ -98,9 +87,14 @@ def test_the_page_serves_the_exact_text(client, slug):
     assert _caution(client, slug) == EXPECTED[slug]
 
 
-def test_lutein_matches_lycopene_live_byte_for_byte():
-    p = _load("products.json")
-    assert p["lutein"]["warning"].encode() == p["lycopene"]["warning"].encode() == LYCOPENE.encode()
+def test_lutein_is_held_and_its_warning_is_origin_mains():
+    # origin/main c6a14645: no warning key on the record, no corrections entry beyond its
+    # pinned description. Held for Glen (blank salvianolic acid B dose, run 152).
+    p = _load("products.json")["lutein"]
+    assert p["name"] == "Lutein" and p["price_cents"] == 4000
+    assert "warning" not in p
+    corr = _load("products-manual-corrections.json")["lutein"]
+    assert set(corr) == {"description"}
 
 
 def test_the_new_wording_drops_the_danshen_and_do_not_take_sentences():
@@ -109,7 +103,7 @@ def test_the_new_wording_drops_the_danshen_and_do_not_take_sentences():
     assert "—" not in NEW_WORDING
 
 
-def test_lutein_keeps_its_salvianolic_acid_b():
+def test_lutein_ingredients_are_untouched():
     names = [i.get("name") for i in _load("products.json")["lutein"]["ingredients"]]
     assert "Salvianolic Acid B (20%)" in names
 
