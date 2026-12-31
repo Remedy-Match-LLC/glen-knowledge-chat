@@ -32,6 +32,10 @@ HOLD = {
     # heart-health: "Rhythm Section/Restore" is a DIFFERENT product (Glen).
     "heart-health",
     # reverse-age (Reverse AGE) is confirmed a real product (Glen) -> applied.
+    # day: an infoceutical with no ingredient panel. Its T33 name match was Vital Energy
+    # Be's B-vitamin list, amygdalin included (Glen 2026-12-30: "Day is an infoceutical.
+    # there is no B17."). Held so a rebuild cannot write that list back.
+    "day",
 }
 
 
