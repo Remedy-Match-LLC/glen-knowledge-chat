@@ -7337,6 +7337,144 @@ def _mat_doctor_reply(query_text, turns) -> str:
         return ""
 
 
+# Clinical-qa records served as written (dashboard/verbatim_answers.py, card 1830).
+_VERBATIM_TTL = 300
+_VERBATIM_CACHE = {"at": 0.0, "questions": {}, "complete": True}
+# The chat has no relevance threshold of its own. 0.80 is the one the case-study and clip
+# cards use. Measured 2026-12-30: the chemotherapy record's own question scored 0.927
+# against it, and "What helps with breast tenderness?" scored 0.772 with it on top. The
+# score alone would serve it to that question, so the question itself must match too.
+_VERBATIM_MIN_SCORE = 0.80
+_VERBATIM_LIST_MAX = 1000       # Pinecone's largest top_k
+
+
+def _verbatim_questions():
+    """({record id: its question, normalised} for every opted-in record, whether that list is
+    complete), kept five minutes. A failed read gives an empty list for thirty seconds, so
+    nothing is served while the index cannot be read (round 2). An incomplete list (a full
+    page) is not used to rule a question out: the top match is then checked on its own."""
+    now = time.time()
+    if now - _VERBATIM_CACHE["at"] < _VERBATIM_TTL:
+        return _VERBATIM_CACHE["questions"], _VERBATIM_CACHE["complete"]
+    try:
+        from dashboard import verbatim_answers as _va
+        from dashboard.scoped_answers import norm
+        # A fixed vector and a full page, so the list never depends on one visitor's
+        # question (round 2). The filter alone decides which records come back.
+        res = _idx.query(vector=[0.1] * 1536, top_k=_VERBATIM_LIST_MAX, namespace="clinical-qa",
+                         include_metadata=True, filter={_va.FLAG: {"$eq": "true"}})
+        complete = len(getattr(res, "matches", None) or []) < _VERBATIM_LIST_MAX
+        if not complete:
+            print("[verbatim] the opted-in list fills a page; each top match is checked alone",
+                  flush=True)
+        got = {}
+        for m in getattr(res, "matches", None) or []:
+            meta = getattr(m, "metadata", None) or {}
+            q = _va.question_of(meta)
+            if _va.opted_in(meta) and q and not _is_hidden("clinical-qa", getattr(m, "id", "")):
+                got[m.id] = norm(q).strip()
+    except Exception as e:  # noqa: BLE001 - nothing is served until a read succeeds
+        print(f"[verbatim] records read failed: {e!r}", flush=True)
+        _VERBATIM_CACHE.update(at=now - _VERBATIM_TTL + 30, questions={}, complete=True)
+        return {}, True
+    _VERBATIM_CACHE.update(at=now, questions=got, complete=complete)
+    return got, complete
+
+
+def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) -> str:
+    """An opted-in clinical-qa record's own text, as written, with code's closing lines, or
+    "" for the ordinary path. No model writes any of it.
+
+    A question is about the record only when both hold: it is the record's own question
+    (same words, same order; case and punctuation aside), and the record is the top
+    clinical-qa match for it at _VERBATIM_MIN_SCORE or above. Everything else fails to "":
+    an upload, urgent or warning words in the conversation, a child, pregnancy or
+    medicine subject, the child or nursing gate, or any error.
+    `turns`: [(role, text)] oldest first, or a function returning (turns, uploaded)."""
+    try:
+        from dashboard import scoped_answers as _sa
+        from dashboard import verbatim_answers as _va
+        from dashboard.portal_triage import warning_signs
+        if not query_text or q_vec is None or uploaded:
+            return ""
+        asked = _sa.norm(query_text).strip()
+        listed, complete = _verbatim_questions()
+        want = {i for i, q in listed.items() if q == asked}
+        if complete and not want:
+            return ""
+        top = query_ns(q_vec, "clinical-qa", 1)
+        if not top:
+            return ""
+        m = top[0]
+        meta = m.metadata or {}
+        import math
+        score = float(m.score or 0)
+        if ((complete and m.id not in want) or not math.isfinite(score) or score < _VERBATIM_MIN_SCORE or not _va.opted_in(meta)
+                or not _va.same_question(query_text, _va.question_of(meta))):
+            return ""
+        if callable(turns):
+            turns, _earlier_upload = turns()
+            if _earlier_upload:
+                return ""
+        turns = list(turns or [])
+        if not all(isinstance(t, (tuple, list)) and len(t) == 2
+                   and isinstance(t[1], (str, type(None))) for t in turns):
+            # A turn of another shape, or content that is not text, could hide an attachment
+            # or a medicine (round 2).
+            print("[verbatim] a history turn of another shape, ordinary path", flush=True)
+            return ""
+        prior_user = [str(t or "") for r, t in turns if r == "user"]
+        # The question is the record's own, so its subjects are the ones Glen answered: "chemo"
+        # is one of the app's medicine words. Earlier turns can add a child, a medicine or an
+        # emergency the record does not answer.
+        # Every earlier turn: a medicine said long ago still counts (round 2). Our own earlier
+        # replies too, so "Are you pregnant?" answered "Yes" keeps the ordinary path.
+        prior_ours = [str(t or "") for r, t in turns if r != "user"]
+        # The question itself is the record's own, so only urgent or warning words count in
+        # it. Every earlier turn gets the full check, even one repeating the question.
+        if (warning_signs(query_text) or _sa.is_urgent(query_text)
+                or any(warning_signs(t) or _sa.is_urgent(t) or _scoped_safety(t)
+                       for t in [*prior_user, *prior_ours])):
+            print("[verbatim] safety words, ordinary path", flush=True)
+            return ""
+        barred, picks = _gate_barred(query_text, prior_user)
+        if barred or picks:
+            print("[verbatim] gated visitor, ordinary path", flush=True)
+            return ""
+        # As _fixed_answer (card 1740): a child or a nursing mother is left to the gate's own
+        # path even when no product is barred, so a wider allow-list never opens this one.
+        # A failed read raises, and the except below keeps the ordinary path.
+        child, nursing = _gate_audience(query_text, prior_user)
+        if child or nursing:
+            print("[verbatim] child or nursing, left to the gate", flush=True)
+            return ""
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        answer = _va.compose(meta, products, _catalog_page_url, linked=not gated)
+        if not answer:
+            return ""
+        # A product's approved caution is pointed to, never written out, as _scoped_reply
+        # does. Only products in the record's own map: no catalogue lookup.
+        # A product whose caution the closing lines already quote is not pointed to again;
+        # each product is checked by its own name (round 2).
+        mapped = [s for s in dict.fromkeys(_va.product_map(meta, products).values())
+                  if products[s].get("chat_caution")]
+        if any(not str(products[s].get("warning") or "").strip() for s in mapped):
+            # A caution product with no caution text: nothing to point to (round 2).
+            print("[verbatim] a mapped caution product has no caution text, ordinary path", flush=True)
+            return ""
+        tail = _closing_lines(query_text, answer, prior_user, _last_reply(turns))
+        links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in mapped
+                 if _PRE_TERMS_CAUTION_LEAD.format(
+                     name=html.unescape(str(products[s].get("name") or s)).strip()) not in tail]
+        if links:
+            answer += "\n\nPlease read the caution before you use it: " + " or ".join(links) + "."
+    except Exception as e:  # noqa: BLE001 - never break chat
+        print(f"[verbatim] skipped: {e!r}", flush=True)
+        return ""
+    print(f"[verbatim] served {m.id}", flush=True)
+    return answer + tail
+
+
 def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploaded=False, seen=""):
     """The whole reply when a flagged entry answers this question, else "". Every step
     before the writing fails to "", so the chat answers as it did before; once the
@@ -7356,6 +7494,17 @@ def _scoped_reply(query_text, turns, q_vec, gated=False, safety_text="", uploade
     caution = _mat_doctor_reply(query_text, turns)
     if caution:
         return caution
+    # Card 1830: an opted-in clinical-qa record's own question gets its text as written.
+    try:
+        unsafe = bool(safety_text.strip()) and (_scoped_safety(safety_text)
+                                                or _sa.has_safety_word(safety_text))
+    except Exception as e:  # noqa: BLE001 - never break chat; unread means the ordinary path
+        print(f"[verbatim] safety text not read: {e!r}", flush=True)
+        unsafe = True
+    verbatim = "" if unsafe else _verbatim_reply(query_text, q_vec, turns, gated=gated,
+                                                 uploaded=uploaded)
+    if verbatim:
+        return verbatim
 
     try:
         entries = _scoped_entries(q_vec)
@@ -28635,6 +28784,17 @@ def api_practitioner_assist():
         # After the pause, as today. Code writes the whole answer (dashboard/fixed_answers.py).
         # A practitioner chat: the guard line only, as in the practitioner's catalogue chat.
         _fixed = _fixed_answer(query, _history_user_turns(history), scoped=True)
+        _turns = [(t.get("role"), t.get("content")) for t in history if isinstance(t, dict)]
+        if not _fixed and not _mat_doctor_reply(query, _turns):
+            # Card 1830: an opted-in record's own question gets its text as written. A
+            # question the Kloud doctor reply would take keeps this route's ordinary path,
+            # as _scoped_reply gives that reply precedence (round 2).
+            # The portal sends role and text content only, and this route takes no files.
+            # Any other field, or content that is not text, may be an attachment.
+            _fixed = _verbatim_reply(query, q_vec, _turns,
+                                     uploaded=any(not isinstance(t, dict) or set(t) - {"role", "content"}
+                                                  or not isinstance(t.get("content"), (str, type(None)))
+                                                  for t in history))
         if _fixed:
             yield sse({"token": _fixed})
             yield sse({"done": True, "sources": [], "chunks_retrieved": 0})
