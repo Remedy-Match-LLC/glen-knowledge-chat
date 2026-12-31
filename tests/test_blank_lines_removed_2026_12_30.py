@@ -322,3 +322,31 @@ def test_db_rebuild_writes_nothing_when_a_pinned_list_respells_a_ruled_out_row(
     assert gen.main(["--write", "--source-date", "2026-06-25"]) == 3
     assert (tmp_path / "products.json").read_text(encoding="utf-8") == raw
     assert "RULED-OUT ROW UNDER ANOTHER NAME macular-wellness-lutein" in capsys.readouterr().out
+
+
+# ── Review round 2, third pass: abbreviations ────────────────────────────────
+
+def test_enrichment_writes_nothing_when_a_correction_abbreviates_a_ruled_out_row(tmp_path, monkeypatch):
+    doc = _catalog()
+    rows = doc["products"]["ocuflow-bedtime"]["ingredients"]
+    ae, raw = _ae_on(tmp_path, monkeypatch, doc, {"ocuflow-bedtime": {
+        "ingredients": rows + [{"name": "Hesperidin Methyl Chalcone (HMC)", "dose": ""}]}})
+    with pytest.raises(SystemExit):
+        ae.main()
+    assert (tmp_path / "products.json").read_text(encoding="utf-8") == raw
+
+
+def test_db_rebuild_writes_nothing_when_an_alias_sits_beside_the_exact_row(tmp_path, monkeypatch, capsys):
+    from scripts import generate_panels_from_db as gen
+    raw = _db_rebuild_setup(tmp_path, monkeypatch, lambda r: r["ocuflow-bedtime"]["ingredients"].append(
+        {"name": "HMC", "dose": ""}))
+    assert gen.main(["--write", "--source-date", "2026-06-25"]) == 3
+    assert (tmp_path / "products.json").read_text(encoding="utf-8") == raw
+    assert "RULED-OUT ROW UNDER ANOTHER NAME ocuflow-bedtime: 'HMC'" in capsys.readouterr().out
+
+
+def test_watch_words_spare_the_rows_these_products_keep():
+    """OcuFlow Bedtime keeps Salvianolic Acid B 20% and Black Currant Anthocyanin, so neither
+    is watched there; the current catalogue raises nothing."""
+    from dashboard.ingredient_exclusions import load_watch, near_misses
+    assert near_misses(_catalog()["products"], load_exclusions(), load_watch()) == []

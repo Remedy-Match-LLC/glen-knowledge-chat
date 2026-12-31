@@ -119,7 +119,21 @@ def _norm(name):
     return re.sub(r"[^a-z0-9]", "", str(name or "").casefold())
 
 
-def near_misses(products, exclusions):
+def load_watch(path=None):
+    """{slug: [lower-case words]}: words no row of that product may contain once its
+    removals are applied (review round 2, card 1833)."""
+    out = {}
+    for slug, entry in _entries(path):
+        w = entry.get("watch")
+        if w is None:
+            continue
+        if not isinstance(w, list) or not all(isinstance(x, str) and x.strip() for x in w):
+            raise ValueError(f"ingredient-exclusions: {slug} needs a list of words under 'watch'")
+        out[slug] = [x.casefold() for x in w]
+    return out
+
+
+def near_misses(products, exclusions, watch=None):
     """Rows still listed whose name differs from a ruled-out name only in case, spacing or
     punctuation, e.g. "Salvianolic Acid B (20%)" for "Salvianolic Acid B 20%". Exact-name
     removal cannot see them, so a rebuild that finds one must not write (review round 2,
@@ -130,5 +144,14 @@ def near_misses(products, exclusions):
         keys = {_norm(n) for n in names}
         for i in (p.get("ingredients") or []) if isinstance(p, dict) else []:
             if isinstance(i, dict) and _norm(i.get("name")) in keys:
+                out.append((slug, i.get("name")))
+    # A watched word anywhere in a row: an abbreviation such as "Hesperidin Methyl Chalcone
+    # (HMC)" normalises to nothing like the long name, but still names the ingredient.
+    for slug, words in (watch or {}).items():
+        p = products.get(slug)
+        for i in (p.get("ingredients") or []) if isinstance(p, dict) else []:
+            n = str(i.get("name") or "").casefold() if isinstance(i, dict) else ""
+            if any(re.search(r"\b" + re.escape(w) + r"\b", n) for w in words) \
+                    and (slug, i.get("name")) not in out:
                 out.append((slug, i.get("name")))
     return out

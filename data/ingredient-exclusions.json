@@ -1,10 +1,17 @@
 {
-  "_comment": "Ingredient rows a product no longer contains, by exact name, under \"remove\"; and rows whose amount is set from the label and run, under \"dose\" ({name: amount}). Every rebuild of data/products.json applies this file last: scripts/generate_panels_from_db.py --write strips and sets them, and scripts/apply_enrichment.py leaves these products' lists alone and then applies it. Read by dashboard/ingredient_exclusions.py. Removing a name here lets the next rebuild put it back.",
+  "_comment": "Ingredient rows a product no longer contains, by exact name, under \"remove\"; and rows whose amount is set from the label and run, under \"dose\" ({name: amount}). Every rebuild of data/products.json applies this file last: scripts/generate_panels_from_db.py --write strips and sets them, and scripts/apply_enrichment.py leaves these products' lists alone and then applies it. Read by dashboard/ingredient_exclusions.py. Under \"watch\", words that must not appear in any row of that product after removal (case ignored): a rebuild that finds one writes nothing, so a respelt or abbreviated row cannot slip back. Removing a name here lets the next rebuild put it back.",
   "ocuflow-bedtime": {
     "remove": [
       "Bilberry 25% Anthocyanin Organic Extract",
       "Grape Seed PCO Procyanidolic oligomers Vitis vinifera",
       "Hesperidin Methyl Chalcone HMC 5, 7, 3'-trihydroxy-4'-methoxyflavanone hesperitin-7-O-rutinoside Hesperitin glycoside glucosyl hesperidin Vitamin P hesperitin G-hesperidin Diosmin"
+    ],
+    "watch": [
+      "bilberry",
+      "grape seed",
+      "procyanid",
+      "hesperidin",
+      "hmc"
     ],
     "ruled": "Glen, 2026-12-30: \"If the run leaves it blank, it is not in the production. OcuFlow Bedtime no longer includes bilberry and grape OPCs.\" Glen confirmed hesperidin methyl chalcone (HMC) out, card 1833, 2026-12-30."
   },
@@ -13,6 +20,11 @@
       "Salvianolic Acid B 20%",
       "Salvianolic Acid B"
     ],
+    "watch": [
+      "salvianolic",
+      "danshen",
+      "salvia miltiorrhiza"
+    ],
     "ruled": "Glen, 2026-12-30: \"Macular Wellness Lutein and Macular Wellness Zeaxanthin no longer include Salvianolic Acid B.\""
   },
   "macular-wellness-zeaxanthin": {
@@ -20,12 +32,22 @@
       "Salvianolic Acid B 20%",
       "Salvianolic Acid B"
     ],
+    "watch": [
+      "salvianolic",
+      "danshen",
+      "salvia miltiorrhiza"
+    ],
     "ruled": "Glen, 2026-12-30: \"Macular Wellness Lutein and Macular Wellness Zeaxanthin no longer include Salvianolic Acid B.\""
   },
   "macular-wellness-mesozeaxanthin": {
     "remove": [
       "Salvianolic Acid B",
       "Salvianolic Acid B 20%"
+    ],
+    "watch": [
+      "salvianolic",
+      "danshen",
+      "salvia miltiorrhiza"
     ],
     "ruled": "Card 1833, approved by Glen 2026-12-30: Macular Wellness Mesozeaxanthin labels have carried no salvianolic acid B since February 2026."
   },

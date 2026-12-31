@@ -122,7 +122,7 @@ def main(argv=None):
         # amount, so the panel just written would put them back (2026-12-30).
         from dashboard.ingredient_exclusions import (apply_doses, apply_exclusions,
                                                      exclusions_path, load_doses,
-                                                     load_exclusions, near_misses)
+                                                     load_exclusions, load_watch, near_misses)
         exclusions = load_exclusions(exclusions_path(path))
         removed, not_found = apply_exclusions(products, exclusions)
         # Amounts the label and run carry where the recipe leaves the row blank (card 1833).
@@ -136,7 +136,8 @@ def main(argv=None):
         unresolved += [(s, n, "DOSE ROW NOT FOUND") for s, n in dose_missing]
         # A ruled-out row under another spelling, in any list, pinned or rebuilt.
         unresolved += [(s, n, "RULED-OUT ROW UNDER ANOTHER NAME")
-                       for s, n in near_misses(products, exclusions)]
+                       for s, n in near_misses(products, exclusions,
+                                               load_watch(exclusions_path(path)))]
         if unresolved:
             # Fail closed: nothing is written while a ruled row cannot be found exactly once
             # (review round 2, card 1833). Fix the name in data/ingredient-exclusions.json, or

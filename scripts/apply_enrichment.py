@@ -18,7 +18,7 @@ if ROOT not in sys.path:
 from dashboard.bracket_notes import strip_footnote_markers  # noqa: E402
 from dashboard.ingredient_exclusions import (apply_doses, apply_exclusions,  # noqa: E402
                                              exclusions_path, held_slugs, load_doses,
-                                             load_exclusions, near_misses)
+                                             load_exclusions, load_watch, near_misses)
 CLEAN = os.path.join(ROOT, "data", "products-enrich-clean.json")
 PRODUCTS = os.path.join(ROOT, "data", "products.json")
 CORRECTIONS = os.path.join(ROOT, "data", "products-manual-corrections.json")
@@ -198,7 +198,7 @@ def main():
     excluded, not_found = apply_exclusions(products, exclusions)
     _, dose_missing = apply_doses(products, doses)
 
-    misses = near_misses(products, exclusions)
+    misses = near_misses(products, exclusions, load_watch(exclusions_path(PRODUCTS)))
     if misses:
         # Fail closed: a ruled-out row under another spelling, e.g. from a correction.
         for slug, name in misses:
