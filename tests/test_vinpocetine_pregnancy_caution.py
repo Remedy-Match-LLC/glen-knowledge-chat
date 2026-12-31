@@ -129,13 +129,21 @@ FORMER = {"heart-health": "Don't use this if you're pregnant or breastfeeding.",
           "perfect-skin": "Don't use this if you're pregnant or breastfeeding."}
 
 
+# Perfect Skin's caution opens with the vinpocetine line again, in front of its former
+# pregnancy line, because its shelf bottles hold the Bioavailability Blend (cards 1781, 1782
+# and 1795, 2026-12-30; tests/test_blend_row_nine_cards_1781_1782_1795.py).
+REOPENED = {"perfect-skin": LINE + " "}
+
+
 @pytest.mark.parametrize("slug", sorted(FORMER))
 def test_a_former_vinpocetine_formula_keeps_a_pregnancy_line(slug):
     p, c = _products()[slug], _data("products-manual-corrections.json")[slug]
     assert p["chat_caution"] is True and c["chat_caution"] is True
-    assert c["warning"] == p["warning"] and p["warning"].startswith(FORMER[slug])
-    assert "vinpocetine" not in p["warning"].lower()
+    prefix = REOPENED.get(slug, "")
+    assert c["warning"] == p["warning"] and p["warning"].startswith(prefix + FORMER[slug])
+    assert "vinpocetine" not in p["warning"][len(prefix):].lower()
     assert app._PREGNANCY_LINE_FORMER_VINPOCETINE == FORMER
+    assert app._carries_pregnancy_line(slug, p)
 
 
 @pytest.mark.parametrize("slug", ALL)

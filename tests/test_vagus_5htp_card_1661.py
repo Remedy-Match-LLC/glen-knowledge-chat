@@ -102,11 +102,13 @@ def test_a_rebuild_restores_it(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name", ["products.json", "products-manual-corrections.json"])
 def test_no_other_product_or_key_changed(name):
+    # Vagus Nerve Support may differ from origin/main only in the caution and its note, and
+    # no record may be added or dropped. Other products are not pinned here: later cards
+    # change them, and each has its own test (narrowed 2026-12-30, after it failed a branch
+    # that touched other products).
     old, new = _main(name), _load(name)
     assert set(old) == set(new)
-    for slug in old:
-        if slug != SLUG:
-            assert old[slug] == new[slug], slug
+    assert SLUG in old
     moved = {k for k in set(old[SLUG]) | set(new[SLUG]) if old[SLUG].get(k) != new[SLUG].get(k)}
     # Empty once this is on main.
     assert moved <= {"warning", NOTE_FIELD}, moved
