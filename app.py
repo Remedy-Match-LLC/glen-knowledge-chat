@@ -7417,8 +7417,10 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
             if _earlier_upload:
                 return ""
         turns = list(turns or [])
-        if not all(isinstance(t, (tuple, list)) and len(t) == 2 for t in turns):
-            # A turn of another shape could hide an attachment or a medicine (round 2).
+        if not all(isinstance(t, (tuple, list)) and len(t) == 2
+                   and isinstance(t[1], (str, type(None))) for t in turns):
+            # A turn of another shape, or content that is not text, could hide an attachment
+            # or a medicine (round 2).
             print("[verbatim] a history turn of another shape, ordinary path", flush=True)
             return ""
         prior_user = [str(t or "") for r, t in turns if r == "user"]
@@ -28782,12 +28784,14 @@ def api_practitioner_assist():
         # After the pause, as today. Code writes the whole answer (dashboard/fixed_answers.py).
         # A practitioner chat: the guard line only, as in the practitioner's catalogue chat.
         _fixed = _fixed_answer(query, _history_user_turns(history), scoped=True)
-        if not _fixed:
-            # Card 1830: an opted-in record's own question gets its text as written.
+        _turns = [(t.get("role"), t.get("content")) for t in history if isinstance(t, dict)]
+        if not _fixed and not _mat_doctor_reply(query, _turns):
+            # Card 1830: an opted-in record's own question gets its text as written. A
+            # question the Kloud doctor reply would take keeps this route's ordinary path,
+            # as _scoped_reply gives that reply precedence (round 2).
             # The portal sends role and text content only, and this route takes no files.
             # Any other field, or content that is not text, may be an attachment.
-            _fixed = _verbatim_reply(query, q_vec, [(t.get("role"), t.get("content")) for t in history
-                                                    if isinstance(t, dict)],
+            _fixed = _verbatim_reply(query, q_vec, _turns,
                                      uploaded=any(not isinstance(t, dict) or set(t) - {"role", "content"}
                                                   or not isinstance(t.get("content"), (str, type(None)))
                                                   for t in history))

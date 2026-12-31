@@ -609,3 +609,20 @@ def test_a_source_with_a_link_keeps_the_ordinary_path(index, no_tail, raw):
 def test_a_history_turn_of_another_shape_keeps_the_ordinary_path(index, no_tail, bad):
     assert app._verbatim_reply(QUESTION, VEC, [bad]) == ""
     assert app._verbatim_reply(QUESTION, VEC, lambda: ([bad], False)) == ""
+
+
+# ── Round 2, pass 7 ───────────────────────────────────────────────────────────
+
+def test_structured_content_in_a_turn_keeps_the_ordinary_path(index, no_tail):
+    bad = ("user", {"type": "image_url", "image_url": {"url": "data:x"}})
+    assert app._verbatim_reply(QUESTION, VEC, [bad]) == ""
+
+
+def test_practitioner_route_gives_the_mat_doctor_reply_precedence(index, model, monkeypatch):
+    _stub_retrieval(monkeypatch)
+    monkeypatch.setattr(app, "_practitioner_session_pid", lambda: "p1")
+    monkeypatch.setattr(app, "_mat_doctor_reply", lambda *a, **k: "MAT CAUTION")
+    called = []
+    monkeypatch.setattr(app, "_verbatim_reply", lambda *a, **k: called.append(1) or "")
+    _post("/api/practitioner/assist", {"query": QUESTION})
+    assert called == []
