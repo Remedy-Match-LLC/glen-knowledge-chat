@@ -42021,8 +42021,7 @@ def _portal_intake_chat_response(email, portal, query, history, page_says_intake
             say, _merged, updates, done, stopped = _pic.run_turn(
                 answers, history, query, get_system_prompt("self-healing"), _call)
         except Exception as e:
-            print(f"[portal-intake-chat] turn failed: {type(e).__name__}", flush=True)
-            yield sse({"error": "assistant temporarily unavailable"}); return
+            yield sse({"error": _visitor_fail("/api/portal/<token>/chat", "model", e)}); return
         saved = None
         try:
             with _db_lock, db.connect(LOG_DB) as wcx:
@@ -42282,13 +42281,19 @@ def api_portal_chat(token):
     def generate():
         if cart_added:
             yield sse({"cart_added": cart_added})
-        if _portal_fail:
+        # Retrieval failed. A warning sign still gets its line first, then the approved text,
+        # stored and triaged as the ordinary path does (review of #2526). Otherwise it stops.
+        _stopped = bool(_portal_fail and _warning_item_id)
+        if _portal_fail and not _stopped:
             yield sse({"error": _portal_fail}); return
         full, _scoped = [], ""
         _said_before = [str(m.get("content") or "") for m in history
                         if isinstance(m, dict) and m.get("role") == "user"]
         try:
-            _scoped = _fixed or _portal_scoped_reply(email, query, qvec, bool(data.get("files") or data.get("new_files")))
+            if _stopped:
+                _scoped = PORTAL_WARNING_SIGN_LINE + "\n\n" + _portal_fail
+            else:
+                _scoped = _fixed or _portal_scoped_reply(email, query, qvec, bool(data.get("files") or data.get("new_files")))
             if community_related and not _scoped:   # nothing is set beside a scoped answer
                 yield sse({"related": community_related})
             if _scoped:
@@ -42307,15 +42312,15 @@ def api_portal_chat(token):
             # be retried after a transient deployment or provider interruption.
             yield sse({"error": _visitor_fail("/api/portal/<token>/chat", "model", e)}); return
         # The stored thread matches what was shown. A code-written answer is shown as written.
-        answer = "".join(full) if _fixed else _store_links_text("".join(full))
-        _mtail = "" if _fixed else _closing_lines(query, answer, [
+        answer = "".join(full) if (_fixed or _stopped) else _store_links_text("".join(full))
+        _mtail = "" if (_fixed or _stopped) else _closing_lines(query, answer, [
             str(m.get("content") or "") for m in history if isinstance(m, dict) and m.get("role") == "user"],
             _last_reply(history))
         # Card #1430: before the closing lines, so the prescriber line stays last.
         # Tell the client it was passed on only when the warning item was stored
         # (before the stream). A client who disconnected first misses the line.
         if _warning_item_id:
-            if not _fixed:   # a code-written answer carries the line already
+            if not (_fixed or _stopped):   # a code-written answer carries the line already
                 _line = "\n\n" + PORTAL_WARNING_SIGN_LINE
                 answer = answer + _line
                 yield sse({"token": _line})
@@ -42329,8 +42334,10 @@ def api_portal_chat(token):
             answer += _mtail
             yield sse({"token": _mtail})
         # Card #1669: stored as the visitor saw it, after the gate the stream ends with.
+        # The stop path's text is code-written and shown as written, so it is stored as is.
         try:
-            answer = _gate_text(answer, query, _history_user_turns(history))
+            if not _stopped:
+                answer = _gate_text(answer, query, _history_user_turns(history))
         except Exception as e:  # noqa: BLE001 - the stream's own gate still ran
             print(f"[portal-chat] gate before store failed: {e!r}", flush=True)
         try:

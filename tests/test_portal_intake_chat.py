@@ -341,7 +341,8 @@ def test_route_model_failure_is_a_retryable_error_and_saves_nothing(app_client):
     app_mod._cl.messages.create = boom
     ev = _events(client.post(f"/api/portal/{token}/chat",
                              json={"query": "1 Main", "intake_mode": True}))
-    assert ev == [{"error": "assistant temporarily unavailable"}]
+    from dashboard import visitor_error   # 2026-12-30: the approved text replaced the old one
+    assert ev == [{"error": visitor_error.text()}]
     assert _stored(app_mod) is None
 
 
