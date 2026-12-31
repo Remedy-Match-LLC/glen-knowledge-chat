@@ -33728,6 +33728,36 @@ def _recover_stale_cart_claim(email, stale_token, claimed_at):
     return True
 
 
+def _cart_stock_refusal_before_terms(email):
+    """The waitlist / out-of-stock refusal for this visitor's cart, read BEFORE the
+    Terms gate (card 1858), or None. Read-only: no merge, no claim, no write. It reads
+    every cart the checkout below would merge: the member's open cart by email, and
+    the cookie cart when it is open and not someone else's (the same owner rule as
+    _cart_open_token). Any failure returns None, and the full check after the gate
+    still runs, so a read error here can only fall back to today's order of checks."""
+    try:
+        with db.connect(LOG_DB) as cx:
+            _cart_store.init_cart_tables(cx)
+            tokens = []
+            tok = _cart_store.open_token_for_email(cx, email) if email else ""
+            if tok:
+                tokens.append(tok)
+            cookie = _cart_token_from_cookie()
+            if cookie and cookie not in tokens:
+                row = cx.execute("SELECT email FROM carts WHERE token=? AND status='open'",
+                                 (cookie,)).fetchone()
+                owner = ((row[0] if row else "") or "").strip().lower()
+                if row and (not owner or owner == email):
+                    tokens.append(cookie)
+            lines = []
+            for t in tokens:
+                lines.extend(_cart_store.items(cx, t))
+        return _cart_waitlist_refusal(lines)
+    except Exception as e:
+        print(f"[cart] stock look before terms failed: {e!r}", flush=True)
+        return None
+
+
 @app.route("/api/cart/checkout", methods=["POST"])
 def api_cart_checkout():
     """Cart -> order. The membership gate reuses the existing need_optin contract,
@@ -33758,6 +33788,12 @@ def api_cart_checkout():
     email = _cart_email()
     _sid = (request.cookies.get("amg_session") or "").strip()
     if not is_member(_sid, email):
+        # Stock before the Terms (card 1858, Glen, 2026-12-31). A cart holding an
+        # out-of-stock bottle is refused with the product's own sentence, so the
+        # visitor is never asked to agree for an order that cannot be placed.
+        _wl = _cart_stock_refusal_before_terms(email)
+        if _wl:
+            return jsonify({"ok": False, "error": _wl, **_wl_fields(_wl)}), 400
         return jsonify({"ok": False, "need_optin": True,
                         "error": "Please add your name and agree to our Terms "
                                  "to place your order."}), 403

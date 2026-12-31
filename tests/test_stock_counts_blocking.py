@@ -215,3 +215,72 @@ def test_with_the_flag_off_the_chat_text_is_byte_identical(env, monkeypatch):
 def test_the_chat_is_not_told_a_stocked_product_is_out(env):
     _set(NV, 5)
     assert "cannot be ordered now" not in app._named_product_facts(NV_Q)
+
+
+# Card 1858 (Glen, 2026-12-31): the cart checks stock BEFORE the Terms prompt, and
+# after the visitor agrees the page retries once, never in a loop.
+# Plan: platform/plans/checkout-loop-1858/plan.md.
+
+def test_cart_refuses_an_out_of_stock_bottle_before_asking_for_the_terms(
+        client, env, monkeypatch):
+    monkeypatch.setattr(app, "is_member", lambda sid, email: False)
+    _set(SS, 3)
+    r = client.post("/api/cart/add", json={"slug": SS})
+    assert r.status_code == 200, r.get_data(as_text=True)[:300]
+    _set(SS, 0)
+    r = client.post("/api/cart/checkout", json={"method": "card"})
+    _refused(r)
+    assert not (r.get_json() or {}).get("need_optin")
+
+
+def test_cart_refuses_an_out_of_stock_bottle_in_a_known_visitors_cart(
+        client, env, monkeypatch):
+    # An identified visitor who has not agreed: the cart is found by email, not cookie.
+    monkeypatch.setattr(app, "is_member", lambda sid, email: False)
+    monkeypatch.setattr(app, "_cart_email", lambda: "a@x.com")
+    _set(SS, 3)
+    assert client.post("/api/cart/add", json={"slug": SS}).status_code == 200
+    _set(SS, 0)
+    _refused(client.post("/api/cart/checkout", json={"method": "card"}))
+
+
+def test_a_cart_in_stock_still_asks_for_the_terms_and_writes_nothing(
+        client, env, monkeypatch):
+    monkeypatch.setattr(app, "is_member", lambda sid, email: False)
+    _set(SS, 3)
+    assert client.post("/api/cart/add", json={"slug": SS}).status_code == 200
+    cx = sqlite3.connect(app.LOG_DB)
+    before = cx.execute("SELECT token, email, status FROM carts ORDER BY token").fetchall()
+    cx.close()
+    r = client.post("/api/cart/checkout", json={"method": "card"})
+    assert r.status_code == 403 and r.get_json()["need_optin"] is True
+    cx = sqlite3.connect(app.LOG_DB)
+    after = cx.execute("SELECT token, email, status FROM carts ORDER BY token").fetchall()
+    cx.close()
+    assert after == before   # the early stock look is read-only
+
+
+def test_a_second_terms_refusal_is_shown_not_retried():
+    """The retry lives in the page. After the visitor agrees, checkout() runs once
+    with afterAgree === true. If the server still says need_optin, the page shows the
+    server's own sentence and stops. It never opens the Terms prompt again by itself."""
+    import pathlib
+    import re
+    src = pathlib.Path(app.__file__).with_name("static").joinpath(
+        "begin-cart.html").read_text()
+    assert "function checkout(afterAgree)" in src
+    # The agree callback retries exactly once, flagged as the retry.
+    assert re.search(r"onAgree:\s*function\(\)\s*\{\s*checkout\(true\);\s*\}", src)
+    # The need_optin branch refuses to re-prompt on the retry.
+    m = re.search(r"if \(d && d\.need_optin\)\s*\{(.*?)\n        \}", src, re.S)
+    assert m, "need_optin branch not found"
+    branch = m.group(1)
+    guard = branch.index("if (afterAgree ||")
+    assert guard < branch.index("OptinGate.show"), "the retry guard must come first"
+    stop = branch[guard:branch.index("OptinGate.show")]
+    assert "d.error" in stop and "return;" in stop
+    # The button click passes a MouseEvent, which must not count as the retry.
+    assert "afterAgree = afterAgree === true;" in src
+    assert "btn.onclick = function(){ checkout(false); };" in src
+    # And no other caller re-enters checkout on a Terms refusal.
+    assert src.count("checkout(true)") == 1
