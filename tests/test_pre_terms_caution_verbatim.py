@@ -79,13 +79,19 @@ def _contacts():
     return "\n\n" + "\n\n".join(CONTACT_LINES)
 
 
+def _safety():
+    """Card #1791: an approved-lines answer on the nursing path ends with the safety line."""
+    from dashboard.child_nursing_allowlist import SAFETY_LINE
+    return "\n\n" + SAFETY_LINE
+
+
 def test_anonymous_blood_cleanse_breastfeeding_gets_the_caution_verbatim(post):
     answer, done, streamed, gate = post(SAFETY)
     assert _warning() in answer
     # Code writes the whole reply: the caution and the Terms invitation, nothing else.
     # Card #1669 adds the contact lines after it.
     assert answer == (app._PRE_TERMS_CAUTION_LEAD.format(name="Blood Cleanse") + "\n\n"
-                      + _warning() + "\n\n" + app._PRE_TERMS_CAUTION_INVITE + _contacts())
+                      + _warning() + "\n\n" + app._PRE_TERMS_CAUTION_INVITE + _contacts() + _safety())
     assert not streamed and MODEL_TEXT not in answer
     assert gate
     assert done["next_question"] == ""
@@ -109,7 +115,7 @@ def test_after_the_terms_breastfeeding_gets_the_caution_and_no_dose(post):
     # Caution v2 says "Do not use if you ... are breastfeeding".
     answer, done, streamed, _ = post(SAFETY, member=True)
     assert not streamed and answer.strip() == (
-        "The caution on the product page for Blood Cleanse is:\n\n" + _warning() + _contacts())   # card #1669
+        "The caution on the product page for Blood Cleanse is:\n\n" + _warning() + _contacts() + _safety())   # card #1669
 
 
 def test_a_product_without_the_chat_opt_in_is_unchanged(post, monkeypatch):
@@ -117,7 +123,9 @@ def test_a_product_without_the_chat_opt_in_is_unchanged(post, monkeypatch):
     the caution of the product she named, which bars breastfeeding, and the contact lines."""
     monkeypatch.setitem(app._PRODUCTS["products"]["blood-cleanse"], "chat_caution", False)
     answer, done, streamed, _ = post(SAFETY)
-    assert streamed and answer == MODEL_TEXT + "\n\n" + _warning() + _contacts()
+    # Card #1740: the question names Blood Cleanse, so the model's text is not shown.
+    assert streamed and answer == (app._PRE_TERMS_CAUTION_LEAD.format(name="Blood Cleanse") + "\n\n"
+                                   + _warning() + _contacts() + _safety())
 
 
 def test_a_pinned_product_with_a_caution_but_no_chat_opt_in_is_unchanged(post):
@@ -125,8 +133,10 @@ def test_a_pinned_product_with_a_caution_but_no_chat_opt_in_is_unchanged(post):
     pr = app._PRODUCTS["products"]["lipid-cleanse"]
     assert pr.get("warning") and not pr.get("chat_caution")
     answer, done, streamed, _ = post("Is Lipid Cleanse safe while breastfeeding?")
-    # Card #1669, as above.
-    assert streamed and answer == MODEL_TEXT + "\n\n" + _warning("lipid-cleanse") + _contacts()
+    # Card #1669, as above. Card #1740: the question names Lipid Cleanse, so the model's text
+    # is not shown, and the caution comes under its lead line.
+    assert streamed and answer == (app._PRE_TERMS_CAUTION_LEAD.format(name=pr["name"]) + "\n\n"
+                                   + _warning("lipid-cleanse") + _contacts() + _safety())
 
 
 def test_the_reply_builder_gives_nothing_without_a_caution_question():

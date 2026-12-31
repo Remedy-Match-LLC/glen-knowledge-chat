@@ -61,7 +61,8 @@ def _sent(app, route, q, history=None):
 def test_no_route_names_or_links_a_product_for_a_child_or_while_nursing(chat, route, q):
     text, events = _sent(chat, route, q)
     assert _leaks(text) == [] and _leaks(events) == []
-    assert "Keep the room dark and cool." in text            # the rest of the answer still goes
+    # Card #1740, blind review of e738ca3e: the draft names products, so none of its prose goes.
+    assert "Keep the room dark and cool." not in text and text.endswith(al.SAFETY_LINE), text
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -164,10 +165,12 @@ def test_nothing_is_said_about_it_but_card_1669_s_contact_lines(chat):
     empty gets the existing neutral line rather than a blank. Card #1669 (approved
     2026-12-28) adds card #1643's two contact lines after a child's answer, and nothing else."""
     assert al.NO_PRODUCT_LINE == ""
-    contacts = "\n\n" + "\n\n".join(al.CONTACT_LINES)
+    contacts = "\n\n" + "\n\n".join(al.CONTACT_LINES) + "\n\n" + al.SAFETY_LINE     # card #1791
     barred = chat._not_for_children(CHILD, [])
-    assert chat._without_barred("Try **Neuro Magnesium**. Rest early.", barred, CHILD) == "Rest early." + contacts
-    assert chat._without_barred("**Neuro Magnesium** at bedtime.", barred, CHILD) == chat._caution_match.ASK_MORE + contacts
+    # Card #1740, blind review of e738ca3e: a draft naming a product shows the approved lines only.
+    assert chat._without_barred("Try **Neuro Magnesium**. Rest early.", barred, CHILD) == contacts.lstrip()
+    assert chat._without_barred("**Neuro Magnesium** at bedtime.", barred, CHILD) == contacts.lstrip()
+    assert chat._without_barred("Rest early.", barred, CHILD) == "Rest early." + contacts
     assert chat._caution_match.WHY not in chat._without_barred("Rest early.", barred, CHILD)
 
 
@@ -221,8 +224,23 @@ def test_clearing_ingredients_is_a_data_change_only(chat, monkeypatch, tmp_path)
     monkeypatch.setattr(al, "recipes", lambda connect, products_path=None: bottles)
     barred = chat._not_for_children(CHILD, [])
     assert "neuro-magnesium" not in barred and "brain-cleanse" in barred
+    # A draft that names a product still barred shows the approved lines only (card #1740).
     text, _ = _sent(chat, "chat", CHILD)
-    assert "Neuro Magnesium" in text and "Brain Cleanse" not in text
+    assert "Neuro Magnesium" not in text and "Brain Cleanse" not in text
+    # Round 2 on the branch: any catalogue product in the draft, a cleared one too, means the
+    # approved lines only, as when the question names it.
+    only = "**Neuro Magnesium** in the evening helps. Keep the room dark and cool."
+
+    class _Only:
+        def __enter__(self):
+            self.text_stream = iter([only])
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(chat._cl.messages, "stream", lambda **kw: _Only())
+    text, _ = _sent(chat, "chat", CHILD)
+    assert "Neuro Magnesium" not in text and "Keep the room dark" not in text, text
     assert "Neuro Magnesium" not in _sent(chat, "chat", NURSING)[0]                 # not cleared for nursing
 
 

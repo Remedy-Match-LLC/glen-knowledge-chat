@@ -452,7 +452,11 @@ def asked_about(query, name):
                           + re.escape(words[0].lower()) + r" (?!of |his |her |their |the |skin |dry )", norm(query))
                 # A capital inside a sentence is the name: "What's in Clarity?"
                 or re.search(r"[\w,\"'’] +[\"'“]?" + re.escape(words[0]) + _WORD_ONLY, str(query or ""))
-                or norm(query).strip() == words[0].lower())
+                or norm(query).strip() == words[0].lower()
+                # Round 2 on the branch: a name with capitals or digits past its first letter
+                # ("CoQ10") is the name wherever it stands, the start of a sentence too.
+                or (any(c.isupper() for c in words[0][1:]) or any(c.isdigit() for c in words[0]))
+                and bool(re.search(r"(?<![\w-])" + re.escape(words[0]) + _WORD_ONLY, str(query or ""))))
 
 
 WHY = "Some of our formulas are not for children, so I have left those out."
@@ -673,6 +677,168 @@ def without_refusals(text, keep=None, nursing=False) -> str:
     if not changed:
         return str(text or "")
     return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", "\n".join(out)).strip("\n").rstrip()
+
+
+# Card #1740 and #1791: under the gate, a question that names a product is answered with
+# Glen's approved lines only, and the model's own text is dropped. A question that may
+# describe an emergency keeps the model's answer, and every gated answer ends with the
+# Poison Control and 911 line. Round 2 of card #1791: urgency comes from the visitor's
+# own words only, never from the answer, and the list is narrow. "Contact your doctor
+# before use", an allergy, a temperature or a blood word is no emergency.
+_URGENT_Q = re.compile(
+    # Card #1791, blind review round 3: each phrase says what happened to the child, so a word
+    # in a question about a product ("poisonous", "chokeberry", "a limp", "not urgent", "an
+    # emergency kit", "can I double dose") does not keep the model's answer.
+    # A child took something: _SWALLOWED, below.
+    r" (?:"
+    # Breathing.
+    r"not breathing|isnt breathing|stop\w* breathing|trouble breathing|difficulty breathing|hard to breathe|struggling to breathe"
+    r"|cant breathe|can not breathe|cannot breathe|couldnt breathe|unable to breathe"
+    r"|breathing (?:very |really |so )?(?:fast|quickly|rapidly|hard|heavily)|wheez\w*"
+    r"|gasp\w*|choked|choking on|(?:is|was|started|keeps|kept|been|now) choking"
+    r"|turn\w* blue|blue lips|lips (?:\w+ ){0,3}blue|bluish"
+    r"|anaphyla\w*|throat (?:is )?(?:swell\w*|swollen|closing|tight)"
+    # Unresponsive.
+    r"|unresponsive|unconscious|not responding|wont wake|cant wake|hard to wake|difficult to wake|not waking"
+    r"|hard to rouse|cant rouse|wont rouse|difficult to rouse|not rousing"
+    r"|(?:is|went|gone|goes|seems|looks|feels|became|becomes|very|all) limp|floppy|passed out|fainted|collapsed"
+    # A very high fever (card 1840, Glen 2026-12-30): said of the child, not asked about.
+    r"|(?:has|have|had|has had|running|is running|got|getting|spiking|spiked|developed|still has) (?:a |an )?"
+    r"(?:very|really|extremely|dangerously|super) high (?:fever|temperature|temp)"
+    r"|(?:has|had|running|is running|got|spiking|spiked) (?:a |an )?(?:fever|temperature|temp) (?:of |over |above )(?:about |around |nearly |almost )?(?:10[4-9]|4[0-2])"
+    r"|(?:his|her|their|my \w+s|the babys) (?:fever|temperature|temp) (?:is|was|hit|reached|went up to|is over|is above|is at) (?:about |around |nearly |almost )?(?:10[4-9]|4[0-2])"
+    # Seizure.
+    r"|(?:having|had|has|is having|just had|another) (?:a )?seizures?|seizing|convulsing|convulsions|(?:having|has|had|having a|had a|has a) fits?"
+    # Asked outright.
+    r"|(?:is|was) (?:this|it|that) (?:an )?(?:emergency|urgent)|(?:its|this is|it is) an emergency"
+    # Third pass: going there, not working there ("I work in urgent care").
+    r"|(?:go|going|went|gone|take|taking|took|bring|bringing|brought|rush|rushing|rushed|drive|driving|drove"
+    r"|headed|heading|on our way|were at|we are at|now at) (?:\w+ )?(?:to )?(?:the |an )?(?:emergency room|er|urgent care|hospital)"
+    r"|need\w* (?:urgent|emergency) (?:help|care|support)"
+    # Fourth pass: a call, not a job ("I work on an ambulance").
+    r"|(?:call|called|calling|dial|dialed|dialled|phone|phoned|ring|rang) (?:for )?(?:911|an ambulance|the ambulance)"
+    r"|(?:911|an ambulance|the ambulance) (?:is )?(?:coming|on (?:its|the) way|here)"
+    r"|(?:checked|seen|looked at) by (?:a|the|her|his|our) (?:doctor|pediatrician|paediatrician|gp|nurse|midwife) (?:today|tonight|now|right away)"
+    r") ")
+# Blind review round 3 on #2521: a child who swallowed or ate something. Always urgent, also
+# said as a possibility ("if my toddler swallowed", "may have swallowed", "might have eaten"):
+# Poison Control first, never a dose.
+_SWALLOWED = re.compile(
+    r" (?:swallowed|has swallowed|just swallowed|ingest\w*|drank|drunk some|got into|gotten into|chewed (?:on |up )?(?:a|the|some|my|her|his)"
+    r"|ate (?:some|a|an|the|all|half|part|several|many|a few|a couple of|\d+|one|two|three|four|five|six|seven|eight|nine|ten|a dozen)"
+    r"|eaten (?:some|a|an|the|all|half|several|\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+    r"|overdos\w*|poisoned|poisoning"
+    r"|(?:gave|given|took|taken|had|got) (?:(?:him|her|them|my \w+) )?(?:a )?double dose"
+    r"|(?:gave|given|took|taken|had) (?:(?:him|her|them|my \w+) )?too (?:much|many)"
+    r"|accidentally (?:took|taken|gave|given|swallowed|ate|eaten|drank|had)"
+    r") ")
+# A baby who is not latching or feeding, and is sleepy.
+_NOT_LATCHING = re.compile(r" (?:(?:not|wont|cant|isnt|doesnt|does not|didnt|did not|stopped|no longer|refus\w* to|unable to|struggling to) (?:latch\w*|feed\w*)"
+                           r"|latch\w* (?:poorly|badly|weakly)) ")
+_SLEEPY = re.compile(r" (?:sleepy|letharg\w*|drowsy|too tired|hard to wake|wont wake|cant wake|wont stay awake|hard to rouse) ")
+
+
+# Round 2 on the branch: a phrase said of something that is not happening ("not wheezing",
+# "can it cause a seizure", "risk of choking") is no emergency.
+_NOT_HAPPENING = re.compile(r" (?:not|no|never|isnt|wasnt|arent|without|doesnt|didnt|cause|causes|causing|risk of"
+                            r"|lead to|leads to|trigger|triggers|side effects? (?:of|like|such as)?) (?:\w+ )?$")
+# Round 2 on the branch, second pass: a question about what might happen ("what if my toddler
+# swallowed it", "could it make my child unresponsive") is no emergency either. Read in the
+# few words before the phrase. The safety line still ends every gated answer.
+# Third pass: "worried because my toddler is unresponsive" is happening, so worry is not one.
+_MIGHT = re.compile(r" (?:what if|if|could|might|would|may|in case|suppose|supposing) ")
+
+
+def _happening(t, rx) -> bool:
+    for m in rx.finditer(t):
+        before = t[:m.start() + 1]
+        if _NOT_HAPPENING.search(before) or _MIGHT.search(" " + " ".join(before.split()[-8:]) + " "):
+            continue
+        return True
+    return False
+
+
+_SENTENCE_END = re.compile(r"(?<=[.?!;])\s+|\n+")
+
+
+def ingested(text) -> bool:
+    """Blind review round 3 on #2521: the words say a child swallowed or ate something, said as
+    a possibility too. Such a question never gets a dosing paragraph."""
+    return bool(_SWALLOWED.search(norm(text)))
+
+
+def urgent_question(text) -> bool:
+    """Card #1791: the visitor's words may describe an emergency: a child who swallowed
+    something, breathing, an unresponsive child, a seizure, or a baby not latching and
+    sleepy. Product names are taken out by the caller first."""
+    t = norm(text)
+    # Fourth pass: each sentence on its own, so "Could you help? My baby is unresponsive."
+    # does not read "could" into the second sentence.
+    parts = [norm(x) for x in _SENTENCE_END.split(str(text or "")) if x.strip()] or [t]
+    # A swallow is urgent however it is said, as a possibility too (blind review round 3 on
+    # #2521): only a plain "not" or "never" before it takes it out.
+    swallowed = any(not _NOT_HAPPENING.search(p[:m.start() + 1]) for p in parts for m in _SWALLOWED.finditer(p))
+    return bool(swallowed or any(_happening(p, _URGENT_Q) for p in parts)
+                or (_NOT_LATCHING.search(t) and any(_happening(p, _SLEEPY) for p in parts)))
+
+
+# Card #1740, review round 2: a word that puts a product where it stands as a thing taken.
+# Blind review round 3 on #2521: "have" only as asked ("can my 5 year old have", "safe for her
+# to have"), never as owning ("I have heart health worries").
+_TAKEN = (r"(?:take|taking|took|give|giving|gave|(?:(?:can|could|should|may|might) (?:[\w']+ ){1,4}|to )have|use|using|try|trying|tried|buy|buying|bought|order|ordering|ordered"
+          r"|start|starting|open|opening)")
+_OBJECT = r"(?:(?:him|her|them|the|your|some|my|our|his|their)(?: \w+)? )?"
+
+
+def named_as_product(text, name, kind="plain") -> list:
+    """Card #1740, review round 2: [(start, end)] of each place the text names this product as
+    a product, never as an everyday phrase. Written with the name's own capitals ("Heart
+    Health", "Vitamin D Syntropy"), a one-word name inside a sentence and not at its start,
+    or after a word for taking it ("take reverse age", "give her vitamin d syntropy").
+    "improve my heart health", "can vitamin D help" and "sleep deprivation" name nothing.
+    The gate's own test (asked_about) must agree as well.
+
+    Card #1791: `kind` "generic" is a nutrient or everyday name ("Vitamin D", "CoQ10",
+    "Sleep"): only its own capitals count, never after a taking word, so "Can I take vitamin
+    d" names nothing. `kind` "distinctive" is a one-word name no visitor writes for anything
+    else ("Microbiome"): any case counts, anywhere, as a whole word, with no asked_about."""
+    raw = str(text or "").replace("\u2122", "")
+    words = [w for w in re.split(r"[\s-]+", str(name or "").replace("\u2122", "").strip()) if w]
+    if not words:
+        return []
+    body = r"[\s-]*".join(map(re.escape, words))
+    if kind == "capitals":
+        # Round 2 on the branch, fourth pass: no everyday word, so its own capitals anywhere,
+        # as a whole word ("Curcumin may help."), with no asked_about.
+        return sorted({m.span() for m in re.finditer(r"(?<![\w-])" + body + r"(?![\w-])", raw)})
+    if kind == "distinctive":
+        # No everyday phrase to tell apart, so no asked_about: "Microbiome while nursing?"
+        return sorted({m.span() for m in re.finditer(r"(?i)(?<![\w-])" + body + r"(?![\w-])", raw)})
+    plain_one = len(words) == 1 and not any(c.isupper() for c in words[0][1:]) and not any(c.isdigit() for c in words[0])
+    extra = []
+    if plain_one and words[0][:1].isupper():
+        # Round 2 on the branch, second pass: a one-word name in its own capitals, in bold
+        # ("**Curcumin**") or opening a question about it ("Curcumin: is it safe", "Curcumin,
+        # is it ok?"). "Energy is low" stays an everyday word.
+        # A bold heading ("**Sleep**:", "**Sleep:**") is a topic, not the product.
+        extra += [m.span(1) for m in re.finditer(r"(?<![\w-])[*_]+(" + body + r")[*_]+(?![*_])(?!\s*:)", raw)]
+        extra += [m.span(1) for m in re.finditer(
+            r"(?:^|[.!?\n]\s*)[\"'\u201c*_]*(" + body + r")[*_]*(?=\s*\?|\s*[:,]?\s+(?:is|are)\s+(?:it|they|this)\b"
+            r"|\s*[:,]?\s+(?:safe|ok|okay|good)\b)", raw)]
+    if not asked_about(raw, " ".join(words)):
+        return sorted(set(extra))
+    end = _WORD_ONLY if len(words) == 1 else r"(?!\w)"
+    spans = []
+    if any(c.isupper() for c in "".join(words)):
+        w0 = words[0]
+        # Round 2 on the branch: a one-word name with capitals or digits past its first letter
+        # ("CoQ10") is never an everyday word, so it counts at the start of a sentence too.
+        own = len(words) == 1 and (any(c.isupper() for c in w0[1:]) or any(c.isdigit() for c in w0))
+        lead = r"(?<![\w-])" if (len(words) > 1 or own) else r"(?<=[\w,\"'\u2019] )[\"'\u201c]?"
+        spans += [m.span() for m in re.finditer(lead + "(" + body + ")" + end, raw)]
+    if kind != "generic":
+        spans += [m.span(1) for m in re.finditer(r"(?i)\b" + _TAKEN + " " + _OBJECT + "(" + body + ")" + end, raw)]
+    return sorted(set(spans + extra))
 
 
 GATE_AGAIN = ("Write that answer again in full. It named a product that may not be named for this visitor: {names}. "

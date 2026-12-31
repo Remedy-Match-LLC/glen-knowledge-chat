@@ -81,6 +81,13 @@ def chat(appmod, monkeypatch):  # noqa: F811
     return appmod
 
 
+
+def _less_safety(text):
+    """Card #1791, round 2: every gated answer ends with the safety line, once. The text
+    without it, after checking that."""
+    assert text.count(al.SAFETY_LINE) == 1 and text.endswith("\n\n" + al.SAFETY_LINE), text
+    return text[:-len("\n\n" + al.SAFETY_LINE)]
+
 def _once(text, line):
     return text.count(line) == 1 and f"\n\n{line}" in "\n\n" + text
 
@@ -152,7 +159,8 @@ def test_log_4161_gets_no_refusal_and_the_contact_lines_once(chat, route):
     whole = text + json.dumps([e for e in events if "token" not in e])
     assert not [r for r in REFUSALS if r.lower() in text.lower()], text
     assert not [n for n in NAMES if n in whole], whole
-    assert GENERAL in text
+    # Card #1740: it names Microbiome, so the model's own text is not shown at all.
+    assert GENERAL not in text
     for line in al.CONTACT_LINES:
         assert _once(text, line), text
     for line in (*al.NURSING_LINES, al.AGE_WEIGHT_LINE):
@@ -170,7 +178,9 @@ def test_a_nursing_question_gets_2a_the_age_line_and_the_contacts(chat, route):
         assert _once(text, line), text
     tail = "\n\n".join((*two_a, age, *contacts))
     assert tail in text                                      # in order, each its own paragraph
-    assert GENERAL in text and not [n for n in NAMES if n in text]
+    # Card #1740, blind review of e738ca3e: the draft names Microbiome, so none of the
+    # model's prose is shown, its general advice included.
+    assert GENERAL not in text and not [n for n in NAMES if n in text]
     assert not [r for r in REFUSALS if r.lower() in text.lower()]
 
 
@@ -231,8 +241,9 @@ def test_streamed_and_non_streamed_match(chat, q, shows):
 
 def test_the_lines_go_before_the_follow_up_markers(chat):
     barred = chat._not_for_children(LOG_4161, [])
-    out = chat._without_barred("Rest early.\n\n⟦CHIPS⟧[]", barred, LOG_4161)
-    assert out.index(al.CONTACT_LINES[1]) < out.index("⟦")
+    # The fireside hook is the one marker a gated answer keeps (blind review round 3).
+    out = chat._without_barred("Rest early.\n\n⟦HOOK⟧", barred, LOG_4161)
+    assert out.index(al.CONTACT_LINES[1]) < out.index("⟦HOOK⟧")
 
 
 def test_no_line_is_added_outside_the_gate(chat):
@@ -267,7 +278,7 @@ def test_a_slow_answer_cut_to_whole_sentences_still_ends_with_the_lines_once(app
         out = "".join(a._client_tokens(NURSING, [], limit=12, **call))
     assert "And then" not in out
     assert out == "Rest helps. Magnesium too.\n\n" + "\n\n".join(
-        (*al.NURSING_LINES, al.AGE_WEIGHT_LINE, *al.CONTACT_LINES))
+        (*al.NURSING_LINES, al.AGE_WEIGHT_LINE, *al.CONTACT_LINES, al.SAFETY_LINE))     # card #1791
 
 
 @pytest.mark.parametrize("route", ["client", "invoice"])
@@ -391,6 +402,21 @@ def test_log_4161_s_exact_answer_loses_its_refusals_and_keeps_the_rest(chat, mon
     for gone in ("I can't give you guidance for your toddler.", "is cleared for young children",
                  "won't name, link, or recommend"):
         assert gone not in text, text
+    # Card #1740: LOG_4161 names Microbiome, so none of the model's text is shown, the
+    # pediatrician sentence included. The filter itself still leaves it (next test).
+    assert "pediatrician" not in text and "I'm here to help" not in text, text
+    for line in al.CONTACT_LINES:
+        assert _once(text, line), text
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_the_filter_leaves_the_pediatrician_sentence_when_no_product_is_named(chat, monkeypatch, route):
+    _model_says(chat, monkeypatch, REFUSAL_4161)
+    # Card #1791: a capsule word would bring the children's paragraph, so this asks without one.
+    text, _ = _events(_post(chat, route, "My toddler is a picky eater. What can I do for his tummy?"))
+    for gone in ("I can't give you guidance for your toddler.", "is cleared for young children",
+                 "won't name, link, or recommend"):
+        assert gone not in text, text
     # The pediatrician sentence is the rule's to prevent, never the filter's to cut.
     assert text.startswith("Please talk with your pediatrician about safe options for your child's health.\n\n"
                            "If you have questions about your own health, I'm here to help.")
@@ -399,7 +425,9 @@ def test_log_4161_s_exact_answer_loses_its_refusals_and_keeps_the_rest(chat, mon
 
 
 def test_the_code_written_doctor_line_and_a_caution_survive_under_the_gate(chat):
-    barred = chat._not_for_children(LOG_4161, [])
+    # A question naming no product, and no capsule word (card #1791): card #1740 leaves the
+    # answer to the filter.
+    barred = chat._not_for_children("My toddler is a picky eater. What can I do for his tummy?", [])
     text = ("Please check with your doctor before using any product or device for this.\n\n"
             "Do not use if you are pregnant or breastfeeding. It is not for children.\n\n"
             "I can't recommend any remedy.")
@@ -407,6 +435,11 @@ def test_the_code_written_doctor_line_and_a_caution_survive_under_the_gate(chat)
     assert out.startswith("Please check with your doctor before using any product or device for this.\n\n"
                           "Do not use if you are pregnant or breastfeeding. It is not for children.\n\n" + al.CONTACT_LINES[0])
     assert "I can't recommend any remedy." not in out and out.count(al.CONTACT_LINES[1]) == 1
+    # Naming Microbiome (card #1740): code's doctor line stays, the rest goes. LOG_4161 asks
+    # about capsules for a toddler, so the children's paragraph comes first (card #1791).
+    out = chat._with_gate_tail(text, chat._not_for_children(LOG_4161, []))
+    assert out == al.titration_block() + "\n\n" + "Please check with your doctor before using any product or device for this.\n\n" + "\n\n".join(
+        al.CONTACT_LINES) + "\n\n" + al.SAFETY_LINE, out
 
 
 def test_outside_the_gate_nothing_is_taken_out(chat):
@@ -433,7 +466,7 @@ def test_a_nursing_visitor_with_a_product_allowed_gets_no_2a(chat):
     barred = chat._not_for_children(NURSING, [])
     barred.allowed = ["Microbiome"]
     out = chat._with_gate_tail("Rest early.", barred)
-    assert out == "Rest early."
+    assert out == "Rest early.\n\n" + al.SAFETY_LINE           # card #1791: on every gated answer
     assert al.gate_tail("nursing", allowed=("Microbiome",)) == []
     assert al.gate_tail("nursing", allowed=("Microbiome",), cautions=("Do not use if breastfeeding.",)) == []
 
@@ -454,7 +487,7 @@ def test_the_block_is_once_and_in_order_whatever_the_answer_held(chat, answer):
         assert out.count(line) == 1, out
     assert block in out and out.startswith("Rest early.")
     visible = out.split("\u27e6")[0].rstrip()
-    assert visible.endswith(block)
+    assert visible.endswith(block + "\n\n" + al.SAFETY_LINE)
     assert again == out
 
 
@@ -489,7 +522,9 @@ def test_a_caution_already_in_the_answer_stays_where_it_is(chat):
     lead = "The caution on the product page for Reverse AGE is:"
     answer = lead + "\n\n" + caution + "\n\nRest early."
     out = chat._with_gate_tail(answer, barred)
-    assert out.startswith(lead + "\n\n" + caution + "\n\nRest early.\n\n" + al.CONTACT_LINES[0]), out
+    # Card #1791, round 2: the answer's own words never keep it, so the model's sentence goes
+    # and the quoted caution stays where it was, under its lead line.
+    assert out == lead + "\n\n" + caution + "\n\n" + "\n\n".join(al.CONTACT_LINES) + "\n\n" + al.SAFETY_LINE, out
     assert out.count(caution) == 1
     assert chat._with_gate_tail(out, barred) == out
 
@@ -546,7 +581,7 @@ def test_two_passes_on_different_turns_never_show_2a_with_the_caution(chat, firs
     assert al.NURSING_LINES[0] not in text and al.AGE_WEIGHT_LINE not in text, text
     for line in al.CONTACT_LINES:
         assert text.count(line) == 1, text
-    assert text.endswith("\n\n".join(al.CONTACT_LINES))
+    assert _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES))
 
 
 @pytest.mark.parametrize("order", [(KID, NURSE_ENERGY), (NURSE_ENERGY, KID)])
@@ -561,7 +596,7 @@ def test_two_passes_child_then_nursing_and_back_keep_each_line_once(chat, order)
         assert text.count(line) == 1, text
     last = chat._not_for_children(order[1], [])
     assert (al.NURSING_LINES[0] in text) is (last.kind == "nursing"), text
-    assert text.endswith("\n\n".join(al.CONTACT_LINES))
+    assert _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES))
 
 
 def _sustain_holds_breast_support(chat, monkeypatch):
@@ -613,7 +648,9 @@ def test_the_cut_of_other_cautions_spares_a_kept_one_that_holds_them(chat, monke
     assert inner in caution                                       # the case: one inside the other
     out = chat._without_barred(lead + "\n\n" + caution + "\n\nRest when you can.", barred, q)
     assert out.count(caution) == 1, out
-    assert out.startswith(lead + "\n\n" + caution + "\n\nRest when you can.\n\n" + al.CONTACT_LINES[0]), out
+    # Card #1791, round 2: the answer's own words never keep it, so the model's sentence goes.
+    assert out.startswith(lead + "\n\n" + caution + "\n\n" + al.CONTACT_LINES[0]), out
+    assert "Rest when you can." not in out, out
     # Naming Breast Support too makes the cut run: its caution goes, except inside Sustain's.
     out = chat._without_barred(lead + "\n\n" + caution + "\n\nBreast Support may also help.", barred, q)
     assert "Breast Support may also help" not in out, out
@@ -669,7 +706,7 @@ def test_heart_health_s_caution_quoted_any_way_shows_once(chat, quote):
     out = chat._with_gate_tail("The caution on the product page for Heart Health is:\n\n" + shown + "\n\nRest.", barred)
     assert chat._shown_norm(out).count(chat._shown_norm(caution)) == 1, out
     assert out.count(rest.split(". ")[1]) == 1 and al.NURSING_LINES[0] not in out
-    assert out.endswith("\n\n".join(al.CONTACT_LINES))
+    assert _less_safety(out).endswith("\n\n".join(al.CONTACT_LINES))
 
 
 # ── round 6: the fixed lines never go back to the model ──────────────────────
@@ -729,6 +766,8 @@ def test_the_catalog_chats_send_no_fixed_line_back(chat, monkeypatch, route):
 
 def test_the_fireside_transcript_sent_back_has_no_fixed_line(chat, calls, monkeypatch):
     monkeypatch.setattr(chat, "FIRESIDE_ENABLED", True)
+    # A reply that names no product, so the model's text is kept and goes back (card #1740).
+    monkeypatch.setitem(globals(), "MODEL", GENERAL)
     c = chat.app.test_client()
     _events(c.post("/begin/fireside/agent", json={"message": NURSING}))
     _events(c.post("/begin/fireside/agent", json={"message": "and what else?"}))
@@ -930,7 +969,7 @@ def test_the_reload_case_logged_turns_give_the_caution_and_no_fixed_line_reaches
     text, _ = _events(r)
     caution = chat._PRODUCTS["products"]["thermogenesis"]["warning"].strip()
     assert caution in text and not _shows_2a(text) and al.AGE_WEIGHT_LINE not in text, text
-    assert text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    assert _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES)), text
     to_model = [m for kw in sent for m in kw.get("messages") or []]
     assert any("Thermogenesis" in str(m.get("content")) for m in to_model)       # the logged turn went
     for kw in sent:
@@ -944,7 +983,7 @@ def test_no_request_context_means_no_2a(chat):
     barred = chat._not_for_children(NURSE_ENERGY, [])
     assert chat._2a_withheld_by_route() is True
     out = chat._without_barred("Rest early.", barred, NURSE_ENERGY)
-    assert not _shows_2a(out) and out.endswith("\n\n".join(al.CONTACT_LINES)), out
+    assert not _shows_2a(out) and _less_safety(out).endswith("\n\n".join(al.CONTACT_LINES)), out
     with chat.app.test_request_context():
         assert _shows_2a(chat._without_barred("Rest early.", barred, NURSE_ENERGY))
 
@@ -969,7 +1008,7 @@ def test_a_failed_gate_events_history_read_means_no_2a(chat):
     events = [chat.sse({"token": "Rest early."})]
     with chat.app.test_request_context():
         got = _events_text(chat._gate_events(iter(events), NURSE_ENERGY, down))
-    assert not _shows_2a(got) and got.endswith("\n\n".join(al.CONTACT_LINES)), got
+    assert not _shows_2a(got) and _less_safety(got).endswith("\n\n".join(al.CONTACT_LINES)), got
     with chat.app.test_request_context():
         got = _events_text(chat._gate_events(iter(events), NURSE_ENERGY, []))
     assert _shows_2a(got), got
@@ -987,7 +1026,7 @@ REVERSE_AGE_ON_LABEL = "Bottle label: Reverse AGE"
 def _caution_no_2a(chat, text, slug="reverse-age"):
     caution = chat._PRODUCTS["products"][slug]["warning"].strip()
     return text.count(caution) == 1 and not _shows_2a(text) and al.AGE_WEIGHT_LINE not in text \
-        and text.endswith("\n\n".join(al.CONTACT_LINES))
+        and _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES))
 
 
 def _upload(chat, monkeypatch, read):
@@ -1025,7 +1064,7 @@ def test_an_upload_reading_a_reverse_age_label_gives_its_caution_and_no_2a(chat,
 def test_an_upload_with_no_text_means_no_2a(chat, monkeypatch, read):
     _upload(chat, monkeypatch, read)
     text, _ = _events(_post_chat(chat, images=["data:image/png;base64,AAAA"], images_consented=True))
-    assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    assert not _shows_2a(text) and _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES)), text
 
 
 def test_a_memory_note_naming_reverse_age_gives_its_caution_and_no_2a(chat, monkeypatch):
@@ -1044,7 +1083,7 @@ def test_an_unreadable_memory_means_no_2a(chat, monkeypatch):
         raise RuntimeError("db down")
     monkeypatch.setattr(chat.ash_ally.ash_map, "get", down)
     text, _ = _events(_post_chat(chat))
-    assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    assert not _shows_2a(text) and _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES)), text
 
 
 def test_portal_page_details_naming_reverse_age_give_its_caution_and_no_2a(chat, monkeypatch):
@@ -1099,14 +1138,14 @@ def test_an_upload_in_an_earlier_turn_of_the_session_means_no_2a(chat, monkeypat
         "history": [{"role": "user", "content": "what is this?"}, {"role": "assistant", "content": "It is a label."}]})
     text, _ = _events(r)
     assert _shows_2a(text) is shows, text
-    assert text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    assert _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES)), text
 
 
 def test_the_portal_attached_mark_in_history_means_no_2a(chat, monkeypatch):
     history = [{"role": "user", "content": "What does this say?\n[Attached: label.jpg]"},
                {"role": "assistant", "content": "It lists the ingredients."}]
     text, _ = _events(_post(chat, "portal", NURSE_ENERGY, history))
-    assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    assert not _shows_2a(text) and _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES)), text
     text, _ = _events(_post(chat, "portal", NURSE_ENERGY, [history[1]]))
     assert _shows_2a(text), text
 
@@ -1249,7 +1288,7 @@ def test_a_child_and_nursing_question_gets_the_caution_of_a_concierge_purchase(c
             "query": NURSING_A_BABY, "bought_slug": bought, "history": [{"role": "user", "content": "hello"}]})
         text, _ = _events(r)
         assert (text.count(caution) == 1) is has, text
-        assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+        assert not _shows_2a(text) and _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES)), text
 
 
 @pytest.mark.parametrize("summary,caution_slug", [("She takes Reverse AGE daily.", "reverse-age"),
@@ -1269,7 +1308,7 @@ def test_a_memory_found_only_on_the_retry_is_read_for_2a(chat, monkeypatch, summ
     text, _ = _events(_post_chat(chat))
     assert len(reads) == 2, reads
     assert _shows_2a(text) is (caution_slug is None), text                  # card #1715
-    assert text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    assert _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES)), text
     if caution_slug:
         assert text.count(chat._PRODUCTS["products"][caution_slug]["warning"].strip()) == 1, text
 
@@ -1290,7 +1329,7 @@ def test_a_child_and_nursing_question_gets_the_caution_of_an_upload(chat, monkey
                                  images_consented=True))
     caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
     assert text.count(caution) == 1 and not _shows_2a(text), text
-    assert text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    assert _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES)), text
 
 
 # ── final round: a caution already shown is never cut at the stream's last pass ────────────
@@ -1320,4 +1359,4 @@ def test_a_caution_naming_other_products_is_shown_once_on_a_child_and_nursing_tu
         "session_id": f"final-{route}-{source}-{slug}", "history": [{"role": "user", "content": "hello"}], **extra})
     text, _ = _events(r)
     assert " ".join(text.split()).count(" ".join(caution.split())) == 1, text
-    assert not _shows_2a(text) and text.endswith("\n\n".join(al.CONTACT_LINES)), text
+    assert not _shows_2a(text) and _less_safety(text).endswith("\n\n".join(al.CONTACT_LINES)), text
