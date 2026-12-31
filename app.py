@@ -292,6 +292,7 @@ from dashboard import practitioner_slugs as _ps_signup
 from dashboard import ash_ally
 from dashboard import doctor_line as _doctor_line_mod
 from dashboard import caution_match as _caution_match
+from dashboard import ingredient_words as _ingredient_words
 from dashboard import child_nursing_allowlist as _allowlist
 from dashboard import no_vouching as _no_vouching
 from dashboard import capsule_rule as _capsule_rule
@@ -2651,6 +2652,41 @@ _SENTENCE_START_NAME_OK = re.compile(
     re.IGNORECASE)
 
 
+# "Does X contain Y?" names X only when Y is an ingredient (dashboard/ingredient_words.py):
+# "Does Perfect Skin contain ginkgo?" asks about the product, "Does Heart Health include
+# diet?" does not (contain-cue review round 3). The verb may be capitalised.
+_CONTAIN_AFTER = re.compile(r"\s+(?:contains?|includes?|ha(?:ve|s))\b", re.IGNORECASE)
+# Only "does", "do" or "did" straight before the name: "Is Perfect Skin contain..." and
+# "What Perfect Skin contain..." are not this question.
+_CONTAIN_BEFORE = re.compile(r"(?:^|[^\w'\u2019])(?:does|do|did)(?:n['\u2019]?t)?$",
+                             re.IGNORECASE)
+# Y runs to the end of its sentence. A full stop ends it only before a space or the end,
+# so "2.5 mg" reads on.
+# A blank line ends it too, but one line break does not: "Does Perfect Skin contain\nGinkgo?"
+_SENTENCE_END = re.compile(r"[?!]|\.(?=\s|$)|\n\s*\n")
+
+
+def _contain_question(text, start, end, products) -> bool:
+    """True for "Does X contain/include/have Y" where Y is an ingredient."""
+    verb = _CONTAIN_AFTER.match(text, end)
+    if not verb:
+        return False
+    # Step back over the spaces before the name, then read only the word before them.
+    i = start
+    while i > 0 and text[i - 1].isspace():
+        i -= 1
+    if not _CONTAIN_BEFORE.search(text[max(0, i - 12):i]):
+        return False
+    # Bounded, so many candidates in one long message stay linear.
+    limit = min(len(text), verb.end() + _ingredient_words.MAX_CHARS)
+    stop = _SENTENCE_END.search(text, verb.end(), limit)
+    # One character past the limit, so a word cut there is seen as cut.
+    rest = text[verb.end():stop.start() if stop else limit + 1]
+    if products is None:
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+    return _ingredient_words.holds_an_ingredient(rest, products)
+
+
 def _TITLE_CASED(text: str) -> bool:
     """Most words capitalised, so a capital says nothing about a name."""
     words = re.findall(r"[A-Za-z]{2,}", text)
@@ -2668,7 +2704,8 @@ _AFTER_NAME_OK = re.compile(
 # out, so "reverse age per year" is still an ordinary phrase.
 
 
-def _has_product_cue(text: str, start: int, end: int, strict: bool = False) -> bool:
+def _has_product_cue(text: str, start: int, end: int, strict: bool = False,
+                     contain: bool = False, products=None) -> bool:
     """True when the words beside a lowercase product name read as asking about the
     product: "how much clear the way should I take", "clear the way dose", "is clear the
     way safe". "Can I clear the way for my lymph" and "about reverse age discrimination"
@@ -2677,6 +2714,10 @@ def _has_product_cue(text: str, start: int, end: int, strict: bool = False) -> b
     # microbiome?" asks about biology and does not (review round 3, 2026-10-13). Kept to
     # those names, so "reverse age per year" stays an ordinary phrase.
     after = text[end:end + 20]
+    # "Does X contain <ingredient>?" (_contain_question), on the title-cased path and the
+    # strict path only.
+    if (strict or contain) and _contain_question(text, start, end, products):
+        return True
     if not (_AFTER_NAME_OK.search(after) or (strict and re.match(r"^\s*per\b", after, re.I))):
         return False
     before = _PRODUCT_CUE_BEFORE.search(text[max(0, start - 24):start])
@@ -2824,7 +2865,8 @@ def _named_product_spans(query_text: str, products: dict) -> dict:
             (mi for mi in re.finditer(pattern, query_text) if _own(mi)), None)
         if slug in _ALWAYS_CUE_NAMES:
             m = next((mi for mi in re.finditer(pattern, query_text, re.IGNORECASE)
-                      if _own(mi) and _has_product_cue(query_text, *mi.span(), strict=True)), None)
+                      if _own(mi) and _has_product_cue(query_text, *mi.span(), strict=True,
+                                                      products=products)), None)
         elif slug in _SENTENCE_START_CUE_NAMES:
             # Only the first matches are read: each one slices the text, and "Clarity? "
             # 5,000 times took 17 s (review round 3, 2026-10-26).
@@ -2839,7 +2881,9 @@ def _named_product_spans(query_text: str, products: dict) -> dict:
             m = next((mi for mi in _cased
                       if _own(mi) and ((not _title
                                         and not _SENTENCE_START.search(query_text[:mi.start()]))
-                                       or _has_product_cue(query_text, *mi.span()))), None)
+                                       or _has_product_cue(query_text, *mi.span(),
+                                                           contain=True,
+                                                           products=products))), None)
             # For those also in _CUE_NAMES (Moisturize): a sentence-start name followed by
             # "'s" or by a product word that ends the clause ("Moisturize's dose?",
             # "Moisturize supplement?"), the name as the whole message ("Moisturize?"), and
@@ -5167,10 +5211,16 @@ def _mat_caution_for(query_text, answer_text="", prior_user_turns=None, last_rep
     try:
         products = (_PRODUCTS or {}).get("products", {}) or {}
         said = [t for t in (prior_user_turns or []) if isinstance(t, str)][-6:]
+        # A carried safety caution is never ended by a product match: a question naming
+        # another product keeps the caution the visitor's earlier turns brought in. Only
+        # setting the mat aside in so many words ends it (_mat_caution.dismissed).
+        # An answer that names the mat always carries its caution.
+        if (_mat_set_aside(query_text, said, last_reply)
+                and not _mat_caution.mentioned(answer_text)):
+            return ""
         mat = _mat_caution.named(query_text) or _mat_caution.named(answer_text)
-        if not mat and (any(_mat_caution.mentioned(t) for t in [query_text, answer_text, last_reply] + said[-1:])
-                        or (not _named_product_spans(query_text, products)
-                            and any(_mat_caution.mentioned(t) for t in said[-3:]))):
+        if not mat and any(_mat_caution.mentioned(t) for t in
+                           [query_text, answer_text, last_reply] + said[-3:]):
             mat = (_mat_caution.MINI, None)
         pr = products.get(mat[0]) or {} if mat else {}
         caution = _subject_text(pr.get("warning") or "") if pr.get("chat_caution") else ""
@@ -5191,6 +5241,22 @@ def _mat_caution_for(query_text, answer_text="", prior_user_turns=None, last_rep
     except Exception as e:  # noqa: BLE001 - never break chat
         print(f"[chat] mat caution skipped: {e!r}", flush=True)
     return ""
+
+
+def _mat_set_aside(query_text, said, last_reply="") -> bool:
+    """The visitor set the mat aside in so many words, in this message or after they last
+    named it. A question that names the mat again brings it back, and so does our own last
+    reply naming it after an earlier dismissal."""
+    if _mat_caution.dismissed(query_text):
+        return True
+    if _mat_caution.mentioned(query_text) or _mat_caution.mentioned(last_reply):
+        return False
+    for t in reversed([str(x or "") for x in said]):
+        if _mat_caution.dismissed(t):
+            return True
+        if _mat_caution.mentioned(t):
+            return False
+    return False
 
 
 def _mat_caution_tail(query_text, answer_text, prior_user_turns=None, last_reply="") -> str:
@@ -7233,16 +7299,18 @@ def _mat_was_the_subject(said, last, products, names_only=False, seen=None) -> b
     when the visitor lists it beside a medicine ("I take warfarin and Bone Builder")."""
     seen = seen or _mat_caution.may_be_the_mat
     for text in reversed(said):
-        other = _other_product_at(text, products)
         if names_only and _mat_caution.needs_doctor(_mat_caution.stated(text)):
             if seen(text):
-                return True
+                return not _mat_caution.dismissed(text)
             continue
         if seen(text):
-            # "Forget the Kloud, tell me about Bone Builder": the later name is the subject.
-            return (bool(_mat_caution.named(text)) or not _mat_caution.other_maker(text)) and other <= _mat_caution.last_mention(text)
-        if other >= 0 or (_mat_caution.another_remedy(text) and not seen(last)
-                          if names_only else _mat_caution.something_else(text)):
+            # "Forget the Kloud", alone or before another name, sets it aside in so many
+            # words. A product named after the mat without that does not end it: a product
+            # match never ends a carried safety caution.
+            return ((bool(_mat_caution.named(text)) or not _mat_caution.other_maker(text))
+                    and not _mat_caution.dismissed(text))
+        if (_mat_caution.another_remedy(text) and not seen(last)
+                if names_only else _mat_caution.something_else(text)):
             return False
     return seen(last)
 

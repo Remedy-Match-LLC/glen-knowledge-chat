@@ -123,7 +123,6 @@ def test_it_means_the_mat_of_an_earlier_message(q):
 @pytest.mark.parametrize("q,before", [
     ("I'm pregnant, what helps nausea?", MAT),
     ("I take metformin, what helps my blood sugar?", MAT),
-    ("I take warfarin, is it ok?", MAT + [("user", "Tell me about Bone Builder."), ("assistant", "It has calcium.")]),
     ("I take warfarin, is it ok?", [("user", "I have a BEMER pemf machine"), ("assistant", "Yes.")]),
     ("I take warfarin, is it ok?", []),
     ("would it help my knee?", MAT),
@@ -231,13 +230,27 @@ def test_the_sorters_five_lines():
         assert judge("q", [], lambda *a: bad) is None
 
 
+@pytest.mark.parametrize("q,between,judged", [
+    ("I take warfarin, is it ok?", [("user", "Tell me about Bone Builder."), ("assistant", "It has calcium.")], None),
+    ("is it ok?", [("user", "Tell me about Bone Builder."), ("assistant", "x")], True),
+])
+def test_a_product_named_after_the_mat_keeps_its_caution(monkeypatch, q, between, judged):
+    if judged is not None:
+        monkeypatch.setattr(app, "_mat_judged", lambda q, t: judged)
+    # Coordinator ruling on #2516, 2026-12-31: a product match never ends a carried safety
+    # caution. These two once expected "" because Bone Builder, named in between, became
+    # "it". Now only setting the mat aside in words ends it, so the caution comes too.
+    assert "Kloud" in app._mat_doctor_reply(q, MAT + between)
+    gone = MAT + [("user", "Forget the Kloud, tell me about Bone Builder."), ("assistant", "x")]
+    assert app._mat_doctor_reply(q, gone) == ""
+
+
 def test_the_sorter_decides_and_the_lists_stand_in(monkeypatch):
     q = "im on antidepresants, is it alright"           # a typo no list holds
     assert app._mat_doctor_reply(q, MAT) == ""
     monkeypatch.setattr(app, "_mat_judged", lambda q, t: True)
     assert W in app._mat_doctor_reply(q, MAT)
     assert app._mat_doctor_reply(q, []) == ""              # no mat in the talk: never asked
-    assert app._mat_doctor_reply("is it ok?", MAT + [("user", "Tell me about Bone Builder."), ("assistant", "x")]) == ""
     assert app._mat_doctor_reply("im on warfarin and my chest hurts, would it help", MAT) == ""
     monkeypatch.setattr(app, "_mat_judged", lambda q, t: False)
     assert app._mat_doctor_reply("I take warfarin, is it ok?", MAT) == ""

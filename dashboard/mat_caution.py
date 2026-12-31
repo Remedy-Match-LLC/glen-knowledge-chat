@@ -185,6 +185,82 @@ def last_mention(text):
     return max([m.start() for rx in (_NAME, _PEMF, _SIZE_ONLY) for m in rx.finditer(text or "")] or [-1])
 
 
+# The visitor sets the mat aside in so many words: "Forget the Kloud, tell me about Bone
+# Builder". Only this ends talk of the mat; naming another product does not (coordinator
+# ruling on #2516, 2026-12-31: a product match never ends a carried safety caution).
+# Kept narrow on purpose, because a false dismissal drops a safety caution. The words must
+# open a clause as an instruction, so "Don't ever forget the Kloud" and "Should I skip the
+# mat?" are not dismissals, and the clause must not end as a question.
+_DISMISSED = re.compile(
+    r"\b(?:forget|never\s*mind|nevermind|skip|ignore|drop|enough\s+(?:about|of)|"
+    r"instead\s+of|rather\s+than)\s+(?:about\s+)?"
+    r"(?:the\s+|that\s+|my\s+|your\s+|this\s+)?(?:kloud|pemf|mats?)\b", re.I)
+# Before the dismissal, its sentence may hold only these: "Okay, forget the Kloud", "So
+# never mind the mat". Any other word ("If I ever say, forget the Kloud", "I would never,
+# ever, ignore the mat") and it is not taken as an instruction.
+_OPENERS_ONLY = re.compile(
+    r"(?:[\s,;:(\-]|\b(?:ok|okay|so|actually|please|well|oh|alright|now|and|but|then|hey|"
+    r"um|right|fine|thanks)\b)*", re.I)
+_SENTENCE_STOP = re.compile(r"[!?]|\.(?=\s|$)")
+
+
+def dismissed(text):
+    """The text sets the mat aside in so many words, and does not name it again after.
+    The whole sentence must have that shape: opener words, the dismissal, then nothing or
+    a turn to something else ("tell me about Bone Builder"). Anything else in it, such as
+    "if it is unsafe" or a question, and the caution stays."""
+    text = text or ""
+    last = last_mention(text)
+    return any(last < m.end() and _opens_a_clause(text, m.start())
+               and _turns_away(text, m.end())
+               for m in _DISMISSED.finditer(text))
+
+
+def _opens_a_clause(text, at):
+    """Only opener words stand between the start of the sentence and `at`. Read back 200
+    characters at most; a longer run is not taken as an instruction."""
+    before = text[max(0, at - 200):at]
+    stops = list(_SENTENCE_STOP.finditer(before))
+    if stops:
+        before = before[stops[-1].end():]
+    elif at > 200:
+        return False
+    return bool(_OPENERS_ONLY.fullmatch(before))
+
+
+# A full stop inside a number ("2.5 mg") does not end the sentence. A line break does not
+# either: "Forget the Kloud,\ndoes it contain ginkgo?" is one question.
+_SENTENCE_END = re.compile(r"[!?]|\.(?=\s|$)")
+# What may follow the dismissal in its sentence: nothing, or a turn to something else.
+_TURN_AWAY = re.compile(
+    r"\s*(?:[,;:\-]\s*)?(?:(?:(?:and|so|just|please|now|instead|then)\s+)*"
+    r"(?:tell\s+me\s+about|let['\u2019]?s\s+(?:talk\s+about|discuss|look\s+at)|talk\s+about|"
+    r"i\s+(?:want|wanted|meant|mean)(?:\s+to\s+(?:ask|know))?\s+about|"
+    r"i['\u2019]?m\s+asking\s+about|back\s+to|(?:moving\s+)?on\s+to)\s+[^,;:]*)?\s*", re.I)
+
+
+# A turn back to the mat's safety, by pronoun or subject, is no turn away: "Never mind the
+# mat, tell me whether it is safe with my pacemaker."
+_STILL_THE_MAT = re.compile(
+    r"\b(?:it|its|that|this|them|safe|safely|safety|unsafe|risk\w*|danger\w*|caution\w*|"
+    r"warn\w*|harm\w*|pacemaker\w*|defibrillator\w*|implant\w*|pregnan\w*|surgery|"
+    r"transplant\w*|doctor\w*|side\s+effects?)\b", re.I)
+
+
+def _turns_away(text, at):
+    """The sentence ends within 200 characters, not as a question, and holds nothing but a
+    turn to another topic after the dismissal. Bounded, so many candidates stay linear."""
+    window = text[at:at + 200]
+    end = _SENTENCE_END.search(window)
+    if end:
+        if end.group() == "?":
+            return False
+        window = window[:end.start()]
+    elif len(text) > at + 200:
+        return False
+    return bool(_TURN_AWAY.fullmatch(window)) and not _STILL_THE_MAT.search(window)
+
+
 def other_maker(text):
     return bool(_OTHER_MAKER.search(text or ""))
 
