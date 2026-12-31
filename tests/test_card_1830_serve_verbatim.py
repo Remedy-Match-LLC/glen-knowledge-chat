@@ -1,0 +1,322 @@
+"""Card 1830: an opted-in clinical-qa record is served as written (dashboard/verbatim_answers.py).
+
+Live, the chemotherapy record was quoted in part, then extended with the model's own prose,
+claims of effect, a link from Angiostasis to AngiogenX and an invented Sources entry (logs
+4222-4226). These tests use that record's text, a fake index and a model client that fails
+the test if it is called.
+"""
+import json
+from types import SimpleNamespace
+
+import pytest
+
+import app
+from dashboard import verbatim_answers as va
+
+QUESTION = ("A client has refused chemotherapy and radiation for breast cancer and is fighting "
+            "recurrence holistically. Is this a reasonable approach?")
+BODY = ("The client is choosing the path I would choose if it were me. That choice belongs to her "
+        "in consultation with her oncology team, and I support her whichever path she elects. "
+        "Dr. Glen supports people pursuing a holistic, terrain-based path to self-healing. This is "
+        "general wellness education and does not diagnose, treat, or replace oncology care. For "
+        "general terrain support, an Accelerated Self Healing program could include Biofield "
+        "Analysis to personalize the protocol, plus foundational terrain-supporting "
+        "phytonutrients: B17 Syntropy, Apoptosis, Angiostasis (dose and cautions on its product "
+        "page), Breast Support, and Phytolacca Oil (topical lymphatic support; for external use "
+        "only). B17 Syntropy and Breast Support both contain amygdalin, so check the total amount "
+        "and the cautions on each product page.")
+REC_ID = "qa-record-under-test"
+
+
+def _meta(**extra):
+    m = {"type": "clinical-qa", "priority": "authoritative", "question": QUESTION,
+         "text": f"QUESTION: {QUESTION}\n\nANSWER: {BODY}", "serve_verbatim": "true",
+         "_source_ns": "clinical-qa"}
+    m.update(extra)
+    return {k: v for k, v in m.items() if v is not None}
+
+
+class _Index:
+    """Answers the opted-in list (a filtered query) and the top clinical-qa match."""
+
+    def __init__(self, meta, score=0.93, top_id=REC_ID):
+        self.meta, self.score, self.top_id = meta, score, top_id
+
+    def query(self, vector=None, top_k=1, namespace="", include_metadata=True, filter=None):
+        rec = SimpleNamespace(id=REC_ID, score=self.score, metadata=dict(self.meta))
+        if filter is not None:
+            ok = str(self.meta.get("serve_verbatim") or "") == "true"
+            return SimpleNamespace(matches=[rec] if ok else [])
+        if self.top_id != REC_ID:
+            other = SimpleNamespace(id=self.top_id, score=0.95, metadata={"text": "other", "type": "clinical-qa"})
+            return SimpleNamespace(matches=[other, rec])
+        return SimpleNamespace(matches=[rec])
+
+
+class _ModelCalled(AssertionError):
+    pass
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """A model client that records every call and then fails it."""
+    calls = []
+
+    def _call(**kw):
+        calls.append(kw)
+        raise _ModelCalled("the model was called")
+
+    class _Msgs:
+        stream = staticmethod(_call)
+        create = staticmethod(_call)
+
+    monkeypatch.setattr(app._cl, "messages", _Msgs(), raising=False)
+    return calls
+
+
+@pytest.fixture
+def index(monkeypatch):
+    def use(meta, **kw):
+        monkeypatch.setattr(app, "_idx", _Index(meta, **kw))
+        app._VERBATIM_CACHE.update(at=0.0, questions={})
+    use(_meta())
+    yield use
+    app._VERBATIM_CACHE.update(at=0.0, questions={})
+
+
+@pytest.fixture
+def no_tail(monkeypatch):
+    monkeypatch.setattr(app, "_closing_lines", lambda *a, **k: "")
+
+
+VEC = [0.0] * 1536
+_IPS = iter(range(1, 250))
+
+
+def _post(path, body):
+    """A post from its own address, so these requests never use up the per-minute chat
+    allowance of the shared test address (_velocity_guard) for other test files."""
+    return app.app.test_client().post(path, json=body, buffered=True,
+                                      headers={"X-Forwarded-For": f"198.51.100.{next(_IPS)}"})
+
+
+# ── Served as written ─────────────────────────────────────────────────────────
+
+def test_opted_in_record_served_byte_exact(index, no_tail, model):
+    assert app._verbatim_reply(QUESTION, VEC) == BODY
+    assert model == []
+
+
+@pytest.mark.parametrize("asked", [
+    QUESTION.upper(), "  " + QUESTION.replace("?", "") + "  ",
+    QUESTION.replace("chemotherapy and radiation", "chemotherapy  and   radiation")])
+def test_a_re_ask_differing_only_in_case_spacing_or_punctuation_is_served(index, no_tail, asked):
+    assert app._verbatim_reply(asked, VEC) == BODY
+
+
+def test_closing_lines_follow_the_body(index, monkeypatch):
+    monkeypatch.setattr(app, "_closing_lines", lambda *a, **k: "\n\nCODE TAIL")
+    assert app._verbatim_reply(QUESTION, VEC) == BODY + "\n\nCODE TAIL"
+
+
+# ── No model call, on every route that answers ────────────────────────────────
+
+def _stub_retrieval(monkeypatch):
+    monkeypatch.setattr(app, "embed", lambda text: VEC)
+    one = [SimpleNamespace(id=REC_ID, score=0.93, metadata=_meta())]
+    monkeypatch.setattr(app, "query_all_namespaces", lambda vec: one)
+    monkeypatch.setattr(app, "_match_query_namespaces", lambda vec: one)
+    monkeypatch.setattr(app, "build_context", lambda matches: ("snippet text", []))
+    monkeypatch.setattr(app, "_is_gated_question", lambda *a, **k: False)
+    monkeypatch.setattr(app, "is_member", lambda *a, **k: True)
+
+
+def _tokens(resp):
+    out = []
+    for line in resp.get_data(as_text=True).splitlines():
+        if line.startswith("data: "):
+            p = json.loads(line[6:])
+            if "token" in p:
+                out.append(p["token"])
+            assert "error" not in p, p
+    return "".join(out)
+
+
+def test_chat_route_serves_the_body_with_no_model_call(index, model, monkeypatch):
+    _stub_retrieval(monkeypatch)
+    resp = _post("/chat", {"query": QUESTION, "level": "executive"})
+    said = _tokens(resp)
+    assert said.startswith(BODY), said[:300]
+    assert model == []
+    assert "Sources" not in said
+
+
+def test_full_answer_serves_the_body_with_no_model_call(index, model, monkeypatch):
+    _stub_retrieval(monkeypatch)
+    answer, sources, _n = app._generate_full_answer(QUESTION, "executive")
+    assert answer.startswith(BODY) and sources == [] and model == []
+
+
+def test_practitioner_assist_serves_the_body_with_no_model_call(index, model, monkeypatch):
+    _stub_retrieval(monkeypatch)
+    monkeypatch.setattr(app, "_practitioner_session_pid", lambda: "p1")
+    resp = _post("/api/practitioner/assist", {"query": QUESTION})
+    assert _tokens(resp).startswith(BODY) and model == []
+
+
+def test_scoped_reply_serves_it_for_remedy_match_concierge_and_reports(index, no_tail, model):
+    # Those routes reach it through _scoped_reply; the concierge passes the website's replies
+    # as safety_text, and any safety word there keeps the ordinary path.
+    assert app._scoped_reply(QUESTION, [], VEC) == BODY
+    assert app._scoped_reply(QUESTION, lambda: ([], False), VEC) == BODY
+    assert app._scoped_reply(QUESTION, [], VEC, safety_text="Is she pregnant?") == ""
+    assert model == []
+
+
+# ── Anything else keeps the ordinary path ─────────────────────────────────────
+
+@pytest.mark.parametrize("asked", [
+    "What helps with breast tenderness?",            # measured: the record was the top match
+    "Is chemotherapy a good idea?",
+    "My friend refused chemo for breast cancer, is that ok?",
+    QUESTION + " She is 70.",
+])
+def test_an_unrelated_or_reworded_question_is_not_served(index, no_tail, asked):
+    assert app._verbatim_reply(asked, VEC) == ""
+
+
+def test_an_unrelated_question_on_chat_reaches_the_model(index, model, monkeypatch):
+    _stub_retrieval(monkeypatch)
+    _post("/chat", {"query": "What helps with breast tenderness?",
+                                              "level": "executive"})
+    assert len(model) == 1
+
+
+def test_below_the_threshold_is_not_served(index, no_tail):
+    index(_meta(), score=app._VERBATIM_MIN_SCORE - 0.01)
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+def test_not_the_top_clinical_qa_match_is_not_served(index, no_tail):
+    index(_meta(), top_id="qa-some-other-record")
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+@pytest.mark.parametrize("turns", [
+    [("user", "My 8 year old daughter has breast lumps.")],
+    [("user", "She is on warfarin.")],
+    [("user", "I have chest pain right now.")],
+])
+def test_safety_words_in_the_conversation_keep_the_ordinary_path(index, no_tail, turns):
+    assert app._verbatim_reply(QUESTION, VEC, turns) == ""
+
+
+def test_an_upload_keeps_the_ordinary_path(index, no_tail):
+    assert app._verbatim_reply(QUESTION, VEC, uploaded=True) == ""
+    assert app._verbatim_reply(QUESTION, VEC, lambda: ([], True)) == ""
+
+
+def test_an_error_keeps_the_ordinary_path(index, no_tail, monkeypatch):
+    def _boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(app, "query_ns", _boom)
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+# ── Flag absent: unchanged ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("change", [
+    {"serve_verbatim": None}, {"serve_verbatim": "false"}, {"priority": "normal"}])
+def test_flag_absent_means_unchanged_behaviour(index, no_tail, model, monkeypatch, change):
+    index(_meta(**change))
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+    _stub_retrieval(monkeypatch)
+    _post("/chat", {"query": QUESTION, "level": "executive"})
+    assert len(model) == 1
+
+
+def test_flag_is_checked_in_code_not_only_by_the_index_filter(index, no_tail, monkeypatch):
+    class _NoFilter(_Index):
+        def query(self, filter=None, **kw):
+            return super().query(**kw)          # the record, whatever its flag
+    monkeypatch.setattr(app, "_idx", _NoFilter(_meta(serve_verbatim=None)))
+    app._VERBATIM_CACHE.update(at=0.0, questions={})
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+# ── Product links: the record's own map only ──────────────────────────────────
+
+def _link(name, slug):
+    return f"[{name}]({app._catalog_page_url(slug)})"
+
+
+def test_apoptosis_is_never_guessed_and_angiostasis_links_to_its_own_page(index, no_tail):
+    # The live answers linked Apoptosis to Apoptogenesis every time and Angiostasis once to
+    # AngiogenX. Only the record's map decides; Apoptosis has no entry, so it stays plain.
+    index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis"})))
+    got = app._verbatim_reply(QUESTION, VEC)
+    assert _link("Angiostasis", "angiostasis") in got
+    assert "apoptogenesis" not in got and "angiogenx" not in got.lower()
+    assert "[Apoptosis]" not in got and "Apoptosis," in got
+    assert got.replace(_link("Angiostasis", "angiostasis"), "Angiostasis") == BODY
+
+
+def test_a_name_with_no_entry_prints_unlinked_even_when_the_catalogue_has_it(index, no_tail):
+    # B17 Syntropy is in the catalogue under that exact name. With no map entry, no link.
+    index(_meta(serve_verbatim_products=json.dumps({})))
+    assert app._verbatim_reply(QUESTION, VEC) == BODY
+
+
+@pytest.mark.parametrize("slug", ["zorblax-tonic", "apoptosis"])
+def test_unknown_product_slug_is_printed_unlinked(index, no_tail, slug):
+    index(_meta(serve_verbatim_products=json.dumps({"Apoptosis": slug})))
+    assert app._verbatim_reply(QUESTION, VEC) == BODY
+
+
+def test_an_inactive_product_is_printed_unlinked(index, no_tail, monkeypatch):
+    products = dict(app._PRODUCTS["products"])
+    products["angiostasis"] = {**products["angiostasis"], "inactive": True}
+    monkeypatch.setitem(app._PRODUCTS, "products", products)
+    index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis"})))
+    assert app._verbatim_reply(QUESTION, VEC) == BODY
+
+
+def test_each_mapped_name_is_linked_once_on_whole_words(index, no_tail):
+    index(_meta(serve_verbatim_products=json.dumps({"B17 Syntropy": "b17-syntropy",
+                                                    "Breast Support": "breast-support"})))
+    got = app._verbatim_reply(QUESTION, VEC)
+    assert got.count(_link("B17 Syntropy", "b17-syntropy")) == 1
+    assert got.count("B17 Syntropy") == 2           # the second use stays plain
+    assert got.count(_link("Breast Support", "breast-support")) == 1
+
+
+def test_a_gated_visitor_gets_no_links(index, no_tail):
+    index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis"})))
+    assert app._verbatim_reply(QUESTION, VEC, gated=True) == BODY
+
+
+def test_an_unreadable_map_links_nothing():
+    assert va.product_map({"serve_verbatim_products": "{not json"}, {"a": {}}) == {}
+    assert va.product_map({"serve_verbatim_products": ["Angiostasis"]}, {"a": {}}) == {}
+
+
+# ── Sources: the record's own, or none ────────────────────────────────────────
+
+def test_no_sources_are_invented(index, no_tail):
+    got = app._verbatim_reply(QUESTION, VEC)
+    assert "Sources" not in got and "Alternative Medicine" not in got
+
+
+def test_the_sources_line_is_the_records_own(index, no_tail):
+    index(_meta(serve_verbatim_sources=["Dr. Glen Swartwout, clinical position"]))
+    assert app._verbatim_reply(QUESTION, VEC) == (
+        BODY + "\n\n**Sources:** Dr. Glen Swartwout, clinical position")
+
+
+# ── The record's own text ─────────────────────────────────────────────────────
+
+def test_body_and_question_come_from_the_record():
+    m = _meta(question=None)
+    assert va.question_of(m) == QUESTION and va.body_of(m) == BODY
+    assert va.body_of({"text": "QUESTION: only a question"}) == ""
+    assert va.body_of({"text": "Plain approved text."}) == "Plain approved text."
