@@ -434,7 +434,17 @@ def test_warning_sign_with_retrieval_down_keeps_the_line_first(env, monkeypatch,
     appmod, chat, sent = env
     appmod._init_chat_errors()                      # this fixture swaps LOG_DB after import
     _retrieval_down(appmod, monkeypatch, step)
-    text = chat("My lips are swelling after the drops.")
+    # The triage model says needs-attention, so a second triage run would email Glen again.
+    high = json.dumps({"needs_attention": True, "category": "health-concern",
+                       "urgency": "high", "summary": "swelling", "recommendation": "call"})
+    triage_runs = []
+    real_triage = appmod._triage_portal_message
+
+    def counted(*a, **k):
+        triage_runs.append(a)
+        return real_triage(*a, **k)
+    monkeypatch.setattr(appmod, "_triage_portal_message", counted)
+    text = chat("My lips are swelling after the drops.", triage_json=high)
     shown = LINE + "\n\n" + visitor_error.text()
     assert text == shown
     assert "credits" not in text and "boom-internal-xyz" not in text
@@ -444,7 +454,10 @@ def test_warning_sign_with_retrieval_down_keeps_the_line_first(env, monkeypatch,
     bodies = [m.get("content") or m.get("body") or m.get("text") or ""
               for m in _stored_answer(appmod)]
     assert shown in bodies                          # stored in the client's thread
-    assert len(sent) == 1                           # Glen is emailed once
+    assert len(sent) == 1                           # Glen is emailed exactly once
+    # The warning delivery already handed it off, so the after-reply triage does not run
+    # again, exactly as on the ordinary path.
+    assert triage_runs == []
     assert EVENTS[0] == "send"                      # handed off before any model call
     with sqlite3.connect(appmod.LOG_DB) as cx:
         assert cx.execute("SELECT route, step FROM chat_errors").fetchall() == [
@@ -474,3 +487,16 @@ def test_concierge_has_no_warning_line_and_stops_with_the_approved_text(env, mon
     body = r.get_data(as_text=True)
     assert json.dumps(visitor_error.APPROVED)[1:-1] in body
     assert json.dumps(LINE)[1:-1] not in body and "boom-internal-xyz" not in body
+
+
+@pytest.mark.parametrize("step", ["embedding", "pinecone"])
+def test_child_warning_with_retrieval_down_stores_what_was_shown(env, monkeypatch, step):
+    """The stored thread reply passes the same product gate as the stream, so the client's
+    thread holds exactly the text the client saw."""
+    appmod, chat, sent = env
+    _retrieval_down(appmod, monkeypatch, step)
+    text = chat("My 3-year-old's lips are swelling after the drops.")
+    assert LINE in text
+    bodies = [m.get("content") or m.get("body") or m.get("text") or ""
+              for m in _stored_answer(appmod)]
+    assert text in bodies, (text, bodies)

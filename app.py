@@ -42334,10 +42334,8 @@ def api_portal_chat(token):
             answer += _mtail
             yield sse({"token": _mtail})
         # Card #1669: stored as the visitor saw it, after the gate the stream ends with.
-        # The stop path's text is code-written and shown as written, so it is stored as is.
         try:
-            if not _stopped:
-                answer = _gate_text(answer, query, _history_user_turns(history))
+            answer = _gate_text(answer, query, _history_user_turns(history))
         except Exception as e:  # noqa: BLE001 - the stream's own gate still ran
             print(f"[portal-chat] gate before store failed: {e!r}", flush=True)
         try:
