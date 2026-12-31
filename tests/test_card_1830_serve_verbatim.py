@@ -508,3 +508,45 @@ def test_an_import_failure_keeps_the_ordinary_path(index, no_tail, monkeypatch):
         return real(name, *a, **k)
     monkeypatch.setattr(builtins, "__import__", _imp)
     assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+# ── Round 2, pass 3 ───────────────────────────────────────────────────────────
+
+def test_our_own_earlier_question_counts_as_context(index, no_tail):
+    turns = [("assistant", "Before I answer: are you pregnant?"), ("user", "Yes")]
+    assert app._verbatim_reply(QUESTION, VEC, turns) == ""
+
+
+def test_practitioner_history_with_an_attachment_field_is_not_served(index, model, monkeypatch):
+    _stub_retrieval(monkeypatch)
+    monkeypatch.setattr(app, "_practitioner_session_pid", lambda: "p1")
+    seen = []
+    real = app._verbatim_reply
+    monkeypatch.setattr(app, "_verbatim_reply", lambda *a, **k: seen.append(k) or real(*a, **k))
+    _post("/api/practitioner/assist", {"query": QUESTION, "history": [
+        {"role": "user", "content": "see file", "files": [{"name": "labs.pdf"}]}]})
+    assert seen and seen[0]["uploaded"] is True
+    seen.clear()
+    _post("/api/practitioner/assist", {"query": QUESTION, "history": [
+        {"role": "user", "content": "hello"}]})
+    assert seen and seen[0]["uploaded"] is False
+
+
+def test_a_caution_product_with_no_caution_text_keeps_the_ordinary_path(index, no_tail, monkeypatch):
+    products = dict(app._PRODUCTS["products"])
+    products["angiostasis"] = {**products["angiostasis"], "chat_caution": True, "warning": ""}
+    monkeypatch.setitem(app._PRODUCTS, "products", products)
+    index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis"})))
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+@pytest.mark.parametrize("score", [float("nan"), float("inf")])
+def test_a_non_finite_score_is_not_served(index, no_tail, score):
+    index(_meta(), score=score)
+    assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+@pytest.mark.parametrize("extra", [' <a href="/products/angiogenx">Angiostasis</a>', " <b>bold</b>"])
+def test_html_in_the_body_is_not_served(index, no_tail, extra):
+    index(_meta(text=f"QUESTION: {QUESTION}\n\nANSWER: {BODY}{extra}"))
+    assert app._verbatim_reply(QUESTION, VEC) == ""

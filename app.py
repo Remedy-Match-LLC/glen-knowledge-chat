@@ -7407,7 +7407,9 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
             return ""
         m = top[0]
         meta = m.metadata or {}
-        if ((complete and m.id not in want) or float(m.score or 0) < _VERBATIM_MIN_SCORE or not _va.opted_in(meta)
+        import math
+        score = float(m.score or 0)
+        if ((complete and m.id not in want) or not math.isfinite(score) or score < _VERBATIM_MIN_SCORE or not _va.opted_in(meta)
                 or not _va.same_question(query_text, _va.question_of(meta))):
             return ""
         if callable(turns):
@@ -7419,8 +7421,10 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
         # The question is the record's own, so its subjects are the ones Glen answered: "chemo"
         # is one of the app's medicine words. Earlier turns can add a child, a medicine or an
         # emergency the record does not answer.
-        # Every earlier turn: a medicine said long ago still counts (round 2).
-        for t in [query_text, *prior_user]:
+        # Every earlier turn: a medicine said long ago still counts (round 2). Our own earlier
+        # replies too, so "Are you pregnant?" answered "Yes" keeps the ordinary path.
+        prior_ours = [str(t or "") for r, t in turns if r != "user"]
+        for t in [query_text, *prior_user, *prior_ours]:
             if warning_signs(t) or _sa.is_urgent(t) or (t is not query_text and _scoped_safety(t)):
                 print("[verbatim] safety words, ordinary path", flush=True)
                 return ""
@@ -7444,7 +7448,11 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
         # A product whose caution the closing lines already quote is not pointed to again;
         # each product is checked by its own name (round 2).
         mapped = [s for s in dict.fromkeys(_va.product_map(meta, products).values())
-                  if products[s].get("chat_caution") and products[s].get("warning")]
+                  if products[s].get("chat_caution")]
+        if any(not str(products[s].get("warning") or "").strip() for s in mapped):
+            # A caution product with no caution text: nothing to point to (round 2).
+            print("[verbatim] a mapped caution product has no caution text, ordinary path", flush=True)
+            return ""
         tail = _closing_lines(query_text, answer, prior_user, _last_reply(turns))
         links = [f"[{_coded_name(products[s], s)}]({_catalog_page_url(s)})" for s in mapped
                  if _PRE_TERMS_CAUTION_LEAD.format(
@@ -28769,8 +28777,12 @@ def api_practitioner_assist():
         _fixed = _fixed_answer(query, _history_user_turns(history), scoped=True)
         if not _fixed:
             # Card 1830: an opted-in record's own question gets its text as written.
+            # The portal sends role and content only, and this route takes no files. Any
+            # other field in a turn may be an attachment, and keeps the ordinary path.
             _fixed = _verbatim_reply(query, q_vec, [(t.get("role"), t.get("content")) for t in history
-                                                    if isinstance(t, dict)])
+                                                    if isinstance(t, dict)],
+                                     uploaded=any(not isinstance(t, dict) or set(t) - {"role", "content"}
+                                                  for t in history))
         if _fixed:
             yield sse({"token": _fixed})
             yield sse({"done": True, "sources": [], "chunks_retrieved": 0})
