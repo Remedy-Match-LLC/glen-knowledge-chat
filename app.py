@@ -17980,6 +17980,16 @@ def begin_product_page_data(slug):
         "open_sections": _read_open_sections(request.cookies.get("amg_session", ""),
                                              (get_authenticated_user(request) or {}).get("email", "")),
     }
+    # The dose, shown above Order with no click (Glen, 2026-12-30: "show the dose on the
+    # page, not just in the caution panel"). Opt-in per record with `dose_visible: true`,
+    # so the hundreds of pages that already carry directions stay as they are. The text
+    # is the record's own `directions`, labelled as the What's inside slot labels it.
+    # Empty directions render nothing on the page.
+    if p.get("dose_visible") is True:
+        _page_data["dose_above_order"] = {
+            "directions": str(p.get("directions") or ""),
+            **({"directions_label": p["directions_label"]}
+               if isinstance(p.get("directions_label"), str) else {})}
     # Reference colour of the latest powder batch (Glen, 2026-11-16): the average colour
     # of the batch photo, never the photo. No entry means no key, so the page is unchanged.
     # Only these three keys leave the server.
