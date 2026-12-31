@@ -5951,11 +5951,21 @@ def _distinctive_names() -> frozenset:
     """Card #1791: one-word product names no visitor writes for anything else, from
     data/distinctive_product_names.json (scripts/build_distinctive_product_names.py). Blind
     review round 3: a missing, unreadable or empty file raises, so a gated answer fails closed
-    to the fixed lines, as if a product were named. The file is read again on the next call."""
-    if "names" in _DISTINCTIVE:
+    to the fixed lines, as if a product were named. The file is read again on the next call.
+    Round 2 on the branch: the file is looked at on every call, so one removed or changed under
+    a running worker fails closed or is read again, never answered from memory."""
+    path = DATA_DIR / "distinctive_product_names.json"
+    try:
+        st = path.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except Exception as e:  # noqa: BLE001 - the gate fails closed
+        print(f"[chat] card 1791: distinctive product names missing, gate fails closed: {type(e).__name__}",
+              flush=True)
+        raise RuntimeError("distinctive product names unreadable") from e
+    if _DISTINCTIVE.get("stamp") == stamp and "names" in _DISTINCTIVE:
         return _DISTINCTIVE["names"]
     try:
-        d = json.loads((DATA_DIR / "distinctive_product_names.json").read_text(encoding="utf-8"))
+        d = json.loads(path.read_text(encoding="utf-8"))
         names = frozenset(d.get("distinctive") or {})
     except Exception as e:  # noqa: BLE001 - raised below: the gate fails closed
         print(f"[chat] card 1791: distinctive product names unreadable, gate fails closed: {type(e).__name__}",
@@ -5963,7 +5973,7 @@ def _distinctive_names() -> frozenset:
         names = frozenset()
     if not names:
         raise RuntimeError("distinctive product names unreadable")
-    _DISTINCTIVE["names"] = names          # only a good read is kept; a failed one is retried
+    _DISTINCTIVE.update(names=names, stamp=stamp)   # only a good read is kept; a failed one is retried
     return names
 
 
@@ -6229,19 +6239,22 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
         # read as the model wrote it, before any sentence was cut. Its cautions are not added:
         # the visitor did not ask about that product, so its name is not shown back.
         elsewhere = () if named else _named_elsewhere(barred, q_now, raw if raw is not None else text)
+        # Card #1791 (Glen, card #1779): a child's capsule or powder question gets the titration
+        # page's children's paragraph, whole, unless the question may be urgent. When the stored
+        # copy fails to load, the page's link stands in for it, never the model's dosing text.
+        # Round 2 on the branch: a product named earlier in the exchange is context for "the
+        # powder" too, and a failed urgency read fails closed here like the rest.
+        para = ""
+        context = named or elsewhere
+        if kind == "child" and _capsule_question(q_now, context):
+            if context or not _gate_urgent(barred, q_now):
+                para = _allowlist.titration_block()
+                if not para:
+                    _titration_load_alert()
+                    para = _allowlist.TITRATION_FALLBACK
     except Exception as e:  # noqa: BLE001 - never the model's text unchecked
         print(f"[chat] card 1791: approved-lines check failed, fallback lines shown: {type(e).__name__}", flush=True)
         return _gate_fallback(text[at:])
-    # Card #1791 (Glen, card #1779): a child's capsule or powder question gets the titration
-    # page's children's paragraph, whole, unless the question may be urgent. When the stored
-    # copy fails to load, the page's link stands in for it, never the model's dosing text.
-    para = ""
-    if kind == "child" and _capsule_question(q_now, named):
-        if named or not _gate_urgent(barred, q_now):
-            para = _allowlist.titration_block()
-            if not para:
-                _titration_load_alert()
-                para = _allowlist.TITRATION_FALLBACK
     approved = bool(named) or bool(para) or bool(elsewhere)
     # Blind review round 3: with products allowed, gate_tail adds nothing, but the check above
     # has still run. Only an answer it leaves to the model keeps the model's text.
@@ -6261,7 +6274,8 @@ def _with_gate_tail(text, barred, query=None, raw=None) -> str:
     head, rest = text[:at].strip(), text[at:].strip()
     if approved:
         # Nothing the model wrote: only the approved lines already in it stay, where they were.
-        head = _approved_lines_in(head, cautions)
+        prefer = [*named, *elsewhere, *(s for s, _w in getattr(barred, "nursing_cautions", ()) or ())]
+        head = _approved_lines_in(head, cautions, prefer)
         shown = _shown_norm(head)
     there = {c for c in cautions if _shown_norm(c) in shown}
     if named:
@@ -6316,18 +6330,21 @@ def _titration_load_alert():
         pass
 
 
-def _fixed_caution_lead(caution) -> str:
+def _fixed_caution_lead(caution, prefer=()) -> str:
     """Card #1740: the lead line of a catalogue product whose caution this is, built from the
-    product's own name (_PRE_TERMS_CAUTION_LEAD). "" when no product has that caution."""
+    product's own name (_PRE_TERMS_CAUTION_LEAD). A product in `prefer` (the one named) comes
+    first, as products can share a caution. "" when no product has that caution."""
     c = _shown_norm(caution)
-    for slug, p in ((_PRODUCTS or {}).get("products", {}) or {}).items():
+    products = (_PRODUCTS or {}).get("products", {}) or {}
+    order = [*dict.fromkeys(s for s in prefer if s in products), *products]
+    for slug, p in ((s, products[s]) for s in order):
         if isinstance(p, dict) and str(p.get("warning") or "").strip() and _shown_norm(p.get("warning")) == c:
             name = html.unescape(str(p.get("name") or slug)).replace("\u2122", "").strip()
             return _PRE_TERMS_CAUTION_LEAD.format(name=name)
     return ""
 
 
-def _approved_lines_in(head, cautions) -> str:
+def _approved_lines_in(head, cautions, prefer=()) -> str:
     """Card #1740: of an answer's text, only the approved lines code puts there, each where it
     was: a caution that bars this visitor (`cautions`), quoted whole, with the lead line just
     above it (_PRE_TERMS_CAUTION_LEAD); the Terms invitation of the code-written caution
@@ -6341,13 +6358,13 @@ def _approved_lines_in(head, cautions) -> str:
     for i, p in enumerate(paras):
         n = _shown_norm(p)
         if n in whole:
-            keep.append(p)
-        elif _CAUTION_LEAD_LINE.match(p) and i + 1 < len(paras) and _shown_norm(paras[i + 1]) in whole:
-            # Blind review round 3: the lead is rebuilt from the product's own name, never
-            # the model's wording of it. A caution no product has gets no lead.
-            lead = _fixed_caution_lead(paras[i + 1])
-            if lead:
-                keep.append(lead)
+            # Blind review round 3 and round 2 on the branch: every kept caution gets the lead
+            # built from its product's own name, the named product's first, whether or not the
+            # model wrote one. A caution no product has gets no lead.
+            lead = _fixed_caution_lead(p, prefer)
+            keep += [lead, p] if lead else [p]
+        elif _CAUTION_LEAD_LINE.match(p):
+            continue                    # the model's lead line: rebuilt above, never kept
         elif n in lines:
             keep.append(lines[n])
         else:
@@ -6388,11 +6405,8 @@ def _named_elsewhere(barred, query, draft) -> tuple:
     recent = [t for _r, t in _guard_turns()[-3:]] + list(getattr(barred, "every", ()) or ())[-3:]
     for t in recent:
         found |= set(_question_names_products(_without_fixed_lines(str(t))))
-    # A product the allow-list clears for this visitor may be named (card #1444).
-    products = (_PRODUCTS or {}).get("products", {}) or {}
-    allowed = set(getattr(barred, "allowed", ()) or ())
-    found = {s for s in found
-             if html.unescape(str((products.get(s) or {}).get("name") or s)).strip() not in allowed}
+    # Round 2 on the branch: any catalogue product counts, one the allow-list clears too, as
+    # it does when the question names it.
     if not found or _gate_urgent(barred, query):
         return ()
     print(f"[chat] card 1740: {len(found)} product(s) named outside the question, approved lines only", flush=True)
@@ -6413,9 +6427,9 @@ def _gate_urgent(barred, query, named=None) -> bool:
             print("[chat] card 1740: urgent words in the question, the model's answer kept", flush=True)
             return True
         return False
-    except Exception as e:  # noqa: BLE001 - not urgent; the safety line still shows
-        print(f"[chat] card 1791 urgency check failed, read as not urgent: {type(e).__name__}", flush=True)
-        return False
+    except Exception as e:  # noqa: BLE001 - raised: the caller shows the fallback lines
+        print(f"[chat] card 1791 urgency check failed, fallback lines shown: {type(e).__name__}", flush=True)
+        raise
 
 
 _CAPSULE_WORD = re.compile(r"(?i)\b(?:capsules?|caps|capsuled|pullulan|enteric)\b")
@@ -47025,6 +47039,11 @@ def intake_public_chat():
     say, updates, done = _ic.parse_reply(text)
     _said = [m["content"] for m in msgs if m["role"] == "user"]
     say = _careful_if_named(say, _said[-1] if _said else "", [{"role": "user", "content": t} for t in _said[:-1]])
+    # Card #1740 (coordinator, 2026-12-30): the child and nursing gate here too. The model's
+    # whole reply is a draft the gate reads, and its last three turns are the exchange.
+    _remember_answer_draft(text)
+    _remember_guard_turns(msgs)
+    say = _gate_text(say, _said[-1] if _said else "", _said[:-1])
     merged = _ip.merge_answers(answers, updates)
     with _db_lock, db.connect(LOG_DB) as cx:
         cx.row_factory = sqlite3.Row

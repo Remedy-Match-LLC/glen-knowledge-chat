@@ -227,7 +227,8 @@ def test_clearing_ingredients_is_a_data_change_only(chat, monkeypatch, tmp_path)
     # A draft that names a product still barred shows the approved lines only (card #1740).
     text, _ = _sent(chat, "chat", CHILD)
     assert "Neuro Magnesium" not in text and "Brain Cleanse" not in text
-    # A draft that names only the cleared product keeps it.
+    # Round 2 on the branch: any catalogue product in the draft, a cleared one too, means the
+    # approved lines only, as when the question names it.
     only = "**Neuro Magnesium** in the evening helps. Keep the room dark and cool."
 
     class _Only:
@@ -239,7 +240,7 @@ def test_clearing_ingredients_is_a_data_change_only(chat, monkeypatch, tmp_path)
             return False
     monkeypatch.setattr(chat._cl.messages, "stream", lambda **kw: _Only())
     text, _ = _sent(chat, "chat", CHILD)
-    assert "Neuro Magnesium" in text and "Brain Cleanse" not in text
+    assert "Neuro Magnesium" not in text and "Keep the room dark" not in text, text
     assert "Neuro Magnesium" not in _sent(chat, "chat", NURSING)[0]                 # not cleared for nursing
 
 

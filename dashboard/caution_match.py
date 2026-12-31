@@ -452,7 +452,11 @@ def asked_about(query, name):
                           + re.escape(words[0].lower()) + r" (?!of |his |her |their |the |skin |dry )", norm(query))
                 # A capital inside a sentence is the name: "What's in Clarity?"
                 or re.search(r"[\w,\"'’] +[\"'“]?" + re.escape(words[0]) + _WORD_ONLY, str(query or ""))
-                or norm(query).strip() == words[0].lower())
+                or norm(query).strip() == words[0].lower()
+                # Round 2 on the branch: a name with capitals or digits past its first letter
+                # ("CoQ10") is the name wherever it stands, the start of a sentence too.
+                or (any(c.isupper() for c in words[0][1:]) or any(c.isdigit() for c in words[0]))
+                and bool(re.search(r"(?<![\w-])" + re.escape(words[0]) + _WORD_ONLY, str(query or ""))))
 
 
 WHY = "Some of our formulas are not for children, so I have left those out."
@@ -705,7 +709,7 @@ _URGENT_Q = re.compile(
     r"|hard to rouse|cant rouse|wont rouse|difficult to rouse|not rousing"
     r"|(?:is|went|gone|goes|seems|looks|feels|became|becomes|very|all) limp|floppy|passed out|fainted|collapsed"
     # Seizure.
-    r"|seizur\w*|convuls\w*|(?:having|has|had|having a|had a|has a) fits?"
+    r"|(?:having|had|has|is having|just had|another) (?:a )?seizures?|seizing|convulsing|convulsions|(?:having|has|had|having a|had a|has a) fits?"
     # Asked outright.
     r"|(?:is|was) (?:this|it|that) (?:an )?(?:emergency|urgent)|(?:its|this is|it is) an emergency|emergency room|urgent care"
     r"|need\w* (?:urgent|emergency) (?:help|care|support)|911|ambulance"
@@ -717,12 +721,22 @@ _NOT_LATCHING = re.compile(r" (?:(?:not|wont|cant|isnt|doesnt|does not|didnt|did
 _SLEEPY = re.compile(r" (?:sleepy|letharg\w*|drowsy|too tired|hard to wake|wont wake|cant wake|wont stay awake|hard to rouse) ")
 
 
+# Round 2 on the branch: a phrase said of something that is not happening ("not wheezing",
+# "can it cause a seizure", "risk of choking") is no emergency.
+_NOT_HAPPENING = re.compile(r" (?:not|no|never|isnt|wasnt|arent|without|doesnt|didnt|cause|causes|causing|risk of"
+                            r"|lead to|leads to|trigger|triggers|side effects? (?:of|like|such as)?) (?:\w+ )?$")
+
+
+def _happening(t, rx) -> bool:
+    return any(not _NOT_HAPPENING.search(t[:m.start() + 1]) for m in rx.finditer(t))
+
+
 def urgent_question(text) -> bool:
     """Card #1791: the visitor's words may describe an emergency: a child who swallowed
     something, breathing, an unresponsive child, a seizure, or a baby not latching and
     sleepy. Product names are taken out by the caller first."""
     t = norm(text)
-    return bool(_URGENT_Q.search(t) or (_NOT_LATCHING.search(t) and _SLEEPY.search(t)))
+    return bool(_happening(t, _URGENT_Q) or (_NOT_LATCHING.search(t) and _happening(t, _SLEEPY)))
 
 
 # Card #1740, review round 2: a word that puts a product where it stands as a thing taken.
@@ -756,7 +770,11 @@ def named_as_product(text, name, kind="plain") -> list:
     end = _WORD_ONLY if len(words) == 1 else r"(?!\w)"
     spans = []
     if any(c.isupper() for c in "".join(words)):
-        lead = r"(?<=[\w,\"'\u2019] )[\"'\u201c]?" if len(words) == 1 else r"(?<!\w)"
+        w0 = words[0]
+        # Round 2 on the branch: a one-word name with capitals or digits past its first letter
+        # ("CoQ10") is never an everyday word, so it counts at the start of a sentence too.
+        own = len(words) == 1 and (any(c.isupper() for c in w0[1:]) or any(c.isdigit() for c in w0))
+        lead = r"(?<![\w-])" if (len(words) > 1 or own) else r"(?<=[\w,\"'\u2019] )[\"'\u201c]?"
         spans += [m.span() for m in re.finditer(lead + "(" + body + ")" + end, raw)]
     if kind != "generic":
         spans += [m.span(1) for m in re.finditer(r"(?i)\b" + _TAKEN + " " + _OBJECT + "(" + body + ")" + end, raw)]

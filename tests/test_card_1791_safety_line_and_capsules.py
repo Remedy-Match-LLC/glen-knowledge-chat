@@ -173,15 +173,17 @@ def test_a_failed_approved_lines_check_shows_the_fallback_lines_never_the_model(
     assert out == CONTACTS + "\n\n" + SAFETY, out
 
 
-def test_a_failed_urgency_read_is_not_urgent_and_still_ends_with_the_line(chat, monkeypatch):
-    barred = chat._not_for_children(URGENT[0], [])
+@pytest.mark.parametrize("q", [URGENT[0], "My toddler swallowed five Microbiome capsules"])
+def test_a_failed_urgency_read_shows_the_fallback_lines_only(chat, monkeypatch, q):
+    """Round 2 on the branch: no dosing paragraph, no model text, when urgency is unread."""
+    barred = chat._not_for_children(q, [])
 
     def boom(*a, **k):
         raise RuntimeError("down")
     monkeypatch.setattr(chat._caution_match, "urgent_question", boom)
     with chat.app.test_request_context():
-        out = chat._with_gate_tail(OWN + "\n\n" + CALL, barred, URGENT[0])
-    assert OWN not in out and CALL not in out and out.endswith(CONTACTS + "\n\n" + SAFETY), out
+        out = chat._with_gate_tail(OWN + "\n\n" + CALL, barred, q)
+    assert out == CONTACTS + "\n\n" + SAFETY, out
 
 
 # ── 1c. urgency comes from the visitor's words only (round 2) ────────────────────────────
@@ -819,3 +821,113 @@ def test_the_fireside_chat_shows_approved_lines_only(chat, monkeypatch):
     body, text = _body_and_text(chat.app.test_client().post("/begin/fireside/agent", json={"message": FEVER_Q}))
     assert "Immune Modulation" not in body and "Rest and fluids" not in body, body
     assert text.endswith(SAFETY), text
+
+
+# The public intake chat (coordinator, 2026-12-30): the same gate on its "say".
+from tests.test_intake_public_routes import _start, client  # noqa: E402,F401
+
+
+def _intake(client, monkeypatch, said, reply):
+    import types as _t
+    app = client._appmod
+    monkeypatch.setattr(app, "_about_a_child", app._caution_match.about_a_child)
+    monkeypatch.setattr(app, "_careful", lambda text, *a, **k: text)
+    tok = _start(client).get_json()["token"]
+    fake = _t.SimpleNamespace(content=[_t.SimpleNamespace(type="text", text=json.dumps(
+        {"say": reply, "updates": {}, "done": False}))])
+    monkeypatch.setattr(app._cl.messages, "create", lambda **k: fake)
+    return client.post(f"/api/intake/public/chat?token={tok}",
+                       json={"messages": [{"role": "user", "content": said}]}).get_json()
+
+
+def test_the_intake_chat_shows_approved_lines_only_for_a_child(client, monkeypatch):
+    body = _intake(client, monkeypatch, FEVER_Q, DRAFT)
+    assert "Immune Modulation" not in json.dumps(body) and "Rest and fluids" not in body["say"], body
+    assert body["say"].endswith(SAFETY), body
+
+
+def test_the_intake_chat_is_unchanged_for_an_adult(client, monkeypatch):
+    said = "Thanks. What is your date of birth?"
+    assert _intake(client, monkeypatch, "I sleep badly", said)["say"] == said
+
+
+# The concierge bubble (coordinator, 2026-12-30): it sets textContent from the token, so the
+# page keeps the answer's line breaks only if the bubble's CSS says so.
+def test_the_concierge_bubble_keeps_line_breaks():
+    import re as _re
+    html = (ROOT / "static" / "begin-buy.html").read_text(encoding="utf-8")
+    assert "bubble.textContent = assistant" in html            # what the bubble renders from
+    rule = _re.search(r"\.cg-msg\{([^}]*)\}", html).group(1)
+    assert _re.search(r"white-space:\s*pre-(?:line|wrap)", rule), rule
+
+
+def test_the_concierge_gated_ending_is_separate_lines(chat, monkeypatch):
+    _model_says(chat, monkeypatch, DRAFT)
+    _body, text = _body_and_text(_post(chat, "concierge", FEVER_Q))
+    tail = "\n\n".join((*al.CONTACT_LINES, SAFETY))
+    assert text.endswith(tail), text
+
+
+# ── 6. round 2 (outside model) on the branch ──────────────────────────────────────────────
+@pytest.mark.parametrize("q", ["I'm breastfeeding. Can Microbiome cause seizures in my baby?",
+                               "My child is not wheezing, but is Microbiome ok for him?",
+                               "Is there a risk of choking on the capsules for my 6 year old?",
+                               "Does it trigger seizures in toddlers?",
+                               "Is Microbiome ok for my 5 year old, who has a history of seizures?"])
+def test_a_negated_or_hypothetical_symptom_is_not_an_emergency(q):
+    assert not cm.urgent_question(q), q
+
+
+@pytest.mark.parametrize("q", ["my son is having a seizure", "she had a seizure an hour ago",
+                               "my baby is convulsing", "he is not breathing"])
+def test_a_symptom_that_is_happening_is_urgent(q):
+    assert cm.urgent_question(q), q
+
+
+def test_a_name_with_its_own_capitals_counts_at_the_start(chat):
+    assert cm.named_as_product("CoQ10—is it safe while breastfeeding?", "CoQ10", "generic")
+    assert not cm.named_as_product("Energy is low while breastfeeding.", "Energy", "generic")
+    assert not cm.named_as_product("coq10 at the start", "CoQ10", "generic")
+
+
+def test_a_powder_follow_up_after_a_named_product_gets_the_paragraph(chat):
+    q = "How much of the powder should I use?"
+    barred = chat._not_for_children(q, ["Can I give my four-year-old Microbiome?"])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(MODEL, barred, q)
+    assert out.startswith(al.titration_block()) and _no_model_text(out), out
+
+
+def test_a_caution_quoted_without_a_lead_gets_the_fixed_lead(chat):
+    q = "I'm breastfeeding. Can I take Reverse AGE?"
+    caution = chat._PRODUCTS["products"]["reverse-age"]["warning"].strip()
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(caution, barred, q)
+    assert chat._PRE_TERMS_CAUTION_LEAD.format(name="Reverse AGE") + "\n\n" + caution in out, out
+    assert out.count(caution) == 1, out
+
+
+def test_a_shared_caution_is_led_by_the_named_product(chat, monkeypatch):
+    products = dict(chat._PRODUCTS["products"])
+    w = products["reverse-age"]["warning"]
+    products = {"aaa-twin": {"name": "Aaa Twin", "warning": w}, **products}
+    monkeypatch.setitem(chat._PRODUCTS, "products", products)
+    assert chat._fixed_caution_lead(w, ["reverse-age"]) == chat._PRE_TERMS_CAUTION_LEAD.format(name="Reverse AGE")
+    assert chat._fixed_caution_lead(w) == chat._PRE_TERMS_CAUTION_LEAD.format(name="Aaa Twin")
+
+
+def test_a_names_file_removed_under_a_warm_worker_fails_closed(chat, monkeypatch, tmp_path):
+    assert "Microbiome" in chat._distinctive_names()                 # warm cache
+    monkeypatch.setattr(chat, "DATA_DIR", tmp_path)                   # the file is gone
+    barred = chat._not_for_children(CHILD_PLAIN, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(OWN, barred, CHILD_PLAIN)
+    assert out == CONTACTS + "\n\n" + SAFETY, out
+
+
+def test_a_changed_names_file_is_read_again(chat, monkeypatch, tmp_path):
+    assert "Microbiome" in chat._distinctive_names()                 # warm cache
+    (tmp_path / "distinctive_product_names.json").write_text(json.dumps({"distinctive": {"Zetabloom": "z"}}))
+    monkeypatch.setattr(chat, "DATA_DIR", tmp_path)
+    assert chat._distinctive_names() == frozenset({"Zetabloom"})
