@@ -7416,7 +7416,11 @@ def _verbatim_reply(query_text, q_vec, turns=(), gated=False, uploaded=False) ->
             turns, _earlier_upload = turns()
             if _earlier_upload:
                 return ""
-        turns = [t for t in turns or [] if isinstance(t, (tuple, list)) and len(t) == 2]
+        turns = list(turns or [])
+        if not all(isinstance(t, (tuple, list)) and len(t) == 2 for t in turns):
+            # A turn of another shape could hide an attachment or a medicine (round 2).
+            print("[verbatim] a history turn of another shape, ordinary path", flush=True)
+            return ""
         prior_user = [str(t or "") for r, t in turns if r == "user"]
         # The question is the record's own, so its subjects are the ones Glen answered: "chemo"
         # is one of the app's medicine words. Earlier turns can add a child, a medicine or an

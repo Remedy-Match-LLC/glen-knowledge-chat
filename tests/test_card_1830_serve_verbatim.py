@@ -282,12 +282,13 @@ def test_a_slug_the_catalogue_lacks_keeps_the_ordinary_path(index, no_tail, slug
     assert app._verbatim_reply(QUESTION, VEC) == ""
 
 
-def test_an_inactive_product_is_printed_unlinked(index, no_tail, monkeypatch):
+def test_an_inactive_mapped_product_keeps_the_ordinary_path(index, no_tail, monkeypatch):
+    # Round 2: the text would still name it, without its caution pointer.
     products = dict(app._PRODUCTS["products"])
-    products["angiostasis"] = {**products["angiostasis"], "inactive": True}
+    products["angiostasis"] = {**products["angiostasis"], "inactive": True, "chat_caution": True}
     monkeypatch.setitem(app._PRODUCTS, "products", products)
     index(_meta(serve_verbatim_products=json.dumps({"Angiostasis": "angiostasis"})))
-    assert app._verbatim_reply(QUESTION, VEC) == BODY
+    assert app._verbatim_reply(QUESTION, VEC) == ""
 
 
 def test_each_mapped_name_is_linked_once_on_whole_words(index, no_tail):
@@ -599,3 +600,12 @@ def test_practitioner_content_that_is_not_text_counts_as_an_upload(index, model,
 def test_a_source_with_a_link_keeps_the_ordinary_path(index, no_tail, raw):
     index(_meta(serve_verbatim_sources=raw))
     assert app._verbatim_reply(QUESTION, VEC) == ""
+
+
+# ── Round 2, pass 6 ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("bad", [{"role": "user", "content": "She is on warfarin."},
+                                 ("user", "[Attached: labs.pdf]", "file")])
+def test_a_history_turn_of_another_shape_keeps_the_ordinary_path(index, no_tail, bad):
+    assert app._verbatim_reply(QUESTION, VEC, [bad]) == ""
+    assert app._verbatim_reply(QUESTION, VEC, lambda: ([bad], False)) == ""

@@ -98,7 +98,8 @@ def map_readable(meta) -> bool:
 def map_resolves(meta, products) -> bool:
     """Every slug in the record's map is in the catalogue. A slug that is not, or an empty
     or unread catalogue, means links and caution pointers cannot be checked, and the record
-    is not served (round 2). An inactive product is still in the catalogue: printed plain."""
+    is not served (round 2). So does an inactive product: its caution pointer would be lost
+    while the text still names it."""
     raw = (meta or {}).get(PRODUCTS)
     if isinstance(raw, str):
         try:
@@ -108,7 +109,8 @@ def map_resolves(meta, products) -> bool:
     if not raw:
         return True
     return isinstance(raw, dict) and bool(products) and all(
-        isinstance(v, str) and isinstance(products.get(v.strip()), dict) for v in raw.values())
+        isinstance(v, str) and isinstance(products.get(v.strip()), dict)
+        and not products[v.strip()].get("inactive") for v in raw.values())
 
 
 def product_map(meta, products) -> dict:
@@ -172,7 +174,7 @@ def sources_line(meta) -> str:
 def compose(meta, products, url_for, linked=True) -> str:
     """The whole served text, or "" when the record has no body, a body carrying its own link
     or Sources line, a damaged product map or Sources, or a map naming a slug the catalogue
-    does not hold."""
+    does not hold or holds as inactive."""
     body = body_of(meta)
     if (not servable(body) or not map_readable(meta) or not sources_readable(meta)
             or not map_resolves(meta, products)):
