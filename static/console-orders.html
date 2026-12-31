@@ -839,9 +839,12 @@
   // approves only what she saw. A changed invoice is refused: reload and check again.
   function approveBtn(o){
     var id = Number(o.id);
-    if (isButtonApproval(o)) return '<span class="appr" id="appr-'+id+'">'+approvedHtml(o)+'</span>';
     var fp = String(o.rae_fingerprint || '').replace(/[^0-9a-f]/g, '');
-    return '<span class="appr" id="appr-'+id+'"><span class="meta">Waiting for Rae</span> '
+    // data-fp: the content this card shows. A late answer is drawn only on a card that
+    // still shows that content; data-state: only a waiting card takes an error.
+    if (isButtonApproval(o)) return '<span class="appr" id="appr-'+id+'" data-fp="'+fp
+      +'" data-state="approved">'+approvedHtml(o)+'</span>';
+    return '<span class="appr" id="appr-'+id+'" data-fp="'+fp+'" data-state="waiting"><span class="meta">Waiting for Rae</span> '
       + '<button onclick="approveInvoice('+id+',\''+fp+'\',this)">Approve</button>'
       + ' <span class="appr-err" style="color:#ff8080"></span></span>';
   }
@@ -872,10 +875,16 @@
     APPROVING[id] = false;
     var slot = liveApprSlot(id, clicked);
     if (res && res.ok && res.rae_approved){
-      if (slot) slot.innerHTML = approvedHtml(res);
+      // Only on a card that still shows the content approved; the reload redraws the rest.
+      if (slot && slot.getAttribute('data-fp') === String(res.rae_fingerprint || '')){
+        slot.innerHTML = approvedHtml(res);
+        slot.setAttribute('data-state', 'approved');
+      }
       load();
       return;
     }
+    // The card on screen already shows an approval (a reload drew it): leave it be.
+    if (slot && slot.getAttribute('data-state') === 'approved') return;
     var msg = (res && res.error) || 'Could not approve this invoice.';
     var b = slot && slot.querySelector('button');
     var err = slot && slot.querySelector('.appr-err');

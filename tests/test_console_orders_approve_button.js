@@ -35,10 +35,12 @@ function build(fetchImpl, document) {
   return env;
 }
 
-function fakeSlot(connected = true) {
+function fakeSlot(connected = true, fp = "abc123", state = "waiting") {
   const err = { textContent: "" };
   const btn = { disabled: false, textContent: "Approve", isConnected: connected };
-  const slot = { innerHTML: "", isConnected: connected,
+  const attrs = { "data-fp": fp, "data-state": state };
+  const slot = { innerHTML: "", isConnected: connected, attrs,
+    getAttribute: (k) => (k in attrs ? attrs[k] : null), setAttribute: (k, v) => { attrs[k] = v; },
     querySelector: (s) => (s === ".appr-err" ? err : s === "button" ? btn : null) };
   btn.parentNode = slot;
   return { slot, btn, err };
@@ -46,7 +48,7 @@ function fakeSlot(connected = true) {
 
 const AT = "2027-01-01T02:04:00+00:00";   // 31 Dec 4:04 pm in Hawaii
 const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_approved_at: AT,
-  rae_approved_by: "rae", rae_approved_via: "console-button" };
+  rae_approved_by: "rae", rae_approved_via: "console-button", rae_fingerprint: "abc123" };
 
 (async () => {
   const { approveBtn, approvedWhen, isButtonApproval } = build(null);
@@ -57,6 +59,7 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
     rae_fingerprint: "abc123" });
   assert.ok(/>Approve<\/button>/.test(waiting) && waiting.includes("Waiting for Rae"), waiting);
   assert.ok(waiting.includes("approveInvoice(7,'abc123',this)"), waiting);
+  assert.ok(waiting.includes('data-fp="abc123" data-state="waiting"'), waiting);
   const done = approveBtn({ id: 7, ...approved });
   assert.ok(done.includes("<button disabled>Approved</button>"), done);
   assert.ok(done.includes("Approved by Rae, 31 Dec 4:04 pm HST"), done);
@@ -126,6 +129,26 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
     { getElementById: (x) => (x === "appr-13" ? now2.slot : null) });
   await ok2.approveInvoice(13, "f", old2.btn);
   assert.ok(now2.slot.innerHTML.includes("Approved by Rae"), now2.slot.innerHTML);
+
+  // The card was edited and redrawn while the request ran: an approval of the old
+  // content is not drawn on the new content.
+  const old3 = fakeSlot(false), edited = fakeSlot(true, "ffff00");
+  const ok3 = build(async () => ({ json: async () => approved }),
+    { getElementById: (x) => (x === "appr-14" ? edited.slot : null) });
+  await ok3.approveInvoice(14, "abc123", old3.btn);
+  assert.strictEqual(edited.slot.innerHTML, "", "an approval drawn on content it was not for");
+  assert.strictEqual(ok3.loads, 1, "no reload to show the truth");
+
+  // The approval saved, a reload drew it, then the lost response arrives as an error:
+  // the approved card is left as it is, with no alert.
+  const old4 = fakeSlot(false), shown = fakeSlot(true, "abc123", "approved");
+  shown.btn.disabled = true; shown.btn.textContent = "Approved";
+  const late = build(async () => { throw new Error("reset"); },
+    { getElementById: (x) => (x === "appr-15" ? shown.slot : null) });
+  await late.approveInvoice(15, "abc123", old4.btn);
+  assert.strictEqual(shown.btn.textContent, "Approved");
+  assert.strictEqual(shown.btn.disabled, true);
+  assert.deepStrictEqual(late.alerts, []);
 
   console.log("test_console_orders_approve_button: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -69000,20 +69000,24 @@ def console_order_approve(oid):
         # Rae approves the content she was shown: the console sends back the
         # fingerprint it displayed. Missing or different -> refused.
         seen = str((request.get_json(silent=True) or {}).get("fingerprint") or "")
-        try:
-            _fp, written = _ia.approve_once(cx, oid, by=who, via="console-button",
-                                            seen_fp=seen)
-        except _ia.StaleApproval:
-            return jsonify({"ok": False, "error": _ia.STALE}), 409
-        order = _bos_orders.get_order(cx, oid)
-        # A second click changes nothing and says so; the console shows the approval
-        # that stands (who and when). Nothing written and the standing approval is not
-        # for the content this request saw: the invoice changed under it, so reload.
-        if not written and not (_ia.is_approved(order)
-                                and order.get("rae_approved_fp") == _fp):
-            return jsonify({"ok": False, "error": _ia.STALE}), 409
-        return jsonify({"ok": True, "order_id": oid, "already_approved": not written,
-                        **_ia.state(order)})
+        # Success means the approval standing now is a console approval of the content
+        # this request saw. Another request can get there first (a second click, an
+        # edit, another path); one retry on a fresh read settles it, and anything else
+        # is the stale answer: reload and check.
+        for _attempt in range(2):
+            try:
+                _fp, written = _ia.approve_once(cx, oid, by=who, via="console-button",
+                                                seen_fp=seen)
+            except _ia.StaleApproval:
+                return jsonify({"ok": False, "error": _ia.STALE}), 409
+            order = _bos_orders.get_order(cx, oid)
+            if (_ia.is_approved(order) and order.get("rae_approved_fp") == _fp
+                    and order.get("rae_approved_via") == "console-button"):
+                # A second click changes nothing and says so; the console shows the
+                # approval that stands (who and when).
+                return jsonify({"ok": True, "order_id": oid, "already_approved": not written,
+                                **_ia.state(order)})
+        return jsonify({"ok": False, "error": _ia.STALE}), 409
     finally:
         cx.close()
 

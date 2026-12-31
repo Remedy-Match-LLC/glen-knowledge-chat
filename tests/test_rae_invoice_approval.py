@@ -1506,3 +1506,44 @@ def test_the_cas_tells_two_approvals_apart_by_path(monkeypatch):
     assert written is False
     o = O.get_order(cx, oid)
     assert o["rae_approved_via"] == "console-button" and o["rae_approved_by"] == "rae"
+
+
+def test_an_edit_after_the_write_is_not_reported_as_approved(env, monkeypatch):
+    # Round 2: Rae's F1 approval commits, then the invoice is edited and approved as F2
+    # before the route reads it back. The route must not answer "approved" for F1.
+    oid = env["create"]()
+    seen = _fp(env, oid)
+    real = IA.approve_once
+
+    def then_edit_and_approve(cx, order_id, **kw):
+        out = real(cx, order_id, **kw)
+        env["staff"]("post", f"/api/orders/{oid}/edit", json={"lines": [{"slug": "mix", "qty": 9}]})
+        with _cx(env["db"]) as c2:
+            real(c2, oid, by="glen", via="console-button")
+        return out
+    monkeypatch.setattr(IA, "approve_once", then_edit_and_approve)
+    r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={"fingerprint": seen})
+    assert r.status_code == 409, r.get_data(as_text=True)
+
+
+def test_a_console_approve_that_loses_to_another_path_retries(env, monkeypatch):
+    # Round 2: a same-content approval by another path lands first; the console's
+    # explicit approval still replaces it on the retry.
+    oid = env["create"]()
+    seen = _fp(env, oid)
+    real = IA.approve_once
+    calls = {"n": 0}
+
+    def other_path_first(cx, order_id, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            with _cx(env["db"]) as c2:
+                real(c2, oid, by="", via="client-edit")
+            return kw["seen_fp"], False
+        return real(cx, order_id, **kw)
+    monkeypatch.setattr(IA, "approve_once", other_path_first)
+    r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={"fingerprint": seen})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    o = env["order"](oid)
+    assert o["rae_approved_via"] == "console-button" and o["rae_approved_by"] == "rae"
+    assert calls["n"] == 2
