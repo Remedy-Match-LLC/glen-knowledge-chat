@@ -75,6 +75,26 @@ def test_without_its_approved_entry_the_blend_rule_returns(monkeypatch):
     assert BLEND_RULE in b and WHOLE not in b and "holds:" not in b
 
 
+def test_at_another_dose_the_row_is_a_blend_again(monkeypatch):
+    """The contents are for the approved 34.5 mg row. A rebuild that brings the row back at
+    another amount gets the blend rule and no contents line."""
+    p = dict(app._PRODUCTS["products"][SLUG])
+    p["ingredients"] = [dict(i, dose="17 mg") if i["name"] == "Bioavailability Blend" else i
+                        for i in p["ingredients"]]
+    monkeypatch.setitem(app._PRODUCTS["products"], SLUG, p)
+    b = _block()
+    assert BLEND_RULE in b and WHOLE not in b and "holds:" not in b
+
+
+def test_only_perfect_skin_gets_a_contents_line_across_the_catalogue():
+    got = []
+    for slug, p in app._PRODUCTS["products"].items():
+        name = (p.get("name") or "").strip()
+        if name and " row in " in (app._named_product_facts(f"What is in {name}?") or ""):
+            got.append(slug)
+    assert got == [SLUG]
+
+
 def test_the_list_changes_in_one_edit(tmp_path, monkeypatch):
     from dashboard import approved_rows as ar
     f = tmp_path / "c.json"
