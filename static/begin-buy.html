@@ -1144,7 +1144,7 @@
               if (ev.gate && window.OptinGate){ hide('cg-typing'); cg.busy = false; OptinGate.show({ base: BASE, onAgree: function(){ streamConcierge(query, firstTurn); } }); return; }
               else if (ev.token){ hide('cg-typing'); if(!bubble) bubble = cgAppend('bot',''); assistant += ev.token; bubble.textContent = assistant; document.getElementById('cg-thread').scrollTop = 1e9; }
               else if (ev.suggestion){ renderSuggestion(ev.suggestion); }
-              else if (ev.error){ hide('cg-typing'); if(!bubble) cgAppend('bot', 'Sorry, I had a hiccup. Tell me what else you are working on and I will suggest something.'); }
+              else if (ev.error){ hide('cg-typing'); if(!bubble) cgAppend('bot', (typeof ev.error === 'string' && ev.error) || 'Sorry, I had a hiccup. Tell me what else you are working on and I will suggest something.'); }
             });
             return pump();
           });

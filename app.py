@@ -22613,8 +22613,9 @@ def begin_concierge_chat():
 
         # A little RAG for rationale/benefits (inside generate so the extracted
         # attachment text can sharpen retrieval).
-        # Best effort: a failed embedding or search answers without snippets, as before. The
-        # failure is logged and counted in chat_errors (2026-12-30); the visitor sees nothing.
+        # 2026-12-30, on the coordinator's instruction: a failed embedding or search stops
+        # here with the approved text. The model must not talk about products with no
+        # knowledge-base grounding. Whether to resume ungrounded answers is Glen's call.
         context_str, _q_vec = "", None
         _step = "embedding"
         try:
@@ -22627,7 +22628,7 @@ def begin_concierge_chat():
             _step = "context"
             context_str, _ = build_context(matches) if matches else ("", [])
         except Exception as e:
-            _visitor_fail("/begin/concierge/chat", _step, e)
+            yield sse({"error": _visitor_fail("/begin/concierge/chat", _step, e)}); return
 
         attach_block = (f"ATTACHMENT CONTENT (from the person's uploaded files; "
                         f"quote specific values when relevant):\n{extracted_text}\n\n"
@@ -42203,9 +42204,11 @@ def api_portal_chat(token):
     _fixed = "" if (data.get("files") or data.get("new_files")) else _fixed_answer(
         query, _history_user_turns(history), known=_portal_known,
         before_closing=PORTAL_WARNING_SIGN_LINE if _warning_item_id else "")
-    # RAG (best-effort, fail-open) — embed the query ONCE and reuse for both the
-    # knowledge base and Community content retrieval. A failure is logged and counted in
-    # chat_errors (2026-12-30); the visitor sees nothing of it.
+    # RAG: embed the query ONCE and reuse for both the knowledge base and Community content
+    # retrieval. 2026-12-30, on the coordinator's instruction: a failure stops the answer
+    # with the approved text (in generate below). The model must not talk about products
+    # with no knowledge-base grounding. Whether to resume ungrounded answers is Glen's call.
+    _portal_fail = ""
     context_str = ""
     qvec = None
     _step = "embedding"
@@ -42217,7 +42220,8 @@ def api_portal_chat(token):
             _step = "context"
             context_str, _ = build_context(matches) if matches else ("", [])
     except Exception as e:
-        _visitor_fail("/api/portal/<token>/chat", _step, e)
+        qvec = None
+        _portal_fail = _visitor_fail("/api/portal/<token>/chat", _step, e)
     community_related = []
     if qvec is not None:
         try:
@@ -42278,6 +42282,8 @@ def api_portal_chat(token):
     def generate():
         if cart_added:
             yield sse({"cart_added": cart_added})
+        if _portal_fail:
+            yield sse({"error": _portal_fail}); return
         full, _scoped = [], ""
         _said_before = [str(m.get("content") or "") for m in history
                         if isinstance(m, dict) and m.get("role") == "user"]

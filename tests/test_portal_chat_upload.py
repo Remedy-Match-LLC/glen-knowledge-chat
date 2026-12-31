@@ -74,7 +74,10 @@ READ = "Attachment 1: Vitamin D, 25-OH: 22 ng/mL (range 30-100), 3 March 2026"
 def env(monkeypatch, tmp_path):
     import app as appmod
     monkeypatch.setattr(appmod, "LOG_DB", str(tmp_path / "chat_log.db"))
-    monkeypatch.setattr(appmod, "embed", lambda q: (_ for _ in ()).throw(RuntimeError("no rag")))
+    # No retrieval: an empty search, not a failed one. Since 2026-12-30 a failed embedding
+    # stops the portal chat with the approved text, so "embed raises" no longer means "no rag".
+    monkeypatch.setattr(appmod, "embed", lambda q: [0.0] * 1536)
+    monkeypatch.setattr(appmod, "_match_query_namespaces", lambda vec: [])
     monkeypatch.setattr(appmod.ash_ally, "record_turn", lambda *a, **k: None)
     monkeypatch.setattr(appmod.ash_ally, "ally_overlay", lambda *a, **k: "")
     monkeypatch.setattr(appmod, "_active_membership_for_email", lambda em: None)

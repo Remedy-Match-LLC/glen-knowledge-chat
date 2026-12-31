@@ -9,13 +9,14 @@ already uses (card #1643, dashboard/fixed_answers.CONTACT). The full error goes 
 log only. The coordinator authorised the sentence on 2026-12-30.
 
 A practitioner, client-code or invoice chat names no Remedy Match address (fixed_answers.py
-`scoped`), so those get the sentence without the contact lines.
+`scoped`), so those get SCOPED, with no contact lines (the coordinator, 2026-12-30).
 """
 import logging
 
 from dashboard.fixed_answers import CONTACT
 
 APPROVED = "I can't answer questions right now. Please email or call us and we will help."
+SCOPED = "I can't answer questions right now. Please try again shortly."
 
 STEPS = ("embedding", "pinecone", "model")
 
@@ -23,9 +24,10 @@ logger = logging.getLogger("visitor_error")
 
 
 def text(scoped: bool = False) -> str:
-    """The visitor's whole message: the approved sentence, then the contact lines."""
+    """The visitor's whole message: the approved sentence, then the contact lines. A scoped
+    chat gets SCOPED alone."""
     if scoped:
-        return APPROVED
+        return SCOPED
     return APPROVED + "\n\n" + "\n".join(CONTACT)
 
 

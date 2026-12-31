@@ -173,11 +173,8 @@ ROUTES = {
     "/member/scan-analysis/chat": ("model",),
     "/atlas/ask": ("embedding", "pinecone"),
 }
-# These two answer without snippets when retrieval fails, as they always have (their own
-# tests hold it: a paused subject must still be answered). The failure is logged and counted,
-# and the visitor sees nothing of it.
-FAIL_OPEN = {("/begin/concierge/chat", "embedding"), ("/begin/concierge/chat", "pinecone"),
-             ("/api/portal/<token>/chat", "embedding"), ("/api/portal/<token>/chat", "pinecone")}
+# The practitioner, client-code and invoice chats name no Remedy Match address: they get
+# the scoped sentence, with no contact lines and no "email or call us".
 SCOPED = {"/api/practitioner/assist", "/api/practitioner/chat", "/api/client/<code>/chat",
           "/api/invoice/<token>/chat"}
 CASES = [(r, s, k) for r, steps in ROUTES.items() for s in steps for k in ("credit", "other")]
@@ -198,12 +195,16 @@ def test_no_provider_text_reaches_the_visitor(appmod, monkeypatch, route, step, 
         assert bad not in low, (bad, body[:600])
     assert "API" not in body, body[:600]
     assert str(_exc(kind)) not in body
-    if (route, step) in FAIL_OPEN:
-        assert visitor_error.APPROVED not in body and "grounded" in body, body[:600]
+    # Every route stops: none answers without knowledge-base grounding (concierge and portal
+    # included, since 2026-12-30).
+    assert "grounded" not in body, body[:600]
+    if route in SCOPED:
+        assert visitor_error.SCOPED in body, body[:600]
+        assert "email or call us" not in body and visitor_error.APPROVED not in body, body[:600]
+        assert not any(line in body for line in fixed_answers.CONTACT), body[:600]
     else:
         assert visitor_error.APPROVED in body, body[:600]
-        for line in fixed_answers.CONTACT:
-            assert (line in body) == (route not in SCOPED), (line, body[:600])
+        assert all(line in body for line in fixed_answers.CONTACT), body[:600]
 
     # One row per failed question: the route, the step and the error type. Never the question.
     rows = _rows(appmod)
@@ -216,7 +217,8 @@ def test_the_message_is_the_approved_sentence_then_the_contact_lines():
     assert visitor_error.APPROVED == ("I can't answer questions right now. "
                                       "Please email or call us and we will help.")
     assert visitor_error.text() == visitor_error.APPROVED + "\n\n" + "\n".join(fixed_answers.CONTACT)
-    assert visitor_error.text(scoped=True) == visitor_error.APPROVED
+    assert visitor_error.SCOPED == "I can't answer questions right now. Please try again shortly."
+    assert visitor_error.text(scoped=True) == visitor_error.SCOPED
 
 
 def test_a_failed_row_write_never_reaches_the_visitor(appmod, monkeypatch):

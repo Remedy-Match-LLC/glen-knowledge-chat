@@ -466,7 +466,7 @@
         if (!r.ok || !r.body) {
           const data = await r.json().catch(function(){ return { error: 'HTTP ' + r.status }; });
           removeEl(tid);
-          appendMessage('assistant', '**Something went sideways:** ' + (data.error || r.statusText));
+          appendMessage('assistant', '' + (data.error || r.statusText));
         } else {
           const reader = r.body.getReader();
           const decoder = new TextDecoder();
@@ -503,7 +503,7 @@
 
               if (evt.error) {
                 removeEl(tid);
-                appendMessage('assistant', '**Something went sideways:** ' + evt.error);
+                appendMessage('assistant', '' + evt.error);
                 continue;
               }
 
