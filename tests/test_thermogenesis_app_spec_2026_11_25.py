@@ -125,9 +125,17 @@ def test_no_other_product_or_key_changes(name):
                 "spleen-support", "macular-wellness-crocin", "immune-intelligence-powder"}  # card #1288
         # Card #1512, 2026-12-23: Astaxanthin's list pinned (tests/test_card_1512_lycopene_astaxanthin_rows.py).
         # Card 1655, 2026-12-28: standalone Lycopene's caution (tests/test_danshen_caution_card_1655.py).
-        assert added <= seven | dhea | mats | {"macular-wellness-astaxanthin", "seaaminos", "lycopene"}, added
+        # 2026-12-30: descriptions pinned after sentences were deleted
+        # (tests/test_bracket_notes_reader.py).
+        trimmed = {"quercetin-dihydrate", "dmannose-syntropy", "alcar", "fulvic-acid", "lutein",
+                   "silymarin"}
+        assert added <= seven | dhea | mats | trimmed | {"macular-wellness-astaxanthin", "seaaminos",
+                                                         "lycopene"}, added
+        for s in trimmed & added:
+            assert set(new[s]) == {"description"}, s
         if "lycopene" in added:
-            assert set(new["lycopene"]) == {"warning", "ingredients_source", "note_card_1655"}
+            assert set(new["lycopene"]) == {"warning", "ingredients_source", "note_card_1655",
+                                            "description"}
         for s in dhea:
             assert set(new[s]) == {"warning", "chat_caution", "ingredients_source"}, s
         for s in seven:
@@ -220,9 +228,18 @@ def test_no_other_product_or_key_changes(name):
     later.setdefault("lycopene", set()).update({"warning", "note_card_1655"})
     later.setdefault("ocuflow-daytime", set()).update({"warning", "note_card_1655"})
     later.setdefault("macular-wellness-lycopene", set()).update({"warning", "note_card_1655"})
+    # Bracketed database notes out of reader text (Glen 2026-12-28), and the B17 chat
+    # caution opt-in, held by tests/test_bracket_notes_reader.py.
+    for s in ("rise--shine", "vital-energy-be"):
+        later.setdefault(s, set()).add("ingredients")
+    for s in ("fulvic-acid", "quercetin-dihydrate", "artemisinin", "lycopene", "tmg", "alcar",
+              "dmannose-syntropy", "lutein", "silymarin"):
+        later.setdefault(s, set()).add("description")
+    for s in ("b17-max", "b17-syntropy"):
+        later.setdefault(s, set()).add("chat_caution")
     for slug in old:
         if slug in later:
-            moved = {k for k in set(old[slug]) | set(new[slug])
+            moved ={k for k in set(old[slug]) | set(new[slug])
                      if old[slug].get(k) != new[slug].get(k)}
             assert moved <= later[slug] | _PROSE_COPIES.get(slug, set()), (slug, moved)
             # A field a later spec replaced whole (OcuHeal+ intro and description) is held

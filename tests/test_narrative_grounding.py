@@ -14,7 +14,7 @@ ING = {
     "B17 Syntropy": ["Vitamin A (Retinyl Palmitate)", "Vitamin B6 (P5P)", "Vitamin B9 (5-MTHF)",
                      "Vitamin B12 (Cobalamins)", "Vitamin D3 (Cholecalciferol)",
                      "Zinc (Zinc Orotate)", "Magnesium (Magnesium Ascorbate)"],
-    "B17 Max": ["Amygdalin, [Laetrile: drug name], B17", "Pangamic Acid"],
+    "B17 Max": ["Amygdalin, B17", "Pangamic Acid"],
     "AngiogenX": ["Vitamin D3: Cholecalciferol", "Honokiol", "Curcumin 95% HPLC"],
     "Apoptogenesis": ["Vitamin C (Ascorbyl Palmitate)", "Magnesium (Magnesium Taurate 8%)",
                       "Zinc (Zinc Carnosine 23%)", "Curcumin (Curcuma longa)"],
@@ -230,13 +230,13 @@ def test_ampersand_and_and_are_the_same_product_name():
 
 
 def test_bare_vitamin_codes_and_short_nutrients_are_seen():
-    ing = {"B17 Max": ["Amygdalin, [Laetrile: drug name], B17", "Pangamic Acid"]}
+    ing = {"B17 Max": ["Amygdalin, B17", "Pangamic Acid"]}
     assert _chk("B17 Max provides B12 and B6.", ["B17 Max"], ing) != []
     assert _chk("B17 Max provides DHA.", ["B17 Max"], ing, ingredients=["DHA (Algal Oil)"]) != []
 
 
 def test_vitamin_b17_is_amygdalin():
-    ing = {"B17 Max": ["Amygdalin, [Laetrile: drug name], B17", "Pangamic Acid"]}
+    ing = {"B17 Max": ["Amygdalin, B17", "Pangamic Acid"]}
     assert _chk("B17 Max provides vitamin B17 and vitamin B15.", ["B17 Max"], ing) == []
 
 

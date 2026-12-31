@@ -6175,6 +6175,25 @@
   "lycopene": {
     "ingredients_source": "fmp_new",
     "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
+    "description": "Lycopene . Lycopene Lycopene Lycopene Background Lycopene is a naturally occurring carotenoid pigment found in various fruits and vegetables, with tomatoes being the most significant dietary source. Lycopene plays dual roles in both plants and humans as a free-radical scavenger, providing antioxidant protection in photosystem events and improving attraction for seed dissemination in plants. In humans, lycopene acts by...",
     "note_card_1655": "Card 1655 (Glen, 2026-12-28T21:00:47Z): caution on every product holding salvianolic acid. Text from marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md v4, section Lycopene, word for word."
+  },
+  "quercetin-dihydrate": {
+    "description": "Quercetin Dihydrate . Quercetin Dihydrate Quercetin Dihydrate Quercetin Dihydrate Background Quercetin dihydrate is a naturally occurring flavonoid found in many fruits, vegetables, leaves, seeds, and grains. Quercetin Dihydrate..."
+  },
+  "dmannose-syntropy": {
+    "description": "D-Mannose Syntropy . D-Mannose Syntropy D-Mannose Syntropy D-Mannose: D-Mannose is often used to support urinary tract health. It may help prevent and alleviate urinary tract infections (UTIs) by preventing bacteria from adhering to the urinary tract lining. Here are some of the many benefits of this healing sugar: UTI Prevention: D-Mannose may help prevent UTIs by interfering with the adhesion of harmful bacteria to the urinary tract lining, making it easier for the body to flush out these bacteria."
+  },
+  "alcar": {
+    "description": "ALCAR . ALCAR ALCAR ALCAR Background Acetyl-L-Carnitine (ALCAR) is a naturally occurring compound found in the human body, derived from the amino acids lysine and methionine. Its discovery and subsequent research have revealed its crucial role in cellular energy production and neuroprotection. ALCAR functions as a shuttle transport for fatty acids through cell membranes into mitochondria, assisting with adenosine triphosphate (ATP) synthesis."
+  },
+  "fulvic-acid": {
+    "description": "Fulvic Acid . Fulvic Acid Fulvic Acid Fulvic Acid Background Fulvic acid is a naturally-occurring organic product derived from humus, the organic material in soils produced by the decomposition of organic matter. It is found in pre-historic deposits of lignite, a soft, brownish coal that has developed from peat through bacterial action over millions of years. This remarkable compound has been a cornerstone of traditional medicine and has gained attention..."
+  },
+  "lutein": {
+    "description": "Lutein . Lutein Lutein Lutein Background Lutein is a carotenoid belonging to the xanthophyll family, primarily found in green leafy vegetables, such as spinach and kale, as well as in yellow and orange fruits . Lutein is synthesized only by plants and cannot be produced by the human body, making dietary intake essential for maintaining adequate levels . Over the years, extensive research has highlighted lutein's role as a potent..."
+  },
+  "silymarin": {
+    "description": "Silymarin . Silymarin Silymarin Silymarin Background Silymarin is a polyphenolic flavonoid complex extracted from the dried fruits and seeds of Silybum marianum (milk thistle) plant . Silybin was identified as the first member of a new family of natural compounds called flavonolignans . The standardized extract contains approximately 65% to 80% flavonolignans, including silybin A and B, isosilybin A and B, silychristin, and silydianin . Approximately 60-70% of the mixture is silybin, which is primarily responsible for the antioxidant function of silymarin . Silymarin..."
   }
 }

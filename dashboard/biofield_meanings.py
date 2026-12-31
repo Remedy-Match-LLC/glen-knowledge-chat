@@ -57,8 +57,11 @@ def propose_meaning(product, client):
         name = product.get("name") or product.get("slug") or ""
         ingredients = product.get("ingredients") or []
         if isinstance(ingredients, list):
+            # Clean names, as the store shows them (Glen, 2026-12-28: no bracketed notes).
+            from dashboard.products import _reader_row
             ing = ", ".join(
-                str(i.get("name") if isinstance(i, dict) else i) for i in ingredients[:20])
+                str(i.get("name") if isinstance(i, dict) else i)
+                for i in (_reader_row(x) for x in ingredients[:20]))
         else:
             ing = str(ingredients)
         benefits = product.get("benefits") or []

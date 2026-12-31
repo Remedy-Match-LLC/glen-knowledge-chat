@@ -72,7 +72,10 @@ def resolve(slug):
     name = _name_index().get(slug)
     if not name:
         return None
-    return {"slug": slug, "name": name, "fmp": _fmp_for(name)}
+    # The record is found by its stored name; the reader sees it without its bracketed
+    # database notes (Glen, 2026-12-28).
+    from dashboard.bracket_notes import strip_bracket_notes
+    return {"slug": slug, "name": strip_bracket_notes(name), "fmp": _fmp_for(name)}
 
 
 _ALIAS_CACHE = {}
@@ -129,11 +132,15 @@ def _groups_by_page():
     return _GROUPS_CACHE
 
 
-def formulations_with(name):
+def formulations_with(name, slug=None):
     """Products to link from an ingredient page. An ingredient Glen asked to link by formula
     data (ingredient_formulations.json) lists every live product whose formula contains it,
-    in the file's order. Any other ingredient keeps the exact-name match."""
-    target = slugify(name)
+    in the file's order. Any other ingredient keeps the exact-name match.
+
+    `slug` is the page's own address. The page shows a name cleaned of bracketed notes,
+    whose slug differs from the stored name's ("cancer bush,[2]"), so the page matches on
+    its address (review round 3, 2026-12-30)."""
+    target = slug or slugify(name)
     out = []
     try:
         prods = json.loads(_PRODUCTS.read_text()).get("products", {})

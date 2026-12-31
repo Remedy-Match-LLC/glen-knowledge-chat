@@ -177,9 +177,11 @@ def test_vitamin_a_syntropy_already_covers_pregnancy_and_is_unchanged():
 
 
 def test_b17_max_carries_it_on_the_page_only():
-    # Its caution never reached the chat as one (no chat_caution), and card #1288 is the page.
+    # Card #1288 is the page. B17 Max opted in to the chat's caution handling on
+    # 2026-12-30 (tests/test_bracket_notes_reader.py), so the chat now carries it too.
     p, c = _products()["b17-max"], _data("products-manual-corrections.json")["b17-max"]
-    assert p["warning"].endswith(" " + LINE) and c["warning"] == p["warning"] and "chat_caution" not in p
+    assert p["warning"].endswith(" " + LINE) and c["warning"] == p["warning"]
+    assert p["chat_caution"] is True
 
 
 def test_spike_shield_says_one_thing_about_pregnancy():

@@ -3384,7 +3384,8 @@
      "dose": "1 mg"
     },
     {
-     "name": "Amygdalin, [Laetrile: drug name], B17",
+     "name": "Amygdalin, B17",
+     "page_slug": "amygdalin-laetrile-drug-name-b17",
      "dose": "30 mg"
     },
     {
@@ -7260,7 +7261,8 @@
      "dose": "1 mg"
     },
     {
-     "name": "Amygdalin, [Laetrile: drug name], B17",
+     "name": "Amygdalin, B17",
+     "page_slug": "amygdalin-laetrile-drug-name-b17",
      "dose": "15 mg"
     },
     {
@@ -8742,6 +8744,7 @@
    "intro": "B17 Max is a vegan two-ingredient powder, amygdalin from apricot seed with pangamic acid, and nothing else.",
    "description": "Each level 500 mg scoop supplies 450 mg amygdalin 98% and 50 mg pangamic acid 99%. There are no fillers or excipients.\n\nOther ingredients: Healing Energy, Love, and Prayer. 30 g jar, 60 servings. Store tightly closed, cool and dry.\n\nCaution: amygdalin can release cyanide in the body. Read the full warning on the label and the product page before use, and do not combine with apricot kernels, fruit pits or high-dose vitamin C.",
    "directions": "Start with a quarter of a level scoop once a day with cooked food, or as guided. Increase slowly, as guided, up to 1 level scoop once a day. Do not exceed 1 level scoop a day. If you also take B17 Syntropy, take no more than 1 capsule a day, and count it as half a scoop toward the 1-scoop limit.",
+   "chat_caution": true,
    "warning": "Amygdalin can release cyanide in the body. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting, confusion, chest tightness or unusual breathing, and call Poison Control, 1-800-222-1222. Call 911 for breathing difficulty, fainting, seizure, bluish lips or loss of consciousness. Do not combine with apricot kernels, bitter almonds, fruit pits, beta-glucosidase or high-dose vitamin C. Do not use it in pregnancy or while breastfeeding, or give it to children. Consult a physician and pharmacist before use with any medication or medical treatment. Keep out of reach of children. This formula contains vinpocetine, so do not use it if you are pregnant or could become pregnant.",
    "benefits": [],
    "how_it_works": "",
@@ -9795,7 +9798,7 @@
     }
    ],
    "ingredients_source": "manual",
-   "description": "Fulvic Acid . Fulvic Acid Fulvic Acid Fulvic Acid Background Fulvic acid is a naturally-occurring organic product derived from humus, the organic material in soils produced by the decomposition of organic matter[1]. It is found in pre-historic deposits of lignite, a soft, brownish coal that has developed from peat through bacterial action over millions of years[1]. Fulvic acid was first isolated in 1919 and its chemical constitution was established through laboratory syntheses in 1882 and 1894[1]. This remarkable compound has been a cornerstone of traditional medicine and has gained attention...",
+   "description": "Fulvic Acid . Fulvic Acid Fulvic Acid Fulvic Acid Background Fulvic acid is a naturally-occurring organic product derived from humus, the organic material in soils produced by the decomposition of organic matter. It is found in pre-historic deposits of lignite, a soft, brownish coal that has developed from peat through bacterial action over millions of years. This remarkable compound has been a cornerstone of traditional medicine and has gained attention...",
    "enrichment_note": "Single-ingredient Pure Powder. Glen, 2026-09-18: \"yes, 500 mg Fulvic Acid 95% only\". Source: FMP raw 3519 'Fulvic Acid 95%' (Supernal Sublime), dosage_standard 500 mg, range 1000-2000 mg/day. The earlier 650 mg Fulvic Acid plus Vitamin A lines came from t33 row FOR000036, a concept note for one person, not this product."
   },
   "5mthf": {
@@ -10173,7 +10176,7 @@
    ],
    "ingredients_source": "fmp-547-2026-09-20",
    "directions": "Take 1 scoop 3 times daily in a drink, or as guided.",
-   "description": "Quercetin Dihydrate . Quercetin Dihydrate Quercetin Dihydrate Quercetin Dihydrate Background Quercetin dihydrate is a naturally occurring flavonoid found in many fruits, vegetables, leaves, seeds, and grains[9]. Its discovery dates back to 1815 when Vogel and Pelletier isolated a \"yellow colouring-matter\" from plant sources[1]. The chemical structure of quercetin was identified in 1910 by Milobedzka and Lampe as diferuloylmethane[1]. Since its discovery, quercetin has been the subject of extensive research, revealing its potential in treating approximately 80 diseases[1]. Quercetin Dihydrate..."
+   "description": "Quercetin Dihydrate . Quercetin Dihydrate Quercetin Dihydrate Quercetin Dihydrate Background Quercetin dihydrate is a naturally occurring flavonoid found in many fruits, vegetables, leaves, seeds, and grains. Quercetin Dihydrate..."
   },
   "gerd-guard": {
    "name": "GERD Guard",
@@ -10330,7 +10333,7 @@
     }
    ],
    "ingredients_source": "t33",
-   "description": "Artemisinin . Artemisinin Artemisinin Artemisinin Background Artemisinin is a sesquiterpene trioxane lactone originally derived from the sweet wormwood plant (Artemisia annua), a traditional Chinese herb [1][4]. The compound was discovered during the Chinese \"Cultural Revolution\" in the 1970s through a secret government operation called the 523 Project, initiated to help the Vietnamese government combat malaria [1][5]. Professor Youyou Tu played a critical role in the discovery, searching through over 2000 herbal recipes and identifying Artemisia annua as a potential antimalarial treatment..."
+   "description": "Artemisinin . Artemisinin Artemisinin Artemisinin Background Artemisinin is a sesquiterpene trioxane lactone originally derived from the sweet wormwood plant (Artemisia annua), a traditional Chinese herb. The compound was discovered during the Chinese \"Cultural Revolution\" in the 1970s through a secret government operation called the 523 Project, initiated to help the Vietnamese government combat malaria. Professor Youyou Tu played a critical role in the discovery, searching through over 2000 herbal recipes and identifying Artemisia annua as a potential antimalarial treatment..."
   },
   "ursolic-acid": {
    "name": "Ursolic Acid 50%",
@@ -11434,6 +11437,7 @@
    "bottle_type": "Dropper 50 mL"
   },
   "b17-syntropy": {
+   "chat_caution": true,
    "warning": "Amygdalin can release cyanide in the body. Stop at the first sign of headache, dizziness, lightheadedness, weakness, nausea, vomiting, confusion, chest tightness or unusual breathing, and call Poison Control, 1-800-222-1222. Call 911 for breathing difficulty, fainting, seizure, bluish lips or loss of consciousness. Do not combine with apricot kernels, bitter almonds, fruit pits, beta-glucosidase or high-dose vitamin C. Do not use it in pregnancy, if you may become pregnant, or while breastfeeding, or give it to children. Consult a physician and pharmacist before use with any medication or medical treatment, especially diabetes medicines or blood thinners. Consult first if you have liver disease or drink alcohol regularly. Do not take other vitamin A supplements with this product. Use for longer than 3 months only under a practitioner's guidance. Keep out of reach of children.",
    "directions": "1 capsule a day with food, or as guided.",
    "copy_pinned": [
@@ -11648,7 +11652,7 @@
    "volume_eligible": false,
    "sku_discount_floor_pct": 0.75,
    "sku_points_floor_pct": 0.75,
-   "description": "Silymarin . Silymarin Silymarin Silymarin Background Silymarin is a polyphenolic flavonoid complex extracted from the dried fruits and seeds of Silybum marianum (milk thistle) plant . First discovered in 1959, silybin was identified as the first member of a new family of natural compounds called flavonolignans . The standardized extract contains approximately 65% to 80% flavonolignans, including silybin A and B, isosilybin A and B, silychristin, and silydianin . Approximately 60-70% of the mixture is silybin, which is primarily responsible for the antioxidant function of silymarin . Silymarin..."
+   "description": "Silymarin . Silymarin Silymarin Silymarin Background Silymarin is a polyphenolic flavonoid complex extracted from the dried fruits and seeds of Silybum marianum (milk thistle) plant . Silybin was identified as the first member of a new family of natural compounds called flavonolignans . The standardized extract contains approximately 65% to 80% flavonolignans, including silybin A and B, isosilybin A and B, silychristin, and silydianin . Approximately 60-70% of the mixture is silybin, which is primarily responsible for the antioxidant function of silymarin . Silymarin..."
   },
   "terrain-restore": {
    "name": "Terrain Restore",
@@ -13527,7 +13531,7 @@
     }
    ],
    "ingredients_source": "fmp_new",
-   "description": "Lutein . Lutein Lutein Lutein Background Lutein is a carotenoid belonging to the xanthophyll family, primarily found in green leafy vegetables, such as spinach and kale, as well as in yellow and orange fruits . It was first identified in 1936 by George Wald, who analyzed the macular pigment in the human retina and recognized lutein and zeaxanthin as key components . Lutein is synthesized only by plants and cannot be produced by the human body, making dietary intake essential for maintaining adequate levels . Over the years, extensive research has highlighted lutein's role as a potent..."
+   "description": "Lutein . Lutein Lutein Lutein Background Lutein is a carotenoid belonging to the xanthophyll family, primarily found in green leafy vegetables, such as spinach and kale, as well as in yellow and orange fruits . Lutein is synthesized only by plants and cannot be produced by the human body, making dietary intake essential for maintaining adequate levels . Over the years, extensive research has highlighted lutein's role as a potent..."
   },
   "magnesium-acetyltaurate": {
    "name": "Magnesium Acetyl-Taurate",
@@ -13621,7 +13625,7 @@
     }
    ],
    "ingredients_source": "fmp_new",
-   "description": "Lycopene . Lycopene Lycopene Lycopene Background Lycopene is a naturally occurring carotenoid pigment found in various fruits and vegetables, with tomatoes being the most significant dietary source[1]. Its discovery dates back to 1910 when it was first isolated from tomatoes, but its importance in human health wasn't fully recognized until the late 20th century[1]. Lycopene plays dual roles in both plants and humans as a free-radical scavenger, providing antioxidant protection in photosystem events and improving attraction for seed dissemination in plants[1]. In humans, lycopene acts by...",
+   "description": "Lycopene . Lycopene Lycopene Lycopene Background Lycopene is a naturally occurring carotenoid pigment found in various fruits and vegetables, with tomatoes being the most significant dietary source. Lycopene plays dual roles in both plants and humans as a free-radical scavenger, providing antioxidant protection in photosystem events and improving attraction for seed dissemination in plants. In humans, lycopene acts by...",
    "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "note_card_1655": "Card 1655 (Glen, 2026-12-28T21:00:47Z): caution on every product holding salvianolic acid. Text from marketing/04 Copy/blood-thinner-cautions-2026-12-23/change-additions.md v4, section Lycopene, word for word."
   },
@@ -13718,7 +13722,7 @@
     }
    ],
    "ingredients_source": "manual-2026-09-16-pure-powder",
-   "description": "TMG . TMG TMG TMG Background Trimethylglycine (TMG), also known as betaine, is a naturally occurring compound found in various foods such as spinach, beetroot, and quinoa[7]. Its discovery dates back to the 19th century, but its importance in human health has gained significant attention in recent years[4]. TMG plays a crucial role as a methyl donor in the body, contributing to numerous biochemical processes essential for cellular function and overall health[4]. Research into TMG has expanded rapidly, revealing its potential applications in various fields, including metabolism, cardiovascular...",
+   "description": "TMG . TMG TMG TMG Background Trimethylglycine (TMG), also known as betaine, is a naturally occurring compound found in various foods such as spinach, beetroot, and quinoa. Its discovery dates back to the 19th century, but its importance in human health has gained significant attention in recent years. TMG plays a crucial role as a methyl donor in the body, contributing to numerous biochemical processes essential for cellular function and overall health. Research into TMG has expanded rapidly, revealing its potential applications in various fields, including metabolism, cardiovascular...",
    "bottle_type": "120 caps",
    "directions": "Take 1 to 2 scoops (500 mg to 1 g) up to 3 times daily in water or a drink, or as guided.",
    "panel_note": "150 g Pure Powder, about 300 scoops."
@@ -13902,7 +13906,7 @@
     }
    ],
    "ingredients_source": "db-formulations-2026-06-25",
-   "description": "D-Mannose Syntropy . D-Mannose Syntropy D-Mannose Syntropy D-Mannose: D-Mannose is often used to support urinary tract health. It may help prevent and alleviate urinary tract infections (UTIs) by preventing bacteria from adhering to the urinary tract lining. Here are some of the many benefits of this healing sugar: UTI Prevention: D-Mannose may help prevent UTIs by interfering with the adhesion of harmful bacteria to the urinary tract lining, making it easier for the body to flush out these bacteria. UTI Treatment: It is also used as a natural remedy to treat UTIs by helping to eliminate...",
+   "description": "D-Mannose Syntropy . D-Mannose Syntropy D-Mannose Syntropy D-Mannose: D-Mannose is often used to support urinary tract health. It may help prevent and alleviate urinary tract infections (UTIs) by preventing bacteria from adhering to the urinary tract lining. Here are some of the many benefits of this healing sugar: UTI Prevention: D-Mannose may help prevent UTIs by interfering with the adhesion of harmful bacteria to the urinary tract lining, making it easier for the body to flush out these bacteria.",
    "bottle_type": "30 Caps",
    "fmp_id": "593"
   },
@@ -14095,7 +14099,7 @@
     }
    ],
    "ingredients_source": "t33",
-   "description": "ALCAR . ALCAR ALCAR ALCAR Background Acetyl-L-Carnitine (ALCAR) is a naturally occurring compound found in the human body, derived from the amino acids lysine and methionine[1]. Its discovery and subsequent research have revealed its crucial role in cellular energy production and neuroprotection[1]. ALCAR functions as a shuttle transport for fatty acids through cell membranes into mitochondria, assisting with adenosine triphosphate (ATP) synthesis[4]. Over the years, extensive research has uncovered ALCAR's potential in treating various neurological and metabolic disorders, making it a..."
+   "description": "ALCAR . ALCAR ALCAR ALCAR Background Acetyl-L-Carnitine (ALCAR) is a naturally occurring compound found in the human body, derived from the amino acids lysine and methionine. Its discovery and subsequent research have revealed its crucial role in cellular energy production and neuroprotection. ALCAR functions as a shuttle transport for fatty acids through cell membranes into mitochondria, assisting with adenosine triphosphate (ATP) synthesis."
   },
   "ascorbyl-palmitate": {
    "name": "Ascorbyl Palmitate",

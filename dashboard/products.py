@@ -47,9 +47,30 @@ def shown_ingredients(items):
     products.json and are hidden only where a page or a copy prompt reads them."""
     if not isinstance(items, list):
         return items
-    return [i for i in items
+    return [_reader_row(i) for i in items
             if not (isinstance(i, dict) and (_ZERO_DOSE.match(str(i.get("dose") or ""))
                                              or _CAPSULE_SHELL.match(str(i.get("name") or ""))))]
+
+
+def _reader_row(row):
+    """A row with its bracketed database notes taken out of the name (Glen, 2026-12-28).
+
+    A cleaned name keeps the ingredient page it had under its stored name, through
+    `page_slug`, the same way a renamed label line does (Fibrolysis Factors, 2026-10-10)."""
+    from dashboard.bracket_notes import strip_bracket_notes
+    from dashboard.ingredients import slugify
+    if isinstance(row, str):
+        return strip_bracket_notes(row)
+    if not isinstance(row, dict):
+        return row
+    name = row.get("name")
+    clean = strip_bracket_notes(name)
+    if clean == name:
+        return row
+    out = dict(row)
+    out["name"] = clean
+    out.setdefault("page_slug", slugify(name))
+    return out
 
 
 def _products_path():
