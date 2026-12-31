@@ -5,6 +5,7 @@ Rise & Shine, in the labels' own "Sacramental Healing" heading.
 verbatim. The heading is the record's own `directions_label`, so nothing on another
 product changes, and "Suggested use" never appears on these three lines.
 """
+import hashlib
 import importlib
 import json
 import pathlib
@@ -48,9 +49,42 @@ def _pinned(name):
     r = subprocess.run(["git", "show", f"{PINNED}:data/{name}"], cwd=ROOT,
                        capture_output=True, text=True)
     if r.returncode != 0:
-        pytest.skip(f"{PINNED[:8]} not available")
+        # Skipped only in a shallow checkout (CI fetches one commit). Any other git
+        # failure fails the test. The three records are pinned by hash below either way.
+        shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT,
+                                 capture_output=True, text=True).stdout.strip() == "true"
+        if shallow:
+            pytest.skip(f"shallow checkout: {PINNED[:8]} not fetched")
+        pytest.fail(f"cannot read {PINNED[:8]}:data/{name}: {r.stderr.strip()}")
     d = json.loads(r.stdout)
     return d.get("products", d)
+
+
+# sha256 of each of the three records at PINNED, so their other fields are checked with
+# no git history at all.
+PINNED_HASH = {
+    "products.json": {
+        "sustain": "38054276fcd4317d62a7c358e72b11e10de404626af26b584c43b023ba2a62b5",
+        "vital-energy-be": "66f9e57110b73b3e63aaca4301e59b34f598c8e78059f5e2b07103e6d2080bd8",
+        "rise--shine": "1f1112b3203f87ce6e64687a3c6f76b3955359884cab3be5224e4b250e401f88",
+    },
+    "products-manual-corrections.json": {
+        "sustain": "88c9878d4713613218cc2d9c4d235934468420ce33cc31786985b731be456884",
+        "vital-energy-be": "c7e8442d3cbf2d72c9d4e96033800b842995c8f302c08f6c8e430ae883689535",
+        "rise--shine": "504d08434552a667e7b8db4304b73a93e46cdd67d142425172243cdb1d3978e9",
+    },
+}
+
+
+def _h(o):
+    return hashlib.sha256(json.dumps(o, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+@pytest.mark.parametrize("name", sorted(PINNED_HASH))
+def test_the_three_differ_from_pinned_only_by_the_two_keys(name):
+    cat = _load(name)
+    for s, h in PINNED_HASH[name].items():
+        assert _h({k: v for k, v in cat[s].items() if k not in CHANGED}) == h, (name, s)
 
 
 # ── Data ───────────────────────────────────────────────────────────────────────
