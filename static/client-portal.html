@@ -507,6 +507,11 @@
     font:inherit;color:inherit}
   .histrow:last-child{border-bottom:0}
   .histrow .pill{margin-left:auto}
+  .histrow .histbadges{margin-left:auto;display:flex;gap:6px}
+  .histrow .histbadges .pill{margin-left:0}
+  /* Card 1780: the reading on screen. "Current" is the newest reading, a separate idea. */
+  .histrow.is-viewing{background:var(--brand-soft);font-weight:700;border-radius:8px;padding-left:8px;padding-right:8px}
+  .pill.pill-viewing{background:transparent;border:1px solid var(--brand);color:var(--brand)}
   /* cold-portal "preparing your analysis" state */
   .prep{text-align:center;background:linear-gradient(180deg,var(--card),var(--card2))}
   .prep h2{margin:0 0 .2rem}
@@ -2808,19 +2813,30 @@ document.addEventListener("click", async function(ev){
 // One Scan History row per date. memberEmail is set only for the group currently
 // being viewed (matches ?member=, or "" for "You") — clicking it reuses the same
 // in-place reload selectScan() already uses, since the member context (the URL's
-// ?member=) doesn't need to change. isCurrent badges data.current_scan_date.
-function scanHistoryRowHtml(dt, isCurrent, memberEmail){
-  return `<button type="button" class="histrow" data-scan="${esc(dt)}"${memberEmail?` data-member="${esc(memberEmail)}"`:""}>
-    <span>${esc(fmtDate(dt))}</span>${isCurrent?' <span class="pill">Current</span>':""}
+// ?member=) doesn't need to change.
+// Card 1780 (Glen, 2026-12-30): two ideas, two words. "Current" badges the NEWEST
+// reading (data.newest_scan_date); "Viewing" marks the reading on screen
+// (data.scan_date). Before this the badge followed the viewed/pinned reading.
+// A row that is not on screen keeps the pre-1780 markup exactly (a bare pill), so a
+// legacy payload renders byte-identical to before; only the viewed row is wrapped.
+function histBadgesHtml(isNewest, isViewing){
+  if(!isViewing) return isNewest ? ' <span class="pill">Current</span>' : "";
+  return ` <span class="histbadges">${isNewest ? '<span class="pill">Current</span>' : ""}`
+    + `<span class="pill pill-viewing">Viewing</span></span>`;
+}
+function scanHistoryRowHtml(dt, isNewest, memberEmail, isViewing){
+  return `<button type="button" class="histrow${isViewing?" is-viewing":""}" data-scan="${esc(dt)}"${memberEmail?` data-member="${esc(memberEmail)}"`:""}${isViewing?' aria-current="true"':""}>
+    <span>${esc(fmtDate(dt))}</span>${histBadgesHtml(isNewest, isViewing)}
   </button>`;
 }
 // One inline row for an OTHER household member's scan (issue #810). Clicking it
 // navigates straight to that member + scan_date via window.__hhGo, same as the
-// switcher above, just pre-picking the date instead of resetting it.
-function memberScanRowHtml(email, dt, isCurrent){
+// switcher above, just pre-picking the date instead of resetting it. Never the
+// reading on screen, so it carries only the "Current" (newest) badge.
+function memberScanRowHtml(email, dt, isNewest){
   return `<button type="button" class="histrow" data-viewmember-date="1"
       data-member="${esc(email)}" data-scan="${esc(dt)}">
-    <span>${esc(fmtDate(dt))}</span>${isCurrent?' <span class="pill">Current</span>':""}
+    <span>${esc(fmtDate(dt))}</span>${histBadgesHtml(isNewest, false)}
   </button>`;
 }
 // Scan History panel body. When data.household is present, groups rows under the
@@ -2834,7 +2850,14 @@ function memberScanRowHtml(email, dt, isCurrent){
 // in render()), which is also how the existing member switcher works.
 function buildScanHistoryHtml(d){
   const dates = Array.isArray(d.scan_dates) ? d.scan_dates : [];
-  const cur = d.current_scan_date || (dates.length ? dates[0] : null);
+  // "Current" = newest reading, never the persisted pointer d.current_scan_date (which
+  // can pin an older report and never names a reveal). "Viewing" = d.scan_date.
+  // A payload without newest_scan_date (older server, or the server flag off) keeps
+  // the pre-1780 marks exactly: Current on the pointer, no Viewing, no highlight.
+  const legacy = !Object.prototype.hasOwnProperty.call(d, "newest_scan_date");
+  const newest = legacy ? (d.current_scan_date || (dates.length ? dates[0] : null))
+                        : d.newest_scan_date;
+  const viewing = legacy ? null : (d.scan_date || null);
   const household = Array.isArray(d.household) ? d.household : [];
   const viewingEmail = (new URLSearchParams(location.search).get("member") || "").toLowerCase();
   let body = "";
@@ -2843,7 +2866,7 @@ function buildScanHistoryHtml(d){
     const meLabel = me ? (me.label || me.email) : "You";
     body += `<div class="histgroup"><p class="histgroup-label">${esc(meLabel)}</p>`
       + (dates.length
-          ? dates.map(dt => scanHistoryRowHtml(dt, dt === cur, viewingEmail)).join("")
+          ? dates.map(dt => scanHistoryRowHtml(dt, dt === newest, viewingEmail, dt === viewing)).join("")
           : `<p class="muted small">No past analyses yet.</p>`)
       + `</div>`;
     household.forEach(m => {
@@ -2851,7 +2874,11 @@ function buildScanHistoryHtml(d){
       const mDates = Array.isArray(m.scan_dates) ? m.scan_dates : null;
       let inner;
       if(mDates && mDates.length){
-        inner = mDates.map(dt => memberScanRowHtml(m.email, dt, dt === m.current_scan_date)).join("");
+        // The server's newest across this member's reports AND reveals. Badge only a
+        // listed row equal to it; an entry without the key keeps the old pointer mark.
+        const mNewest = (!legacy && Object.prototype.hasOwnProperty.call(m, "newest_scan_date"))
+          ? m.newest_scan_date : m.current_scan_date;
+        inner = mDates.map(dt => memberScanRowHtml(m.email, dt, dt === mNewest)).join("");
       } else if(mDates){
         inner = `<p class="muted small">No scans yet.</p>`;
       } else {
@@ -2862,7 +2889,7 @@ function buildScanHistoryHtml(d){
     });
   } else {
     body = dates.length
-      ? dates.map(dt => scanHistoryRowHtml(dt, dt === cur, "")).join("")
+      ? dates.map(dt => scanHistoryRowHtml(dt, dt === newest, "", dt === viewing)).join("")
       : `<p class="muted small">No past analyses yet.</p>`;
   }
   return `<div class="card" data-fold-id="scans-history-list"><h2>Scan History</h2>${body}</div>`;

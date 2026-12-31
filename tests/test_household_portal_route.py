@@ -108,3 +108,27 @@ def test_household_entries_have_no_scan_dates_when_history_flag_off(tmp_path, mo
     mochi = next(m for m in j["household"] if m["email"] == "mochi@x.com")
     assert "scan_dates" not in mochi
     assert "current_scan_date" not in mochi
+    assert "newest_scan_date" not in mochi
+
+
+def test_household_member_newest_spans_reports_and_reveals(tmp_path, monkeypatch):
+    """Card 1780: member K has a June report (the pointer) and a newer December
+    reveal. K's entry lists both dates, and newest_scan_date is December, the newest
+    reading across reports and reveals. current_scan_date stays the pointer."""
+    appmod = _app(tmp_path, monkeypatch, scan_history="1")
+    from dashboard import biofield_reveals as br, client_portal as cp
+    from dashboard import portal_biofield_reports as pbr
+    token = _seed(appmod, "karin@x.com", "mochi@x.com")
+    if not token: pytest.skip("no portal upsert helper")
+    with sqlite3.connect(appmod.LOG_DB) as cx:
+        cp.upsert_portal(cx, "mochi@x.com", "Mochi", {})
+        br.init_table(cx)
+        br.upsert(cx, "mochi@x.com", "2026-12-28", {"greeting": "December"},
+                  [{"name": "Calm", "slug": "calm", "meaning": "m", "dosing": "1 daily"}], "e4l")
+        cx.commit()
+        cp.set_current_scan(cx, "mochi@x.com", "2026-06-25")
+    j = appmod.app.test_client().get(f"/api/portal/{token}").get_json()
+    mochi = next(m for m in j["household"] if m["email"] == "mochi@x.com")
+    assert mochi["scan_dates"] == ["2026-12-28", "2026-06-25"]
+    assert mochi["newest_scan_date"] == "2026-12-28"
+    assert mochi["current_scan_date"] == "2026-06-25"

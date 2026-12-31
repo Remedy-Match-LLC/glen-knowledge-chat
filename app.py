@@ -36486,6 +36486,11 @@ def api_client_portal(token):
                 payload["current_scan_date"] = dates[0]
             else:
                 payload["current_scan_date"] = None
+            # newest_scan_date is the newest reading across stored reports AND reveals.
+            # The "Current" badge follows this (card 1780): the pointer above can pin
+            # an older report, and it never names a reveal, so a newer reveal-only
+            # reading was shown as not current. The reading on screen is scan_date.
+            payload["newest_scan_date"] = _pbr.newest_reading_date(dates, list(_rev_by_date))
         except Exception:
             pass
     # Task 5: portal reorder module (real order history + repertoire pricing +
@@ -36526,14 +36531,27 @@ def api_client_portal(token):
         if _portal_scan_history_enabled() and household:
             try:
                 from dashboard import client_portal as _cp_hh
+                from dashboard import biofield_reveals as _brv_hh
                 with db.connect(LOG_DB) as _cx_hh:
                     _pbr.init_table(_cx_hh)
+                    _brv_hh.init_table(_cx_hh)
                     for _m in household:
                         try:
-                            _m["scan_dates"] = _pbr.list_report_dates(_cx_hh, _m["email"])
+                            _m_reports = _pbr.list_report_dates(_cx_hh, _m["email"])
+                            _m_reveals = [r["scan_date"] for r in
+                                          _brv_hh.list_for_email(_cx_hh, _m["email"])]
+                            # Card 1780: a member's history lists reveals too, and their
+                            # "Current" is their newest reading across both, computed
+                            # as for the viewed member. A row opens via ?member=&scan_date=,
+                            # which shows a reveal-only date (pick_current_report rule 1).
+                            _m["scan_dates"] = sorted(set(_m_reports) | set(_m_reveals),
+                                                      reverse=True)
+                            _m["newest_scan_date"] = _pbr.newest_reading_date(_m_reports,
+                                                                               _m_reveals)
                             _m["current_scan_date"] = _cp_hh.get_current_scan(_cx_hh, _m["email"])
                         except Exception:
                             _m["scan_dates"] = []
+                            _m["newest_scan_date"] = None
                             _m["current_scan_date"] = None
             except Exception:
                 pass
