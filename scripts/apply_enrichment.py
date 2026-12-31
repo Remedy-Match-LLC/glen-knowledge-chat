@@ -199,6 +199,13 @@ def main():
         if isinstance(p, dict):
             ensure_approved_rows(p)
 
+    if dose_missing:
+        # Fail closed: a set amount whose row is gone, or named twice, would publish the
+        # recipe's blank (review round 2, card 1833). Nothing is written.
+        for slug, name in dose_missing:
+            print(f"DOSE ROW NOT FOUND {slug}: {name!r} (renamed upstream? check it)")
+        raise SystemExit("NOT WRITTEN: resolve data/ingredient-exclusions.json first")
+
     doc["_enriched"] = "ingredients (FMP/Formulations/GK) + descriptions applied 2026-06-05; see products-stale-gk-clean.md"
     json.dump(doc, open(PRODUCTS, "w"), indent=2, ensure_ascii=False)
 
@@ -211,8 +218,6 @@ def main():
     # These lists were kept, not rebuilt, so a name already gone is the expected state.
     if not_found:
         print(f"EXCLUSIONS already absent: {len(not_found)}")
-    for slug, name in dose_missing:
-        print(f"DOSE ROW NOT FOUND {slug}: {name!r} (renamed upstream? check it)")
     if missing:
         print("MISSING (in clean candidate but not products.json):", ", ".join(sorted(missing)))
 

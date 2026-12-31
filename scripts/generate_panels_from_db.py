@@ -126,15 +126,21 @@ def main(argv=None):
         removed, not_found = apply_exclusions(products, load_exclusions(exclusions_path(path)))
         # Amounts the label and run carry where the recipe leaves the row blank (card 1833).
         _, dose_missing = apply_doses(products, load_doses(exclusions_path(path)))
-        for slug, name in dose_missing:
-            print(f"  DOSE ROW NOT FOUND {slug}: {name!r} (renamed upstream? check it)")
         for slug, name in removed:
             print(f"  EXCLUDED {slug}: {name!r}")
         # Only a list rebuilt just now can tell us anything: a ruled-out row missing from a
         # fresh panel may have been renamed upstream, and would then be back under a new name.
-        for slug, name in not_found:
-            if slug in m["panels"] and slug not in manual:
-                print(f"  EXCLUSION NOT FOUND {slug}: {name!r} (renamed upstream? check it)")
+        unresolved = [(s, n, "EXCLUSION") for s, n in not_found
+                      if s in m["panels"] and s not in manual]
+        unresolved += [(s, n, "DOSE ROW") for s, n in dose_missing]
+        if unresolved:
+            # Fail closed: nothing is written while a ruled row cannot be found exactly once
+            # (review round 2, card 1833). Fix the name in data/ingredient-exclusions.json, or
+            # remove the entry once the recipe no longer carries the row.
+            for slug, name, what in unresolved:
+                print(f"  {what} NOT FOUND {slug}: {name!r} (renamed upstream? check it)")
+            print("NOT WRITTEN: resolve data/ingredient-exclusions.json first")
+            return 3
         with open(path, "w") as f:
             json.dump(doc, f, indent=2, ensure_ascii=False)
         print(f"wrote {len(set(m['panels']) - manual)} panels")

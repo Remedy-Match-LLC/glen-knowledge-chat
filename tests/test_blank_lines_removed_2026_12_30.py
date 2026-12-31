@@ -179,3 +179,93 @@ def test_enrichment_rebuild_keeps_the_rows_out(tmp_path, monkeypatch):
         out = json.loads((tmp_path / "products.json").read_text(encoding="utf-8"))["products"]
         for slug in list(REMOVED) + sorted(DOSES):
             assert out[slug] == doc["products"][slug], slug
+
+
+# ── Review round 2 (card 1833) ───────────────────────────────────────────────
+
+def test_enrichment_applies_the_file_after_corrections(tmp_path, monkeypatch):
+    """A correction that puts a ruled-out row back, or pins a list with the blank amount,
+    still ends with the row out and the 20 mg set: the file is applied after corrections."""
+    from scripts import apply_enrichment as ae
+    doc = _catalog()
+    P = doc["products"]
+    corr = {
+        "ocuflow-bedtime": {"ingredients": P["ocuflow-bedtime"]["ingredients"]
+                            + [{"name": HMC, "dose": ""}]},
+        "macular-wellness-mesozeaxanthin": {"ingredients": P["macular-wellness-mesozeaxanthin"]["ingredients"]
+                                            + [{"name": "Salvianolic Acid B 20%", "dose": "100 mg"}]},
+        "macular-wellness-safranal": {"ingredients": [dict(i, dose="") if i["name"] == "Salvianolic Acid B"
+                                                      else i for i in P["macular-wellness-safranal"]["ingredients"]]},
+    }
+    (tmp_path / "clean.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "products.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / "corr.json").write_text(json.dumps(corr, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(ae, "CLEAN", str(tmp_path / "clean.json"))
+    monkeypatch.setattr(ae, "PRODUCTS", str(tmp_path / "products.json"))
+    monkeypatch.setattr(ae, "CORRECTIONS", str(tmp_path / "corr.json"))
+    for _ in range(2):
+        ae.main()
+        out = json.loads((tmp_path / "products.json").read_text(encoding="utf-8"))["products"]
+        for slug in corr:
+            assert out[slug]["ingredients"] == P[slug]["ingredients"], slug
+
+
+def test_enrichment_writes_nothing_when_a_dose_row_is_missing(tmp_path, monkeypatch):
+    from scripts import apply_enrichment as ae
+    doc = _catalog()
+    doc["products"]["macular-wellness-crocin"]["ingredients"] = [
+        i for i in doc["products"]["macular-wellness-crocin"]["ingredients"]
+        if i["name"] != "Salvianolic Acid B"]
+    raw = json.dumps(doc, ensure_ascii=False)
+    (tmp_path / "clean.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "products.json").write_text(raw, encoding="utf-8")
+    (tmp_path / "corr.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(ae, "CLEAN", str(tmp_path / "clean.json"))
+    monkeypatch.setattr(ae, "PRODUCTS", str(tmp_path / "products.json"))
+    monkeypatch.setattr(ae, "CORRECTIONS", str(tmp_path / "corr.json"))
+    with pytest.raises(SystemExit):
+        ae.main()
+    assert (tmp_path / "products.json").read_text(encoding="utf-8") == raw
+
+
+def _db_rebuild_setup(tmp_path, monkeypatch, edit):
+    doc = _catalog()
+    slugs = [s for s in REMOVED] + sorted(DOSED_SLUGS)
+    for name in ("products-manual-corrections.json", "ingredient-exclusions.json"):
+        with open(os.path.join(DATA, name), encoding="utf-8") as f:
+            (tmp_path / name).write_text(f.read(), encoding="utf-8")
+    raw = json.dumps(doc, ensure_ascii=False)
+    (tmp_path / "products.json").write_text(raw, encoding="utf-8")
+    recipe = copy.deepcopy(doc["products"])
+    edit(recipe)
+    _fake_formulations_db(str(tmp_path / "chat_log.db"), recipe, slugs)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    return raw
+
+
+DOSED_SLUGS = ["macular-wellness-crocin", "macular-wellness-safranal"]
+
+
+def _rename_upstream(recipe):
+    # The recipe renames a ruled-out row: REMOVED's exact name no longer finds it.
+    recipe["ocuflow-bedtime"]["ingredients"].append({"name": "Hesperidin Methyl Chalcone (HMC)", "dose": ""})
+
+
+def _duplicate_dose_row(recipe):
+    recipe["macular-wellness-safranal"]["ingredients"].append({"name": "Salvianolic Acid B", "dose": ""})
+
+
+@pytest.mark.parametrize("edit,drop_hmc", [(_rename_upstream, True), (_duplicate_dose_row, False)])
+def test_db_rebuild_writes_nothing_when_a_ruled_row_is_unresolved(tmp_path, monkeypatch, capsys,
+                                                                   edit, drop_hmc):
+    from scripts import generate_panels_from_db as gen
+    if drop_hmc:
+        # The fake recipe re-adds REMOVED rows by exact name; leave HMC out so only the
+        # renamed copy is in the recipe.
+        monkeypatch.setitem(REMOVED, "ocuflow-bedtime",
+                            [n for n in REMOVED["ocuflow-bedtime"] if n != HMC])
+    raw = _db_rebuild_setup(tmp_path, monkeypatch, edit)
+    assert gen.main(["--write", "--source-date", "2026-06-25"]) == 3
+    assert (tmp_path / "products.json").read_text(encoding="utf-8") == raw
+    assert "NOT WRITTEN" in capsys.readouterr().out
