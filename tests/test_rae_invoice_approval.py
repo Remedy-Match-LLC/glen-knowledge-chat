@@ -505,8 +505,11 @@ def test_1419_a_carry_never_overwrites_a_newer_rae_approval():
     oid = _inhouse(cx)
     prior = IA.approve(cx, oid, by="rae", via="test", now="2026-12-22T01:00:00+00:00")
     before = O.get_order(cx, oid)
-    IA.approve(cx, oid, by="rae", via="test", now="2026-12-22T02:00:00+00:00")
+    # A different path, so it writes: the same path on the same content is a no-op
+    # since 2026-12-31 (test_a_second_approve_keeps_the_first_and_sends_nothing).
+    IA.approve(cx, oid, by="rae", via="console-button", now="2026-12-22T02:00:00+00:00")
     newer = O.get_order(cx, oid)
+    assert newer["rae_approved_at"] == "2026-12-22T02:00:00+00:00"
     _inhouse(cx, total=6000)
     produced = IA.fingerprint(O.get_order(cx, oid))
     assert not IA.carry(cx, oid, prior_fp=prior, expected_fp=produced, via="client-edit",
@@ -1346,3 +1349,71 @@ def test_a_stale_header_yields_to_glens_cookie(env):
         env["c"].delete_cookie(env["app"].CONSOLE_COOKIE)
     assert r.status_code == 200, r.get_data(as_text=True)
     assert env["order"](oid)["rae_approved_by"] == "glen"
+
+
+# ── A second click on Approve (Rae, 2026-12-31) ───────────────────────────────
+# She clicked Approve, saw nothing change, and could click again. A second approve of
+# the same, unchanged content is a no-op: the first time and approver stand, nothing
+# is written and nothing is sent. A changed invoice is approvable again.
+
+def test_a_second_approve_keeps_the_first_and_sends_nothing(env):
+    oid = env["create"]()
+    first = _approve(env, oid).get_json()
+    assert first["already_approved"] is False
+    o1 = env["order"](oid)
+    sent = len(env["rae"])
+    # The second click comes from Glen, a second later: neither the time nor the name moves.
+    r = env["c"].post(f"/api/console/order/{oid}/approve", json={"fingerprint": _fp(env, oid)},
+                      headers={"X-Console-Key": GLEN_TOK})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    j = r.get_json()
+    assert j["rae_approved"] is True and j["already_approved"] is True
+    assert j["rae_approved_at"] == o1["rae_approved_at"] and j["rae_approved_by"] == "rae"
+    o2 = env["order"](oid)
+    for col in IA.COLUMNS + (IA.BASE_COL,):
+        assert o2[col] == o1[col], col
+    assert len(env["rae"]) == sent
+
+
+def test_a_changed_invoice_is_approvable_again(env):
+    oid = env["create"]()
+    _approve(env, oid)
+    at1 = env["order"](oid)["rae_approved_at"]
+    r = env["staff"]("post", f"/api/orders/{oid}/edit", json={"lines": [{"slug": "mix", "qty": 5}]})
+    assert r.status_code == 200 and not IA.is_approved(env["order"](oid))
+    j = _approve(env, oid).get_json()
+    assert j["already_approved"] is False and j["rae_approved_at"] != at1
+
+
+def test_two_racing_approves_write_once(monkeypatch):
+    # Both clicks passed the early check before either wrote: the conditional UPDATE
+    # still leaves the first approval alone.
+    cx = _mem()
+    oid = _inhouse(cx)
+    IA.approve(cx, oid, by="rae", via="console-button", now="2026-12-31T02:04:00+00:00")
+    monkeypatch.setattr(IA, "already_approved", lambda order, via: False)
+    IA.approve(cx, oid, by="glen", via="console-button", now="2026-12-31T02:05:00+00:00")
+    o = O.get_order(cx, oid)
+    assert o["rae_approved_at"] == "2026-12-31T02:04:00+00:00" and o["rae_approved_by"] == "rae"
+
+
+def test_an_approval_made_another_way_is_replaced_by_the_button():
+    cx = _mem()
+    oid = _inhouse(cx)
+    IA.approve(cx, oid, by="", via="before-rule", now="2026-12-01T00:00:00+00:00")
+    IA.approve(cx, oid, by="rae", via="console-button", now="2026-12-31T02:04:00+00:00")
+    o = O.get_order(cx, oid)
+    assert o["rae_approved_via"] == "console-button" and o["rae_approved_by"] == "rae"
+
+
+def test_the_approve_button_js():
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    r = subprocess.run([node, str(repo / "tests" / "test_console_orders_approve_button.js")],
+                       capture_output=True, text=True, timeout=60)
+    # The exit code alone is not enough: a promise left pending ends node with 0.
+    assert r.returncode == 0 and "test_console_orders_approve_button: ok" in r.stdout, \
+        r.stdout + r.stderr

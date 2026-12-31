@@ -1,0 +1,96 @@
+// tests/test_console_orders_approve_button.js
+// Run: node tests/test_console_orders_approve_button.js
+//
+// Rae, 2026-12-31: she clicked Approve on an invoice and nothing on screen changed, though
+// the approval saved. The button now shows "Approving..." while the request runs, then
+// "Approved" with who and when, or the server's error with the button back to "Approve".
+// Runs the page's own functions against a fake button and a fake fetch.
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+const page = fs.readFileSync(path.join(__dirname, "..", "static", "console-orders.html"), "utf8");
+
+function fn(name) {
+  const i = page.indexOf(name);
+  assert.notStrictEqual(i, -1, name + " not found");
+  let depth = 0, j = page.indexOf("{", i);
+  for (;; j++) { if (page[j] === "{") depth++; else if (page[j] === "}" && --depth === 0) break; }
+  return page.slice(i, j + 1);
+}
+const src = ["function esc(", "function isButtonApproval(", "function approverName(",
+  "function approvedWhen(", "function approvedHtml(", "function approveBtn(",
+  "async function approveInvoice("].map(fn).join("\n");
+
+function build(fetchImpl) {
+  const env = { loads: 0, alerts: [] };
+  const make = new Function("fetch", "load", "alert", "hdr",
+    src + "\nvar APPROVING = {};\nreturn {approveBtn, approveInvoice, approvedWhen, isButtonApproval};");
+  Object.assign(env, make(fetchImpl, () => { env.loads++; }, (m) => env.alerts.push(m),
+    () => ({})));
+  return env;
+}
+
+function fakeSlot() {
+  const err = { textContent: "" };
+  const slot = { innerHTML: "", querySelector: (s) => (s === ".appr-err" ? err : null) };
+  const btn = { disabled: false, textContent: "Approve", parentNode: slot };
+  return { slot, btn, err };
+}
+
+const AT = "2027-01-01T02:04:00+00:00";   // 31 Dec 4:04 pm in Hawaii
+const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_approved_at: AT,
+  rae_approved_by: "rae", rae_approved_via: "console-button" };
+
+(async () => {
+  const { approveBtn, approvedWhen, isButtonApproval } = build(null);
+  assert.strictEqual(approvedWhen(AT), "31 Dec 4:04 pm HST");
+
+  // Page load: waiting shows the button; approved by the button shows the approval.
+  const waiting = approveBtn({ id: 7, needs_rae_approval: true, rae_approved: false,
+    rae_fingerprint: "abc123" });
+  assert.ok(/>Approve<\/button>/.test(waiting) && waiting.includes("Waiting for Rae"), waiting);
+  assert.ok(waiting.includes("approveInvoice(7,'abc123',this)"), waiting);
+  const done = approveBtn({ id: 7, ...approved });
+  assert.ok(done.includes("<button disabled>Approved</button>"), done);
+  assert.ok(done.includes("Approved by Rae, 31 Dec 4:04 pm HST"), done);
+  assert.ok(!/>Approve<\/button>/.test(done), done);
+  // A before-rule stamp names nobody and is not shown as a button approval.
+  assert.strictEqual(isButtonApproval({ ...approved, rae_approved_via: "before-rule",
+    rae_approved_by: null }), false);
+
+  // Success: disabled while in flight, then "Approved by Rae, <when>".
+  let release;
+  let calls = 0;
+  const ok = build(() => { calls++; return new Promise((r) => { release = r; }); });
+  const a = fakeSlot();
+  const p = ok.approveInvoice(7, "abc123", a.btn);
+  assert.strictEqual(a.btn.disabled, true, "not disabled in flight");
+  assert.ok(a.btn.textContent.startsWith("Approving"), a.btn.textContent);
+  const p2 = ok.approveInvoice(7, "abc123", a.btn); // a second click while in flight
+  assert.strictEqual(calls, 1, "a second click in flight sent a second request");
+  release({ json: async () => approved });
+  await p; await p2;
+  assert.ok(a.slot.innerHTML.includes("<button disabled>Approved</button>"), a.slot.innerHTML);
+  assert.ok(a.slot.innerHTML.includes("Approved by Rae, 31 Dec 4:04 pm HST"), a.slot.innerHTML);
+  assert.strictEqual(ok.loads, 1);
+
+  // Failure: the server's error shows and the button reads "Approve" again.
+  const bad = build(async () => ({ json: async () => ({ ok: false,
+    error: "This invoice changed after you opened it. Reload and check it again." }) }));
+  const b = fakeSlot();
+  await bad.approveInvoice(8, "def", b.btn);
+  assert.strictEqual(b.btn.disabled, false);
+  assert.strictEqual(b.btn.textContent, "Approve");
+  assert.strictEqual(b.err.textContent,
+    "This invoice changed after you opened it. Reload and check it again.");
+  assert.strictEqual(b.slot.innerHTML, "", "a failure drew the approved state");
+
+  // A network failure is an error too, never a silent nothing.
+  const down = build(async () => { throw new Error("offline"); });
+  const c = fakeSlot();
+  await down.approveInvoice(9, "f", c.btn);
+  assert.strictEqual(c.btn.textContent, "Approve");
+  assert.ok(c.err.textContent.includes("Nothing was approved"), c.err.textContent);
+
+  console.log("test_console_orders_approve_button: ok");
+})().catch((e) => { console.error(e); process.exit(1); });

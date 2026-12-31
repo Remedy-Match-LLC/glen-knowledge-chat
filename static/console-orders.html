@@ -413,7 +413,9 @@
     if (o.status!=='cancelled') acts += (acts ? ' ' : '') + printInvBtn(o.id);
     if (o.status!=='cancelled') acts += deliveredBtn(o);
     // Rae approves every invoice before it is sent, published or printed (2026-12-21).
-    if (o.needs_rae_approval && !o.rae_approved && o.status!=='cancelled') acts = approveBtn(o) + ' ' + acts;
+    // An approval made with the button stays on the card as "Approved by Rae, <when>".
+    if (o.needs_rae_approval && o.status!=='cancelled'
+        && (!o.rae_approved || isButtonApproval(o))) acts = approveBtn(o) + ' ' + acts;
     // Shipping-overpayment credit (slice 2): when the feature is on and this order
     // carries an outstanding credit, offer a one-click refund (the alternative to
     // letting it auto-apply to the customer's next order).
@@ -807,13 +809,65 @@
   }
   // The fingerprint of the invoice this card shows goes back with the click, so Rae
   // approves only what she saw. A changed invoice is refused: reload and check again.
-  function approveBtn(o){ var fp = String(o.rae_fingerprint || '').replace(/[^0-9a-f]/g, '');
-    return '<span class="meta">Waiting for Rae</span> <button onclick="approveInvoice('+Number(o.id)+',\''+fp+'\')">Approve</button>'; }
-  async function approveInvoice(id, fp){
-    var r = await fetch('/api/console/order/'+Number(id)+'/approve', {method:'POST', headers:hdr(), body:JSON.stringify({fingerprint: fp})});
-    var res = await r.json().catch(function(){ return {}; });
-    if (!(res && res.ok)) alert((res && res.error) || 'Could not approve this invoice.');
-    load();
+  // The button reads the approval state (needs_rae_approval, rae_approved), never the
+  // order's status: an approved invoice stays "proposed" until the client confirms it.
+  // Rae, 2026-12-31: she clicked Approve and nothing changed, so the click now shows
+  // "Approving..." at once, then "Approved" with who and when, or the server's error.
+  function isButtonApproval(o){
+    return !!(o && o.rae_approved && o.rae_approved_at && o.rae_approved_via === 'console-button');
+  }
+  function approverName(by){
+    var b = String(by || '').trim();
+    return b === 'rae' ? 'Rae' : b === 'glen' ? 'Glen' : b;
+  }
+  // "31 Dec 4:04 pm HST". The business runs on Hawaii time, so every viewer sees HST.
+  function approvedWhen(iso){
+    var d = new Date(String(iso || ''));
+    if (isNaN(d.getTime())) return '';
+    var p = {};
+    new Intl.DateTimeFormat('en-GB', {timeZone:'Pacific/Honolulu', day:'numeric', month:'short',
+      hour:'numeric', minute:'2-digit', hour12:true}).formatToParts(d)
+      .forEach(function(x){ p[x.type] = x.value; });
+    return p.day+' '+p.month+' '+p.hour+':'+p.minute+' '+String(p.dayPeriod||'').toLowerCase()+' HST';
+  }
+  function approvedHtml(o){
+    var who = approverName(o.rae_approved_by), when = approvedWhen(o.rae_approved_at);
+    var note = 'Approved' + (who ? ' by '+who : '') + (when ? ', '+when : '');
+    return '<button disabled>Approved</button> <span class="meta">'+esc(note)+'</span>';
+  }
+  // The fingerprint of the invoice this card shows goes back with the click, so Rae
+  // approves only what she saw. A changed invoice is refused: reload and check again.
+  function approveBtn(o){
+    var id = Number(o.id);
+    if (isButtonApproval(o)) return '<span class="appr" id="appr-'+id+'">'+approvedHtml(o)+'</span>';
+    var fp = String(o.rae_fingerprint || '').replace(/[^0-9a-f]/g, '');
+    return '<span class="appr" id="appr-'+id+'"><span class="meta">Waiting for Rae</span> '
+      + '<button onclick="approveInvoice('+id+',\''+fp+'\',this)">Approve</button>'
+      + ' <span class="appr-err" style="color:#ff8080"></span></span>';
+  }
+  var APPROVING = {};
+  async function approveInvoice(id, fp, btn){
+    id = Number(id);
+    if (APPROVING[id] || (btn && btn.disabled)) return;   // no double submit
+    APPROVING[id] = true;
+    var slot = btn && btn.parentNode;
+    var err = slot && slot.querySelector('.appr-err');
+    if (btn){ btn.disabled = true; btn.textContent = 'Approving…'; }
+    if (err) err.textContent = '';
+    var res = {};
+    try {
+      var r = await fetch('/api/console/order/'+id+'/approve', {method:'POST', headers:hdr(), body:JSON.stringify({fingerprint: fp})});
+      res = await r.json().catch(function(){ return {}; });
+    } catch(e){ res = {ok:false, error:'Could not reach the server. Nothing was approved.'}; }
+    APPROVING[id] = false;
+    if (res && res.ok && res.rae_approved){
+      if (slot) slot.innerHTML = approvedHtml(res);
+      load();
+      return;
+    }
+    if (btn){ btn.disabled = false; btn.textContent = 'Approve'; }
+    var msg = (res && res.error) || 'Could not approve this invoice.';
+    if (err) err.textContent = msg; else alert(msg);
   }
   function editBtn(id){ return '<button onclick="editInvoice('+Number(id)+')">Edit</button>'; }
   // Open the data-entry form in edit mode (prefilled with this order's lines/prices).
