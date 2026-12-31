@@ -69,6 +69,27 @@ RAW_UNTOUCHED = {
     ("products-manual-corrections.json", "immune-intelligence-powder"): "fad5f04d93d9a33aca0deb582fa5953f78b336a93d7c8837aa4ef01d3aec7cd2",
     ("products-manual-corrections.json", "spike-shield"): "da8bc6e746f1fff4c232c783fab6dc02f8f9fa072a9d01bcce0501baaf75d075",
 }
+# Card 1871 (Glen, 2026-12-31) replaced the amygdalin caution on Rise & Shine, Vital Energy Be
+# and Breast Support after these hashes were taken. The tests swap the text it replaced back in,
+# after asserting the live text is the approved one, so every other byte stays pinned.
+from tests.test_amygdalin_scaled_warnings_card_1285 import CARD_1871, SUPERSEDED_BY_1871  # noqa: E402
+
+
+def _before_1871(slug, p):
+    if slug in CARD_1871:
+        assert p["warning"] == CARD_1871[slug], slug
+        p = dict(p, warning=SUPERSEDED_BY_1871[slug])
+    return p
+
+
+def _raw_before_1871(slug, block):
+    if slug in CARD_1871:
+        new = json.dumps(CARD_1871[slug], ensure_ascii=False)
+        assert block.count(new) == 1, slug
+        block = block.replace(new, json.dumps(SUPERSEDED_BY_1871[slug], ensure_ascii=False))
+    return block
+
+
 B17_AMYGDALIN_RAW = ('     "name": "Amygdalin 98% (Prunus armeniaca) (semen)",\n'
                      '     "dose": "450 mg"\n')
 
@@ -194,7 +215,7 @@ OTHER_CARDS_KEYS = ("dose_visible",)
 
 
 def _undo(slug, p):
-    p = copy.deepcopy(p)
+    p = _before_1871(slug, copy.deepcopy(p))
     for k in OTHER_CARDS_KEYS:
         p.pop(k, None)
     rows = p.pop("approved_rows")
@@ -217,7 +238,7 @@ def test_each_changed_record_differs_only_by_the_intended_keys(slug):
 
 @pytest.mark.parametrize("slug", EXCLUDED + ["breast-support"])
 def test_stress_release_immune_intelligence_and_breast_support_are_untouched(slug):
-    assert _h(_products()[slug]) == BEFORE[slug]
+    assert _h(_before_1871(slug, _products()[slug])) == BEFORE[slug]
 
 
 def _raw_block(text, slug):
@@ -241,7 +262,8 @@ def _raw_block(text, slug):
 @pytest.mark.parametrize("fname,slug", sorted(RAW_UNTOUCHED))
 def test_held_and_excluded_records_are_byte_identical_to_main(fname, slug):
     raw = open(os.path.join(ROOT, "data", fname), encoding="utf-8").read()
-    assert hashlib.sha256(_raw_block(raw, slug).encode()).hexdigest() == RAW_UNTOUCHED[(fname, slug)]
+    block = _raw_before_1871(slug, _raw_block(raw, slug))
+    assert hashlib.sha256(block.encode()).hexdigest() == RAW_UNTOUCHED[(fname, slug)]
 
 
 def test_b17_max_amygdalin_dose_is_byte_identical():

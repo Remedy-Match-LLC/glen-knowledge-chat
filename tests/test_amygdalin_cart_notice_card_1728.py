@@ -2,7 +2,13 @@
 
 Shown when a cart holds two or more distinct amygdalin products and one dose of each
 adds up to more than 23 mg (25 until card 1864). The wording is pinned to Glen's approved file by md5.
-Amounts, threshold and exclusions are data (data/amygdalin_per_dose.json)."""
+Amounts, threshold and exclusions are data (data/amygdalin_per_dose.json).
+
+Card 1871 (Glen, Approved 2026-12-31T23:11:29Z) superseded the card 1728 wording. Its page,
+tests/fixtures/amygdalin-caution-card-1871-2026-12-31.md, shows the notice with "these" and "so-many"
+where the cart fills in {names} and {total}, and says the names and total come from the cart.
+That reading is the platform tab's, not Glen's words. The test maps the two slots; the fixture
+stays a byte copy of the page."""
 import copy
 import hashlib
 import html
@@ -27,8 +33,19 @@ B17S = ("b17-syntropy", "B17 Syntropy")
 B17M = ("b17-max", "B17 Max")
 OTHER = ("brain-boost", "Brain Boost")
 
-TAIL = (" mg of amygdalin a day, at one dose of each. That is over a published one-day "
-        "limit for cyanide in an adult. Please read each product's caution.")
+# Card 1871's tail. The card 1728 tail ("That is over a published one-day limit for cyanide
+# in an adult.") was superseded by card 1871 and is pinned only through the old fixture below.
+TAIL = (" mg of amygdalin a day, at one dose of each. The European Food Safety Authority sets "
+        "a one-day cyanide limit of 20 micrograms per kilogram of body weight. That is about "
+        "23 mg of amygdalin for a 70 kg adult, and less for a lighter one. One day's doses add "
+        "up to more than that. That limit covers one day only. The same authority found the "
+        "evidence too limited to set a limit for daily use, so there is none to compare "
+        "against. Please read each product's caution.")
+CARD_1728_TEMPLATE = ("Together, {names} give about {total} mg of amygdalin a day, at one dose "
+                      "of each. That is over a published one-day limit for cyanide in an adult. "
+                      "Please read each product's caution.")
+FIXTURE_1871 = ROOT / "tests" / "fixtures" / "amygdalin-caution-card-1871-2026-12-31.md"
+APPROVED_1871_MD5 = "2a465a5f0ef15044862936bfe76ef36b"
 
 
 @pytest.fixture()
@@ -39,12 +56,35 @@ def cfg():
 
 # --- the wording, byte for byte -------------------------------------------------------
 
-def test_template_is_line_11_of_the_approved_file():
+def test_the_card_1728_file_still_holds_the_superseded_template():
+    # Was test_template_is_line_11_of_the_approved_file. Card 1871 superseded that wording,
+    # so the old file now pins what was replaced, and the live TEMPLATE must differ from it.
     raw = FIXTURE.read_bytes()
     assert hashlib.md5(raw).hexdigest() == APPROVED_MD5, "fixture is not the approved file"
     line = raw.decode("utf-8").splitlines()[10]
     assert line.startswith("> ")
-    assert A.TEMPLATE == line[2:]
+    assert line[2:] == CARD_1728_TEMPLATE
+    assert A.TEMPLATE != CARD_1728_TEMPLATE
+
+
+def _card_1871_notice_quote():
+    from tests.test_amygdalin_scaled_warnings_card_1285 import APPROVED_1871_LINES, quote_at
+    raw = FIXTURE_1871.read_bytes()
+    assert hashlib.md5(raw).hexdigest() == APPROVED_1871_MD5, "fixture is not the approved page"
+    return quote_at(raw.decode("utf-8").split("\n"), *APPROVED_1871_LINES["_cart_notice"])
+
+
+def test_template_is_the_card_1871_quote_with_its_two_slots():
+    quote = _card_1871_notice_quote()
+    # The page shows the slots as "these" and "so-many", once each, in the first sentence.
+    assert quote.startswith("Together, these give about so-many mg of amygdalin a day")
+    assert quote.count("these") == 1 and quote.count("so-many") == 1
+    assert "{" not in quote and "}" not in quote
+    mapped = quote.replace("these", "{names}", 1).replace("so-many", "{total}", 1)
+    assert A.TEMPLATE == mapped
+    assert A.TEMPLATE.count("{names}") == 1 and A.TEMPLATE.count("{total}") == 1
+    assert "published" not in A.TEMPLATE
+    assert "Together, {names} give about {total}" + TAIL == A.TEMPLATE
 
 
 # --- the totals -----------------------------------------------------------------------
