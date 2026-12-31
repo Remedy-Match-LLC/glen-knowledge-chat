@@ -306,6 +306,7 @@ from dashboard import db
 from dashboard import scan_reward as _scan_reward  # SCAN_REWARD_ENABLED, default off
 from dashboard import browser_languages as _browser_languages
 from dashboard import dbwrite
+from dashboard import visitor_error as _visitor_error
 from dashboard.model_reply import (OPENING as _REPLY_OPENING, opening as _reply_opening,
                                    is_model_reply as _is_model_reply)
 from dashboard.chat_limits import (client_ip, VelocityLimiter, LIMITS,
@@ -8063,6 +8064,42 @@ def _init_chip_taps():
 _init_chip_taps()
 
 
+def _init_chat_errors():
+    """One row per visitor question that failed at a provider step (2026-12-30, the OpenAI
+    credit outage). Route pattern, step and error type only: never the question or the
+    error's text. Its own table, so query_log's answer counts and ratings stay clean."""
+    with _db_lock, db.connect(LOG_DB) as cx:
+        cx.execute("""
+            CREATE TABLE IF NOT EXISTS chat_errors (
+                ts         TEXT NOT NULL,
+                route      TEXT,
+                step       TEXT,
+                error_type TEXT
+            )
+        """)
+
+_init_chat_errors()
+
+
+def _record_chat_error(route, step, exc):
+    """Write the chat_errors row. Never raises: the visitor's reply must not depend on it."""
+    try:
+        with _db_lock, db.connect(LOG_DB) as cx:
+            cx.execute("INSERT INTO chat_errors (ts, route, step, error_type) VALUES (?, ?, ?, ?)",
+                       (datetime.now(timezone.utc).isoformat(), str(route)[:120],
+                        str(step)[:40], type(exc).__name__[:80]))
+    except Exception as e:  # noqa: BLE001 - never break the reply
+        print(f"[visitor-error] chat_errors row not written: {type(e).__name__}", flush=True)
+
+
+def _visitor_fail(route, step, exc, scoped=False):
+    """A visitor question failed at `step`. The full error goes to the server log and one
+    chat_errors row; the visitor gets only the approved text (dashboard/visitor_error.py)."""
+    _visitor_error.log(route, step, exc)
+    _record_chat_error(route, step, exc)
+    return _visitor_error.text(scoped=scoped)
+
+
 def _init_sourcing_tables():
     """Email-sourcing collector — review queue, staged quotes, matched sources."""
     from dashboard.sourcing import init_sourcing_schema
@@ -8591,6 +8628,25 @@ def embed(text):
     return _oa.embeddings.create(input=[text], model="text-embedding-ada-002").data[0].embedding
 
 
+class _QueryFailed(list):
+    """An empty result from a namespace query that raised. It reads as no matches, as
+    before; query_all_namespaces tells it apart, so a Pinecone outage is not mistaken for
+    a question nothing matched (2026-12-30)."""
+
+    def __init__(self, error=None):
+        super().__init__()
+        self.error = error
+
+
+def _raise_if_all_failed(results):
+    """Raise when every namespace query raised. One that worked is enough to answer from."""
+    if results and all(isinstance(r, _QueryFailed) for r in results):
+        err = results[0].error
+        if isinstance(err, Exception):
+            raise err          # the first namespace's own error, for the log and its type
+        raise _visitor_error.PineconeUnavailable(repr(err))
+
+
 def query_ns(vec, ns, k):
     try:
         hidden = HIDDEN_ENTRIES.get(ns, ())
@@ -8604,8 +8660,8 @@ def query_ns(vec, ns, k):
             if m.metadata is not None:
                 m.metadata["_source_ns"] = ns
         return matches
-    except Exception:
-        return []
+    except Exception as e:
+        return _QueryFailed(e)
 
 
 # Namespaces that are raw transcripts of Glen's consults/classes. Any dollar
@@ -8640,11 +8696,13 @@ def _redact_transcript_prices(text, meta):
 
 def query_all_namespaces(vec):
     """Query all namespaces in parallel."""
-    all_matches = []
+    all_matches, results = [], []
     with ThreadPoolExecutor(max_workers=len(NAMESPACES)) as pool:
         futures = {pool.submit(query_ns, vec, ns, TOP_K_PER_NS): ns for ns in NAMESPACES}
         for future in as_completed(futures):
-            all_matches.extend(future.result())
+            results.append(future.result())
+            all_matches.extend(results[-1])
+    _raise_if_all_failed(results)
     return all_matches
 
 
@@ -9608,7 +9666,7 @@ def begin_fireside_agent():
                 else:
                     yield sse({"token": delta})
         except Exception as e:
-            yield sse({"error": True, "detail": str(e)})
+            yield sse({"error": True, "detail": _visitor_fail("/begin/fireside/agent", "model", e)})
             return
 
         clean, hooked = fireside_agent.parse_hook("".join(full))
@@ -11960,10 +12018,14 @@ def chat():
         try:
             q_vec = embed(embedding_input)
         except Exception as e:
-            yield sse({"error": f"Embedding failed: {e}"})
+            yield sse({"error": _visitor_fail("/chat", "embedding", e)})
             return
 
-        all_matches = query_all_namespaces(q_vec)
+        try:
+            all_matches = query_all_namespaces(q_vec)
+        except Exception as e:
+            yield sse({"error": _visitor_fail("/chat", "pinecone", e)})
+            return
 
         if not all_matches:
             yield sse({"done": True, "answer": "No relevant content found.",
@@ -12153,7 +12215,7 @@ def chat():
                 for delta in _store_links_stream(stream_visible(strip_leading_label(_toks()))):
                     yield sse({"token": delta})
         except Exception as e:
-            yield sse({"error": f"Claude error: {e}"})
+            yield sse({"error": _visitor_fail("/chat", "model", e)})
             return
 
         # Two or more caution products: code writes each caution after the answer (Glen,
@@ -12388,11 +12450,13 @@ def _canonical_match_name(name):
     return _MATCH_NAME_ALIASES.get(raw.lower(), raw)
 
 def _match_query_namespaces(vec):
-    out = []
+    out, results = [], []
     with ThreadPoolExecutor(max_workers=len(MATCH_NAMESPACES)) as pool:
         futs = {pool.submit(query_ns, vec, ns, TOP_K_PER_NS): ns for ns in MATCH_NAMESPACES}
         for f in as_completed(futs):
-            out.extend(f.result())
+            results.append(f.result())
+            out.extend(results[-1])
+    _raise_if_all_failed(results)
     return out
 
 def _resolve_remedy_url(name):
@@ -12791,8 +12855,11 @@ def begin_match_chat():
         try:
             q_vec = embed(emb_input)
         except Exception as e:
-            yield sse({"error": f"Embedding failed: {e}"}); return
-        matches = _match_query_namespaces(q_vec)
+            yield sse({"error": _visitor_fail("/begin/match/chat", "embedding", e)}); return
+        try:
+            matches = _match_query_namespaces(q_vec)
+        except Exception as e:
+            yield sse({"error": _visitor_fail("/begin/match/chat", "pinecone", e)}); return
         context_str, sources_list = build_context(matches) if matches else ("", [])
 
         # Personal context — only when it's FOR THEM and we know the email.
@@ -12900,7 +12967,7 @@ def begin_match_chat():
                     stream_visible(strip_leading_label(_toks()), sentinel=CHIPS_SENTINEL)):
                 yield sse({"token": delta})
         except Exception as e:
-            yield sse({"error": f"Claude error: {e}"}); return
+            yield sse({"error": _visitor_fail("/begin/match/chat", "model", e)}); return
         try:
             _clean, _chips = parse_chips(strip_leading_label_text("".join(full)))
         except Exception:
@@ -22546,16 +22613,21 @@ def begin_concierge_chat():
 
         # A little RAG for rationale/benefits (inside generate so the extracted
         # attachment text can sharpen retrieval).
+        # Best effort: a failed embedding or search answers without snippets, as before. The
+        # failure is logged and counted in chat_errors (2026-12-30); the visitor sees nothing.
         context_str, _q_vec = "", None
+        _step = "embedding"
         try:
             emb_q = query + " " + (bought["name"] if bought else "")
             if extracted_text:
                 emb_q += "\n\nATTACHMENT CONTENT:\n" + extracted_text
             _q_vec = embed(emb_q)
+            _step = "pinecone"
             matches = _match_query_namespaces(_q_vec)
+            _step = "context"
             context_str, _ = build_context(matches) if matches else ("", [])
         except Exception as e:
-            print(f"[concierge] retrieval: {e}", flush=True)
+            _visitor_fail("/begin/concierge/chat", _step, e)
 
         attach_block = (f"ATTACHMENT CONTENT (from the person's uploaded files; "
                         f"quote specific values when relevant):\n{extracted_text}\n\n"
@@ -22596,7 +22668,7 @@ def begin_concierge_chat():
             for delta in _store_links_stream(_toks()):
                 yield sse({"token": delta})
         except Exception as e:
-            yield sse({"error": f"Claude error: {e}"}); return
+            yield sse({"error": _visitor_fail("/begin/concierge/chat", "model", e)}); return
         answer = _store_links_text("".join(full))
         _tail = _closing_lines(query, answer, _chat_prior_user_turns(history, session_id),
                                _last_reply(history))
@@ -22835,8 +22907,16 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
     _fixed = _fixed_answer(query, _report_said(log_id) if log_id else [])
     if _fixed:
         return (_fixed, [], 0)
-    q_vec = embed(query)
-    matches = query_all_namespaces(q_vec)
+    try:
+        q_vec = embed(query)
+    except Exception as e:
+        _visitor_error.mark(e, "embedding")
+        raise
+    try:
+        matches = query_all_namespaces(q_vec)
+    except Exception as e:
+        _visitor_error.mark(e, "pinecone")
+        raise
     if not matches:
         return ("No relevant content found.", [], 0)
 
@@ -22875,9 +22955,13 @@ def _generate_full_answer(query: str, level: str, is_logged_in: bool = False, lo
     if _scoped:
         return (_scoped, [], len(matches))
     from dashboard.rule_sources import untag
-    answer = untag(_client_text(query, _report_said(log_id), model="claude-haiku-4-5-20251001",
-                                max_tokens=4096, system=get_system_prompt(level),
-                                messages=[{"role": "user", "content": user_msg}]))
+    try:
+        answer = untag(_client_text(query, _report_said(log_id), model="claude-haiku-4-5-20251001",
+                                    max_tokens=4096, system=get_system_prompt(level),
+                                    messages=[{"role": "user", "content": user_msg}]))
+    except Exception as e:
+        _visitor_error.mark(e, "model")
+        raise
     if _dir_open:
         answer = _dir_open + "\n\n" + answer
     answer += _compare_caution_tail(query, answer, _prior_user, cautions=_compare)
@@ -22999,7 +23083,12 @@ def _send_full_report_email(to_email: str, name: str,
 def _full_report_send_email(log_id, query, level, email, name, session_id,
                             is_logged_in: bool = False):
     """Synchronous full-mode regeneration → email send → GHL tag + log."""
-    full_answer, sources, chunks = _generate_full_answer(query, level, is_logged_in, log_id)
+    try:
+        full_answer, sources, chunks = _generate_full_answer(query, level, is_logged_in, log_id)
+    except Exception as e:
+        # Nothing is sent: the visitor sees the approved text where the page shows an error.
+        return jsonify({"ok": False, "error": _visitor_fail("/full-report", _visitor_error.step_of(e),
+                                                            e)}), 503
 
     subject = f"Your full report from Dr. Glen: {query[:60]}"
     body = (
@@ -23075,10 +23164,13 @@ def _full_report_stream(log_id, query, level, session_id,
         try:
             q_vec = embed(query)
         except Exception as e:
-            yield sse({"error": f"Embedding failed: {e}"})
+            yield sse({"error": _visitor_fail("/full-report", "embedding", e)})
             return
-
-        matches = query_all_namespaces(q_vec)
+        try:
+            matches = query_all_namespaces(q_vec)
+        except Exception as e:
+            yield sse({"error": _visitor_fail("/full-report", "pinecone", e)})
+            return
         if not matches:
             yield sse({"done": True, "answer": "No relevant content found.",
                        "sources": [], "chunks_retrieved": 0,
@@ -23137,7 +23229,7 @@ def _full_report_stream(log_id, query, level, session_id,
                 _said.append(delta)
                 yield sse({"token": delta})
         except Exception as e:
-            yield sse({"error": f"Claude error: {e}"})
+            yield sse({"error": _visitor_fail("/full-report", "model", e)})
             return
         _tail = _compare_caution_tail(query, "".join(_said), _prior_user, cautions=_compare)
         _tail += _report_closing_lines(query, "".join(_said) + _tail, log_id)
@@ -28659,7 +28751,8 @@ def api_practitioner_assist():
         try:
             q_vec = embed(query)
         except Exception as e:
-            yield sse({"error": f"Embedding failed: {e}"}); return
+            yield sse({"error": _visitor_fail("/api/practitioner/assist", "embedding", e,
+                                              scoped=True)}); return
         _paused = _paused_reply(query, [(t.get("role"), t.get("content")) for t in history
                                         if isinstance(t, dict)], q_vec)
         if _paused:
@@ -28673,7 +28766,11 @@ def api_practitioner_assist():
             yield sse({"token": _fixed})
             yield sse({"done": True, "sources": [], "chunks_retrieved": 0})
             return
-        matches = _match_query_namespaces(q_vec)
+        try:
+            matches = _match_query_namespaces(q_vec)
+        except Exception as e:
+            yield sse({"error": _visitor_fail("/api/practitioner/assist", "pinecone", e,
+                                              scoped=True)}); return
         context_str, sources_list = build_context(matches) if matches else ("", [])
         messages = []
         for turn in history[-8:]:
@@ -28696,7 +28793,8 @@ def api_practitioner_assist():
                 for tok in stream.text_stream:
                     tok = _strip_dash(tok); full.append(tok)
         except Exception as e:
-            yield sse({"error": f"Claude error: {e}"}); return
+            yield sse({"error": _visitor_fail("/api/practitioner/assist", "model", e,
+                                              scoped=True)}); return
         answer = "".join(full)
 
         products = []
@@ -42106,16 +42204,20 @@ def api_portal_chat(token):
         query, _history_user_turns(history), known=_portal_known,
         before_closing=PORTAL_WARNING_SIGN_LINE if _warning_item_id else "")
     # RAG (best-effort, fail-open) — embed the query ONCE and reuse for both the
-    # knowledge base and Community content retrieval.
+    # knowledge base and Community content retrieval. A failure is logged and counted in
+    # chat_errors (2026-12-30); the visitor sees nothing of it.
     context_str = ""
     qvec = None
+    _step = "embedding"
     try:
         if not _fixed:
             qvec = embed(query)
+            _step = "pinecone"
             matches = _match_query_namespaces(qvec)
+            _step = "context"
             context_str, _ = build_context(matches) if matches else ("", [])
     except Exception as e:
-        print(f"[portal-concierge] retrieval: {e}", flush=True)
+        _visitor_fail("/api/portal/<token>/chat", _step, e)
     community_related = []
     if qvec is not None:
         try:
@@ -42197,8 +42299,7 @@ def api_portal_chat(token):
             # Never expose provider/network internals in a member's portal.
             # The browser keeps the original message in the composer so it can
             # be retried after a transient deployment or provider interruption.
-            print(f"[portal-concierge] response failed: {e!r}", flush=True)
-            yield sse({"error": "assistant temporarily unavailable"}); return
+            yield sse({"error": _visitor_fail("/api/portal/<token>/chat", "model", e)}); return
         # The stored thread matches what was shown. A code-written answer is shown as written.
         answer = "".join(full) if _fixed else _store_links_text("".join(full))
         _mtail = "" if _fixed else _closing_lines(query, answer, [
@@ -46692,9 +46793,9 @@ def intake_public_chat():
         resp = _cl.messages.create(model="claude-haiku-4-5-20251001", max_tokens=800,
                                    system=system, messages=msgs)
         text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
-    except Exception:
-        app.logger.exception("intake chat failed")
-        return jsonify({"error": "chat_unavailable"}), 503
+    except Exception as e:
+        return jsonify({"error": "chat_unavailable",
+                        "say": _visitor_fail("/api/intake/public/chat", "model", e)}), 503
     say, updates, done = _ic.parse_reply(text)
     _said = [m["content"] for m in msgs if m["role"] == "user"]
     say = _careful_if_named(say, _said[-1] if _said else "", [{"role": "user", "content": t} for t in _said[:-1]])
@@ -51535,8 +51636,8 @@ def member_scan_analysis_chat():
             answer += _closing_lines(q, answer)
             answer = _gate_text(answer, q, _turns)   # card #1444
     except Exception as e:
-        print(f"[scan-chat] llm failed: {e!r}", flush=True)
-        return jsonify({"error": "unavailable"}), 503
+        return jsonify({"error": "unavailable",
+                        "answer": _visitor_fail("/member/scan-analysis/chat", "model", e)}), 503
 
     resp = jsonify({"answer": answer, "access": access, "upsell": ctx["upsell"]})
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
@@ -68068,11 +68169,18 @@ def atlas_ask_route():
     def _answer(q, ids):
         try:
             vec = embed(q)
+        except Exception as e:
+            return _visitor_fail("/atlas/ask", "embedding", e)
+        try:
+            _results = [query_ns(vec, ns, 6) for ns in ATLAS_NAMESPACES]
+            _raise_if_all_failed(_results)
+        except Exception as e:
+            return _visitor_fail("/atlas/ask", "pinecone", e)
+        try:
             # This page is open to anyone and shows the stored text itself, so it reads only
             # what Glen has published. It used to read every chat store, client consultations
             # included (found 2026-12-17).
-            matches = sorted((m for ns in ATLAS_NAMESPACES for m in query_ns(vec, ns, 6)),
-                             key=lambda m: -(m.score or 0))[:6]
+            matches = sorted((m for r in _results for m in r), key=lambda m: -(m.score or 0))[:6]
             ctx = "\n".join(m.metadata.get("text", "")[:400] for m in matches)
             labels = [c["label"] for c in concepts if c["id"] in ids]
             lead = ("This relates to " + ", ".join(labels) + ". ") if labels else ""
