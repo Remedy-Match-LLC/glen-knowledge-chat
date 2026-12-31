@@ -1002,3 +1002,73 @@ def test_a_gate_that_cannot_be_read_fails_closed_in_a_whole_answer(chat, monkeyp
     monkeypatch.setattr(chat, "_not_for_children", boom)
     with chat.app.test_request_context():
         assert chat._gate_text("Give him Immune Modulation.", FEVER_Q, []) == CONTACTS + "\n\n" + SAFETY
+
+
+# ── 8. round 2 (outside model), third pass ────────────────────────────────────────────────
+def test_worry_does_not_hide_an_emergency():
+    assert cm.urgent_question("I'm worried because my toddler is unresponsive. Can I give him Microbiome?")
+
+
+@pytest.mark.parametrize("q", ["Can my toddler take Microbiome? I work in urgent care.",
+                               "I'm an emergency room nurse. Is Microbiome ok for my 2 year old?"])
+def test_a_job_in_urgent_care_is_not_an_emergency(q):
+    assert not cm.urgent_question(q), q
+
+
+def test_a_failed_history_read_fails_closed_in_a_stream(chat):
+    def unread():
+        raise RuntimeError("down")
+    events = ['data: {"token": "Take one each morning."}\n\n', 'data: {"done": true, "session_id": "s"}\n\n']
+    with chat.app.test_request_context():
+        out = "".join(chat._gate_events(iter(events), "How much should I take?", unread))
+    assert "each morning" not in out and json.dumps(SAFETY)[1:-1] in out, out
+
+
+def test_a_token_that_comes_with_other_keys_is_gated_whole(chat):
+    events = ['data: {"token": "Give him Immune Modulation twice a day.", "done": true, "session_id": "s"}\n\n']
+    with chat.app.test_request_context():
+        out = "".join(chat._gate_events(iter(events), FEVER_Q, []))
+    assert "Immune Modulation" not in out and "twice a day" not in out, out
+    assert json.dumps(SAFETY)[1:-1] in out and '"session_id": "s"' in out, out
+
+
+def test_a_stream_that_breaks_part_way_shows_the_fallback_lines(chat):
+    def events():
+        yield 'data: {"token": "Give him "}\n\n'
+        raise ConnectionError("dropped")
+    with chat.app.test_request_context():
+        out = "".join(chat._gate_events(events(), FEVER_Q, []))
+    assert "Give him" not in out and json.dumps(SAFETY)[1:-1] in out and '"done": true' in out, out
+
+
+# ── 9. card 1840 (Glen, 2026-12-30): a child's very high fever is urgent ──────────────────
+# Classification only: the existing urgent handling and wording, no new sentence.
+VERY_HIGH = ["My 4 year old has a very high fever. Can I give him Immune Modulation?",
+             "My daughter is running a very high fever, is Microbiome ok?",
+             "My son has a fever of 105. Can I give him Microbiome?",
+             "Her temperature is 104.5, can I give my 3 year old Microbiome?"]
+ORDINARY_FEVER = ["Is Immune Modulation good for a fever in my 4 year old?",
+                  "Can Immune Modulation help a very high fever in kids?",
+                  "My son had a fever last year, is Microbiome ok for him now?",
+                  FEVER_Q]
+
+
+@pytest.mark.parametrize("q", VERY_HIGH)
+def test_a_child_s_very_high_fever_is_urgent_and_keeps_the_model_s_answer(chat, q):
+    assert cm.urgent_question(q), q
+    said = "Call your doctor now and keep him cool."
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(said, barred, q, raw=said)
+    assert out.startswith(said) and out.endswith(SAFETY) and out.count(SAFETY) == 1, out
+    assert "105 degrees" not in out and "head cool" not in out, out        # no new sentence
+
+
+@pytest.mark.parametrize("q", ORDINARY_FEVER)
+def test_an_ordinary_mention_of_fever_is_not_urgent(chat, q):
+    assert not cm.urgent_question(q), q
+    said = "Call your doctor now and keep him cool."
+    barred = chat._not_for_children(q, [])
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(said + " Give him Microbiome.", barred, q, raw=said + " Give him Microbiome.")
+    assert said not in out and out.endswith(SAFETY), out

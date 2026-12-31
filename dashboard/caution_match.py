@@ -708,10 +708,18 @@ _URGENT_Q = re.compile(
     r"|unresponsive|unconscious|not responding|wont wake|cant wake|hard to wake|difficult to wake|not waking"
     r"|hard to rouse|cant rouse|wont rouse|difficult to rouse|not rousing"
     r"|(?:is|went|gone|goes|seems|looks|feels|became|becomes|very|all) limp|floppy|passed out|fainted|collapsed"
+    # A very high fever (card 1840, Glen 2026-12-30): said of the child, not asked about.
+    r"|(?:has|have|had|has had|running|is running|got|getting|spiking|spiked|developed|still has) (?:a |an )?"
+    r"(?:very|really|extremely|dangerously|super) high (?:fever|temperature|temp)"
+    r"|(?:has|had|running|is running|got|spiking|spiked) (?:a |an )?(?:fever|temperature|temp) (?:of |over |above )(?:about |around |nearly |almost )?(?:10[4-9]|4[0-2])"
+    r"|(?:his|her|their|my \w+s|the babys) (?:fever|temperature|temp) (?:is|was|hit|reached|went up to|is over|is above|is at) (?:about |around |nearly |almost )?(?:10[4-9]|4[0-2])"
     # Seizure.
     r"|(?:having|had|has|is having|just had|another) (?:a )?seizures?|seizing|convulsing|convulsions|(?:having|has|had|having a|had a|has a) fits?"
     # Asked outright.
-    r"|(?:is|was) (?:this|it|that) (?:an )?(?:emergency|urgent)|(?:its|this is|it is) an emergency|emergency room|urgent care"
+    r"|(?:is|was) (?:this|it|that) (?:an )?(?:emergency|urgent)|(?:its|this is|it is) an emergency"
+    # Third pass: going there, not working there ("I work in urgent care").
+    r"|(?:go|going|went|gone|take|taking|took|bring|bringing|brought|rush|rushing|rushed|drive|driving|drove"
+    r"|headed|heading|on our way|were at|we are at|now at) (?:\w+ )?(?:to )?(?:the |an )?(?:emergency room|er|urgent care|hospital)"
     r"|need\w* (?:urgent|emergency) (?:help|care|support)|911|ambulance"
     r"|(?:checked|seen|looked at) by (?:a|the|her|his|our) (?:doctor|pediatrician|paediatrician|gp|nurse|midwife) (?:today|tonight|now|right away)"
     r") ")
@@ -728,7 +736,8 @@ _NOT_HAPPENING = re.compile(r" (?:not|no|never|isnt|wasnt|arent|without|doesnt|d
 # Round 2 on the branch, second pass: a question about what might happen ("what if my toddler
 # swallowed it", "could it make my child unresponsive") is no emergency either. Read in the
 # few words before the phrase. The safety line still ends every gated answer.
-_MIGHT = re.compile(r" (?:what if|if|could|might|would|may|make|makes|making|worried|in case|suppose|supposing) ")
+# Third pass: "worried because my toddler is unresponsive" is happening, so worry is not one.
+_MIGHT = re.compile(r" (?:what if|if|could|might|would|may|in case|suppose|supposing) ")
 
 
 def _happening(t, rx) -> bool:

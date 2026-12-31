@@ -6862,14 +6862,15 @@ def _gate_events(events, query, prior_user_turns, on_sent=None):
     loses what names a barred product. Anything else streams as it was. `prior_user_turns`
     may be a callable, read when the stream starts. `on_sent(text)` is told the answer as it
     was sent, so a route can log what the visitor saw (card #1669)."""
+    broken = False
     try:
         prior = prior_user_turns() if callable(prior_user_turns) else prior_user_turns
-    except Exception as e:  # noqa: BLE001 - never break chat
-        # A failed history read still gates on the question itself (review round 2).
-        print(f"[chat] gate history not read: {e!r}", flush=True)
-        prior = []
+    except Exception as e:  # noqa: BLE001 - round 2 on the branch, third pass: fail closed
+        # An earlier turn may have said child or breastfeeding, so the question alone cannot
+        # clear the gate: the fallback lines show.
+        print(f"[chat] gate history not read, fallback lines shown: {e!r}", flush=True)
+        prior, broken = [], True
         _no_2a_here()                                  # card #1669: unread, so no 2a
-    broken = False
     try:
         barred, picks = _gate_barred(query, prior)
     except Exception as e:  # noqa: BLE001 - round 2 on the branch: fail closed
@@ -6905,7 +6906,22 @@ def _gate_events(events, query, prior_user_turns, on_sent=None):
         return None
 
     failed = [False]
-    for ev in events:
+    it = iter(events)
+    while True:
+        try:
+            ev = next(it)
+        except StopIteration:
+            break
+        except Exception as e:  # noqa: BLE001 - round 2 on the branch, third pass: fail closed
+            # The route's stream broke part way: what it held is not shown, the fallback is.
+            print(f"[chat] gated stream broke, fallback lines shown: {type(e).__name__}", flush=True)
+            failed[0] = True
+            held.clear()
+            f = flushed(force=True)
+            if f:
+                yield f
+            yield sse({"done": True})
+            return
         payload = None
         if isinstance(ev, str) and ev.startswith("data: "):
             try:
@@ -6915,9 +6931,13 @@ def _gate_events(events, query, prior_user_turns, on_sent=None):
         if not isinstance(payload, dict):
             yield ev
             continue
-        if set(payload) == {"token"}:
+        if "token" in payload:
+            # Round 2 on the branch, third pass: a token that comes with other keys is held
+            # with the rest of the answer too; the other keys go on as their own event.
             held.append(str(payload["token"] or ""))
-            continue
+            payload = {k: v for k, v in payload.items() if k != "token"}
+            if not payload:
+                continue
         try:
             if broken:
                 raise RuntimeError("gate unread")
