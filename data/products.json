@@ -1479,6 +1479,8 @@
   "sustain": {
    "name": "Sustain",
    "dose_visible": true,
+   "directions": "1 capsule a day with dinner, or as guided.",
+   "directions_label": "Sacramental Healing: ",
    "price_cents": 7000,
    "pinecone_title": "Sustain",
    "url": "https://myhealingoasis.com/begin/product/sustain",
@@ -3307,6 +3309,8 @@
   "vital-energy-be": {
    "name": "Vital Energy Be",
    "dose_visible": true,
+   "directions": "1 capsule daily with lunch, or as guided. Synergistic with Microbiome.",
+   "directions_label": "Sacramental Healing: ",
    "price_cents": 7000,
    "pinecone_title": "Vital Energy Be",
    "url": "https://myhealingoasis.com/begin/product/vital-energy-be",
@@ -7217,6 +7221,8 @@
   "rise--shine": {
    "name": "Rise & Shine",
    "dose_visible": true,
+   "directions": "1 capsule daily in the morning with food, or as guided. Synergistic with Microbiome.",
+   "directions_label": "Sacramental Healing: ",
    "price_cents": 7000,
    "pinecone_title": "Rise &amp; Shine",
    "url": "https://myhealingoasis.com/begin/product/rise--shine",
