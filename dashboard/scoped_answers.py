@@ -91,8 +91,31 @@ def _names(q, words):
 
 
 def is_urgent(text):
-    """"No chest pain" and "chest pain years ago" are not urgent."""
-    return _has(_NOT_NOW.sub(" ", norm(text)), URGENT_WORDS)
+    """"No chest pain" and "chest pain years ago" are not urgent. A child who swallowed
+    something always is (child_swallowed)."""
+    return _has(_NOT_NOW.sub(" ", norm(text)), URGENT_WORDS) or child_swallowed(text)
+
+
+# A child who swallowed or ate something is urgent whatever hedge sits near it: "if", "may
+# have", "might have" (2026-12-30, review of PR #2521). Past tense only, so "can't swallow
+# capsules" and "can my son swallow them whole" stay ordinary questions.
+_CHILD_WORD = re.compile(r" (?:child|children|childs|toddlers?|bab(?:y|ies|ys)|infants?|newborns?|sons?|daughters?|kids?|kiddos?"
+                         r"|grand(?:sons?|daughters?|child|children|kids?)|nephews?|nieces?|little ones?)"
+                         r" | (?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+                         r" ?(?:y|yr|yrs|year|years|mo|mos|month|months) old ")
+# "ate" and "drank" need what was taken within three words: "ate some fruit" is no accident.
+_SWALLOWED = re.compile(
+    r" (?:swallowed|ingested) "
+    r"| (?:ate|eaten|chewed|got into|drank|drunk) (?:\w+ ){0,3}?(?:capsules?|caps|pills?|tablets?|softgels?|gumm(?:y|ies)|"
+    r"drops|bottles?|powder|tincture|remed(?:y|ies)|supplements?|vitamins?|medicines?|meds|products?|something|few|"
+    r"several|handful|two|three|four|five|\d+) "
+    r"| (?:accidentally|accidently) (?:took|taken|had|got) | (?:took|taken) (?:\w+ ){0,4}?by (?:mistake|accident) ")
+
+
+def child_swallowed(text):
+    """The message says a child swallowed or ate something, hedged or not."""
+    q = norm(text)
+    return bool(_SWALLOWED.search(q) and (_CHILD_WORD.search(q) or _YOUNG.search(q)))
 
 
 def has_safety_word(text):

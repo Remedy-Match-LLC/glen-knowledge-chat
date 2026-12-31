@@ -5638,9 +5638,10 @@ def _without_fixed_lines(text) -> str:
     """A turn with card #1669's fixed lines taken out, before it goes back to the model, so
     the model never learns to write them itself."""
     t = str(text or "")
-    if not any(line in t for line in _allowlist.FIXED_LINES):
+    lines = (*_allowlist.FIXED_LINES, _allowlist.SAFETY_LINE)
+    if not any(line in t for line in lines):
         return t
-    for line in sorted(_allowlist.FIXED_LINES, key=len, reverse=True):
+    for line in sorted(lines, key=len, reverse=True):
         t = t.replace(line, "")
     return re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", t).strip()
 
@@ -6078,6 +6079,39 @@ def _with_cautions_carried(text, barred, query):
 
 
 def _with_gate_tail(text, barred, query=None, raw=None) -> str:
+    """_gate_tail_lines, then on an urgent question the safety line first (_urgent_first)."""
+    return _urgent_first(_gate_tail_lines(text, barred, query, raw), barred, query)
+
+
+# Approved capsule-opening text: never on an urgent answer about a child who swallowed something.
+_CAPSULE_RULE_TEXT = tuple(sorted({_capsule_rule.LINE, *_capsule_rule.SIZE4_ANSWER}, key=len, reverse=True))
+
+
+def _urgent_first(text, barred, query=None) -> str:
+    """An urgent child or nursing answer starts with card #1791's safety line, before any model
+    text (2026-12-30). When a child swallowed something, the capsule-opening text goes. No
+    wording is added or changed: only the order, and which approved text appears."""
+    q = str(query if query is not None else getattr(barred, "query", "") or "")
+    try:
+        from dashboard import scoped_answers as _sa
+        if not _sa.is_urgent(q):
+            return text
+        swallowed = _sa.child_swallowed(q)
+    except Exception as e:  # noqa: BLE001 - fails toward the safety line
+        print(f"[chat] urgency not read, safety line first: {type(e).__name__}", flush=True)
+        swallowed = True
+    from dashboard import fixed_answers as _fa
+    text = str(text or "").replace(_allowlist.SAFETY_LINE, "")
+    if swallowed:
+        for line in (*_CAPSULE_RULE_TEXT, *_fa.MICROBIOME):
+            text = text.replace(line, "")
+    text = re.sub(r"\n\s*\n(?:\s*\n)+", "\n\n", text)
+    at = text.index("\u27e6") if "\u27e6" in text else len(text)
+    head, rest = text[:at].strip(), text[at:].strip()
+    return "\n\n".join(x for x in (_allowlist.SAFETY_LINE, head, rest) if x)
+
+
+def _gate_tail_lines(text, barred, query=None, raw=None) -> str:
     """Card #1669: under the gate, the answer without the sentences that are only a refusal,
     then the fixed lines after it, each its own paragraph, word for word and never passed to
     the model. Every gated path calls _without_barred, some twice on the same answer, so every
