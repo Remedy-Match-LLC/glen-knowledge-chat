@@ -1462,3 +1462,47 @@ def test_the_approve_button_js():
     # The exit code alone is not enough: a promise left pending ends node with 0.
     assert r.returncode == 0 and "test_console_orders_approve_button: ok" in r.stdout, \
         r.stdout + r.stderr
+
+
+def test_a_lost_race_never_reports_approval_of_content_rae_did_not_see(env, monkeypatch):
+    # Round 2: Rae saw F1; the invoice became F2 and Glen approved F2; her request
+    # writes nothing and must not answer "approved" for the card showing F1.
+    oid = env["create"]()
+    seen = _fp(env, oid)
+    stale = env["order"](oid)
+    r = env["staff"]("post", f"/api/orders/{oid}/edit", json={"lines": [{"slug": "mix", "qty": 6}]})
+    assert r.status_code == 200
+    r = env["c"].post(f"/api/console/order/{oid}/approve", json={"fingerprint": _fp(env, oid)},
+                      headers={"X-Console-Key": GLEN_TOK})
+    assert r.status_code == 200
+    newer = env["order"](oid)
+    real = O.get_order
+    calls = {"n": 0}
+
+    def get(cx, i):     # approve_once's own read is the one taken before the edit
+        calls["n"] += 1
+        return dict(stale) if calls["n"] == 2 else real(cx, i)
+    monkeypatch.setattr(O, "get_order", get)
+    r = env["as_rae"]("post", f"/api/console/order/{oid}/approve", json={"fingerprint": seen})
+    monkeypatch.undo()
+    assert r.status_code == 409, r.get_data(as_text=True)
+    o = env["order"](oid)
+    for col in IA.COLUMNS + (IA.BASE_COL,):
+        assert o[col] == newer[col], col
+
+
+def test_the_cas_tells_two_approvals_apart_by_path(monkeypatch):
+    # Round 2: same fingerprint and time, different path. A request that read the
+    # before-rule stamp must not replace the console approval that replaced it.
+    cx = _mem()
+    oid = _inhouse(cx)
+    T = "2026-12-31T02:04:00+00:00"
+    IA.approve(cx, oid, by="", via="before-rule", now=T)
+    stale = O.get_order(cx, oid)
+    IA.approve(cx, oid, by="rae", via="console-button", now=T)
+    _read_before(monkeypatch, stale)
+    fp, written = IA.approve_once(cx, oid, by="x", via="client-edit", now=T)
+    monkeypatch.undo()
+    assert written is False
+    o = O.get_order(cx, oid)
+    assert o["rae_approved_via"] == "console-button" and o["rae_approved_by"] == "rae"

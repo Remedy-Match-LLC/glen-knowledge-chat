@@ -239,19 +239,22 @@ def approve_once(cx, order_id, *, by, via, now=None, seen_fp=None):
         raise StaleApproval(STALE)
     if already_approved(order, via):
         return fp, False    # a second click: the first approval stands, nothing written
-    # Conditional on the approval read above (compare-and-set): a request that read
+    # Conditional on the approval read above (fingerprint, time and path: a
+    # compare-and-set): a request that read
     # the order before another click or a newer approval landed writes nothing, so an
     # older request never replaces a newer approval. The second clause keeps a racing
     # duplicate of the same approval from rewriting it even if the read was fresh.
     cur = cx.execute(
         "UPDATE orders SET rae_approved_fp=?, rae_approved_at=?, rae_approved_by=?, "
         f"rae_approved_via=?, {BASE_COL}=? WHERE id=? "
-        "AND COALESCE(rae_approved_fp,'')=? AND COALESCE(rae_approved_at,'')=? AND NOT ("
+        "AND COALESCE(rae_approved_fp,'')=? AND COALESCE(rae_approved_at,'')=? "
+        "AND COALESCE(rae_approved_via,'')=? AND NOT ("
         "COALESCE(rae_approved_fp,'')=? AND COALESCE(rae_approved_via,'')=? "
         "AND COALESCE(rae_approved_at,'')<>'')",
         (fp, now or _now(), str(by or ""), str(via or ""), snapshot(order),
          int(order_id), str(order.get("rae_approved_fp") or ""),
-         str(order.get("rae_approved_at") or ""), fp, str(via or "")))
+         str(order.get("rae_approved_at") or ""), str(order.get("rae_approved_via") or ""),
+         fp, str(via or "")))
     written = cur.rowcount == 1
     cx.commit()
     return fp, written

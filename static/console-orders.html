@@ -846,27 +846,41 @@
       + ' <span class="appr-err" style="color:#ff8080"></span></span>';
   }
   var APPROVING = {};
+  var APPROVE_UNSURE = 'The connection dropped, so this may or may not have saved. Reload the page to check.';
+  // The card on screen now: a board reload while the request ran replaces the card,
+  // so the slot is found again by id rather than kept from the click.
+  function liveApprSlot(id, clicked){
+    var live = (typeof document !== 'undefined' && document.getElementById)
+      ? document.getElementById('appr-'+id) : null;
+    if (live) return live;
+    return (clicked && clicked.isConnected !== false) ? clicked : null;
+  }
   async function approveInvoice(id, fp, btn){
     id = Number(id);
     if (APPROVING[id] || (btn && btn.disabled)) return;   // no double submit
     APPROVING[id] = true;
-    var slot = btn && btn.parentNode;
-    var err = slot && slot.querySelector('.appr-err');
-    if (btn){ btn.disabled = true; btn.textContent = 'Approving…'; }
-    if (err) err.textContent = '';
-    var res = {};
+    var clicked = btn && btn.parentNode;
+    var err0 = clicked && clicked.querySelector('.appr-err');
+    if (btn){ btn.disabled = true; btn.textContent = 'Approving\u2026'; }
+    if (err0) err0.textContent = '';
+    var res;
     try {
       var r = await fetch('/api/console/order/'+id+'/approve', {method:'POST', headers:hdr(), body:JSON.stringify({fingerprint: fp})});
-      res = await r.json().catch(function(){ return {}; });
-    } catch(e){ res = {ok:false, error:'Could not reach the server, so this may or may not have saved. Reload the page to check.'}; }
+      // A body that cannot be read may follow a committed approval: say so, never "not saved".
+      try { res = await r.json(); } catch(e){ res = {ok:false, error:APPROVE_UNSURE}; }
+    } catch(e){ res = {ok:false, error:APPROVE_UNSURE}; }
     APPROVING[id] = false;
+    var slot = liveApprSlot(id, clicked);
     if (res && res.ok && res.rae_approved){
       if (slot) slot.innerHTML = approvedHtml(res);
       load();
       return;
     }
-    if (btn){ btn.disabled = false; btn.textContent = 'Approve'; }
     var msg = (res && res.error) || 'Could not approve this invoice.';
+    var b = slot && slot.querySelector('button');
+    var err = slot && slot.querySelector('.appr-err');
+    if (b){ b.disabled = false; b.textContent = 'Approve'; }
+    if (btn && btn !== b){ btn.disabled = false; btn.textContent = 'Approve'; }
     if (err) err.textContent = msg; else alert(msg);
   }
   function editBtn(id){ return '<button onclick="editInvoice('+Number(id)+')">Edit</button>'; }

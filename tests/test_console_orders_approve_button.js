@@ -19,21 +19,28 @@ function fn(name) {
 }
 const src = ["function esc(", "function isButtonApproval(", "function approverName(",
   "function approvedWhen(", "function approvedHtml(", "function approveBtn(",
-  "async function approveInvoice("].map(fn).join("\n");
+  "function liveApprSlot(", "async function approveInvoice("].map(fn).join("\n");
 
-function build(fetchImpl) {
+// The page's own message for an unknown outcome.
+const unsure = (page.match(/var APPROVE_UNSURE = '[^']*';/) || [])[0];
+assert.ok(unsure && unsure.includes("may or may not have saved"), "APPROVE_UNSURE not found");
+
+function build(fetchImpl, document) {
   const env = { loads: 0, alerts: [] };
-  const make = new Function("fetch", "load", "alert", "hdr",
-    src + "\nvar APPROVING = {};\nreturn {approveBtn, approveInvoice, approvedWhen, isButtonApproval};");
+  const make = new Function("fetch", "load", "alert", "hdr", "document",
+    src + "\nvar APPROVING = {};\n" + unsure
+    + "\nreturn {approveBtn, approveInvoice, approvedWhen, isButtonApproval};");
   Object.assign(env, make(fetchImpl, () => { env.loads++; }, (m) => env.alerts.push(m),
-    () => ({})));
+    () => ({}), document));
   return env;
 }
 
-function fakeSlot() {
+function fakeSlot(connected = true) {
   const err = { textContent: "" };
-  const slot = { innerHTML: "", querySelector: (s) => (s === ".appr-err" ? err : null) };
-  const btn = { disabled: false, textContent: "Approve", parentNode: slot };
+  const btn = { disabled: false, textContent: "Approve", isConnected: connected };
+  const slot = { innerHTML: "", isConnected: connected,
+    querySelector: (s) => (s === ".appr-err" ? err : s === "button" ? btn : null) };
+  btn.parentNode = slot;
   return { slot, btn, err };
 }
 
@@ -92,6 +99,33 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
   assert.strictEqual(c.btn.textContent, "Approve");
   // The POST may have committed before the connection dropped: never claim it did not.
   assert.ok(c.err.textContent.includes("may or may not have saved"), c.err.textContent);
+
+  // The body cannot be read after a 200: the approval may have committed.
+  const cut = build(async () => ({ json: async () => { throw new Error("reset"); } }));
+  const d = fakeSlot();
+  await cut.approveInvoice(10, "f", d.btn);
+  assert.ok(d.err.textContent.includes("may or may not have saved"), d.err.textContent);
+
+  // A board reload replaced the card while the request ran: the failure reaches the
+  // card on screen now, not the detached one.
+  const old = fakeSlot(false), now = fakeSlot();
+  const moved = build(async () => ({ json: async () => ({ ok: false, error: "boom" }) }),
+    { getElementById: (x) => (x === "appr-11" ? now.slot : null) });
+  await moved.approveInvoice(11, "f", old.btn);
+  assert.strictEqual(now.err.textContent, "boom");
+  assert.strictEqual(now.btn.textContent, "Approve");
+  // No card on screen at all: the error still reaches Rae, as an alert.
+  const gone = fakeSlot(false);
+  const lost = build(async () => ({ json: async () => ({ ok: false, error: "boom" }) }),
+    { getElementById: () => null });
+  await lost.approveInvoice(12, "f", gone.btn);
+  assert.deepStrictEqual(lost.alerts, ["boom"]);
+  // Success after a reload draws the approved state on the live card.
+  const old2 = fakeSlot(false), now2 = fakeSlot();
+  const ok2 = build(async () => ({ json: async () => approved }),
+    { getElementById: (x) => (x === "appr-13" ? now2.slot : null) });
+  await ok2.approveInvoice(13, "f", old2.btn);
+  assert.ok(now2.slot.innerHTML.includes("Approved by Rae"), now2.slot.innerHTML);
 
   console.log("test_console_orders_approve_button: ok");
 })().catch((e) => { console.error(e); process.exit(1); });

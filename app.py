@@ -69007,9 +69007,10 @@ def console_order_approve(oid):
             return jsonify({"ok": False, "error": _ia.STALE}), 409
         order = _bos_orders.get_order(cx, oid)
         # A second click changes nothing and says so; the console shows the approval
-        # that stands (who and when). If nothing was written and the invoice is still
-        # not approved, the approval changed under this request: reload and check.
-        if not written and not _ia.is_approved(order):
+        # that stands (who and when). Nothing written and the standing approval is not
+        # for the content this request saw: the invoice changed under it, so reload.
+        if not written and not (_ia.is_approved(order)
+                                and order.get("rae_approved_fp") == _fp):
             return jsonify({"ok": False, "error": _ia.STALE}), 409
         return jsonify({"ok": True, "order_id": oid, "already_approved": not written,
                         **_ia.state(order)})
