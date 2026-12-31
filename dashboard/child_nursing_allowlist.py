@@ -91,6 +91,11 @@ CONTACT_LINES = (
 
 FIXED_LINES = (*NURSING_LINES, AGE_WEIGHT_LINE, *CONTACT_LINES)
 
+# Card #1791, Glen's approved safety line, byte for byte as PR #2521 carries it. On main it is
+# shown only on an URGENT child or nursing answer, and there it comes first (2026-12-30).
+SAFETY_LINE = ("If your child may have swallowed something and you need urgent support, call Poison "
+               "Control at 1-800-222-1222 or your doctor now. In an emergency, call 911.")
+
 
 def gate_tail(kind, allowed=(), cautions=(), may_2a=True) -> list:
     """The paragraphs code adds after an answer the allow-list gate leaves without a product
