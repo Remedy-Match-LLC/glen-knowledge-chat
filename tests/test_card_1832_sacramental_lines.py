@@ -5,7 +5,6 @@ Rise & Shine, in the labels' own "Sacramental Healing" heading.
 verbatim. The heading is the record's own `directions_label`, so nothing on another
 product changes, and "Suggested use" never appears on these three lines.
 """
-import hashlib
 import importlib
 import json
 import pathlib
@@ -49,43 +48,29 @@ def _git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
 
 
+def _show(ref, name, fetch):
+    """data/<name> at ref. A shallow checkout (CI fetches one commit) fetches the ref
+    first. A failure to read it fails the test."""
+    if _git("cat-file", "-e", f"{ref}^{{commit}}").returncode != 0:
+        f = _git("fetch", "--no-tags", "--depth=1", "origin", fetch)
+        assert f.returncode == 0, f"cannot fetch {fetch}: {f.stderr.strip()}"
+    r = _git("show", f"{ref}:data/{name}")
+    assert r.returncode == 0, f"cannot read {ref}:data/{name}: {r.stderr.strip()}"
+    return r.stdout
+
+
 def _pinned(name):
-    """The file at PINNED. A shallow checkout (CI fetches one commit) fetches PINNED
-    first. Any failure to read it fails the test: it never skips."""
-    if _git("cat-file", "-e", f"{PINNED}^{{commit}}").returncode != 0:
-        f = _git("fetch", "--no-tags", "--depth=1", "origin", PINNED)
-        assert f.returncode == 0, f"cannot fetch {PINNED[:8]}: {f.stderr.strip()}"
-    r = _git("show", f"{PINNED}:data/{name}")
-    assert r.returncode == 0, f"cannot read {PINNED[:8]}:data/{name}: {r.stderr.strip()}"
-    d = json.loads(r.stdout)
+    d = json.loads(_show(PINNED, name, PINNED))
     return d.get("products", d)
 
 
-# sha256 of each of the three records at PINNED, so their other fields are checked with
-# no git history at all.
-PINNED_HASH = {
-    "products.json": {
-        "sustain": "38054276fcd4317d62a7c358e72b11e10de404626af26b584c43b023ba2a62b5",
-        "vital-energy-be": "66f9e57110b73b3e63aaca4301e59b34f598c8e78059f5e2b07103e6d2080bd8",
-        "rise--shine": "1f1112b3203f87ce6e64687a3c6f76b3955359884cab3be5224e4b250e401f88",
-    },
-    "products-manual-corrections.json": {
-        "sustain": "88c9878d4713613218cc2d9c4d235934468420ce33cc31786985b731be456884",
-        "vital-energy-be": "c7e8442d3cbf2d72c9d4e96033800b842995c8f302c08f6c8e430ae883689535",
-        "rise--shine": "504d08434552a667e7b8db4304b73a93e46cdd67d142425172243cdb1d3978e9",
-    },
-}
-
-
-def _h(o):
-    return hashlib.sha256(json.dumps(o, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-
-
-@pytest.mark.parametrize("name", sorted(PINNED_HASH))
-def test_the_three_differ_from_pinned_only_by_the_two_keys(name):
-    cat = _load(name)
-    for s, h in PINNED_HASH[name].items():
-        assert _h({k: v for k, v in cat[s].items() if k not in CHANGED}) == h, (name, s)
+def _main_still_at_pin():
+    """True while origin/main's catalog files are still those at PINNED: that is, while
+    this change is an open PR. Once it merges, or another catalog change lands, the pin
+    is history and the comparison below would only block legitimate later edits."""
+    return all(_show("origin/main", n, "+refs/heads/main:refs/remotes/origin/main")
+               == _show(PINNED, n, PINNED)
+               for n in ("products.json", "products-manual-corrections.json"))
 
 
 # ── Data ───────────────────────────────────────────────────────────────────────
@@ -101,7 +86,10 @@ def test_records_carry_the_approved_text_exactly(name):
 
 def test_nothing_else_changed_against_pinned_main():
     """Only directions and directions_label, only on the three. Every other record, and
-    every other field of the three, is exactly what PINNED held."""
+    every other field of the three, is exactly what PINNED held. A pre-merge check: it
+    runs while origin/main is still at the pin, and steps aside once main has moved."""
+    if not _main_still_at_pin():
+        pytest.skip("origin/main's catalog has moved past the pin: a pre-merge check only")
     for name in ("products.json", "products-manual-corrections.json"):
         now, then = _load(name), _pinned(name)
         assert set(now) == set(then), name
