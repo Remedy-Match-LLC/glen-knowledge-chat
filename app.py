@@ -6397,12 +6397,15 @@ def _named_elsewhere(barred, query, draft) -> tuple:
     found = set()
     # Every draft the model wrote for this request (card #1669 keeps them, before any cut or
     # second asking), then the answer handed in here.
+    # Round 2 on the branch: the whole draft, its marker lines too ("⟦CHIPS⟧ Can I try X?").
     for d in [*_answer_drafts(), str(draft or "")]:
-        d = d[:d.index("\u27e6")] if "\u27e6" in d else d
-        found |= set(_question_names_products(_without_fixed_lines(d)))
+        found |= set(_question_names_products(_without_fixed_lines(d.replace("\u27e6", " ").replace("\u27e7", " "))))
     # Blind review round 3: the last three turns of the exchange, the chat's own and the
     # visitor's, so "Is it safe for me?" after a turn that named a product counts too.
-    recent = [t for _r, t in _guard_turns()[-3:]] + list(getattr(barred, "every", ()) or ())[-3:]
+    # Round 2 on the branch: the route's whole conversation when it kept one, so the window is
+    # three turns of the exchange; only without it, the visitor's last three turns.
+    kept = _guard_turns()
+    recent = [t for _r, t in kept[-3:]] if kept else list(getattr(barred, "every", ()) or ())[-3:]
     for t in recent:
         found |= set(_question_names_products(_without_fixed_lines(str(t))))
     # Round 2 on the branch: any catalogue product counts, one the allow-list clears too, as
@@ -6821,17 +6824,24 @@ def _gate_barred(query, prior_user_turns):
 
 
 def _gate_text(text, query, prior_user_turns) -> str:
-    """A whole answer with no product the gate bars (card #1444)."""
-    barred = _not_for_children(query, prior_user_turns)
+    """A whole answer with no product the gate bars (card #1444). A gate that cannot be read
+    shows the fallback lines (round 2 on the branch)."""
+    try:
+        barred = _not_for_children(query, prior_user_turns)
+    except Exception as e:  # noqa: BLE001 - fail closed
+        print(f"[chat] gate not read, fallback lines shown: {type(e).__name__}", flush=True)
+        return _gate_fallback()
     return _without_barred(text, barred, query) if barred and str(text or "").strip() else text
 
 
 def _gate_json(payload, query, prior_user_turns):
     """A JSON reply with no product the gate bars (card #1444)."""
-    barred, picks = _gate_barred(query, prior_user_turns)
-    if (not barred and not picks) or not isinstance(payload, dict):
+    if not isinstance(payload, dict):
         return payload
     try:
+        barred, picks = _gate_barred(query, prior_user_turns)
+        if not barred and not picks:
+            return payload
         out = _gate_payload(payload, barred, picks) or {}
     except Exception as e:  # noqa: BLE001 - blind review round 3: only the plain keys go
         print(f"[chat] card 1791: gated reply check failed, plain keys only: {type(e).__name__}", flush=True)
@@ -6859,22 +6869,27 @@ def _gate_events(events, query, prior_user_turns, on_sent=None):
         print(f"[chat] gate history not read: {e!r}", flush=True)
         prior = []
         _no_2a_here()                                  # card #1669: unread, so no 2a
+    broken = False
     try:
         barred, picks = _gate_barred(query, prior)
-    except Exception as e:  # noqa: BLE001 - never break chat
-        print(f"[chat] gate not read: {e!r}", flush=True)
-        barred, picks = {}, {}
-    if not barred and not picks:
+    except Exception as e:  # noqa: BLE001 - round 2 on the branch: fail closed
+        print(f"[chat] gate not read, fallback lines shown: {e!r}", flush=True)
+        barred, picks, broken = {}, {}, True
+    if not barred and not picks and not broken:
         yield from events
         return
-    held = []
+    held, sent = [], [False]
 
-    def flushed():
-        if not held:
+    def flushed(force=False):
+        # `force`: the answer ends here. A gate that failed, or an event it could not read,
+        # still sends the fallback lines once, even with no answer text held.
+        if not held and not (force and (broken or failed[0]) and not sent[0]):
             return None
         text = "".join(held)
         held.clear()
         try:
+            if broken or failed[0]:
+                raise RuntimeError("gate unread")
             clean = _without_barred(text, barred, query) if barred else text
         except Exception as e:  # noqa: BLE001 - blind review round 3: fail closed
             print(f"[chat] card 1791: gated stream check failed, fallback lines shown: {type(e).__name__}", flush=True)
@@ -6884,8 +6899,12 @@ def _gate_events(events, query, prior_user_turns, on_sent=None):
                 on_sent(clean)
             except Exception as e:  # noqa: BLE001 - never break chat
                 print(f"[chat] sent answer not logged: {e!r}", flush=True)
-        return sse({"token": clean}) if clean.strip() else None
+        if clean.strip():
+            sent[0] = True
+            return sse({"token": clean})
+        return None
 
+    failed = [False]
     for ev in events:
         payload = None
         if isinstance(ev, str) and ev.startswith("data: "):
@@ -6899,18 +6918,21 @@ def _gate_events(events, query, prior_user_turns, on_sent=None):
         if set(payload) == {"token"}:
             held.append(str(payload["token"] or ""))
             continue
-        if payload.get("done") or payload.get("error"):
-            f = flushed()
-            if f:
-                yield f
         try:
+            if broken:
+                raise RuntimeError("gate unread")
             cleaned = _gate_payload(payload, barred, picks)
         except Exception as e:  # noqa: BLE001 - blind review round 3: only the plain keys go
             print(f"[chat] card 1791: gated event check failed, plain keys only: {type(e).__name__}", flush=True)
             cleaned = {k: v for k, v in payload.items() if k in _GATE_PASS_KEYS} or None
+            failed[0] = True
+        if payload.get("done") or payload.get("error"):
+            f = flushed(force=True)
+            if f:
+                yield f
         if cleaned is not None:
             yield sse(cleaned)
-    f = flushed()
+    f = flushed(force=True)
     if f:
         yield f
 

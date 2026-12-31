@@ -756,6 +756,8 @@ def test_a_failure_reading_an_event_sends_its_plain_keys_only(chat, monkeypatch)
     with chat.app.test_request_context():
         out = "".join(chat._gate_events(iter(events), FEVER_Q, []))
     assert "Immune Modulation" not in out and '"session_id": "s"' in out, out
+    # Round 2 on the branch: with no answer text held, the fallback lines are still sent.
+    assert json.dumps(SAFETY)[1:-1] in out and json.dumps(CONTACTS)[1:-1] in out, out
 
 
 def test_a_failure_in_a_json_reply_shows_the_fallback_lines(chat, monkeypatch):
@@ -931,3 +933,72 @@ def test_a_changed_names_file_is_read_again(chat, monkeypatch, tmp_path):
     (tmp_path / "distinctive_product_names.json").write_text(json.dumps({"distinctive": {"Zetabloom": "z"}}))
     monkeypatch.setattr(chat, "DATA_DIR", tmp_path)
     assert chat._distinctive_names() == frozenset({"Zetabloom"})
+
+
+# ── 7. round 2 (outside model), second pass ───────────────────────────────────────────────
+@pytest.mark.parametrize("q", ["What if my toddler swallowed Microbiome?",
+                               "Could Microbiome make my child unresponsive?",
+                               "I'm worried my baby might choke on the powder"])
+def test_a_question_about_what_might_happen_is_not_urgent(q):
+    assert not cm.urgent_question(q), q
+
+
+@pytest.mark.parametrize("t", ["Curcumin: is it safe for my toddler?", "Is **Curcumin** safe for my toddler?",
+                               "Curcumin?"])
+def test_a_generic_name_in_its_capitals_at_the_start_or_in_bold_counts(chat, t):
+    assert cm.named_as_product(t, "Curcumin", "generic"), t
+    assert chat._question_names_products(t), t
+
+
+@pytest.mark.parametrize("t, w", [("Energy is low for my toddler", "Energy"), ("**Sleep**: keep a routine", "Sleep"),
+                                  ("Sleep: keep a routine", "Sleep"), ("Sleep is good for kids", "Sleep")])
+def test_an_everyday_word_or_a_heading_is_not_a_product(t, w):
+    assert not cm.named_as_product(t, w, "generic"), t
+
+
+def test_a_product_in_a_draft_s_marker_line_counts(chat):
+    barred = chat._not_for_children(FEVER_Q, [])
+    said = "Keep him cool.\n⟦CHIPS⟧ Can I try Microbiome? | Tell me more"
+    with chat.app.test_request_context():
+        out = chat._with_gate_tail(said, barred, FEVER_Q, raw=said)
+    assert "Keep him cool" not in out and "Microbiome" not in out and out.endswith(SAFETY), out
+
+
+def test_the_window_is_three_turns_of_the_exchange(chat):
+    q = "And what helps her sleep?"
+    turns = [("user", "Can I give my 4 year old Microbiome?"), ("assistant", "Here is what I can say."),
+             ("user", "She also has a cough."), ("assistant", "Rest helps.")]
+    barred = chat._not_for_children(q, [t for r, t in turns if r == "user"])
+    with chat.app.test_request_context():
+        chat._remember_guard_turns(turns)
+        assert chat._named_elsewhere(barred, q, "Keep the room dark.") == ()
+        chat._remember_guard_turns(turns[1:] + [("user", "Is Microbiome ok then?")])
+        assert chat._named_elsewhere(barred, q, "Keep the room dark.")
+
+
+def test_a_gate_that_cannot_be_built_fails_closed_in_a_json_reply(chat, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(chat, "_gate_barred", boom)
+    out = chat._gate_json({"answer": "Give him Immune Modulation.", "ok": True}, FEVER_Q, [])
+    assert out == {"answer": CONTACTS + "\n\n" + SAFETY, "ok": True}, out
+
+
+def test_a_gate_that_cannot_be_built_fails_closed_in_a_stream(chat, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(chat, "_gate_barred", boom)
+    events = ['data: {"token": "Give him Immune Modulation."}\n\n',
+              'data: {"done": true, "session_id": "s", "next_question": "More?"}\n\n']
+    with chat.app.test_request_context():
+        out = "".join(chat._gate_events(iter(events), FEVER_Q, []))
+    assert "Immune Modulation" not in out and "More?" not in out, out
+    assert json.dumps(SAFETY)[1:-1] in out and '"session_id": "s"' in out, out
+
+
+def test_a_gate_that_cannot_be_read_fails_closed_in_a_whole_answer(chat, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(chat, "_not_for_children", boom)
+    with chat.app.test_request_context():
+        assert chat._gate_text("Give him Immune Modulation.", FEVER_Q, []) == CONTACTS + "\n\n" + SAFETY

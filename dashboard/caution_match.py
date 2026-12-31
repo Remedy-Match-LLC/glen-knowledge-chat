@@ -725,10 +725,19 @@ _SLEEPY = re.compile(r" (?:sleepy|letharg\w*|drowsy|too tired|hard to wake|wont 
 # "can it cause a seizure", "risk of choking") is no emergency.
 _NOT_HAPPENING = re.compile(r" (?:not|no|never|isnt|wasnt|arent|without|doesnt|didnt|cause|causes|causing|risk of"
                             r"|lead to|leads to|trigger|triggers|side effects? (?:of|like|such as)?) (?:\w+ )?$")
+# Round 2 on the branch, second pass: a question about what might happen ("what if my toddler
+# swallowed it", "could it make my child unresponsive") is no emergency either. Read in the
+# few words before the phrase. The safety line still ends every gated answer.
+_MIGHT = re.compile(r" (?:what if|if|could|might|would|may|make|makes|making|worried|in case|suppose|supposing) ")
 
 
 def _happening(t, rx) -> bool:
-    return any(not _NOT_HAPPENING.search(t[:m.start() + 1]) for m in rx.finditer(t))
+    for m in rx.finditer(t):
+        before = t[:m.start() + 1]
+        if _NOT_HAPPENING.search(before) or _MIGHT.search(" " + " ".join(before.split()[-8:]) + " "):
+            continue
+        return True
+    return False
 
 
 def urgent_question(text) -> bool:
@@ -765,8 +774,19 @@ def named_as_product(text, name, kind="plain") -> list:
     if kind == "distinctive":
         # No everyday phrase to tell apart, so no asked_about: "Microbiome while nursing?"
         return sorted({m.span() for m in re.finditer(r"(?i)(?<![\w-])" + body + r"(?![\w-])", raw)})
+    plain_one = len(words) == 1 and not any(c.isupper() for c in words[0][1:]) and not any(c.isdigit() for c in words[0])
+    extra = []
+    if plain_one and words[0][:1].isupper():
+        # Round 2 on the branch, second pass: a one-word name in its own capitals, in bold
+        # ("**Curcumin**") or opening a question about it ("Curcumin: is it safe", "Curcumin,
+        # is it ok?"). "Energy is low" stays an everyday word.
+        # A bold heading ("**Sleep**:", "**Sleep:**") is a topic, not the product.
+        extra += [m.span(1) for m in re.finditer(r"(?<![\w-])[*_]+(" + body + r")[*_]+(?![*_])(?!\s*:)", raw)]
+        extra += [m.span(1) for m in re.finditer(
+            r"(?:^|[.!?\n]\s*)[\"'\u201c*_]*(" + body + r")[*_]*(?=\s*\?|\s*[:,]?\s+(?:is|are)\s+(?:it|they|this)\b"
+            r"|\s*[:,]?\s+(?:safe|ok|okay|good)\b)", raw)]
     if not asked_about(raw, " ".join(words)):
-        return []
+        return sorted(set(extra))
     end = _WORD_ONLY if len(words) == 1 else r"(?!\w)"
     spans = []
     if any(c.isupper() for c in "".join(words)):
@@ -778,7 +798,7 @@ def named_as_product(text, name, kind="plain") -> list:
         spans += [m.span() for m in re.finditer(lead + "(" + body + ")" + end, raw)]
     if kind != "generic":
         spans += [m.span(1) for m in re.finditer(r"(?i)\b" + _TAKEN + " " + _OBJECT + "(" + body + ")" + end, raw)]
-    return sorted(set(spans))
+    return sorted(set(spans + extra))
 
 
 GATE_AGAIN = ("Write that answer again in full. It named a product that may not be named for this visitor: {names}. "

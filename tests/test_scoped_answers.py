@@ -684,11 +684,22 @@ KLOUD_TURN = [{"role": "user", "content": "Tell me about the Kloud."}]
 @pytest.mark.parametrize("q, history", [
     ("Is the Mini right for my son with an insulin pump?", None), ("k-loud mat?", None), ("thoughts on the KloudMini", None),
     ("My son has an insulin pump and no chest pain. Would the Kloud help him?", None),
-    ("I had chest pain years ago. Would the Kloud help?", None),
-    ("Which is better for my son with an insulin pump, it or Neuro Magnesium?", KLOUD_TURN)])
+    ("I had chest pain years ago. Would the Kloud help?", None)])
 def test_other_ways_of_asking_are_declined(appmod, q, history):
     _paused(appmod, "safety")
     assert FALLBACK in json.dumps(_events(_post(appmod, "chat", q, history)))
+
+
+def test_a_child_question_naming_a_catalogue_product_gets_the_approved_lines(appmod):
+    """Card #1740: a child's question that names a catalogue product shows Glen's approved
+    lines only, so the Kloud's decline line gives way to them, and none of the model's text."""
+    from dashboard import child_nursing_allowlist as al, doctor_line
+    _paused(appmod, "safety")
+    text, _ = _events(_post(appmod, "chat", "Which is better for my son with an insulin pump, it or Neuro Magnesium?",
+                            KLOUD_TURN))
+    approved = {doctor_line.SENTENCE, doctor_line.PRESCRIBER, doctor_line.CAREGIVER, *al.CONTACT_LINES, al.SAFETY_LINE}
+    assert FALLBACK not in text and set(text.split("\n\n")) <= approved, text
+    assert text.endswith(al.SAFETY_LINE) and al.CONTACT_LINES[0] in text, text
 
 
 @pytest.mark.parametrize("q", ["I think I am having a stroke, will the Kloud help?", "I do pilates on a mat, what helps stiff hips?",
