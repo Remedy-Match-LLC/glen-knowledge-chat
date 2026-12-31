@@ -6281,126 +6281,13 @@
   },
   "day": {
     "name": "Day",
-    "ingredients_source": "t33",
-    "ingredients": [
-      {
-        "name": "Benfotiamine (Vitamin B1)",
-        "dose": "20 mg"
-      },
-      {
-        "name": "Riboflavin 5-Phosphate (Vitamin B2)",
-        "dose": "10 mg"
-      },
-      {
-        "name": "Inositol Nicotinate (Vitamin B3 source)",
-        "dose": "31.25 mg"
-      },
-      {
-        "name": "Calcium Pantothenate (Vitamin B5)",
-        "dose": "50 mg"
-      },
-      {
-        "name": "Pyridoxal 5-Phosphate (Vitamin B6)",
-        "dose": "30 mg"
-      },
-      {
-        "name": "Biotin (Vitamin B7)",
-        "dose": "15 mcg"
-      },
-      {
-        "name": "5-MTHF (Vitamin B9/Folate)",
-        "dose": "100 mcg"
-      },
-      {
-        "name": "PABA (Vitamin B10)",
-        "dose": "37.5 mg"
-      },
-      {
-        "name": "Choline Bitartrate (Vitamin B11)",
-        "dose": "50 mg"
-      },
-      {
-        "name": "Adenosyl Cobalamin (Vitamin B12)",
-        "dose": "600 mcg"
-      },
-      {
-        "name": "Methyl Cobalamin (Vitamin B12)",
-        "dose": "6 mcg"
-      },
-      {
-        "name": "DMAE (Vitamin B13)",
-        "dose": "25 mg"
-      },
-      {
-        "name": "Alpha GPC (Vitamin B13)",
-        "dose": "25 mg"
-      },
-      {
-        "name": "Citicoline (Vitamin B13)",
-        "dose": "25 mg"
-      },
-      {
-        "name": "TMG / Trimethylglycine (Vitamin B15)",
-        "dose": "15 mg"
-      },
-      {
-        "name": "Pangamic Acid (Vitamin B15)",
-        "dose": "15 mg"
-      },
-      {
-        "name": "DMG / Dimethylglycine (Vitamin B16)",
-        "dose": "10 mg"
-      },
-      {
-        "name": "Amygdalin (Vitamin B17)",
-        "dose": "70 mg"
-      },
-      {
-        "name": "Acetyl-L-Carnitine (ALCAR) (Vitamin B20)",
-        "dose": "25 mg"
-      },
-      {
-        "name": "Inositol Nicotinate (Vitamin B21 source)",
-        "dose": "6.25 mg"
-      },
-      {
-        "name": "L-Ascorbic Acid (Vitamin C)",
-        "dose": "60 mg"
-      },
-      {
-        "name": "Niacin (Vitamin B3, bioavailability factor)",
-        "dose": "13 mg"
-      },
-      {
-        "name": "EGb 761 Ginkgo biloba Extract (24% Flavone Glycosides, 6% Lactones)",
-        "dose": "8 mg"
-      },
-      {
-        "name": "Moringa 100:1 (Moringa oleifera)",
-        "dose": "5 mg"
-      },
-      {
-        "name": "Licorice (Glycyrrhiza glabra)",
-        "dose": "3 mg"
-      },
-      {
-        "name": "Gingerol 40% (Zingiber officinale)",
-        "dose": "2 mg"
-      },
-      {
-        "name": "Piperine (Piper nigrum)",
-        "dose": "1 mg"
-      },
-      {
-        "name": "Vinpocetine (Vinca minor)",
-        "dose": "1 mg"
-      }
-    ],
+    "ingredients": [],
     "description": "Day (remedies > modalities > biocommunication > infoceuticals). Day Day Provides support for the body to work with hydration as well as hydrogen and oxygen supply to the tissues. May engender a feeling of being more \u2018awake\u2019 during the day. Matches exclusively to many positive emotions for an optimistic and energized outlook during daytime. Ideally, use this Infoceutical shortly after sunrise, or early in the day after you\u2019ve woken up. May help combat issues with Seasonal Affective disorder due to limited sunlight during Fall and Winter. Retail $0.00 Your Price $40 Bottom Line: Sunlight Energy. You are powered up by sun energy. When natural daylight enters the eyes it streams into the pineal gland (an important organ for setting our body clock) and diffuses throughout the body. We need the full rainbow spectrum of the sun to fully energise our body, with different organs requiring different colours in the spectrum to function well (check out the Energy Centres screen). For instance, \nDay (remedies > modalities > biocommunication > infoceuticals). Our cells use bio photons for energy and communication. Think of how most of us feel more energised, uplifted and positive on a sunny d\u2026",
     "gk_stale": false,
     "stale_reason": "",
     "added_on_gk": [],
-    "missing_on_gk": []
+    "missing_on_gk": [],
+    "note": "Glen 2026-12-30: 'Day is an infoceutical. there is no B17.' The T33 list matched here by name was Vital Energy Be's, so it is cleared."
   },
   "fulvic-acid": {
     "name": "Fulvic Acid",
