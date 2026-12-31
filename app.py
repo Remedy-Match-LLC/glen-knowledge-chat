@@ -243,6 +243,7 @@ PINECONE_INDEX    = "remedy-match-llc"
 # option" (2026-12-18): those three go. Card #1364 (approved 2026-12-18T01:00Z): the whole of
 # training-transcripts goes too, until it is cleaned, and the two single client cases in
 # clinical-qa are hidden (HIDDEN_ENTRIES). Putting cleaned material back comes back to him.
+# Before training-transcripts is re-admitted, its rewritten chunks need the card 1774 override pass (02 Skills/chunk_overrides.py), or a re-ingest restores the original wording.
 # The VA boundary (_kb_namespaces_for) dropped `business` and `training` too, card #1414
 # (2026-12-22).
 NAMESPACES        = [
@@ -14508,6 +14509,33 @@ def _packaging_review_for_lines(lines):
     return list(dict.fromkeys(missing))
 
 
+def _tidy_slug(slug):
+    """A slug with runs of hyphens collapsed and edge hyphens dropped."""
+    return re.sub(r"-{2,}", "-", str(slug or "").strip().lower()).strip("-")
+
+
+def _product_slug_alias(slug):
+    """The live catalogue slug a plain spelling stands for, or None.
+
+    A well-formed slug is its own tidy form, so only a malformed one (a double or edge
+    hyphen) gains an alias, and a well-formed slug never answers for another product. Each such slug answers to its
+    tidy form and, where a double hyphen stood for "&", to the "-and-" form. A spelling
+    two live products would both claim reaches neither."""
+    want = str(slug or "").strip().lower()
+    if not want or want != slug:
+        return None
+    hits = set()
+    for s in (_PRODUCTS.get("products") or {}):
+        if s == want:
+            continue
+        forms = {_tidy_slug(s)}
+        if "--" in s:
+            forms.add(_tidy_slug(s.replace("--", "-and-")))
+        if want in forms and _get_product(s):
+            hits.add(_get_product(s)["slug"])
+    return hits.pop() if len(hits) == 1 else None
+
+
 def _get_product(slug):
     """The sellable product for a slug, following a retired duplicate to its live twin.
 
@@ -17049,6 +17077,13 @@ def begin_product_page(slug):
         if to and to != slug and _get_product(to):
             qs = request.query_string.decode("latin-1")
             return redirect(f"/begin/product/{to}" + (f"?{qs}" if qs else ""), code=302)
+        # A name with "&" or a trailing symbol left its slug with a double or edge hyphen
+        # (rise--shine), so the address a buyer would type found nothing (card 1781,
+        # 2026-12-30). A plain spelling of such a slug reaches the real page.
+        alias = _product_slug_alias(slug)
+        if alias:
+            qs = request.query_string.decode("latin-1")
+            return redirect(f"/begin/product/{alias}" + (f"?{qs}" if qs else ""), code=302)
         return ("", 404)
     if product["slug"] != slug:
         # A superseded slug (`superseded_by`) is served as its survivor by a redirect,
