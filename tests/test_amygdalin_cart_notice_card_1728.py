@@ -1,7 +1,7 @@
 """The amygdalin cart notice (card 1728, Glen approved 2026-12-29T03:15:04Z).
 
 Shown when a cart holds two or more distinct amygdalin products and one dose of each
-adds up to more than 25 mg. The wording is pinned to Glen's approved file by md5.
+adds up to more than 23 mg (25 until card 1864). The wording is pinned to Glen's approved file by md5.
 Amounts, threshold and exclusions are data (data/amygdalin_per_dose.json)."""
 import copy
 import hashlib
@@ -103,13 +103,25 @@ def test_threshold_is_strictly_over(cfg):
     assert "about 45 mg" in A.notice([RS, VE], cfg)
 
 
-def test_live_threshold_is_25(cfg):
-    assert cfg["threshold_mg"] == 25
+def test_live_threshold_is_23(cfg):
+    # Card 1864 (Glen, 2026-12-31): 20 ug/kg cyanide x 70 kg / 0.059 = 23.7 mg, rounded
+    # down because it is a ceiling. Was 25 under card 1728.
+    assert cfg["threshold_mg"] == 23
+    assert "EFSA" in cfg["threshold_source"] and "2016" in cfg["threshold_source"]
     cfg["per_dose_mg"]["rise--shine"]["mg"] = 10
-    cfg["per_dose_mg"]["vital-energy-be"]["mg"] = 15
-    assert A.notice([RS, VE], cfg) == ""          # 25 is not over 25
-    cfg["per_dose_mg"]["vital-energy-be"]["mg"] = 15.5
-    assert "about 26 mg" in A.notice([RS, VE], cfg)   # 25.5 is over, rounds half up
+    cfg["per_dose_mg"]["vital-energy-be"]["mg"] = 13
+    assert A.notice([RS, VE], cfg) == ""          # 23 is not over 23
+    cfg["per_dose_mg"]["vital-energy-be"]["mg"] = 13.5
+    assert "about 24 mg" in A.notice([RS, VE], cfg)   # 23.5 is over, rounds half up
+
+
+def test_no_live_cart_changes_outcome_between_23_and_25(cfg):
+    # Card 1864's claim: the smallest live pair already comes to 45 mg, so moving the
+    # threshold from 25 to 23 changes no real cart's outcome.
+    live = {s: v["mg"] for s, v in cfg["per_dose_mg"].items()}
+    pairs = [a + b for i, a in enumerate(sorted(live.values()))
+             for b in sorted(live.values())[i + 1:]]
+    assert not [p for p in pairs if 23 < p <= 25]
 
 
 def test_total_rounds_half_up(cfg):
