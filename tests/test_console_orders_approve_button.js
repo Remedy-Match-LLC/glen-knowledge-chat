@@ -133,10 +133,13 @@ const approved = { ok: true, needs_rae_approval: true, rae_approved: true, rae_a
   // The card was edited and redrawn while the request ran: an approval of the old
   // content is not drawn on the new content.
   const old3 = fakeSlot(false), edited = fakeSlot(true, "ffff00");
+  edited.btn.disabled = true; edited.btn.textContent = "Approving\u2026";   // drawn mid-request
   const ok3 = build(async () => ({ json: async () => approved }),
     { getElementById: (x) => (x === "appr-14" ? edited.slot : null) });
   await ok3.approveInvoice(14, "abc123", old3.btn);
   assert.strictEqual(edited.slot.innerHTML, "", "an approval drawn on content it was not for");
+  assert.strictEqual(edited.btn.disabled, false, "the edited card's button left disabled");
+  assert.strictEqual(edited.btn.textContent, "Approve");
   assert.strictEqual(ok3.loads, 1, "no reload to show the truth");
 
   // The approval saved, a reload drew it, then the lost response arrives as an error:
