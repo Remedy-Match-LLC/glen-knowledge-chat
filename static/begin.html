@@ -607,7 +607,8 @@
   .hero-messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
   .hero-msg { max-width: 88%; padding: 10px 13px; border-radius: 12px; font-size: 15px; line-height: 1.45; }
   .hero-msg.user { align-self: flex-end; background: rgba(212,168,67,0.14); }
-  .hero-msg.assistant { align-self: flex-start; background: rgba(255,255,255,0.05); }
+  /* A reply's line breaks show: the caution pointer is one line per subject (card #1842). */
+  .hero-msg.assistant { align-self: flex-start; background: rgba(255,255,255,0.05); white-space: pre-line; }
   .hero-inputbar { display: flex; gap: 8px; padding: 10px; border-top: 1px solid rgba(255,255,255,0.08); }
   .hero-inputbar textarea { flex: 1; resize: none; min-height: 44px; max-height: 120px; padding: 11px 13px; }
   .hero-send { min-width: 64px; }

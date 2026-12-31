@@ -292,6 +292,7 @@ from dashboard import practitioner_slugs as _ps_signup
 from dashboard import ash_ally
 from dashboard import doctor_line as _doctor_line_mod
 from dashboard import caution_match as _caution_match
+from dashboard import caution_subjects as _caution_subjects
 from dashboard import child_nursing_allowlist as _allowlist
 from dashboard import no_vouching as _no_vouching
 from dashboard import capsule_rule as _capsule_rule
@@ -6617,12 +6618,80 @@ def _client_tokens_raw(query, prior_user_turns, limit=None, gate_tail=True, **ca
     yield _child_safe_answer(ask, barred, query, limit, gate_tail=gate_tail)
 
 
+def _caution_pointer_tail(query, answer, prior_user_turns=None) -> str:
+    """Card #1842 (Glen, approved 2026-12-30): each product whose caution the chat was given
+    (the facts block's own set) gets a pointer after the answer, listing what its caution is
+    about as bullets, because the model left the caution out of 145 of 377 product answers.
+    Nothing when the answer already holds that caution in full (the model quoted it, or code
+    appended it above), when the caution names no subject, or for a product the child and
+    nursing gate bars: that gate's approved lines stay exactly as they were. Fails to ""."""
+    try:
+        products = (_PRODUCTS or {}).get("products", {}) or {}
+        if not query or not products:
+            return ""
+        # A pre-Terms caution reply is code's own caution answer, and its Terms invitation
+        # stays last (as for the prescriber line in _doctor_line).
+        if str(answer or "").rstrip().endswith(_PRE_TERMS_CAUTION_INVITE):
+            return ""
+        carried = _carried_query(query, prior_user_turns)
+        given = set()
+        _named_product_facts(carried, given_out=given)
+        if not given:
+            return ""
+        spans = _named_product_spans(carried, products)
+        order = sorted(given, key=lambda s: (spans[s][0] if s in spans else len(carried), s))
+        warns = {s: _shown_norm((products.get(s) or {}).get("warning")) for s in order}
+        # A caution already in the answer covers its product only when that is certain
+        # (round 2, nine passes on guessing it from labels): it is shown under its own
+        # lead line ("The caution on the product page for X is:", as code writes it), or no
+        # other product's caution holds the same text. Who wrote the lead does not matter:
+        # the reader sees that product's whole caution, named, either way. 30 products share
+        # one caution and many short ones sit inside a longer one; quoted bare, those keep
+        # their pointer. A spare pointer costs a few lines, a missing one costs the caution.
+        have = _shown_norm(answer)
+        every = [_shown_norm(p.get("warning")) for p in products.values()
+                 if isinstance(p, dict) and str(p.get("warning") or "").strip()]
+        quoted = set()
+        for slug in order:
+            text, p = warns[slug], products.get(slug) or {}
+            if not text or text not in have:
+                continue
+            leads = {_shown_norm(_PRE_TERMS_CAUTION_LEAD.format(name=html.unescape(str(n)).strip()) + " " + text)
+                     for n in (p.get("name"), p.get("display_name"), slug) if n}
+            if any(x in have for x in leads) or sum(text in w for w in every) == 1:
+                quoted.add(slug)
+        have = _shown_norm(answer)
+        blocks = []
+        for slug in order:
+            p = products.get(slug) or {}
+            warn = str(p.get("warning") or "").strip()
+            if not warn or slug in quoted:
+                continue
+            name = html.unescape(str(p.get("display_name") or p.get("name") or slug)).replace("\u2122", "").strip()
+            block = _caution_subjects.pointer(name, warn)
+            if block and _shown_norm(block) not in have:
+                blocks.append((slug, block))
+        if not blocks:
+            return ""
+        barred = _not_for_children(query, prior_user_turns)
+        if getattr(barred, "gate", False):
+            return ""
+        return "".join("\n\n" + b for s, b in blocks if s not in barred)
+    except Exception as e:  # noqa: BLE001 - never break chat
+        try:
+            print(f"[chat] caution pointer skipped: {e!r}", flush=True)
+        except Exception:  # noqa: BLE001 - nor does a closed log
+            pass
+        return ""
+
+
 def _closing_lines(query, answer, prior_user_turns=None, last_reply="", also=()) -> str:
     """What code adds after a client answer: the Kloud caution, the cautions of products it
-    suggests, then the doctor sentence."""
+    suggests, the caution pointer of card #1842, then the doctor sentence, which stays last."""
     tail = _mat_caution_tail(query, answer, prior_user_turns, last_reply)
     tail += _suggested_cautions_tail(query, (answer or "") + tail, prior_user_turns, last_reply, also)
-    return tail + _doctor_line(query, (answer or "") + tail, prior_user_turns)
+    pointer = _caution_pointer_tail(query, (answer or "") + tail, prior_user_turns)
+    return tail + pointer + _doctor_line(query, (answer or "") + tail, prior_user_turns)
 
 
 def _client_text(query, prior_user_turns, **call) -> str:
@@ -17756,8 +17825,10 @@ def begin_product_page_data(slug):
     _own_warning = (p.get("warning") or "").strip()
     if _own_warning:
         _ci = next((i for i, s in enumerate(sections) if s["id"] == "cta"), len(sections))
+        # Card #1842: the collapsed row previews what the caution is about, on one line.
+        _preview = _caution_subjects.preview(_own_warning)
         sections.insert(_ci, {"id": "caution", "title": "Caution", "default_open": False,
-                              "body": _own_warning})
+                              "body": _own_warning, **({"teaser": _preview} if _preview else {})})
     # A product with AI images off has no Images section: its photos are in the top gallery,
     # and an empty section would open to nothing.
     from dashboard.sales_images import ai_images_off as _ai_images_off
