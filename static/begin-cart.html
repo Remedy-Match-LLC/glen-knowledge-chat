@@ -356,7 +356,9 @@
     lookUpZelleOrders();
 
     if (window.MonthAddon) MonthAddon.mount(document.getElementById("cart-checkout"), "");
-    function checkout(){
+    // afterAgree is true only on the one retry the Terms prompt makes (card 1858).
+    function checkout(afterAgree){
+      afterAgree = afterAgree === true;
       var body = {method: payMethod()};
       var zelleRef = "";
       if (!shipForm.hidden){
@@ -383,8 +385,14 @@
       btn.disabled = true; msg.textContent = "Starting checkout…";
       post("/api/cart/checkout", body).then(function(res){
         var status = res.status, d = res.body;
-        if (d && d.need_optin && window.OptinGate){ btn.disabled = false; msg.textContent = "";
-          OptinGate.show({base: "", onAgree: function(){ checkout(); }}); return; }
+        if (d && d.need_optin){
+          btn.disabled = false;
+          // Already agreed once and still refused: show the sentence and stop. The
+          // page never opens the Terms prompt again by itself, so it cannot loop.
+          if (afterAgree || !window.OptinGate){ msg.textContent = d.error || ""; return; }
+          msg.textContent = "";
+          OptinGate.show({base: "", onAgree: function(){ checkout(true); }}); return;
+        }
         if (d && d.ok && d.method === "zelle"){
           // Shown from this reply, so missing browser storage never hides them.
           zelleShown[d.order_ref] = d; renderZelle();
@@ -423,7 +431,7 @@
         })();
       }
     }
-    btn.onclick = checkout;
+    btn.onclick = function(){ checkout(false); };
     load();
   })();
   </script>
