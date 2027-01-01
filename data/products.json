@@ -15765,6 +15765,7 @@
    "fmp_id": "575",
    "ingredients_source": "fmp_snap",
    "no_groovekart": true,
+   "out_of_stock": true,
    "regular_cents": 8000,
    "description": "10 to 40 drops daily in water",
    "bottle_type": "Dropper 50 mL"
