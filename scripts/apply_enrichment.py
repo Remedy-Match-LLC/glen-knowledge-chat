@@ -146,7 +146,36 @@ def apply_corrections(products, corr):
     return corrected
 
 
+# HELD, card 1880 (Glen, approved 2027-01-01). Run against the real catalogue, this script
+# would rewrite 135 products: 61 ingredient lists, 11 doses (among them Macular Wellness
+# Crocin's salvianolic acid B, blank to 50 mg, where card 1833 sets 20 mg) and 21
+# descriptions, overwriting rulings made since its data was built. It refuses until the 61
+# are reconciled row by row and Glen has ruled on the real changes. Do not lift this by
+# making the script's data match the catalogue: that hides the drift, the only record of
+# what it would have done. Lift it only in a change that cites his ruling.
+HELD_CARD_1880 = True
+_REAL_PRODUCTS = os.path.join(ROOT, "data", "products.json")
+
+
+class HeldByCard1880(SystemExit):
+    pass
+
+
+def _refuse_if_held():
+    # The real catalogue is data/products.json beside the app (app.py at ROOT): a checkout,
+    # a worktree, a ZIP download or a deploy. A test that copies only this script and
+    # data/ into a temporary folder has no app.py there and is not refused.
+    in_checkout = os.path.exists(os.path.join(ROOT, "app.py"))
+    if (HELD_CARD_1880 and in_checkout
+            and os.path.realpath(PRODUCTS) == os.path.realpath(_REAL_PRODUCTS)):
+        raise HeldByCard1880(
+            "apply_enrichment.py is HELD by card 1880: it would rewrite 61 ingredient lists, "
+            "11 doses and 21 descriptions over Glen's later rulings. Nothing was written. "
+            "See the comment above HELD_CARD_1880.")
+
+
 def main():
+    _refuse_if_held()
     clean = json.load(open(CLEAN))
     doc = json.load(open(PRODUCTS))
     products = doc.get("products", {})
