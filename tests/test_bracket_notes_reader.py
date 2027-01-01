@@ -468,11 +468,17 @@ def test_a_pin_holds_the_description_and_nothing_new(slug):
         {k: v for k, v in base.items() if k != "description"}
 
 
+# price_cents is not this test's concern: card 1887 moved the Pure Powders to $50.
+_NOT_COMPARED = ("description", "price_cents")
+from dashboard.pure_powders import PURE_POWDER_SLUGS as _PURE  # noqa: E402
+
+
 @pytest.mark.parametrize("slug", sorted(_DELETIONS))
 def test_every_other_field_is_origin_mains(slug):
     now, base = _products()[slug], _origin_main("products.json")[slug]
-    assert {k: v for k, v in now.items() if k != "description"} == \
-        {k: v for k, v in base.items() if k != "description"}
+    assert now["price_cents"] == (5000 if slug in _PURE else base["price_cents"]), slug
+    assert {k: v for k, v in now.items() if k not in _NOT_COMPARED} == \
+        {k: v for k, v in base.items() if k not in _NOT_COMPARED}
 
 
 def _reapply(tmp_path, monkeypatch, files):
@@ -511,6 +517,6 @@ def test_a_reapply_changes_only_the_description_against_origin_main(tmp_path, mo
     base = _reapply(tmp_path / "main", monkeypatch, mains)
     ours = _reapply(tmp_path / "branch", monkeypatch, {})
     for slug in _DELETIONS:
-        assert {k: v for k, v in ours[slug].items() if k != "description"} == \
-            {k: v for k, v in base[slug].items() if k != "description"}, slug
+        assert {k: v for k, v in ours[slug].items() if k not in _NOT_COMPARED} == \
+            {k: v for k, v in base[slug].items() if k not in _NOT_COMPARED}, slug
         assert ours[slug]["description"] == _expected(slug), slug
