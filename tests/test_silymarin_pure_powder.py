@@ -31,7 +31,7 @@ def test_the_entry_drops_the_t33_panel_and_pins_it_empty():
     p = _product()
     assert "ingredients" not in p and "ingredients_source" not in p
     assert p["copy_pinned"] == ["ingredients"]
-    assert (p["name"], p["price_cents"]) == (NAME, 4000)
+    assert (p["name"], p["price_cents"]) == (NAME, 5000)
 
 
 def test_content_since_is_a_past_utc_timestamp():

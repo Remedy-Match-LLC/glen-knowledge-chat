@@ -15557,7 +15557,7 @@ def _engine_item(p, qty):
     """Build a dashboard.pricing.compute() item from a product dict + quantity.
     Derives months (months_per_unit*qty, default 1/unit), volume eligibility
     (all Functional Formulations; Pure Powders + info_only excluded), and the
-    per-SKU floor override for Pure Powders (0.75 -> ~$30)."""
+    per-SKU floor override for Pure Powders (0.75 -> $37.50 at $50, card 1887)."""
     qty = max(1, int(qty))
     months_per_unit = int(p.get("months_per_unit", 1))
     if "volume_eligible" in p:
@@ -15569,7 +15569,7 @@ def _engine_item(p, qty):
     else:
         eligible = not _is_pure_powder(p)   # non-FF unchanged: true pure powders excluded
     prod = dict(p)
-    # The ~$30 pure-powder floor applies only to a TRUE pure powder, never to a
+    # The 0.75 pure-powder floor ($37.50 at $50) applies only to a TRUE pure powder, never to a
     # flagged FF powder blend (which gets the full FF volume curve).
     if _is_pure_powder(p) and not p.get("qty_pricing") and "sku_discount_floor_pct" not in prod:
         prod["sku_discount_floor_pct"] = 0.75

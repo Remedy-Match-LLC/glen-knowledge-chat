@@ -34,7 +34,7 @@ def test_the_key_is_what_the_store_makes_from_the_name():
 def test_the_entry_carries_the_label_fields_and_the_approved_copy():
     p = _product()
     assert (p["name"], p["price_cents"], p["fmp_id"], p["bottle_type"]) == (
-        NAME, 4000, "1204", "30 g")
+        NAME, 5000, "1204", "30 g")  # card 1887: $40 -> $50 from 2027-01-01
     # The words on the jar label Glen printed 2026-10-26.
     assert p["ingredients"] == [{"name": "Pterostilbene 98% (trans-Pterostilbene)",
                                  "dose": "48 mg"}]
@@ -97,7 +97,7 @@ def appmod(monkeypatch, tmp_path):
     return a
 
 
-def test_the_order_forms_product_list_offers_it_at_forty_dollars(appmod, monkeypatch):
+def test_the_order_forms_product_list_offers_it_at_fifty_dollars(appmod, monkeypatch):
     """Glen adds it from New Order, which reads /api/products?all=1."""
     import dashboard
     monkeypatch.setattr(appmod, "CONSOLE_SECRET", "test-secret")
@@ -107,7 +107,7 @@ def test_the_order_forms_product_list_offers_it_at_forty_dollars(appmod, monkeyp
     assert r.status_code == 200
     by = {p["slug"]: p for p in r.get_json()["products"]}
     assert by[KEY]["name"] == NAME
-    assert by[KEY]["price_cents"] == 4000
+    assert by[KEY]["price_cents"] == 5000  # card 1887: $40 -> $50 from 2027-01-01
 
 
 def test_the_page_shows_the_approved_copy_and_never_the_card(appmod, monkeypatch):
