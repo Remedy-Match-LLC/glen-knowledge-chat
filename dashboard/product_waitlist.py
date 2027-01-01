@@ -29,7 +29,11 @@ LISTS = {"neuro-magnesium": "retina-renew-waitlist",
          "scar-soft-drink": "scar-soft-drink-waitlist",
          "fungal-nail-repair": "fungal-nail-repair-waitlist",
          "alkalize-bicarbonate-blend": "alkalize-bicarbonate-blend-waitlist",
-         "seaamino-syntropy": "seaamino-syntropy-waitlist"}
+         "seaamino-syntropy": "seaamino-syntropy-waitlist",
+         # Card 1874 (Glen, 2026-12-31). Both catalogue records are one bottle (FileMaker
+         # 575), so both slugs share one list and one tag.
+         "cinnamon-blue": "cinnamon-blue-waitlist",
+         "cinnamon-blue-drops": "cinnamon-blue-waitlist"}
 
 # Every string a person sees, per list. Retina Renew's are Glen's approved wording of
 # 2026-09-29, word for word, except the consent (Glen, 2026-10-09: "fix Retina Renew also";
@@ -115,8 +119,25 @@ TEXTS = {
         "success": ("Thank you. You are on the waiting list for SeaAmino Syntropy. We will email you "
                     "when the new formulation is ready."),
     },
+    # Sixth list, card 1874 (Glen, 2026-12-31, approved): the six lines word for word. No
+    # reason sentence in the lines themselves. Glen's intent was "offer a waiting list for the
+    # new formulation" (production/STATE.md); the six lines make no reformulation claim.
+    "cinnamon-blue": {
+        "product": "Cinnamon Blue",
+        "consent": "Yes, email me when Cinnamon Blue is ready. This consent covers that email only.",
+        "intro": ("Cinnamon Blue is not ready to order yet. Join the waiting list and we will email "
+                  "you when it is. No card, no charge."),
+        "reserve_line": "",
+        "subject": "Confirm your Cinnamon Blue email",
+        "body_lead": "Please confirm you'd like an email when Cinnamon Blue is ready:",
+        "page_title": "Confirm your Cinnamon Blue email",
+        "success": ("Thank you. You are on the waiting list for Cinnamon Blue. We will email you "
+                    "when it is ready to order."),
+    },
 }
 # Retina Renew's consent, kept as the module constant earlier code and tests import.
+# The Cinnamon Blue twin shares the same approved words (card 1874).
+TEXTS["cinnamon-blue-drops"] = TEXTS["cinnamon-blue"]
 CONSENT_TEXT = TEXTS["neuro-magnesium"]["consent"]
 # What Retina Renew rows signed up before 2026-10-09 agreed to. They keep it: a stored
 # consent is never rewritten.

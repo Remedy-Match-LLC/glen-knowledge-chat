@@ -263,7 +263,19 @@ DROP_SHIPPED = frozenset({"water-ionizer-15plate", "water-ionizer-9plate"})
 # Counted, and alerted on, but a count at 0 never takes them off sale. Glen, 2026-11-06:
 # "5-plate ionizer has stock paid for on the shelf at the manufacturer, starting with 5
 # units ... always keep it showing available for sale."
-ALWAYS_ON_SALE = frozenset({"water-ionizer-5plate"})
+#
+# Card 1870, 2026-12-31. Glen: "Zinc Taste test is orderable, as I can make it the same
+# day." So zinc-taste-test, and zinc-taste-test-drops, which is the same bottle: production
+# confirmed 2026-12-31 that FileMaker holds one record (155) and both slugs live only here.
+# clear-lens-eye-drops is NOT in his words. It follows card 1870's approved baseline:
+# a product that sold in the last two months stays on sale at 0. It sold on 22 Nov 2026.
+ALWAYS_ON_SALE = frozenset({"water-ionizer-5plate", "zinc-taste-test", "zinc-taste-test-drops",
+                            "clear-lens-eye-drops"})
+# Counted, and alerted on, but never taken off sale by a count at 0: any product whose
+# name holds one of these. The catalog has no range field, so the name is the selector.
+# Card 1870, 2026-12-31. Glen: "Infoceuticals are always buyable. If we are back-ordered,
+# we place an order so we can ship it out within a matter of days."
+ALWAYS_ON_SALE_NAME_PARTS = ("infoceutical",)
 # Glen, 2026-11-06: "all items with names that include \"in terrain restore\" are custom."
 # Then: "Products with \"HomeoEnergetic\" are custom made as needed."
 CUSTOM_NAME_PARTS = ("in terrain restore", "homeoenergetic")
@@ -318,10 +330,20 @@ def zero_slugs() -> frozenset:
     return slugs
 
 
+def always_on_sale(slug, p) -> bool:
+    """Whether a count at 0 leaves `slug` on sale: listed by slug in ALWAYS_ON_SALE, or
+    named in ALWAYS_ON_SALE_NAME_PARTS (the Infoceuticals, card 1870). It is still
+    counted. A hand-set out_of_stock or waitlist_only flag still refuses it."""
+    if slug in ALWAYS_ON_SALE:
+        return True
+    nm = " ".join(str((p or {}).get("name") or "").lower().split()) if isinstance(p, dict) else ""
+    return any(part in nm for part in ALWAYS_ON_SALE_NAME_PARTS)
+
+
 def is_counted_out(slug, p) -> bool:
     """True when the flag is on and `slug` is counted at 0 or below. Flag off: False,
     with no database access at all."""
-    if not enabled() or not slug or slug in ALWAYS_ON_SALE or not countable(p, slug):
+    if not enabled() or not slug or always_on_sale(slug, p) or not countable(p, slug):
         return False
     return slug in zero_slugs()
 

@@ -108,7 +108,7 @@ def apply_corrections(products, corr):
         # products.json.
         for _pinned_field in ("how_it_works", "learn_markdown", "benefits",
                               "directions_label", "hide_sections", "related_exclude",
-                              "page_text"):
+                              "page_text", "waitlist_only"):
             if _pinned_field in c:
                 p[_pinned_field] = c[_pinned_field]
         # The chatbot's caution opt-in is a switch, so an explicit false is replayed too:

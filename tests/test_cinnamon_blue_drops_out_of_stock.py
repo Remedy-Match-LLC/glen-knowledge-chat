@@ -11,16 +11,20 @@ ROOT = Path(__file__).resolve().parent.parent
 SLUG = "cinnamon-blue-drops"
 
 
-def test_the_record_is_out_of_stock():
+def test_the_record_is_waitlist_only_not_out_of_stock():
+    # Card 1870/1874 (#2529): waitlist_only replaces #2535's out_of_stock. out_of_stock
+    # would suppress the waiting-list offer; waitlist_only still refuses every sale.
     rec = json.loads((ROOT / "data/products.json").read_text())["products"][SLUG]
-    assert rec["out_of_stock"] is True
+    assert "out_of_stock" not in rec and rec["waitlist_only"] is True
 
 
 def test_the_page_offers_no_order():
     app.app.config["TESTING"] = True
     c = app.app.test_client()
     d = c.get(f"/begin/product-page-data/{SLUG}").get_json()
-    assert d.get("out_of_stock_line")
+    # Waitlist only: no price, and the waiting-list offer in place of an order (#2529).
+    assert d["waitlist_only"] is True and d["price"] == "" and d["price_cents"] is None
+    assert d.get("waitlist") and not d.get("out_of_stock_line")
     assert "cta" not in [s.get("id") for s in d.get("sections") or []]
 
 

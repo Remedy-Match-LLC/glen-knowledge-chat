@@ -43,9 +43,9 @@ def test_the_product_page_keeps_its_warning_research_and_order():
     secs = {s["id"]: s for s in d["sections"]}
     assert secs["caution"]["body"] == P["warning"]
     assert "research" in secs
-    # Glen 2026-12-31: "No bottles of Cinnamon Blue are in stock." Out of stock takes the
-    # Order section off (test_cinnamon_blue_drops_out_of_stock.py).
-    assert P.get("out_of_stock") is True and "cta" not in secs
+    # Card 1870 (Glen, 2026-12-31): Cinnamon Blue is waitlist only, so the page has no
+    # Order section now. Card #1313 held only Learn more; this is a later, separate ruling.
+    assert P.get("waitlist_only") is True and "cta" not in secs
     assert secs["research"]["body"]["learn_url"] == ""
     assert secs["research"]["body"]["learn_hidden"] is True
     assert not app._learn_held(app._get_product(SLUG))        # research draft not held

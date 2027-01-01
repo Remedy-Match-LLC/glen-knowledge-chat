@@ -79,8 +79,6 @@ def test_the_catalog_file_marks_only_the_two_out_of_stock():
     assert [s for s, q in _real().items()
             if isinstance(q, dict) and "out_of_stock" in q] == [
                 "cds-water-purifier--activator",
-                # Cinnamon Blue Drops: out of stock until the waitlist build (card 1874)
-                "cinnamon-blue-drops",
                 "wild-sweet-pea-flower-essence-in-terrain-restore",
                 "star-of-bethlehem-flower-essence-in-terrain-restore"]
 
