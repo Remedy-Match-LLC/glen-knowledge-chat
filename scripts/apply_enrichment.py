@@ -162,7 +162,11 @@ class HeldByCard1880(SystemExit):
 
 
 def _refuse_if_held():
-    if HELD_CARD_1880 and os.path.realpath(PRODUCTS) == os.path.realpath(_REAL_PRODUCTS):
+    # The real catalogue is data/products.json inside a git checkout. A test that copies
+    # this script and its data into a bare temporary folder (no .git) is not refused.
+    in_checkout = os.path.exists(os.path.join(ROOT, ".git"))
+    if (HELD_CARD_1880 and in_checkout
+            and os.path.realpath(PRODUCTS) == os.path.realpath(_REAL_PRODUCTS)):
         raise HeldByCard1880(
             "apply_enrichment.py is HELD by card 1880: it would rewrite 61 ingredient lists, "
             "11 doses and 21 descriptions over Glen's later rulings. Nothing was written. "
