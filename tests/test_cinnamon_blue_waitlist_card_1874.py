@@ -78,6 +78,9 @@ def test_checkout_refuses_it(client, slug):
     c, _ = client
     r = c.post(f"/begin/checkout/{slug}", json={"email": "a@x.com", "method": "card"})
     assert r.status_code == 400
+    # The refusal must be the waiting-list one, not some unrelated 400 (round 2).
+    want = app._waitlist_refusal(slug)
+    assert want and want in r.get_data(as_text=True)
 
 
 @pytest.mark.parametrize("slug", SLUGS)

@@ -1161,6 +1161,8 @@
     "content_since": "2026-11-10T17:19:24+00:00"
   },
   "cinnamon-blue": {
+    "waitlist_only": true,
+    "note_waitlist_card_1870": "Glen, card 1870: Cinnamon Blue is waitlist only. Kept here so a catalogue rebuild keeps it (round 2, #2529).",
     "hide_sections": ["ingredients"],
     "note_hide_card_1874": "Glen 2026-12-31: 'offer a waiting list for the new formulation'. Today's panel is hidden while waitlisted, as SeaAmino's is; the new panel goes up with the batch.",
     "warning": "This formula contains methylene blue. Do not use it with antidepressants, triptans for migraine, dextromethorphan, St. John's wort, 5-HTP or other serotonin-raising products, unless your physician approves. Combining them can cause a serious reaction. Do not use it if you have G6PD deficiency, or if you may be pregnant or are breastfeeding. Consult your physician and pharmacist before use with any prescription medicine. Methylene blue turns urine blue or green, which is expected and harmless. Start at the lowest amount.",
@@ -6133,6 +6135,8 @@
     "chat_caution": true
   },
   "cinnamon-blue-drops": {
+    "waitlist_only": true,
+    "note_waitlist_card_1870": "Glen, card 1870: Cinnamon Blue is waitlist only. Kept here so a catalogue rebuild keeps it (round 2, #2529).",
     "hide_sections": ["ingredients"],
     "note_hide_card_1874": "Glen 2026-12-31: 'offer a waiting list for the new formulation'. Today's panel is hidden while waitlisted, as SeaAmino's is; the new panel goes up with the batch.",
     "learn_held": true,
