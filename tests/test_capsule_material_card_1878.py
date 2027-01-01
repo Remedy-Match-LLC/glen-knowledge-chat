@@ -180,3 +180,14 @@ def test_the_page_data_states_the_ruled_capsule_only(appmod, slug):
     for line in PROSE[slug]:
         assert line in text, slug
     assert not SAYS[OTHER[RULED[slug]]].search(text), slug
+
+
+def test_vitreous_vitality_is_enteric_by_the_protease_rule():
+    """Glen 2026-12-31: "keep 'a formula with proteases stays enteric' as a rule".
+    Bromelain 80 mg is a protease. Only the capsule paragraph moves: its description and
+    directions name no capsule material."""
+    from dashboard import capsule_copy as cc
+    assert cc.capsule_kind("vitreous-vitality") == "drcaps"
+    rec = json.load(open(os.path.join(ROOT, "data", "products.json"), encoding="utf-8"))["products"]["vitreous-vitality"]
+    text = json.dumps(rec).lower()
+    assert "pullulan" not in text and "enteric" not in text

@@ -44,7 +44,8 @@ def test_which_products_carry_which_paragraph():
     assert {s for s, k in kinds.items() if k == "drcaps"} == {
         "glutathione-syntropy", "lipid-zyme", "scar-silk", "alkalize-bicarbonate-blend",
         "microbiome", "lens-zyme", "vitamin-c-syntropy", "clear-the-way", "fibrosolve",
-        "dht-blocker", "spike-shield"}
+        "dht-blocker", "spike-shield", "vitreous-vitality"}
+    # Glen 2026-12-31: "a formula with proteases stays enteric". Vitreous Vitality (bromelain).
     # Cards 1867 and 1878 (Glen, 2026-12-31): DHT and Spike Shield enteric, Spleen pullulan.
     assert kinds["spike-shield"] == "drcaps" and kinds["spleen-support"] == "pullulan"
     assert kinds["dht-blocker"] == "drcaps"
@@ -94,7 +95,7 @@ def test_the_page_data_carries_the_paragraph(appmod):
     assert _ing_body(appmod, "spleen-support")["capsule"]["text"] == PULLULAN
     assert _ing_body(appmod, "lens-zyme")["capsule"]["text"] == DRCAPS
     assert _ing_body(appmod, "appestat")["capsule"]["text"] == CHLOROPHYLL
-    assert _ing_body(appmod, "vitreous-vitality")["capsule"]["text"] == PULLULAN
+    assert _ing_body(appmod, "vitreous-vitality")["capsule"]["text"] == DRCAPS  # protease rule
 
 
 def test_the_page_sets_a_pullulans_in_italics_and_nothing_else():

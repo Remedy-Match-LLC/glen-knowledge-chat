@@ -338,7 +338,9 @@ def test_the_size4_products_are_pinned_and_still_drcaps():
     drcaps = {s for s, k in capsule_copy.CAPSULE_BY_SLUG.items() if k == "drcaps"}
     # Card 1878 made DHT Blocker and Spike Shield DRcaps (2026-12-31). Card 1667 named
     # neither, so the size 4 answer is not widened to them.
-    assert drcaps - SIZE4_SLUGS == {"microbiome", "dht-blocker", "spike-shield"}
+    # Vitreous Vitality joined on Glen's protease rule (2026-12-31); also not widened.
+    assert drcaps - SIZE4_SLUGS == {"microbiome", "dht-blocker", "spike-shield",
+                                    "vitreous-vitality"}
 
 
 def test_an_unknown_slug_raises():
