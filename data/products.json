@@ -2495,20 +2495,12 @@
      "dose": "100 mg"
     },
     {
-     "name": "Salvianolic Acid B 20%",
-     "dose": ""
-    },
-    {
      "name": "5-MTHF",
      "dose": "400 mcg"
     },
     {
      "name": "Adenosyl 90% & Methyl 10% Cobalamin",
      "dose": "1 mg"
-    },
-    {
-     "name": "Salvianolic Acid B",
-     "dose": ""
     },
     {
      "name": "Pterostilbene; Trans Pterostilbene",
@@ -5371,7 +5363,7 @@
     },
     {
      "name": "Salvianolic Acid B",
-     "dose": ""
+     "dose": "20 mg"
     },
     {
      "name": "Bioavailability Blend",
@@ -5403,17 +5395,13 @@
   },
   "macular-wellness-mesozeaxanthin": {
    "name": "Macular Wellness Meso-Zeaxanthin",
-   "warning": "Do not take this formula if you take warfarin (Coumadin, Jantoven). The salvianolic acid B in this formula comes from danshen (Salvia miltiorrhiza). Danshen has been reported to strengthen the effect of warfarin. Ask your health professional before use if you take any other medicine that thins the blood or prevents clots. Examples are aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
+   "warning": "Some ingredients in this formula may affect bleeding. Ask your health professional before use if you take any medicine that thins the blood or prevents clots. Examples are warfarin (Coumadin, Jantoven), aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
    "price_cents": 7000,
    "pinecone_title": "Macular Wellness Meso-Zeaxanthin",
    "url": "https://myhealingoasis.com/begin/product/macular-wellness-mesozeaxanthin",
    "legacy_store_url": "https://remedymatch.com/remedies/syntropy/70-macular-wellness-mesozeaxanthin",
    "qty_pricing": true,
    "ingredients": [
-    {
-     "name": "Salvianolic Acid B",
-     "dose": ""
-    },
     {
      "name": "NAC",
      "dose": "100 mg"
@@ -5423,43 +5411,35 @@
      "dose": "16.7 mg"
     },
     {
-     "name": "Tetrahydrocurcumin, water soluble Curcuminoid",
-     "dose": "50 mg"
-    },
-    {
      "name": "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa",
-     "dose": "25 mg"
+     "dose": "50 mg"
     },
     {
      "name": "Trans-Resveratrol",
-     "dose": "50 mg"
-    },
-    {
-     "name": "Pterostilbene; Trans Pterostilbene",
-     "dose": "50 mg"
+     "dose": "100 mg"
     },
     {
      "name": "Coenzyme Q10, CoQ10, Ubiquinone",
-     "dose": "50 mg"
+     "dose": "100 mg"
     },
     {
      "name": "5-MTHF",
-     "dose": "200 mcg"
+     "dose": "0.4 mg"
     },
     {
      "name": "Adenosyl 90% & Methyl 10% Cobalamin",
      "dose": "1 mg"
     },
     {
-     "name": "Salvianolic Acid B 20%",
+     "name": "Curcumin 95% HPLC",
      "dose": "100 mg"
     },
     {
-     "name": "Curcumin 95% HPLC",
-     "dose": ""
+     "name": "Pyridoxal 5-Phosphate, P-5-P, P5P, Vitamin B6",
+     "dose": "10 mg"
     }
    ],
-   "ingredients_source": "db-formulations-2026-06-25",
+   "ingredients_source": "fmp-435-record-2026-12-07",
    "description": "Macular Wellness Meso-Zeaxanthin . Macular Wellness Meso-Zeaxanthin Macular Wellness Meso-Zeaxanthin Meso-Zeaxanthin is the most powerful carotenoid. Though it is not stored up in the macula, it circulates in the blood like lycopene, providing a protective filter in the pre-retinal circulation. Meso-Zeaxanthin excels at preventing and even reversing inflammation and damage from high energy photons, namely blue and UV light. Macular Wellness formulas allow you to take a different carotenoid at each meal to ensure absorption. The carotenoids compete for absorption, so avoid supplementing Beta Carotene at the same...",
    "gk_stale": true,
    "gk_stale_reason": "GK page missing: Astaxanthin, Tetrahydrocurcumin",
@@ -5912,10 +5892,6 @@
      "dose": "12 mg"
     },
     {
-     "name": "Bilberry 25% Anthocyanin Organic Extract",
-     "dose": ""
-    },
-    {
      "name": "Black pepper extract in Trikatu",
      "dose": "5 mg"
     },
@@ -5932,20 +5908,12 @@
      "dose": "30 mg"
     },
     {
-     "name": "Hesperidin Methyl Chalcone HMC 5, 7, 3'-trihydroxy-4'-methoxyflavanone hesperitin-7-O-rutinoside Hesperitin glycoside glucosyl hesperidin Vitamin P hesperitin G-hesperidin Diosmin",
-     "dose": ""
-    },
-    {
      "name": "Kudzu root",
      "dose": "75 mg"
     },
     {
      "name": "Black Currant Anthocyanin",
      "dose": "70 mg"
-    },
-    {
-     "name": "Grape Seed PCO Procyanidolic oligomers Vitis vinifera",
-     "dose": ""
     }
    ],
    "ingredients_source": "db-formulations-2026-06-25",
@@ -9188,7 +9156,7 @@
     },
     {
      "name": "Salvianolic Acid B",
-     "dose": ""
+     "dose": "20 mg"
     },
     {
      "name": "Pterostilbene; Trans Pterostilbene",
@@ -10662,14 +10630,6 @@
     {
      "name": "Trans-Resveratrol",
      "dose": "50 mg"
-    },
-    {
-     "name": "Salvianolic Acid B 20%",
-     "dose": ""
-    },
-    {
-     "name": "Salvianolic Acid B",
-     "dose": ""
     },
     {
      "name": "Pterostilbene; Trans Pterostilbene",

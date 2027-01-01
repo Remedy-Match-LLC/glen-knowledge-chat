@@ -341,6 +341,7 @@ def test_a_full_enrichment_run_twice_keeps_every_line(tmp_path, monkeypatch):
     ingredients_source and gk_stale match a control run without the new correction
     entries, so those entries change neither."""
     import scripts.apply_enrichment as ae
+    from dashboard.ingredient_exclusions import held_slugs
     names = ("products-enrich-clean.json", "products.json", "products-manual-corrections.json")
 
     def run(where, strip, drop_new=False):
@@ -381,8 +382,14 @@ def test_a_full_enrichment_run_twice_keeps_every_line(tmp_path, monkeypatch):
             if s in CARD_1725:   # card 1725: the approved file's exact text, md5-pinned
                 assert out[s]["warning"] == CARD_1725[s], s
                 assert out[s]["warning"].startswith(LINE + " "), s
+            # A product data/ingredient-exclusions.json names keeps its list through this run
+            # (card 1833), so the control, which drops its corrections entry, keeps the old
+            # source while the real run replays the entry's. Its gk_stale is still compared.
+            held = held_slugs()
             if s != "vinpocetine":
                 for k in ("ingredients_source", "gk_stale"):
+                    if k == "ingredients_source" and s in held:
+                        continue
                     assert out[s].get(k) == control[s].get(k), (s, k)
         assert out["vinpocetine"]["ingredients_source"] == "manual"
     assert open(os.path.join(ROOT, "data", "products.json"), "rb").read() == repo_bytes

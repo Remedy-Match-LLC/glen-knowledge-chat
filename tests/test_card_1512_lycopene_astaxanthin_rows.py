@@ -63,7 +63,8 @@ def test_lycopene_warning_and_copy_unchanged():
 
 @pytest.mark.parametrize("slug", ["macular-wellness-crocin", "macular-wellness-safranal"])
 def test_crocin_and_safranal_keep_their_only_salvianolic_row(slug):
-    assert ("Salvianolic Acid B", "") in rows(slug)
+    # Card 1833 (Glen, 2026-12-30) set its amount to 20 mg, from the October 2025 label and run.
+    assert [r for r in rows(slug) if "salvianolic" in r[0].lower()] == [("Salvianolic Acid B", "20 mg")]
 
 
 # Exact rows after the change, in order (review round 2: counts and names alone let a dose drift).

@@ -44,7 +44,11 @@ BEFORE = {
     "macular-wellness-mesozeaxanthin": CARD_1453["macular-wellness-mesozeaxanthin"],
     "lycopene": "",
 }
-SERVED = sorted(BEFORE)
+# Card 1879 (Glen, 2027-01-01): Meso-Zeaxanthin's caution became card 1845's approved text,
+# which names no ingredient, because its salvianolic acid B rows came off. It is the only
+# carve-out: it leaves the served set here and is checked below against card 1845's words.
+SUPERSEDED_1879 = {"macular-wellness-mesozeaxanthin"}
+SERVED = sorted(set(BEFORE) - SUPERSEDED_1879)
 
 # v4, section OcuFlow Daytime, After, word for word. It replaces the live caution.
 DAYTIME_V4 = (
@@ -112,7 +116,7 @@ def _load(name):
 
 
 def test_the_set_is_eight():
-    assert len(SERVED) + len(REPLACED) == 8
+    assert len(SERVED) + len(SUPERSEDED_1879) + len(REPLACED) == 8
 
 
 @pytest.mark.parametrize("slug", SERVED)
@@ -171,3 +175,11 @@ def test_a_rebuild_keeps_the_new_text(tmp_path, monkeypatch, slug):
     assert out["warning"] == REBUILT[slug]
     # The corrections entry must not relabel where the ingredient list came from.
     assert out.get("ingredients_source") == source
+
+
+@pytest.mark.parametrize("slug", sorted(SUPERSEDED_1879))
+def test_card_1879_page_serves_the_1845_caution(client, slug):
+    from tests.test_card_1879_mesozeaxanthin import CAUTION_1845
+    served = _caution(client, slug)
+    assert served == CAUTION_1845
+    assert DANSHEN not in served and "salvianolic" not in served.lower()

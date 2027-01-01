@@ -207,6 +207,12 @@ def _undo(slug, p):
     if slug == "perfect-skin":
         assert p["warning"].startswith(PREFIX)
         p["warning"] = p["warning"][len(PREFIX):]
+    # Card 1833 set Salvianolic Acid B to 20 mg on these two after this change, pinned by
+    # tests/test_card_1833_blank_rows.py. Put the blank back so this stays about the blend.
+    if slug in ("macular-wellness-safranal", "macular-wellness-crocin"):
+        sab = [i for i in p["ingredients"] if i.get("name") == "Salvianolic Acid B"]
+        assert sab == [{"name": "Salvianolic Acid B", "dose": "20 mg"}], slug
+        sab[0]["dose"] = ""
     return p
 
 
