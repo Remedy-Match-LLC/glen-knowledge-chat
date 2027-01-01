@@ -108,7 +108,13 @@ def test_no_other_product_or_key_changes(name):
     # change them, and each has its own test (narrowed 2026-12-30, after it failed a branch
     # that touched other products, as tests/test_vagus_5htp_card_1661.py was).
     old, new = _main(name), _load(name)
-    assert set(old) == set(new), (set(new) - set(old), set(old) - set(new))
+    # Card 1879 (Glen, 2027-01-01) pins Macular Wellness Meso-Zeaxanthin's rows and caution
+    # in the corrections file, a new entry there. That one slug may be added, nothing else;
+    # tests/test_card_1879_mesozeaxanthin.py pins every other entry to PR #2523's head.
+    added_1879 = {"macular-wellness-mesozeaxanthin"} if name == "products-manual-corrections.json" else set()
+    # Symmetric, so the check still holds once origin/main carries the entry too.
+    assert set(old) - added_1879 == set(new) - added_1879, (set(new) - set(old), set(old) - set(new))
+    assert added_1879 <= set(new)
     assert "thermogenesis" in old
     changed = {k for k in set(old["thermogenesis"]) | set(new["thermogenesis"])
                if old["thermogenesis"].get(k) != new["thermogenesis"].get(k)}

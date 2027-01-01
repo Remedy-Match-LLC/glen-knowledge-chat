@@ -6195,5 +6195,48 @@
   },
   "silymarin": {
     "description": "Silymarin . Silymarin Silymarin Silymarin Background Silymarin is a polyphenolic flavonoid complex extracted from the dried fruits and seeds of Silybum marianum (milk thistle) plant . Silybin was identified as the first member of a new family of natural compounds called flavonolignans . The standardized extract contains approximately 65% to 80% flavonolignans, including silybin A and B, isosilybin A and B, silychristin, and silydianin . Approximately 60-70% of the mixture is silybin, which is primarily responsible for the antioxidant function of silymarin . Silymarin..."
+  },
+  "macular-wellness-mesozeaxanthin": {
+    "ingredients": [
+      {
+        "name": "NAC",
+        "dose": "100 mg"
+      },
+      {
+        "name": "Meso-zeaxanthin",
+        "dose": "16.7 mg"
+      },
+      {
+        "name": "C3G 40% Black Rice Cyanidin-3-glucosides Oryza sativa",
+        "dose": "50 mg"
+      },
+      {
+        "name": "Trans-Resveratrol",
+        "dose": "100 mg"
+      },
+      {
+        "name": "Coenzyme Q10, CoQ10, Ubiquinone",
+        "dose": "100 mg"
+      },
+      {
+        "name": "5-MTHF",
+        "dose": "0.4 mg"
+      },
+      {
+        "name": "Adenosyl 90% & Methyl 10% Cobalamin",
+        "dose": "1 mg"
+      },
+      {
+        "name": "Curcumin 95% HPLC",
+        "dose": "100 mg"
+      },
+      {
+        "name": "Pyridoxal 5-Phosphate, P-5-P, P5P, Vitamin B6",
+        "dose": "10 mg"
+      }
+    ],
+    "ingredients_source": "fmp-435-record-2026-12-07",
+    "warning": "Some ingredients in this formula may affect bleeding. Ask your health professional before use if you take any medicine that thins the blood or prevents clots. Examples are warfarin (Coumadin, Jantoven), aspirin, clopidogrel (Plavix), ticagrelor (Brilinta), prasugrel (Effient), apixaban (Eliquis) and rivaroxaban (Xarelto). Ask first too if you have a heart stent or a bleeding disorder, or are planning surgery. Tell your surgeon or dentist that you take this formula.",
+    "note_card_1879": "Card 1879, approved by Glen 2027-01-01. Caution: card 1845's approved text, word for word. Rows and amounts per the 7 December 2026 record (FileMaker 435 review and curcumin stand-in). Curcumin 95% at 100 mg in place of tetrahydrocurcumin is temporary until tetrahydrocurcumin is restocked. Curcumin-for-tetrahydrocurcumin and the P5P addition are the card author's reading of 'brought to the record', not Glen's words."
   }
 }

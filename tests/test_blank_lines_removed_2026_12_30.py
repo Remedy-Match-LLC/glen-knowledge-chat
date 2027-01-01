@@ -33,6 +33,14 @@ REMOVED = {
     "macular-wellness-zeaxanthin": ["Salvianolic Acid B 20%", "Salvianolic Acid B"],
     "macular-wellness-mesozeaxanthin": ["Salvianolic Acid B", "Salvianolic Acid B 20%"],
 }
+# Card 1879 (Glen, 2027-01-01), Meso-Zeaxanthin only: its doses were brought to the
+# 7 December record, which drops these two rows. They are listed beside the salvianolic rows
+# so no rebuild restores them. Carve-out for this one slug; tests/test_card_1879_mesozeaxanthin.py
+# checks the rest of that card.
+CARD_1879_REMOVED = {"macular-wellness-mesozeaxanthin": [
+    "Tetrahydrocurcumin, water soluble Curcuminoid", "Pterostilbene; Trans Pterostilbene"]}
+IN_FILE = {s: n + CARD_1879_REMOVED.get(s, []) for s, n in REMOVED.items()}
+
 # Card 1833: the amount the label and run carry, where the recipe leaves the row blank.
 DOSES = {
     "macular-wellness-safranal": {"Salvianolic Acid B": "20 mg"},
@@ -76,7 +84,7 @@ def test_same_ingredients_kept_elsewhere(slug):
 
 
 def test_exclusion_file_names_exactly_the_ruled_rows():
-    assert load_exclusions(os.path.join(DATA, "ingredient-exclusions.json")) == REMOVED
+    assert load_exclusions(os.path.join(DATA, "ingredient-exclusions.json")) == IN_FILE
     assert load_doses(os.path.join(DATA, "ingredient-exclusions.json")) == DOSES
 
 
@@ -85,10 +93,10 @@ def test_exclusions_touch_no_other_product():
     only those three lists. Every other product stays byte-identical."""
     doc = _catalog()
     before = copy.deepcopy(doc["products"])
-    for slug, names in REMOVED.items():
+    for slug, names in IN_FILE.items():
         doc["products"][slug]["ingredients"] += [{"name": n, "dose": ""} for n in names]
     removed, not_found = apply_exclusions(doc["products"], load_exclusions())
-    assert sorted(removed) == sorted((s, n) for s, ns in REMOVED.items() for n in ns)
+    assert sorted(removed) == sorted((s, n) for s, ns in IN_FILE.items() for n in ns)
     assert not_found == []
     for slug, p in doc["products"].items():
         assert json.dumps(p, ensure_ascii=False) == json.dumps(before[slug], ensure_ascii=False), slug
@@ -141,6 +149,10 @@ def test_db_rebuild_keeps_the_rows_out(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.delenv("DATABASE_URL", raising=False)
     src = {s: doc["products"][s]["ingredients_source"] for s in slugs}
+    # Card 1879 carve-out: Meso-Zeaxanthin's list is now pinned in
+    # products-manual-corrections.json from the 7 December record, so this rebuild skips it.
+    meso = "macular-wellness-mesozeaxanthin"
+    assert src.pop(meso) == "fmp-435-record-2026-12-07"
     assert set(src.values()) == {"db-formulations-2026-06-25"}
 
     for _ in range(2):

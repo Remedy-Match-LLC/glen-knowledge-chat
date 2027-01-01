@@ -42,14 +42,19 @@
   "macular-wellness-mesozeaxanthin": {
     "remove": [
       "Salvianolic Acid B",
-      "Salvianolic Acid B 20%"
+      "Salvianolic Acid B 20%",
+      "Tetrahydrocurcumin, water soluble Curcuminoid",
+      "Pterostilbene; Trans Pterostilbene"
     ],
     "watch": [
       "salvianolic",
       "danshen",
-      "salvia miltiorrhiza"
+      "salvia miltiorrhiza",
+      "tetrahydrocurcumin",
+      "pterostilbene"
     ],
-    "ruled": "Card 1833, approved by Glen 2026-12-30: Macular Wellness Mesozeaxanthin labels have carried no salvianolic acid B since February 2026."
+    "ruled": "Card 1833, approved by Glen 2026-12-30: Macular Wellness Mesozeaxanthin labels have carried no salvianolic acid B since February 2026.",
+    "ruled_card_1879": "Card 1879, approved by Glen 2027-01-01: doses brought to the 7 December 2026 record. Tetrahydrocurcumin is off while curcumin 95% stands in until restock; remove it from this list when it returns. Pterostilbene is off the record."
   },
   "macular-wellness-safranal": {
     "dose": {

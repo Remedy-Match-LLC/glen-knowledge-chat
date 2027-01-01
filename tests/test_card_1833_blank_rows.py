@@ -41,6 +41,14 @@ GONE = {
 }
 DOSED = {"macular-wellness-safranal": "20 mg", "macular-wellness-crocin": "20 mg"}
 SIX = sorted(GONE) + sorted(DOSED)
+# Card 1879 (Glen, 2027-01-01) changed Meso-Zeaxanthin after this card: card 1845's caution
+# replaced its warning, and its rows and amounts were brought to the 7 December record (a
+# list pinned in products-manual-corrections.json). The pins below are card 1833's, so that
+# one slug is carved out of the warning, rest-of-record and list checks, and out of the
+# corrections file's byte check. tests/test_card_1879_mesozeaxanthin.py checks it instead,
+# including that its salvianolic rows stay off. test_3 below still holds for it.
+SUPERSEDED_1879 = {"macular-wellness-mesozeaxanthin"}
+STILL_1833 = [s for s in SIX if s not in SUPERSEDED_1879]
 
 # sha256 of each `warning` string at PIN (UTF-8).
 WARNING_AT_PIN = {
@@ -126,7 +134,7 @@ def test_4_safranal_and_crocin_show_salvianolic_acid_b_at_20_mg(slug):
 
 # ── The warnings, byte for byte ──────────────────────────────────────────────
 
-@pytest.mark.parametrize("slug", SIX)
+@pytest.mark.parametrize("slug", STILL_1833)
 def test_warning_is_byte_identical_to_pin(slug):
     """Including the danshen sentence on the four that no longer list salvianolic acid B."""
     w = _products()[slug]["warning"]
@@ -135,7 +143,7 @@ def test_warning_is_byte_identical_to_pin(slug):
 
 # ── Nothing else changed ─────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("slug", SIX)
+@pytest.mark.parametrize("slug", STILL_1833)
 def test_the_six_change_only_their_ingredient_lists(slug):
     p = copy.deepcopy(_products()[slug])
     p.pop("ingredients")
@@ -153,8 +161,20 @@ def test_every_other_product_is_unchanged_from_pin():
 
 @pytest.mark.parametrize("fname", sorted(RAW_AT_PIN))
 def test_files_this_card_leaves_alone_are_byte_identical(fname):
+    if fname == "products-manual-corrections.json":
+        pytest.skip("card 1879 added a Meso-Zeaxanthin entry; checked without it below")
     with open(os.path.join(DATA, fname), "rb") as f:
         assert hashlib.sha256(f.read()).hexdigest() == RAW_AT_PIN[fname]
+
+
+# products-manual-corrections.json without card 1879's Meso-Zeaxanthin entry, at PIN (json).
+CORR_LESS_1879_AT_PIN = "6d880112d3c54c350a3611838b70bbea0ea96b47cd935d1d9e0278d0b1591bdf"
+
+
+def test_corrections_are_pins_except_the_card_1879_entry():
+    with open(os.path.join(DATA, "products-manual-corrections.json"), encoding="utf-8") as f:
+        c = json.load(f)
+    assert _h({k: v for k, v in c.items() if k not in SUPERSEDED_1879}) == CORR_LESS_1879_AT_PIN
 
 
 # ── Re-derived from PIN itself, where the checkout has it ────────────────────
@@ -179,7 +199,7 @@ def test_pins_match_the_pinned_commit():
     assert _h({k: v for k, v in old.items() if k != "products"}) == TOP_AT_PIN
 
 
-@pytest.mark.parametrize("slug", SIX)
+@pytest.mark.parametrize("slug", STILL_1833)
 def test_each_list_is_pins_list_less_the_ruled_rows(slug):
     """Order kept, every other row byte-identical, and only the named rows touched."""
     old = _at_pin("products.json")["products"][slug]["ingredients"]
