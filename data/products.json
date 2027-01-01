@@ -13955,6 +13955,9 @@
    "chat_caution": true,
    "name": "Cinnamon Blue",
    "waitlist_only": true,
+   "hide_sections": [
+    "ingredients"
+   ],
    "price_cents": 7000,
    "pinecone_title": "Cinnamon Blue",
    "url": "https://myhealingoasis.com/begin/product/cinnamon-blue",
@@ -15760,6 +15763,9 @@
    "chat_caution": true,
    "name": "Cinnamon Blue Drops",
    "waitlist_only": true,
+   "hide_sections": [
+    "ingredients"
+   ],
    "price_cents": 7000,
    "pinecone_title": "Cinnamon Blue Drops",
    "qty_pricing": true,

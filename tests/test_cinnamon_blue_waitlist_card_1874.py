@@ -60,7 +60,13 @@ def test_the_page_sells_nothing_and_offers_the_list(client, slug):
     assert rec["waitlist_only"] is True
     d = c.get(f"/begin/product-page-data/{slug}").get_json()
     assert d["waitlist_only"] is True and d["price"] == "" and d["price_cents"] is None
-    assert "cta" not in [s.get("id") for s in d.get("sections") or []]
+    ids = [s.get("id") for s in d.get("sections") or []]
+    assert "cta" not in ids
+    # Glen 2026-12-31: "a waiting list for the new formulation". Today's panel is hidden,
+    # in the record and in the rebuild source, as SeaAmino's is.
+    assert "ingredients" not in ids and rec["hide_sections"] == ["ingredients"]
+    corr = json.loads((ROOT / "data/products-manual-corrections.json").read_text())[slug]
+    assert corr["hide_sections"] == ["ingredients"]
     assert d["waitlist"] == {"slug": slug, "intro": WORDS["intro"], "consent": WORDS["consent"],
                              "reserve_line": "", "success": WORDS["success"]}
 
