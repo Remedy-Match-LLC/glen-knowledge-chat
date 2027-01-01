@@ -195,7 +195,7 @@ def order_quote(
         _retail = int(p["retail_cents"] or 0)
         line_unit = min(unit, _retail) if _retail > 0 else unit
         # Card 1898 (Glen, 2027-01-01): "Practitioner price can stay at $40 for pure
-        # powders." Retail moved to $50 on card 1887; a practitioner still pays no more
+        # powders." Retail moved to $50 on 1 January 2027 (card 1887); this $40 is a deliberate hold, not a stale copy of retail. A practitioner pays no more
         # than $40 for a product on his Pure Powder list. Volume and modules can still go
         # lower.
         if slug in PURE_POWDER_SLUGS:
