@@ -47,7 +47,7 @@ CAPSULE_BY_SLUG = {
     # Card 1878 (Glen, 2026-12-31): "Spike Shield has proteases so it will stay enteric,
     # and is enteric in stock, so correct the page." It was pullulan here from 2026-10-03.
     "spike-shield": "drcaps",
-    # Glen, 2026-12-31, relayed by the youcloned tab: "keep 'a formula with proteases stays
+    # Glen, 2026-12-31, typed in the Bridge Talk box, relayed by the youcloned tab (no card): "keep 'a formula with proteases stays
     # enteric' as a rule". Vitreous Vitality carries bromelain 80 mg (FileMaker raw 5518) and
     # FileMaker's sold_measurement already reads enteric; only the page said pullulan.
     "vitreous-vitality": "drcaps",
