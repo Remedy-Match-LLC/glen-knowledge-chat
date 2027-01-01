@@ -162,9 +162,10 @@ class HeldByCard1880(SystemExit):
 
 
 def _refuse_if_held():
-    # The real catalogue is data/products.json inside a git checkout. A test that copies
-    # this script and its data into a bare temporary folder (no .git) is not refused.
-    in_checkout = os.path.exists(os.path.join(ROOT, ".git"))
+    # The real catalogue is data/products.json beside the app (app.py at ROOT): a checkout,
+    # a worktree, a ZIP download or a deploy. A test that copies only this script and
+    # data/ into a temporary folder has no app.py there and is not refused.
+    in_checkout = os.path.exists(os.path.join(ROOT, "app.py"))
     if (HELD_CARD_1880 and in_checkout
             and os.path.realpath(PRODUCTS) == os.path.realpath(_REAL_PRODUCTS)):
         raise HeldByCard1880(
