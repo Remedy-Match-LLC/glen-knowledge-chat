@@ -71,10 +71,19 @@ def decide(state):
     if state["opt_status"] == "out":
         return {"eligible": False, "variant": None}
     if state["opt_status"] == "in" or state["engaged"]:
-        return {"eligible": True, "variant": min(state["notify_count"], MAX_TAPER - 1)}
+        return {"eligible": True, "variant": _variant(state["notify_count"])}
     if state["notify_count"] < MAX_TAPER:
-        return {"eligible": True, "variant": state["notify_count"]}
+        return {"eligible": True, "variant": _variant(state["notify_count"])}
     return {"eligible": False, "variant": None}
+
+
+def _variant(notify_count):
+    """Card 1849 (Glen, 2026-12-31, approved): the third notice and every one after it
+    uses the FIRST letter (variant 0). The second letter stays on the second notice. The
+    "Last reminder ... We won't keep nudging" letter (variant 2) is never sent: it went
+    to every engaged client on their third notice and every notice after, forever.
+    Eligibility is unchanged: a client who never engaged still stops after MAX_TAPER."""
+    return 1 if notify_count == 1 else 0
 
 
 def email_by_phone(cx, phone):
