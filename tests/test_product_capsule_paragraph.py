@@ -43,10 +43,11 @@ def test_which_products_carry_which_paragraph():
     kinds = {s: C.capsule_kind(s, p) for s, p in P.items()}
     assert {s for s, k in kinds.items() if k == "drcaps"} == {
         "glutathione-syntropy", "lipid-zyme", "scar-silk", "alkalize-bicarbonate-blend",
-        "microbiome", "lens-zyme", "vitamin-c-syntropy", "clear-the-way", "fibrosolve"}
-    assert kinds["spike-shield"] == "pullulan" and kinds["spleen-support"] == "pullulan"
-    # Glen, 2026-10-03: "Lens-Zyme is enteric, as is vitamin C. DHT is pullulan"
-    assert kinds["dht-blocker"] == "pullulan"
+        "microbiome", "lens-zyme", "vitamin-c-syntropy", "clear-the-way", "fibrosolve",
+        "dht-blocker", "spike-shield"}
+    # Cards 1867 and 1878 (Glen, 2026-12-31): DHT and Spike Shield enteric, Spleen pullulan.
+    assert kinds["spike-shield"] == "drcaps" and kinds["spleen-support"] == "pullulan"
+    assert kinds["dht-blocker"] == "drcaps"
     # Every other capsule bottle is pullulan, except the three not yet confirmed.
     caps = {s for s, p in P.items() if str(p.get("bottle_type") or "").lower()
             in ("30 caps", "120 caps")}
@@ -89,7 +90,8 @@ def _ing_body(appmod, slug):
 
 def test_the_page_data_carries_the_paragraph(appmod):
     assert _ing_body(appmod, "lipid-zyme")["capsule"]["text"] == DRCAPS
-    assert _ing_body(appmod, "dht-blocker")["capsule"]["text"] == PULLULAN
+    assert _ing_body(appmod, "dht-blocker")["capsule"]["text"] == DRCAPS
+    assert _ing_body(appmod, "spleen-support")["capsule"]["text"] == PULLULAN
     assert _ing_body(appmod, "lens-zyme")["capsule"]["text"] == DRCAPS
     assert _ing_body(appmod, "appestat")["capsule"]["text"] == CHLOROPHYLL
     assert _ing_body(appmod, "vitreous-vitality")["capsule"]["text"] == PULLULAN
@@ -111,7 +113,7 @@ def test_the_page_sets_a_pullulans_in_italics_and_nothing_else():
     %s
     var p = wrapEl.kids[0];
     console.log(JSON.stringify(p.kids.map(function(k){ return [k.tag, k.textContent]; })));
-    """ % (json.dumps(C.capsule_for("spike-shield")), block)
+    """ % (json.dumps(C.capsule_for("spleen-support")), block)
     out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0, out.stderr
     parts = json.loads(out.stdout)
@@ -119,11 +121,12 @@ def test_the_page_sets_a_pullulans_in_italics_and_nothing_else():
     assert "".join(t for _, t in parts) == PULLULAN
 
 
-def test_dht_blocker_copy_says_pullulan_only():
-    """Glen, 2026-10-03: "DHT is pullulan". Its description also said "enteric"."""
+def test_dht_blocker_copy_says_enteric_only():
+    """Card 1867 (Glen, 2026-12-31): "DHT is enteric". It reverses "DHT is pullulan"
+    (2026-10-03); tests/test_capsule_material_card_1878.py covers every field."""
     d = json.load(open(os.path.join(ROOT, "data", "products.json")))["products"]["dht-blocker"]
-    assert "enteric" not in d["description"].lower()
-    assert "30 pullulan vegicaps per bottle" in d["description"]
+    assert "pullulan" not in d["description"].lower()
+    assert "30 enteric vegicaps per bottle" in d["description"]
 
 
 def test_the_chlorophyll_three_never_fall_through_to_pullulan():
