@@ -470,11 +470,13 @@ def test_a_pin_holds_the_description_and_nothing_new(slug):
 
 # price_cents is not this test's concern: card 1887 moved the Pure Powders to $50.
 _NOT_COMPARED = ("description", "price_cents")
+from dashboard.pure_powders import PURE_POWDER_SLUGS as _PURE  # noqa: E402
 
 
 @pytest.mark.parametrize("slug", sorted(_DELETIONS))
 def test_every_other_field_is_origin_mains(slug):
     now, base = _products()[slug], _origin_main("products.json")[slug]
+    assert now["price_cents"] == (5000 if slug in _PURE else base["price_cents"]), slug
     assert {k: v for k, v in now.items() if k not in _NOT_COMPARED} == \
         {k: v for k, v in base.items() if k not in _NOT_COMPARED}
 
