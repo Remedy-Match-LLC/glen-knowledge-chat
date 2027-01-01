@@ -99,3 +99,20 @@ def test_sign_up_email_confirm_and_the_stored_consent(client, slug):
     assert f"<h1>{WORDS['page_title']}</h1>" in c.get(f"/begin/waitlist/confirm/{token}").get_data(as_text=True)
     r = c.post(f"/begin/waitlist/confirm/{token}")
     assert r.headers["Location"].endswith(f"/begin/product/{slug}?waitlist=confirmed")
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_a_catalogue_rebuild_keeps_waitlist_only(slug):
+    """Round 3: the corrections replay must carry waitlist_only, or a rebuild reopens sales."""
+    import json
+    from pathlib import Path
+    import importlib.util
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location("ae", root / "scripts/apply_enrichment.py")
+    ae = importlib.util.module_from_spec(spec); spec.loader.exec_module(ae)
+    corr = json.loads((root / "data/products-manual-corrections.json").read_text())
+    assert corr[slug]["waitlist_only"] is True
+    prods = {slug: {k: v for k, v in json.loads((root / "data/products.json").read_text())
+                    ["products"][slug].items() if k != "waitlist_only"}}
+    ae.apply_corrections(prods, {slug: corr[slug]})
+    assert prods[slug].get("waitlist_only") is True

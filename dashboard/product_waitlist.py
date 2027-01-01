@@ -120,7 +120,8 @@ TEXTS = {
                     "when the new formulation is ready."),
     },
     # Sixth list, card 1874 (Glen, 2026-12-31, approved): the six lines word for word. No
-    # reason sentence: Cinnamon Blue is not being reformulated, it is simply not ready.
+    # reason sentence in the lines themselves. Glen's intent was "offer a waiting list for the
+    # new formulation" (production/STATE.md); the six lines make no reformulation claim.
     "cinnamon-blue": {
         "product": "Cinnamon Blue",
         "consent": "Yes, email me when Cinnamon Blue is ready. This consent covers that email only.",
