@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from dashboard.pure_powders import PURE_POWDER_SLUGS
 
 # ── Locked constants ──────────────────────────────────────────────────────────
 KNOT_Q1_CENTS = 5000        # $50.00 single-bottle blended price
@@ -32,6 +33,7 @@ N_MODULES = 12
 DEFAULT_B = 20              # fallback bottles/large box when the matrix is empty
 DEFAULT_BOTTLE_TYPE = "default"
 DEFAULT_RETAIL_CENTS = 7000  # $70 fallback retail anchor (margin reporting only)
+PURE_POWDER_PRACTITIONER_CAP_CENTS = 4000  # card 1898: Pure Powders stay $40 for practitioners
 
 _CATALOG_CACHE: Optional[Dict[str, dict]] = None
 
@@ -192,6 +194,12 @@ def order_quote(
         # give the bottle away).
         _retail = int(p["retail_cents"] or 0)
         line_unit = min(unit, _retail) if _retail > 0 else unit
+        # Card 1898 (Glen, 2027-01-01): "Practitioner price can stay at $40 for pure
+        # powders." Retail moved to $50 on card 1887; a practitioner still pays no more
+        # than $40 for a product on his Pure Powder list. Volume and modules can still go
+        # lower.
+        if slug in PURE_POWDER_SLUGS:
+            line_unit = min(line_unit, PURE_POWDER_PRACTITIONER_CAP_CENTS)
         if discount is not None:
             discount = max(0, min(100, int(discount)))
             line_unit = whole_dollar_cents(
