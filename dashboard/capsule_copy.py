@@ -5,8 +5,8 @@ dashboard/products.shown_ingredients) and gets its own paragraph instead. Both
 texts are his, word for word: the DRcaps paragraph approved via marketing, the
 pullulan paragraph from the product-label-studio skill's product-page copy.
 Which capsule each product uses was confirmed by production from FileMaker and
-the newest label. Spike Shield is pullulan on Glen's word; FileMaker still lists
-the enteric shell for it, so it is set here by hand, not derived. Every other
+the newest label. Cards 1867 and 1878 (Glen, 2026-12-31): DHT Blocker and Spike
+Shield are enteric (DRcaps), Spleen Support is pullulan. Every other
 capsule product defaults to pullulan (Glen, 2026-10-03). Three are in chlorophyll
 vegicaps until their next production run (Glen, 2026-10-03), set by hand below.
 """
@@ -38,20 +38,29 @@ CAPSULE_COPY = {
 }
 
 # Set by hand. Each confirmed by production from FileMaker and the newest label.
-# Spike Shield is pullulan on Glen's word; FileMaker still lists the enteric shell.
 CAPSULE_BY_SLUG = {
     "glutathione-syntropy": "drcaps",
     "lipid-zyme": "drcaps",
     "scar-silk": "drcaps",
     "alkalize-bicarbonate-blend": "drcaps",
     "microbiome": "drcaps",
-    "spike-shield": "pullulan",
-    "spleen-support": "pullulan",   # FileMaker line 5463; its old copy said enteric
-    # Glen, production's tab, 2026-10-03: "Lens-Zyme is enteric, as is vitamin C. DHT is
-    # pullulan". Enteric means DRcaps.
+    # Card 1878 (Glen, 2026-12-31): "Spike Shield has proteases so it will stay enteric,
+    # and is enteric in stock, so correct the page." It was pullulan here from 2026-10-03.
+    "spike-shield": "drcaps",
+    # Glen, 2026-12-31, typed in the Bridge Talk box, relayed by the youcloned tab (no card): "keep 'a formula with proteases stays
+    # enteric' as a rule". Vitreous Vitality carries bromelain 80 mg (FileMaker raw 5518) and
+    # FileMaker's sold_measurement already reads enteric; only the page said pullulan.
+    "vitreous-vitality": "drcaps",
+    # Card 1878: "Spleen Support is pullulan - correct the page." Card 1867: "Spleen is now
+    # pullulan". FileMaker line 5463; its old copy said enteric.
+    "spleen-support": "pullulan",
+    # Glen, production's tab, 2026-10-03: "Lens-Zyme is enteric, as is vitamin C."
+    # Enteric means DRcaps.
     "lens-zyme": "drcaps",
     "vitamin-c-syntropy": "drcaps",
-    "dht-blocker": "pullulan",
+    # Card 1867 (Glen, 2026-12-31): "DHT is enteric". It reverses his 2026-10-03 "DHT is
+    # pullulan", which this line carried until then.
+    "dht-blocker": "drcaps",
     # Glen made batch CTW-20261008-10 in phthalate-free DRcaps (spec 2026-10-08-clear-the-way).
     "clear-the-way": "drcaps",
     # Fibrosolve's June 2026 label says "Enteric vegicaps"; Glen, 2026-10-09: "yes. That

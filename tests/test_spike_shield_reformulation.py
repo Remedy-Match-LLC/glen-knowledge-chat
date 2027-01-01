@@ -1,4 +1,6 @@
-"""Spike Shield: the August 2026 six-ingredient formula in a pullulan capsule.
+"""Spike Shield: the August 2026 six-ingredient formula. Its capsule is enteric (card 1878,
+Glen 2026-12-31: "Spike Shield has proteases so it will stay enteric"); the 2026-10-03 spec
+said pullulan.
 
 Production spec, 2026-10-03 (production/05 Formulations/spike-shield/2026-10-03/
 store-update-spec.md). Glen confirmed the bottle holds it; FileMaker 514 holds it.

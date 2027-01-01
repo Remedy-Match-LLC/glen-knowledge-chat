@@ -320,7 +320,8 @@ def test_the_size4_answer_is_for_adults_and_drcaps_only():
     assert NEVER_FOR_A_CHILD in size4
     for name in cr.DRCAPS:
         assert name in size4
-    assert "Spike Shield" not in size4                 # pullulan, not DRcaps
+    assert "Spike Shield" not in size4                 # DRcaps since card 1878, not on card 1667
+    assert "DHT Blocker" not in size4                  # DRcaps since card 1867, not on card 1667
 
 
 SIZE4_SLUGS = {"glutathione-syntropy", "lipid-zyme", "scar-silk", "alkalize-bicarbonate-blend",
@@ -335,7 +336,11 @@ def test_the_size4_products_are_pinned_and_still_drcaps():
     for slug in cr.SIZE4_SLUGS:
         assert capsule_copy.CAPSULE_BY_SLUG.get(slug) == "drcaps", slug
     drcaps = {s for s, k in capsule_copy.CAPSULE_BY_SLUG.items() if k == "drcaps"}
-    assert drcaps - SIZE4_SLUGS == {"microbiome"}
+    # Card 1878 made DHT Blocker and Spike Shield DRcaps (2026-12-31). Card 1667 named
+    # neither, so the size 4 answer is not widened to them.
+    # Vitreous Vitality joined on Glen's protease rule (2026-12-31); also not widened.
+    assert drcaps - SIZE4_SLUGS == {"microbiome", "dht-blocker", "spike-shield",
+                                    "vitreous-vitality"}
 
 
 def test_an_unknown_slug_raises():

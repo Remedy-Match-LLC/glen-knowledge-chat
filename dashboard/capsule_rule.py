@@ -34,9 +34,11 @@ SIZE4_ANSWER = (
     "[Empty Vegicaps Size 4](https://remedymatch.com/resources/391-empty-vegicaps-size-4)",
 )
 
-# The products the size 4 answer covers: the 8 marked DRcaps in dashboard/capsule_copy.py,
-# less Microbiome, whose own approved directions stay its only answer. Pinned by hand, so a
-# change in capsule_copy has to be made here too; the tests fail on drift.
+# The products the size 4 answer covers: the 8 Glen named on card 1667, all marked DRcaps in
+# dashboard/capsule_copy.py. Microbiome, whose own approved directions stay its only answer,
+# is DRcaps and left out. DHT Blocker and Spike Shield became DRcaps on cards 1867 and 1878
+# (2026-12-31), after card 1667; they are left out until Glen extends that answer to them.
+# Pinned by hand, so a change in capsule_copy has to be made here too; the tests fail on drift.
 SIZE4_SLUGS = ("glutathione-syntropy", "lipid-zyme", "scar-silk", "alkalize-bicarbonate-blend",
                "lens-zyme", "vitamin-c-syntropy", "clear-the-way", "fibrosolve")
 _NAMES = {
