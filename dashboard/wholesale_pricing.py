@@ -198,12 +198,14 @@ def order_quote(
         # powders." Retail moved to $50 on 1 January 2027 (card 1887); this $40 is a deliberate hold, not a stale copy of retail. A practitioner pays no more
         # than $40 for a product on his Pure Powder list. Volume and modules can still go
         # lower.
-        if slug in PURE_POWDER_SLUGS:
-            line_unit = min(line_unit, PURE_POWDER_PRACTITIONER_CAP_CENTS)
         if discount is not None:
             discount = max(0, min(100, int(discount)))
             line_unit = whole_dollar_cents(
                 (int(p["retail_cents"]) * (100 - discount) + 50) // 100)
+        # Applied after any per-product discount, so a discount off $50 retail cannot lift
+        # a listed powder above the $40 hold (card 1898, see above).
+        if slug in PURE_POWDER_SLUGS:
+            line_unit = min(line_unit, PURE_POWDER_PRACTITIONER_CAP_CENTS)
         lines.append({
             "slug": slug,
             "name": p["name"],

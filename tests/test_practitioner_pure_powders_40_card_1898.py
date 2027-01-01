@@ -40,3 +40,10 @@ def test_one_to_three_is_exactly_40_not_the_50_retail():
 def test_volume_and_modules_can_still_go_lower():
     deep = _unit(POWDER, 40, modules=12)
     assert deep == _unit(OTHER, 40, modules=12) and deep <= 4000
+
+
+def test_a_product_discount_cannot_lift_a_powder_above_40():
+    cat = dict(CAT)
+    cat[POWDER] = dict(CAT[POWDER], wholesale_discount_pct=10)   # $50 less 10% = $45
+    q = wp.order_quote([{"slug": POWDER, "qty": 1}], {"modules_completed": 0}, catalog=cat)
+    assert q["lines"][0]["unit_price_cents"] == 4000
